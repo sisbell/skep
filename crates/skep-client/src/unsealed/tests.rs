@@ -35,6 +35,8 @@ struct World {
     lost: Option<&'static str>,
     /// The most links that one search answers.
     most: Option<usize>,
+    /// The drafts that bear the mark of a merge.
+    merged: Vec<&'static str>,
     /// The words of the staging draft, where they are others than `hole`.
     words: Option<String>,
 }
@@ -80,7 +82,7 @@ impl World {
                 let entry = |doc: &Value| match self.docs.get(doc.as_str().unwrap()) {
                     None => json!({"code": "doc_not_registered", "disposition": "reorder"}),
                     Some(one) if one.withheld => json!({"code": "withheld", "disposition": "reorder", "site": {"addr": doc}}),
-                    Some(one) => json!({"doc": doc, "published": one.published, "owner": account_of(doc.as_str().unwrap()), "base": one.base, "source": one.source, "source_copied": one.source.map(|_| "3"), "base_copied": one.base.as_ref().map(|_| "3"), "own_count": one.values.len().to_string()}),
+                    Some(one) => json!({"doc": doc, "published": one.published, "owner": account_of(doc.as_str().unwrap()), "base": one.base, "source": one.source, "source_copied": one.source.map(|_| "3"), "base_copied": one.base.as_ref().map(|_| "3"), "merge": self.merged.iter().any(|merged| doc == merged).then(|| json!({"at": 5, "head": one.base, "head_copied": "3", "sides": []})), "own_count": one.values.len().to_string()}),
                 };
                 json!({"resp": "doc_metadata", "as_of": 9, "docs": frame["docs"].as_array().unwrap().iter().map(entry).collect::<Vec<_>>()})
             }
@@ -147,7 +149,7 @@ fn kept(world: World, who: &str, draft: &str, origin: Option<&str>) -> KeptIn {
 #[test]
 fn each_document_of_a_change_is_known_for_what_it_is() {
     let project = || TREE.to_string();
-    let file = Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: project(), copied_from: None };
+    let file = Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: project(), copied_from: None, left_by_a_move: false };
     for (document, of) in [(STAGING, Of::Staging { projects: vec![project()] }), (CHANGE, Of::Change { project: project() }), (DRAFT, file)] {
         let itself = kept(World::new(), HERS, document, None);
         assert_eq!((itself.document.to_string(), &itself.of, &itself.quoted, &itself.owner), (document.to_string(), &of, &None, &None));
@@ -174,11 +176,41 @@ fn a_copy_of_a_changes_draft_is_kept_in_as_the_draft_is() {
     }
     for draft in [copy, second] {
         let refused = kept(world.clone(), HERS, draft, None);
-        assert_eq!(refused.of, Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: Some(DRAFT.to_string()) }, "{draft}");
+        assert_eq!(refused.of, Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: Some(DRAFT.to_string()), left_by_a_move: false }, "{draft}");
         assert!(refused.to_string().contains(&format!("a copy of {DRAFT}")) && refused.to_string().contains(&format!("staged from {FILE} itself")), "{refused}");
     }
     assert_eq!(asked(world.clone(), HERS, by_hand, None).0, Ok(()));
     assert_eq!(asked(world, HERS, PAGE, Some(copy)).0, Ok(()));
+}
+
+/// The draft that a move replaced is guarded by what the board says that the one in its
+/// place was made from, and so is the one that the way back left, by its other base: also
+/// where a page quotes a word that was typed there. A copy by hand of either is a copy.
+#[test]
+fn a_draft_that_a_move_left_behind_is_kept_in_and_is_no_part_of_the_change() {
+    let (older, newer, copy, by_hand) = ("1.0.1.0.75", "1.0.1.0.76", "1.0.1.0.77", "1.0.1.0.78");
+    let of = |copied_from: &str, left_by_a_move| Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: Some(copied_from.to_string()), left_by_a_move };
+    // The change has DRAFT: it was made from the older one, and the newer from it.
+    let mut world = World::new();
+    let base = |n: u64| Some(format!("{FILE}.{n}"));
+    for (draft, base, source) in [(older, base(1), None), (DRAFT, base(2), Some(older)), (newer, base(3), Some(DRAFT)), (copy, base(1), Some(older)), (by_hand, base(2), None)] {
+        world.docs.insert(draft.to_string(), Doc { base, source, ..Doc::default() });
+    }
+    for draft in [older, newer] {
+        for refused in [kept(world.clone(), HERS, draft, None), kept(world.clone(), HERS, PAGE, Some(draft))] {
+            assert_eq!(refused.of, of(DRAFT, true), "{draft}");
+            assert!(refused.to_string().contains("It is no part of the change now") && refused.to_string().contains(&format!("is in {DRAFT} now")), "{refused}");
+        }
+    }
+    // A copy by hand that took a merge has another base too, and is one all the same.
+    world.docs.get_mut(newer).unwrap().source = None;
+    world.docs.insert("1.0.1.0.79".to_string(), Doc { base: base(3), source: Some(DRAFT), ..Doc::default() });
+    world.merged = vec!["1.0.1.0.79"];
+    assert_eq!(kept(world.clone(), HERS, "1.0.1.0.79", None).of, of(DRAFT, false));
+    assert_eq!(asked(world.clone(), HERS, PAGE, Some("1.0.1.0.79")).0, Ok(()));
+    assert_eq!(kept(world.clone(), HERS, copy, None).of, of(DRAFT, false));
+    assert_eq!(asked(world.clone(), HERS, PAGE, Some(copy)).0, Ok(()));
+    assert_eq!(asked(world, HERS, by_hand, None).0, Ok(()));
 }
 
 /// The first words of a passage are shown, and where the check for secrets stops anything

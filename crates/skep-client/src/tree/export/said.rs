@@ -532,10 +532,25 @@ impl Answer {
     /// Says in a folder of a change that the project has come to a later state, where
     /// `notice` says so and nothing else is said of the one that the change is over.
     fn later_line(&self, notice: &Notice, all: &[Notice]) -> Option<String> {
-        let (Some(_), Notice::NotCurrent { current: Some(current) }) = (&self.change, notice) else { return None };
+        let (Some(change), Notice::NotCurrent { current: Some(current) }) = (&self.change, notice) else { return None };
         let state = self.snapshot.as_ref().map_or("", |state| state.snapshot.as_str());
         let is_older = !all.iter().any(|notice| matches!(notice, Notice::NeverCurrent | Notice::TakenBack { .. }));
-        is_older.then(|| format!("The project has a later state, {current}. The change is made over {state}, so nothing of the later one is in this folder."))
+        let one = |(path, now): &(String, Option<String>)| match now {
+            None => format!("{} (not there)", shown(path.as_bytes())),
+            Some(now) if now != path => format!("{} ({} there)", shown(path.as_bytes()), shown(now.as_bytes())),
+            Some(_) => shown(path.as_bytes()),
+        };
+        let others = match &self.behind {
+            Some(Ok(others)) if others.is_empty() => " Each file that the change edits is the same there.".to_string(),
+            Some(Ok(others)) => format!(" Of the files that the change edits these are another there: {}.", others.iter().map(one).collect::<Vec<_>>().join(", ")),
+            Some(Err(why)) => format!(" Which files of the change are another there was not read ({why})."),
+            None => String::new(),
+        };
+        let line = self.typed.moves(&change.address, self.tree.as_deref().unwrap_or("<project>"));
+        let is_named_so = |(path, now): &(String, Option<String>)| now.as_ref() == Some(path);
+        let moves = if matches!(&self.behind, Some(Ok(others)) if !others.iter().all(is_named_so)) { format!("This build cannot move the change there, since a file of it is not there or has another name: `{line}` says so, and writes nothing.") } else { format!("`{line}` moves the change there.") };
+        let (which, that) = if is_older { ("a later", "the later one") } else { ("another", "that one") };
+        Some(format!("The project has {which} state, {current}. The change is made over {state}, so nothing of {that} is in this folder.{others} {moves}"))
     }
 
     /// Says what the folder is, and what changes the tree
@@ -661,6 +676,9 @@ impl Answer {
         });
         if let Some(change) = &self.change {
             document["change"] = json!({"address": change.address, "title": change.title.as_deref().map(text_or_hex)});
+            if let Some(behind) = &self.behind {
+                document["change"]["others_in_the_current_state"] = behind.as_ref().map_or(Value::Null, |others| others.iter().map(|(path, now)| json!({"path": path, "there": now})).collect());
+            }
         }
         document
     }

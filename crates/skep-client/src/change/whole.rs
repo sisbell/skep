@@ -1,5 +1,6 @@
 //! Whether a change is whole: that every draft its document names stands as the
-//! document has it (CODE-ORGANIZATION-1125).
+//! document has it, and that it names nothing which a move left out
+//! (CODE-ORGANIZATION-1125).
 //!
 //! A change of many files is many drafts, and its document is written last. So a
 //! draft that has changed since the position that the document gives for it holds an
@@ -28,12 +29,15 @@ pub struct Since {
     /// The files whose drafts have changed since the position that the document gives
     /// for each, or are gone.
     pub files: Vec<File>,
+    /// Whether the document, as it was read, names a place that a move left out.
+    pub has_left_out: bool,
 }
 
 impl Since {
-    /// Returns whether nothing has: the change is whole, and as it was read.
+    /// Returns whether nothing has, nor was anything left out: the change is whole, and as
+    /// it was read.
     pub fn is_nothing(&self) -> bool {
-        !self.document && self.files.is_empty()
+        !self.document && self.files.is_empty() && !self.has_left_out
     }
 }
 
@@ -45,6 +49,8 @@ pub enum NotWhole {
     /// The drafts of these files have changed since the positions that its document
     /// gives.
     Moved(Box<Kept>, Vec<File>),
+    /// A move left something out of it, which is not settled.
+    LeftOut(Box<Kept>),
     /// Its document went on changing while it was read.
     Moving,
 }
@@ -63,6 +69,9 @@ pub fn whole(reader: &Reader<'_>, address: &str) -> Result<Kept, NotWhole> {
         let since = kept.since(reader).map_err(|refusal| NotWhole::Unread(refusal.into()))?;
         if since.is_nothing() {
             return Ok(kept);
+        }
+        if !since.document && since.has_left_out {
+            return Err(NotWhole::LeftOut(Box::new(kept)));
         }
         if !since.document {
             return Err(NotWhole::Moved(Box::new(kept), since.files));
@@ -88,6 +97,7 @@ impl Kept {
         let (own, drafts) = changed.split_first().ok_or_else(|| Refusal::shape("doc_metadata"))?;
         Ok(Since {
             document: moved(own, self.as_of),
+            has_left_out: self.has_left_out(),
             files: self.document.files.iter().zip(drafts).filter(|(file, at)| moved(at, file.position)).map(|(file, _)| file.clone()).collect(),
         })
     }

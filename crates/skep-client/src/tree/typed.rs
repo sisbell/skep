@@ -357,6 +357,17 @@ impl Typed {
         format!("skep change mend --change {} --tree {}{}", shell_word(change), shell_word(tree), self.settings.words())
     }
 
+    /// Returns the line that moves the change at `change`, of the project `tree`, to that
+    /// project's current state.
+    pub fn moves(&self, change: &str, tree: &str) -> String {
+        format!("skep change update --change {} --tree {}{}", shell_word(change), shell_word(tree), self.settings.words())
+    }
+
+    /// Returns what stands behind each line.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
     /// Returns the line that begins a change in the project's folder, its title to be
     /// filled in.
     pub fn begins_a_change(&self) -> String {

@@ -46,12 +46,16 @@
 //! value ([`Kept::enter`]), which nothing else makes. So no write goes into a change
 //! of which anything was not known.
 //!
-//! **Whole, or not** ([`doubts`]). A change is whole while each draft that its document
-//! names stands as it did at the position that the document gives for it
-//! (CODE-ORGANIZATION-1125). A draft that has changed since holds what a stopped run
-//! left, or what another run is writing. Why each is in doubt, and what of its past the
-//! board still keeps, is [`doubt`]'s; the maker's word that settles one is taken by
-//! [`mend`].
+//! **Whole, or not** ([`doubts`], [`Kept::has_left_out`]). A change is whole while each
+//! draft that its document names stands as it did at the position that the document gives
+//! for it, and the document names nothing that a move left out (CODE-ORGANIZATION-1125).
+//! A draft that has changed since holds what a stopped run left, or what another run is
+//! writing. Why each is in doubt, and what of its past the board still keeps, is
+//! [`doubt`]'s; the maker's word that settles one is taken by [`mend`].
+//!
+//! **Moved to a later state** by an act that does this alone (the module `update`,
+//! CHANGE-SETS-1057), which writes the new drafts first and the document last. What takes
+//! that write back, and what is said while it left something out, is [`back`]'s.
 //!
 //! **What is refused** ([`plan`]). No change is begun in a private look, which takes no
 //! act, nor on a project that follows a git branch (CODE-ORGANIZATION-1111). Whether it
@@ -74,6 +78,8 @@ use serde_json::Value;
 use crate::address::{account_of, parent_account};
 use crate::board::answers;
 use crate::board::frames::{self, Content, T_STAGES_FOR, T_WORKS_ON};
+#[cfg(feature = "merge")]
+use crate::board::frames::MAX_WIRE_LIST;
 use crate::board::{acked_addr, acked_at, send_write, Answer, Board, Rejection, Token};
 use crate::derive::{agent_space_of, hirer_of};
 use crate::halt::Halt;
@@ -90,6 +96,7 @@ use crate::unsealed::{one_document, values_of};
 
 pub use crate::unsealed::document;
 
+pub mod back;
 pub mod doubt;
 #[cfg(feature = "merge")]
 pub mod edit;
@@ -104,6 +111,8 @@ pub mod sealing;
 #[cfg(feature = "merge")]
 pub mod shown;
 pub mod standing;
+#[cfg(feature = "merge")]
+pub mod update;
 pub mod whole;
 pub mod whose;
 
@@ -235,8 +244,9 @@ pub struct Doubt {
     pub changed_at: Option<u64>,
 }
 
-/// Returns the files that keep the change `kept` from being whole, in the order of its
-/// document: none where it is whole (CODE-ORGANIZATION-1125).
+/// Returns the files whose drafts keep the change `kept` from being whole, in the order of
+/// its document: none where it is whole (CODE-ORGANIZATION-1125). What a move left out
+/// keeps it from that too, and is asked by [`Kept::has_left_out`].
 ///
 /// **Cost.** One `doc_metadata` for each 4,096 files.
 ///
@@ -283,6 +293,12 @@ impl Kept {
         &self.document
     }
 
+    /// Returns whether a move left something out of the change that is not settled yet: it
+    /// is then not whole, however its drafts stand (CODE-ORGANIZATION-1139).
+    pub fn has_left_out(&self) -> bool {
+        !self.document.places.is_empty()
+    }
+
     /// Writes `files` into the change's document: each in the place of the file's entry
     /// where it has one, and else behind the last. No other entry is written, and all
     /// go in by one write or none. Returns the change as it then stands.
@@ -312,12 +328,12 @@ impl Kept {
         Document::of(&values).map_err(NotEntered::Fault)?;
         let stood = self.document.files.len();
         added.extend(next.files[stood..].iter().map(File::value));
-        // The entries stand behind the head, and a frame's changes ascend.
+        // The entries stand behind the head and the places, and a frame's changes ascend.
         replaced.sort_unstable();
         replaced.dedup();
-        let mut changes: Vec<Value> = replaced.into_iter().map(|k| frames::minted_atoms(k as u64 + 2, 1, &[next.files[k].value()])).collect();
+        let mut changes: Vec<Value> = replaced.into_iter().map(|k| frames::minted_atoms(next.position_of(k), 1, &[next.files[k].value()])).collect();
         if !added.is_empty() {
-            changes.push(frames::minted_atoms(stood as u64 + 2, 0, &added));
+            changes.push(frames::minted_atoms(next.position_of(stood), 0, &added));
         }
         if changes.is_empty() {
             return Ok(self.clone());
@@ -341,13 +357,64 @@ impl Kept {
     /// As [`Kept::enter`]'s.
     #[cfg(feature = "merge")]
     pub(crate) fn names_edition(&self, board: &Board, token: &Token, edition: &str) -> Result<(), NotEntered> {
-        let head = Document { edition: Some(edition.to_string()), files: Vec::new(), ..self.document.clone() };
-        Document::of(&[Some(head.head().into_bytes())]).map_err(NotEntered::Fault)?;
-        let change = frames::minted_atoms(1, 1, &[head.head()]);
+        let next = Document { edition: Some(edition.to_string()), ..self.document.clone() };
+        let values: Vec<Option<Vec<u8>>> = next.values().into_iter().map(|value| Some(value.into_bytes())).collect();
+        Document::of(&values).map_err(NotEntered::Fault)?;
+        let change = frames::minted_atoms(1, 1, &[next.head()]);
         write(board, token, &frames::edit(&self.address, &[change], self.as_of, Some(&id()))).map(drop).map_err(|unwritten| match unwritten {
             Unwritten::Refused(rejection, _) if rejection.code() == "arrangement_moved" => NotEntered::Moved,
             unwritten => NotEntered::Unwritten(unwritten),
         })
+    }
+
+    /// Writes `next`, the change over another state, in the place of what the document
+    /// says: the state, each file's new draft and each place that was left out go in by one
+    /// write or none (CODE-ORGANIZATION-1138). Returns the change as it then stands.
+    ///
+    /// **Precondition.** `next` has the files of this document in their order, and this
+    /// one names no place.
+    ///
+    /// # Errors
+    ///
+    /// As [`Kept::enter`]'s; a board that has halted has refused nothing, and is told as one
+    /// that may have taken the write.
+    #[cfg(feature = "merge")]
+    fn moves_to(&self, board: &Board, token: &Token, next: Document) -> Result<Kept, NotEntered> {
+        let values = next.values();
+        Document::of(&values.iter().map(|value| Some(value.clone().into_bytes())).collect::<Vec<_>>()).map_err(NotEntered::Fault)?;
+        // The head and the places are one stretch, and so is each run of entries that change.
+        let mut stretches: Vec<(u64, u64, Vec<String>)> = vec![(1, 1, values[..=next.places.len()].to_vec())];
+        for (k, (own, file)) in self.document.files.iter().zip(&next.files).enumerate().filter(|(_, (own, file))| own != file) {
+            debug_assert_eq!(own.file, file.file, "the files keep their order");
+            let at = self.document.position_of(k);
+            match stretches.last_mut().filter(|(from, width, _)| from + width == at) {
+                Some((_, width, values)) => {
+                    *width += 1;
+                    values.push(file.value());
+                }
+                None => stretches.push((at, 1, vec![file.value()])),
+            }
+        }
+        if stretches.len() > MAX_WIRE_LIST {
+            stretches = vec![(1, self.document.files.len() as u64 + 1, values)];
+        }
+        let changes: Vec<Value> = stretches.iter().map(|(at, width, values)| frames::minted_atoms(*at, *width, values)).collect();
+        let answer = write(board, token, &frames::edit(&self.address, &changes, self.as_of, Some(&id()))).map_err(|unwritten| match not_halted(unwritten) {
+            Unwritten::Refused(rejection, _) if rejection.code() == "arrangement_moved" => NotEntered::Moved,
+            unwritten => NotEntered::Unwritten(unwritten),
+        })?;
+        let as_of = acked_at(&answer).ok_or_else(|| NotEntered::Unwritten(Unwritten::Unknown("its answer names no position".to_string())))?;
+        Ok(Kept { address: self.address.clone(), as_of, document: next })
+    }
+}
+
+/// Takes the answer of a board that has halted for no refusal: what it was sent may stand
+/// once it is started again.
+#[cfg(feature = "merge")]
+fn not_halted(unwritten: Unwritten) -> Unwritten {
+    match unwritten {
+        Unwritten::Refused(rejection, _) if rejection.code() == "poisoned" => Unwritten::Unknown("the board has halted (`poisoned`): it takes no write until whoever runs it starts it again, and what it was sent before may stand then".to_string()),
+        unwritten => unwritten,
     }
 }
 
@@ -398,20 +465,29 @@ pub enum NoTitle {
 /// What fails of a read. A change whose document this build does not know is no
 /// error: it is listed, and what was met is named.
 pub fn open(reader: &Reader<'_>, account: &str, tree: &str) -> Result<Vec<Open>, Refusal> {
-    let (mut met, mut open) = (BTreeSet::new(), Vec::new());
+    Ok(opened(reader, account, tree)?.0)
+}
+
+/// Finds them with, beside them, the addresses of those that a move left something out of
+/// which is not settled.
+fn opened(reader: &Reader<'_>, account: &str, tree: &str) -> Result<(Vec<Open>, Vec<String>), Refusal> {
+    let (mut met, mut open, mut left_out) = (BTreeSet::new(), Vec::new(), Vec::new());
     for (home, address) in own_links(reader, account, tree, None, T_WORKS_ON)? {
         // A link that was sent twice names one change.
         if !met.insert(address.clone()) {
             continue;
         }
         let title = match read(reader, &address) {
-            Ok(kept) => title_of(reader, &home, &kept.document.title)?,
+            Ok(kept) => {
+                left_out.extend(kept.has_left_out().then(|| address.clone()));
+                title_of(reader, &home, &kept.document.title)?
+            }
             Err(Unread::Unknown(fault)) => Err(NoTitle::Unknown(fault)),
             Err(Unread::Refused(refusal)) => return Err(refusal),
         };
         open.push(Open { address, title });
     }
-    Ok(open)
+    Ok((open, left_out))
 }
 
 /// Reads the title at `title`, of a change that is listed from the draft `home`.
@@ -484,6 +560,8 @@ pub struct Plan {
     pub trusts_its_machine: bool,
     /// The changes that the account has open on the project.
     pub open: Vec<Open>,
+    /// Those of them that a move left something out of which is not settled, by address.
+    pub left_out: Vec<String>,
     /// The account's staging draft for the project, where it has one.
     staging: Option<String>,
     /// The board, by the origin that it is dialed at and by its chain.
@@ -538,6 +616,7 @@ pub fn plan(board: &Board, token: &Token, reader: &mut Reader<'_>, account: &str
         return Err(NoPlan::Follows { branch });
     }
     let label = reader.label(&tree.address)?.map(|label| label.text);
+    let (open, left_out) = opened(reader, account, &tree.address)?;
     let readers = issued(board, Some(token), account)?.into_iter().filter(|(grant, state)| *state == GrantState::Live && grant.prefix.to_string() == account).map(|(grant, _)| grant.grantee).collect();
     Ok(Plan {
         tree: tree.address.clone(),
@@ -550,7 +629,8 @@ pub fn plan(board: &Board, token: &Token, reader: &mut Reader<'_>, account: &str
         space_of: agent_space_of(board, account)?,
         readers,
         trusts_its_machine: board.health()?.local_trust(),
-        open: open(reader, account, &tree.address)?,
+        open,
+        left_out,
         staging: staging_draft(reader, account, &tree.address)?,
         board: (board.dialed().to_string(), board.board_term()?.map(|term| hex::encode(&term.chain))),
     })
@@ -636,7 +716,7 @@ pub struct Stopped {
 pub fn begin(board: &Board, token: &Token, reader: &Reader<'_>, plan: &Plan) -> Result<Begun, Stopped> {
     let mut left = false;
     let staged = staged_title(board, token, reader, plan, &mut left).and_then(|title| {
-        let document = Document { state: plan.state.clone(), title, edition: None, files: Vec::new() };
+        let document = Document { state: plan.state.clone(), title, edition: None, places: Vec::new(), files: Vec::new() };
         let (address, at) = mint(board, token, &plan.account, &mut left)?;
         let values = document.values();
         let head: Vec<Content<'_>> = values.iter().map(|value| Content::Atom(value)).collect();

@@ -379,7 +379,7 @@ fn a_word_that_cannot_be_taken_writes_nothing() {
         assert!(run.code == code && run.out.is_empty() && run.err.contains(words), "`{words}`: {run:?}");
     }
     let new = made.on(&change, &["change", "new", "--hidden", "-m", "x"]);
-    assert!(new.code == 2 && new.err.contains("`--change` belongs to `skep change mend`"), "{new:?}");
+    assert!(new.code == 2 && new.err.contains("`--change` names a change that stands already"), "{new:?}");
     // The board's word that the write is not known is not taken for one that it is made.
     let keep = line(&made.on(&change, &["change", "mend"]), "skep change mend", " --keep ");
     cut(&made.stand, 1, false);

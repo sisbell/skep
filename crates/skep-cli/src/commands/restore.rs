@@ -37,6 +37,14 @@
 //! as `skep merge --undo` would, and a restore to any other state leaves
 //! the landing standing.
 //!
+//! **The document of a change of a project** is a draft too, and its restore is the line that
+//! takes a move of the change back (SOURCE-CLIENT-1601; `skep_client::change::back`). The
+//! board holds that write to the document alone, and an edit that the change does not
+//! count yet stands in a file's draft alone. So where the restore would put the change over
+//! another state, each of its drafts is held to its position first: where the change was
+//! edited since, in either way, nothing is written, exit 3. It is looked for once more
+//! behind the write. What the change is by then is said.
+//!
 //! **No restore writes in a look** (TREE-RECORD-1749): not in its tree, not in
 //! the draft that holds every word of it, not in a file's draft, and not in one
 //! that a stopped import had filled and not named yet, whether or not the look
@@ -67,7 +75,9 @@
 //! `{at, head, head_copied, sides}`, else null), `restore` (the line that puts
 //! the restore back), and where the draft is that of a file in a change of a project
 //! `in_change`, which says that the change is not whole now, and gives the line that
-//! shows and settles it. `--json` is every command's flag and changes nothing here:
+//! shows and settles it; and `change`, where the draft is a change's own document and the
+//! restore put it over another state: that `state`, whether it is `whole`, and each draft
+//! that was written in meanwhile (`not_in_the_change`). `--json` is every command's flag and changes nothing here:
 //! the report is JSON always.
 
 use serde_json::{json, Value};
@@ -75,6 +85,8 @@ use skep_address::Address;
 use skep_client::address::{document_of, parse_address};
 use skep_client::board::{frames, sole_entry, Answer, Board, Scope};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
+use skep_client::change::back::{takes_back, TakesBack};
+use skep_client::change::{doubts, read as change_at};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::history::{past, restore as make_current, written_ispans, Past, Restored};
@@ -176,7 +188,8 @@ pub fn restore(c: &CommandLine) -> Result<(), Stop> {
 ///
 /// # Errors
 ///
-/// In this order: a look's draft; the reads' refusals (`refused`); a position
+/// In this order: a look's draft; a change that was edited since it was moved
+/// ([`edited`]); the reads' refusals (`refused`); a position
 /// at `--as-of` that the board has not reached; the write's refusals, a draft
 /// changed since among them ([`moved`]); and the halt a write stdout refuses
 /// comes to.
@@ -187,6 +200,16 @@ fn run(board: &Board, session: &Session<'_>, asked: &Asked, known: &str) -> Resu
         refusal => Halt::face("whether the draft is one of a look was not read", refusal.to_string(), "nothing was written; run the same line again"),
     })? {
         return Err(in_a_look(draft, &of).into());
+    }
+    let reader = Reader::new(board, Some(session.token()));
+    let takes = takes_back(&reader, &draft.to_string(), *at).map_err(|refusal| match refusal {
+        Refusal::Halt(halt) => halt,
+        refusal => Halt::face("whether the draft is a change's document was not read", refusal.to_string(), "nothing was written; run the same line again"),
+    })?;
+    if let Some(takes) = &takes {
+        if !takes.doubts.is_empty() || takes.written_at.zip(*as_of).is_some_and(|(written, as_of)| written > as_of) {
+            return Err(edited(takes, *as_of, known).into());
+        }
     }
     talk(format!("restoring {draft} to how it stood at position {at}, at {}", board.dialed()));
     let mut p = past(board, session.token(), draft, *at).map_err(|r| not_put_back(board, session, r))?;
@@ -216,8 +239,57 @@ fn run(board: &Board, session: &Session<'_>, asked: &Asked, known: &str) -> Resu
         talk(&of.said);
         report["in_change"] = of.facts;
     }
+    if let Some(takes) = takes {
+        let (said, facts) = of_the_change(&reader, &takes, known);
+        said.iter().for_each(talk);
+        report["change"] = facts;
+    }
     data_verbatim(report.to_string().as_bytes())?;
     Ok(())
+}
+
+/// Returns the refusal of a restore that would put a change over another state, where the
+/// change was edited since: the edit would be out of it with nothing to say so.
+fn edited(takes: &TakesBack, as_of: Option<u64>, known: &str) -> Halt {
+    let (change, over) = (takes.kept.address(), &takes.kept.document().state);
+    let tree = takes.kept.tree().unwrap_or_default();
+    let why = if takes.doubts.is_empty() {
+        format!("its document was written at position {}, after position {}", takes.written_at.unwrap_or_default(), as_of.unwrap_or_default())
+    } else {
+        let each: Vec<String> = takes.doubts.iter().map(|doubt| format!("the draft {} of the file {}{}, after position {}, up to which the change counts it", doubt.file.draft, doubt.file.file, doubt.changed_at.map_or_else(|| " is not there, or was written".to_string(), |at| format!(" was written at position {at}")), doubt.file.position)).collect();
+        each.join("; ")
+    };
+    Halt::face(
+        format!("the change {change} was edited since it was put over the state {over}, so it is not put back over {}", takes.state),
+        format!("{why}. What was edited there would be out of the change, with nothing to say so"),
+        format!("nothing was written, and the change stands as it is. `skep diff --change {change} --tree {tree} {known}` shows all that it has, and `skep change mend --change {change} --tree {tree} {known}` what it does not count yet"),
+    )
+}
+
+/// Says what a change is once a restore has put it over another state.
+fn of_the_change(reader: &Reader<'_>, takes: &TakesBack, known: &str) -> (Vec<String>, Value) {
+    let (change, tree) = (takes.kept.address(), takes.kept.tree().unwrap_or_default());
+    let now = change_at(reader, change).ok().and_then(|kept| Some((doubts(reader, &kept).ok()?.is_empty() && !kept.has_left_out(), kept)));
+    let line = |act: &str| format!("skep {act} --change {change} --tree {tree} {known}");
+    let mut said = vec![format!("{change} is the document of a change of the project {tree}. The change is over the state {} now, with each file as it had it there; nothing of the project was touched. A folder that it was written to shows the state that it was written over until the next `skep export` there.", takes.state)];
+    let is_whole = now.as_ref().map(|(is_whole, _)| *is_whole);
+    said.push(match is_whole {
+        Some(true) => format!("It is whole. `{}` shows all that it does.", line("diff")),
+        Some(false) => format!("It is NOT whole. `{}` shows why, and what gets on.", line("change mend")),
+        None => format!("Whether it is whole was not read: `{}` says it.", line("change mend")),
+    });
+    // One that came in between the look ahead of the write and the write.
+    let strays: Vec<&str> = match (&now, doubts(reader, &takes.kept)) {
+        (Some((_, kept)), Ok(late)) => {
+            let is_named = |draft: &str| kept.document().files.iter().any(|file| file.draft == draft);
+            takes.kept.document().files.iter().filter(|file| !is_named(&file.draft) && late.iter().any(|doubt| doubt.file.draft == file.draft)).map(|file| file.draft.as_str()).collect()
+        }
+        _ => Vec::new(),
+    };
+    if !strays.is_empty() {
+        said.push(format!("Another run wrote meanwhile in what was a draft of the change, and what it put there is NOT in the change: {}. `skep read-lines <draft> {known}` shows one.", strays.join(", ")));
+    }
+    (said, json!({"address": change, "tree": tree, "state": takes.state, "whole": is_whole, "not_in_the_change": strays}))
 }
 
 /// Returns the refusal of a restore, as every command gives it but for a document that is

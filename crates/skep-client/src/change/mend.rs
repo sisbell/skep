@@ -6,7 +6,13 @@
 //! SOURCE-CLIENT-1723), or that the file is to be made again from the state that the
 //! change is over ([`How::Anew`]). Neither writes a word in a draft: the one gives the
 //! file's entry the position of the draft's last write, and the other names a new draft
-//! there. The old one stays where it is, private, with all that it holds.
+//! there. The old one stays where it is, private, with all that it holds. Where a move of
+//! the change had made that one, the new one is made from it, and then set to what the
+//! state has: so the board leads on from it to each draft that the change had before, and
+//! those stay guarded ([`unsealed`](crate::unsealed)).
+//!
+//! **What a move left out** is no matter of either: each place stays named in the document
+//! as it stood.
 //!
 //! **A word holds for what its giver saw** (SOURCE-CLIENT-1225). It comes with the
 //! position at which the draft was shown. Where the draft has changed since, nothing is
@@ -17,9 +23,12 @@
 //! **No other file is settled.** The one entry is written, against what was read of the
 //! document (CODE-ORGANIZATION-1126); where that has moved, all of it is read again.
 
+use serde_json::Value;
+
 use super::document::{Fault, File};
 use super::{acked_addr, acked_at, id, names, read, write, Kept, NotEntered, Unread, Unwritten, TRIES};
-use crate::board::{frames, Board, Token};
+use crate::address::{document_of, own_document};
+use crate::board::{answers, frames, paged_image, whole_image, Board, Token};
 use crate::tree::read::{Reader, Refusal};
 
 /// What the maker says of a file.
@@ -82,7 +91,7 @@ impl From<Refusal> for NotSettled {
 /// stands, and nothing is to be written.
 ///
 /// **Cost.** The change's document and one `doc_metadata`, each time that it is tried; one
-/// write, and at [`How::Anew`] two.
+/// write, and at [`How::Anew`] two, or three where a move had made the draft.
 ///
 /// # Errors
 ///
@@ -115,7 +124,7 @@ pub fn settle(board: &Board, token: &Token, reader: &Reader<'_>, change: &str, f
                 }
                 let (draft, position) = match spare.take() {
                     Some(made) => made,
-                    None => made_of(board, token, version)?,
+                    None => made_of(board, token, reader, version, &own.draft)?,
                 };
                 spare = Some((draft.clone(), position));
                 File { draft, position, ..own.clone() }
@@ -139,8 +148,31 @@ fn changed_at(reader: &Reader<'_>, own: &File) -> Result<Option<u64>, Refusal> {
     Ok(reader.changed_at(&[&draft])?.into_iter().next().flatten())
 }
 
-/// Makes a private draft of `version`, which keeps each word of it by reference.
-fn made_of(board: &Board, token: &Token, version: &str) -> Result<(String, u64), NotSettled> {
-    let answer = write(board, token, &frames::stage(version, Some(&id()))).map_err(NotSettled::Unwritten)?;
-    acked_addr(&answer).map(str::to_string).zip(acked_at(&answer)).ok_or_else(|| NotSettled::Unwritten(Unwritten::Unknown("its answer names no address".to_string())))
+/// Makes a private draft of `version`, which keeps each word of it by reference, in the
+/// place of `older`: made from that one where a move made it, and else from the version.
+fn made_of(board: &Board, token: &Token, reader: &Reader<'_>, version: &str, older: &str) -> Result<(String, u64), NotSettled> {
+    let unread = |what: &str| NotSettled::Unwritten(Unwritten::Unknown(format!("its answer names no {what}")));
+    let stage = |from: &str| {
+        let answer = write(board, token, &frames::stage(from, Some(&id()))).map_err(NotSettled::Unwritten)?;
+        acked_addr(&answer).map(str::to_string).zip(acked_at(&answer)).ok_or_else(|| unread("address"))
+    };
+    let Some(holds) = made_by_a_move(reader, older)? else { return stage(version) };
+    let words = whole_image(&paged_image(&frames::image(version, 1, u64::MAX), |frame, _| reader.op(frame))?).ok_or_else(|| Refusal::shape("image"))?;
+    let (draft, at) = stage(older)?;
+    let ispans: Vec<Value> = words.ispans().iter().map(|ispan| {
+        let start = format!("{}.{}", ispan.prefix, ispan.first);
+        frames::shot_ispan(&document_of(&start).unwrap_or_default(), &start, ispan.width)
+    }).collect();
+    let changes = if holds == 0 && ispans.is_empty() { Vec::new() } else { vec![frames::placed(1, holds, &ispans)] };
+    let answer = write(board, token, &frames::set_arrangement(&draft, &changes, at, None, Some((version, words.extent())), None, Some(&id()))).map_err(NotSettled::Unwritten)?;
+    Ok((draft, acked_at(&answer).ok_or_else(|| unread("position"))?))
+}
+
+/// Returns how many positions the draft at `draft` holds, where it was made from another
+/// draft, as a move makes one; `None` where it was made from a version, or is gone.
+fn made_by_a_move(reader: &Reader<'_>, draft: &str) -> Result<Option<u64>, Refusal> {
+    let Some(entry) = reader.metadata(draft)? else { return Ok(None) };
+    // A version is no document's own address.
+    let is_a_draft = entry["source"].as_str().is_some_and(|source| own_document(source).as_deref() == Some(source));
+    Ok(answers::metadata(&entry).and_then(|meta| meta.own_count).filter(|_| is_a_draft))
 }

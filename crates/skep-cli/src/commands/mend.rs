@@ -11,6 +11,11 @@
 //! settle it, each with the position that the draft was read at (SOURCE-CLIENT-1808). A
 //! change that is whole is told to be.
 //!
+//! **What a move left out** (`update`) it names, each file with how many places and the
+//! draft that holds them still, and that a folder still shows the older state
+//! (CHANGE-SETS-1427). It shows no side of a place and settles none: neither `--keep` nor
+//! `--anew` makes one be forgotten, and the way back is what gets on.
+//!
 //! **The two ways.** `--keep` counts the draft as it stands (SOURCE-CLIENT-1723). `skep
 //! restore` puts it back as the change had it; that is a write like any other, so the
 //! change is not whole after it, and this command then says that the draft stands as the
@@ -29,7 +34,7 @@
 //! **What it prints.** On stdout a line that names the change, its project, its state and
 //! the position, and beneath it each file with its rows, or the word `kept` or `anew` with
 //! the file; on stderr what is said of each, and its lines. With `--json` one document,
-//! whose `outcome` is `whole`, `in_doubt`, `kept`, `anew`, `counted` where the change
+//! whose `outcome` is `whole`, `in_doubt`, `left_out`, `kept`, `anew`, `counted` where the change
 //! counted the file already, or `changed_since`.
 
 use serde_json::{json, Value};
@@ -48,7 +53,7 @@ use skep_client::tree::plan::said::clock;
 use skep_client::tree::read::Reader;
 
 use super::diff::{mapped, Sides};
-use super::in_change::{against, all_anew, asked, find, is_apart, none, of_the_folder, told_as, unknown, In, Told};
+use super::in_change::{against, all_anew, asked, exports, find, is_apart, none, of_the_folder, told_as, unknown, In, Told};
 use super::read_lines::{parts, resolved, whole_of};
 use super::reading::{a_tree, as_of, document_text, is_a_document, joined, named, position, prints, On, Reading, Unread};
 use super::texting::Under;
@@ -168,18 +173,26 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, on
     };
     let files = within.kept.document().files.len();
     let edits = if files == 1 { "1 file that it edits".to_string() } else { format!("{files} files that it edits") };
-    let is_whole = within.looks.is_empty();
-    let is = if is_whole { format!("whole: the change counts all that stands in the {edits}") } else { format!("NOT whole: {} of the {edits} {} in doubt", within.looks.len(), if within.looks.len() == 1 { "is" } else { "are" }) };
+    let is_whole = within.is_whole();
+    let left = within.left.as_ref().map(|left| (left.places.len(), left.files().len()));
+    let left_out = left.map(|(places, files)| format!("a move left edits out of it at {places} {} in {files} {}", if places == 1 { "place" } else { "places" }, if files == 1 { "file" } else { "files" }));
+    let is = if let (Some(left_out), true) = (&left_out, within.looks.is_empty()) { format!("NOT whole: {left_out}") } else if is_whole { format!("whole: the change counts all that stands in the {edits}") } else { format!("NOT whole: {} of the {edits} {} in doubt", within.looks.len(), if within.looks.len() == 1 { "is" } else { "are" }) + &left_out.map(|left_out| format!(", and {left_out}")).unwrap_or_default() };
     let mut said = Vec::new();
     said.extend(only.map(|(_, why)| why.to_string()));
+    said.extend(within.left_out(reading));
+    if within.left.is_some() {
+        said.push(format!("In this build this line names what was left out and settles none of it. A folder that the change was written to before the move still shows it over the older state, with each edit that was left out; `{}`, typed there, brings it to the newer one once the change is whole.", exports(reading, within.change())));
+    }
     said.extend(each.iter().flat_map(|shown| shown.said.iter().cloned()));
-    if !is_whole {
-        said.push(format!("Nothing was written by this. While a file is in doubt the change is neither written out nor sealed: `{}` writes it out once it is whole.", exports(reading, &within)));
+    if !within.looks.is_empty() {
+        said.push(format!("Nothing was written by this. While a file is in doubt the change is neither written out nor sealed: `{}` writes it out once it is whole.", exports(reading, within.change())));
+    } else if !is_whole {
+        said.push("Nothing was written by this.".to_string());
     }
     said.extend(within.beside(reading, &[]));
     if c.switch("--json") {
         let all: Vec<&String> = reading.said.iter().chain(&said).collect();
-        let outcome = if only.is_some() { "changed_since" } else if is_whole { "whole" } else { "in_doubt" };
+        let outcome = if only.is_some() { "changed_since" } else if is_whole { "whole" } else if within.looks.is_empty() { "left_out" } else { "in_doubt" };
         let files_shown: Vec<&Value> = each.iter().map(|shown| &shown.facts).collect();
         prints(&document_text(&joined(within.facts(reading, come), json!({"files": files_shown, "edits": files, "outcome": outcome, "said": all, "ending": if only.is_some() { "refused" } else { "done" }}))))?;
     } else {
@@ -198,11 +211,6 @@ fn looked(reading: &Reading, reader: &mut Reader<'_>, account: &str, change: &st
         None => Ok(within),
         Some(refusal) => Err(reading.refused(reader, refusal)),
     }
-}
-
-/// Returns the line that writes the change into a folder of the project.
-fn exports(reading: &Reading, within: &In) -> String {
-    format!("skep export --change {}{}", within.change(), reading.settings.words())
 }
 
 /// The reads of a text as it stood at one position.
@@ -431,10 +439,10 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, wo
         Ok(within) => {
             let not_whole = within.not_whole(reading);
             if not_whole.is_empty() {
-                said.push(format!("The change {change} is whole. `{}` writes it out, to build and to test it, `{}` shows all that it did, and `{}` hands it in, once you have said yes to what that makes public.", exports(reading, within), within.line(reading, "diff", "", ""), within.line(reading, "seal", "", " -m <summary>")));
+                said.push(format!("The change {change} is whole. `{}` writes it out, to build and to test it, `{}` shows all that it did, and `{}` hands it in, once you have said yes to what that makes public.", exports(reading, within.change()), within.line(reading, "diff", "", ""), within.line(reading, "seal", "", " -m <summary>")));
             }
             said.extend(not_whole);
-            (json!(within.looks.is_empty()), within.facts(reading, None))
+            (json!(within.is_whole()), within.facts(reading, None))
         }
         Err(_) => {
             said.push(format!("Whether the change is whole now could not be read. `{FORM} --change {}{}` says it.", shell_word(change), reading.settings.words()));

@@ -57,7 +57,12 @@ fn gives(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str) ->
     });
     said.push(format!("project:  {}", within.tree()));
     said.push(format!("over:     the state {}", within.state()));
-    said.push(format!("Whose turn it is: yours. It is handed in, public for good, by `{}`, which shows you first what that makes public.", within.line(reading, "seal", "", " -m <summary>")));
+    let seals = format!("by `{}`, which shows you first what that makes public.", within.line(reading, "seal", "", " -m <summary>"));
+    said.push(match &within.later {
+        _ if !within.is_whole() => "Whose turn it is: yours. It cannot be handed in while it is not whole. What was met, and what can be done, stands next.".to_string(),
+        Some(later) => format!("Whose turn it is: yours. The project has another state by now, {}, and a change that is handed in over this one cannot land. What gets it there is said below. It is then handed in, public for good, {seals}", later.acted.snapshot),
+        None => format!("Whose turn it is: yours. It is handed in, public for good, {seals}"),
+    });
     said.extend(within.not_whole(reading));
     let shown: Vec<&str> = within.kept.document().files.iter().map(|own| own.file.as_str()).collect();
     said.extend(within.beside(reading, &shown));

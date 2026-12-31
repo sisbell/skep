@@ -26,7 +26,7 @@ use skep_client::halt::Halt;
 use skep_client::text::draft::{Calls, Fault};
 use skep_client::unsealed::{file_of_a_change, FileDraft};
 
-use super::reading::{inert, is_an_address, named, Reading, Unread};
+use super::reading::{as_typed, inert, is_an_address, named, Reading, Unread};
 use super::{clipped, talk};
 use crate::args::{CommandLine, Usage};
 
@@ -80,10 +80,16 @@ pub(super) fn of_a_change(board: &Board, token: &Token, account: &str, draft: &s
     let address = parse_address(draft)?;
     match file_of_a_change(board, token, account, &address) {
         Ok(None) => None,
-        Ok(Some((FileDraft { change, file, path, .. }, project))) => {
+        Ok(Some((FileDraft { change, file, path, now_in: Some(own), .. }, project))) => {
+            let name = path.as_ref().map_or_else(|| file.clone(), |path| named(path.as_bytes()));
+            let edits = format!("skep edit-text {} --change {change} --tree {project} --old <words> --new <words>{words}", path.as_ref().map_or_else(|| "<path>".to_string(), |path| named(as_typed(path.clone()).as_bytes())));
+            let said = format!("{draft} is a private draft that the change {change} had before it was moved, or before a move was taken back. It is NO part of the change now, so nothing of what was written here is in it: the change has {name} in {own}. `{edits}` edits the file in the change.");
+            Some(OfAChange { said, facts: json!({"change": change, "path": path, "document": file, "is_part_of_it": false, "now_in": own}) })
+        }
+        Ok(Some((FileDraft { change, file, path, has_left_out, .. }, project))) => {
             let mends = format!("skep change mend --change {change} --tree {project}{words}");
             let name = path.as_ref().map_or_else(|| file.clone(), |path| named(path.as_bytes()));
-            let said = format!("{draft} is the draft of {name} in the change {change}, which is NOT whole now: it does not count what was written here by the draft's own address, and no line typed again makes it. `{mends}` shows what is in doubt, and gives the line that counts it.");
+            let said = format!("{draft} is the draft of {name} in the change {change}, which is NOT whole now: it does not count what was written here by the draft's own address, and no line typed again makes it. `{mends}` shows what is in doubt, and gives the line that counts it.{}", if has_left_out { " A move left something out of the change too, which that line names, and what was written here closes the way back from it." } else { "" });
             Some(OfAChange { said, facts: json!({"change": change, "path": path, "document": file, "whole": false, "mend": mends}) })
         }
         Err(why) => Some(OfAChange { said: format!("Whether {draft} is the draft of a file in a change of a project, which would then not be whole now, is not known: {why}."), facts: Value::Null }),

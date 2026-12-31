@@ -123,7 +123,7 @@ impl Told<'_> {
             Cause::Declined { by, of } => format!("{} said no to an earlier seal of this change, {of}. That holds over each later seal too, until the same account takes it back.", self.who(by)),
             Cause::Asked { by } => format!("{} asks for another seal in its place, with something altered, and that word counts.", self.who(by)),
             Cause::NotKnown { by, why } => format!("The word of {} counts, and this build does not know what it says: {why}.", self.who(by)),
-            Cause::Moved { state: now, is_later } => format!("The project has {} state by now, {now}. A change lands only over the state that it was made over, {state}, so its maker has to move it to the newer one and hand it in again. This build cannot move one.", if *is_later { "a later" } else { "another" }),
+            Cause::Moved { state: now, is_later } => format!("The project has {} state by now, {now}. A change lands only over the state that it was made over, {state}, so its maker has to move it to the newer one, by `skep change update`, and hand it in again.", if *is_later { "a later" } else { "another" }),
             Cause::Follows(branch) => format!("The project follows the branch {} of a git repository, so its files are git's to write, and no change made in skep goes into it while that is so.", named(branch)),
             Cause::Versions(files) => format!("Files of it have a newer version that no state of the project names, as an act leaves behind that was stopped, or is still at work: {}. The account that owns the project has to settle that first.", files.iter().map(|(path, version)| format!("{} ({version})", path_of(path))).collect::<Vec<_>>().join(", ")),
             Cause::NoJudge(nobody) => {

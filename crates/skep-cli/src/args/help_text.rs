@@ -87,7 +87,9 @@ usage: skep <command> [flags]
                With --as-of, the position you read the draft at, nothing
                is written where it has changed since, and the refusal says
                how to look; without it, whatever was written since --at is
-               taken back, seen by you or not, and that is said. A merge
+               taken back, seen by you or not, and that is said. Of the
+               document of a change it takes a move of that change back, and
+               writes nothing where anything was edited in the change since. A merge
                the draft carries stands, and is said; one JSON document on
                stdout, with the line that puts the restore back; no
                person door
@@ -344,7 +346,8 @@ usage: skep <command> [flags]
                it writes a change of yours, laid over the state that the change
                is over: the folder is in that change from then on, so that skep
                export alone writes there what the change has by then, and no
-               later state of the project; a change of which an edit was
+               later state of the project, though it names the files of the
+               change that are another there; a change of which an edit was
                stopped, or is at work, is not written, and the file is named; a
                folder is in one change, and another one, or the project without
                it, goes into a new folder; a run that was stopped is finished by the same
@@ -407,7 +410,7 @@ usage: skep <command> [flags]
                Where the record of the folder names the change, --change can be
                left out, and --at reads the project. It says too where the
                change is not whole, and where the project has a later state
-               than the change is over
+               than the change is over, with the line that moves the change
                First comes a line that names the file, the project, the
                state, the version and the position that it was read at; then
                a row a line, its number, a tab and its words. A line ends at
@@ -505,7 +508,7 @@ usage: skep <command> [flags]
                names the change, --change can be left out. It tells nothing of
                files that were edited in a folder by hand. It says where the
                change is not whole, and where the project has a later state by
-               now
+               now, with the line that moves the change
                Or skep diff <draft>, by its address, against the version that it
                was made from, or with --since <address> against another version,
                a mark or a draft. A draft that was made from nothing has no such
@@ -538,19 +541,21 @@ usage: skep <command> [flags]
                It writes nothing; no person door
   change       begin a change of a project, in private: skep change new
                --hidden -m <title>, in the project's folder or with --tree
-               <project>; or show one that was handed in, to judge it: skep change
-               show <seal>, below; or make one whole that a stop left half: skep
-               change mend, below. A change is one piece of work on the project's files,
-               and the place that later edits of them go into. The title says
-               what it is for, in one line
-               --hidden is required: nobody else is told of the change, not its
-               title, nor whose it is. Without it a change is one that everybody
-               sees from its start, and with --for it names the issue that it is
-               for: neither is built yet, and each is refused, with the line that
-               works
-               It is over the project's current state, also where your folder
-               shows an older one. The folder is not touched, and is not in the
-               change
+               <project>; or, each below, show one that was handed in, to judge
+               it: skep change show <seal>; make one whole that a stop left
+               half: skep change mend; move one to the project's newest state:
+               skep change update. In a folder of the change every command that
+               takes --change <change> goes by the one that the folder's record
+               names, where the flag is left out
+               A change is one piece of work on the project's files, and the
+               place that later edits of them go into. The title says what it is
+               for, in one line. --hidden is required: nobody else is told of
+               the change, not its title, nor whose it is. Without it a change
+               is one that everybody sees from its start, and with --for it
+               names the issue that it is for: neither is built yet, and each is
+               refused, with the line that works. It is over the project's
+               current state, also where your folder shows an older one. The
+               folder is not touched, and is not in the change
                Before it writes it says the title, the project and the account
                whose name the change bears; the changes that you have open there
                already, of which the new one holds nothing; who can read it all
@@ -563,78 +568,112 @@ usage: skep <command> [flags]
                read-lines, each given the address of the change; the answer has
                the line for a first edit. In the project's folder it gives the
                line of skep export too that writes the change into that folder,
-               to be built and tested there
-               It stays private until you hand it in, by skep seal: no
-               publication, no merge, no public link and no share by itself lets
-               out its title or its new words. From its seal on everybody can
-               read it, until it lands and also where it never does: so a change
-               that closes a hole is public while the project still has the
-               hole. This build lands no change yet
+               to be built and tested there. It stays private until you hand it
+               in, by skep seal: no publication, no merge, no public link and no
+               share by itself lets out its title or its new words. From its
+               seal on everybody can read it, until it lands and also where it
+               never does: so a change that closes a hole is public while the
+               project still has the hole. This build lands no change yet
                It is refused in a private look, where the project follows a git
-               branch, and where its import has not ended
-               What it prints is begun and the address of the change, by which
-               later commands name it. The same line typed again begins another
-               What it reads: six requests to open and close a session, some
-               twenty of the project, its state and your account, and three for
-               each change that you have open there; and it writes four times,
-               the first time in a project six. A board that is busy, which it
-               says by a 503 of any name but index_failed, is asked again at
-               every request, three times, after 200, 500 and 1000 milliseconds.
-               Where no answer comes to a write, the same request goes out once
-               more: the board takes it once at most
-               It ends 0 where the change is begun; 1 where the board refuses;
-               2 where the line is wrong or names no project; 3 where skep
-               refuses, and where it waits for a yes; 4 where no answer came: it
-               says that no change was begun, or that this is not known
+               branch, and where its import has not ended. What it prints is
+               begun and the address of the change, by which later commands name
+               it. The same line typed again begins another. What it reads: six
+               requests to open and close a session, some twenty of the project,
+               its state and your account, and three for each change that you
+               have open there; and it writes four times, the first time in a
+               project six. A board that is busy, which it says by a 503 of any
+               name but index_failed, is asked again at every request, three
+               times, after 200, 500 and 1000 milliseconds. Where no answer
+               comes to a write, the same request goes out once more: the board
+               takes it once at most
                By skep change show <seal> anybody, with an account or with none,
                is shown what a change does that was handed in: <seal> is the
                address that skep seal gave. It says the title, the summary, the
-               maker, when it was sealed and over which state; all that keeps it from
-               landing now, and whose turn it is; each yes and no that was given
-               to it, with its reason, whether it counts and whether it was taken
-               back since, by the maker, the person whose project it is, their
-               agents and the judges whom the project names; of strangers' words
-               only how many there are; what nobody has looked at: nothing was run
-               over it, and no signature is checked; the digest of all that was
-               read; its files, the largest change first; and then each line that
-               it changes, a moved one as moved, as skep diff shows them
-               What somebody else wrote stands behind a | on every line, and a
-               line of a file behind its sign and its number
+               maker, when it was sealed and over which state; all that keeps it
+               from landing now, and whose turn it is; each yes and no that was
+               given to it, with its reason, whether it counts and whether it
+               was taken back since, by the maker, the person whose project it
+               is, their agents and the judges whom the project names; of
+               strangers' words only how many there are; what nobody has looked
+               at: nothing was run over it, and no signature is checked; the
+               digest of all that was read; its files, the largest change first;
+               and then each line that it changes, a moved one as moved, as skep
+               diff shows them. What somebody else wrote stands behind a | on
+               every line, and a line of a file behind its sign and its number
                With no address it is the change that the folder is in. One of
-               yours that is not handed in is shown to you alone. The address of a
-               change, or an older one of its page, is refused with that of its
-               newest seal
-               What it reads: some thirty requests, two or three for each file, and
-               two for each account that said something of it; a guest opens no
-               session. It is asked again where the board is busy, as above
-               It ends 0 where it shows the change; 1 where the board refuses;
-               2 where the line is wrong; 3 where what stands there is no seal, or
-               holds something that this build does not know; 4 where no answer
-               came. It writes nothing
+               yours that is not handed in is shown to you alone. The address of
+               a change, or an older one of its page, is refused with that of
+               its newest seal. What it reads: some thirty requests, two or
+               three for each file, and two for each account that said something
+               of it; a guest opens no session. It is asked again where the
+               board is busy, as above. It writes nothing
                skep change mend, in the folder of the change or with --change
                <change>, shows what keeps a change of yours from being whole,
                and writes nothing: each file in which something was written that
                the change does not count, by an edit that was stopped or by a
                run still at work; what was written, as diff shows it; when; and
                the lines that settle it. A change that is not whole is neither
-               written out nor sealed
+               written out, moved nor sealed
                One of the two keeps the file as it stands: skep change mend
                --keep <path> --as-of <position>. The other is a skep restore,
                which puts the file's draft back as the change had it; skep
                change mend then gives the line that counts that. Each line
                settles one file, holds the position at which you were shown it,
                and writes nothing where the file has changed since: it is then
-               shown again
-               Where the board no longer keeps the file as the change had it, it
-               says so, and shows all that the change did there. In the place of
-               the restore stands --anew <path> --as-of <position>, by which the
-               file is made again as the project's state has it, with no edit of
-               the change's; what was edited stays in a private draft, which is
-               named. Where the board still keeps it, --anew is refused
-               It ends 0 where it shows the change, whole or not, and where a
-               file is settled or was counted already; 3 where the file has
-               changed since, and where skep refuses; 4 where no answer came
-               It publishes nothing; no person door
+               shown again. Where the board no longer keeps the file as the
+               change had it, it says so, and shows all that the change did
+               there. In the place of the restore stands --anew <path> --as-of
+               <position>, by which the file is made again as the project's
+               state has it, with no edit of the change's; what was edited stays
+               in a private draft, which is named. Where the board still keeps
+               it, --anew is refused
+               Where a move left something out of the change it names each file,
+               with the draft that still holds what was left out, and the line
+               that takes the move back. It settles none of it, and no --keep
+               makes it be forgotten
+               skep change update, in the folder of the change or with --change
+               <change>, moves a change of yours to its project's newest state.
+               Your edits are laid over the files as they are there, each word
+               at the address that it has. Nothing goes into the project by it,
+               and nothing becomes public
+               An edit goes along where the lines that it changed, and the line
+               on either side, still stand together in the newest state, at one
+               place, wherever in the file that is. Else both sides met, and
+               that edit alone is left out: the file has the project's lines
+               there, and no mark. Why comes first, then each place, with the
+               lines as they were, as the change has them and as the project
+               has them, whose each side is and what the project did there. It
+               ends 3. The change is then not whole: it is neither written out,
+               moved nor sealed. No command of this build settles such a place,
+               so the way on is back, by the line that it gives
+               That line, a skep restore of the change's own document, takes the
+               whole move back. It writes nothing where anything was edited in
+               the change since, and works as long as the board keeps the older
+               state. It says what follows, also where there was nothing to
+               move: that an older seal stays as it was, that a folder shows the
+               change over the older state until the next skep export there,
+               that it did not look for lines that were moved to another file,
+               and what comes next. It names what it cannot move, all of it, and
+               writes nothing: a file of the change that the project no longer
+               has, or has under another name; one that is no text, or too
+               large; a change of which a seal has landed; a project that
+               follows a git branch by now
+               What it reads: six requests to open and close a session, some
+               thirty of the project and the change, and some twelve for each
+               file that the project has altered; it writes twice for each of
+               those, and once last, by which the change is moved. A stop before
+               that leaves it where it was, and the same line ends with one move
+               Each of the four ends 0 where it did its work, or found it done,
+               and change mend also where it shows a change that is not whole;
+               1 where the board refuses; 2 where the line is wrong or, at
+               change new, names no project; 3 where skep refuses; 4 where no
+               answer came, and one that writes then says whether it did, or
+               that this is not known. It ends 3 too where change new waits for
+               a yes; where what change show is given is no seal, or holds
+               something that this build does not know; where a file that
+               change mend is to settle has changed since; and where change
+               update left an edit out
+               None of the four publishes anything; no person door
   seal         hand in a change: publish it, whole and for good, for somebody
                else to read and judge: skep seal -m <summary>, in the folder of
                the change, or with --change <change>. The summary says to
@@ -934,7 +973,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
             else the version that the draft was made from)
             [--board <origin>] (as at edit-text)  [--principal <n>]
             [--key <path>]
-  change:   <new|show|mend>: new  --hidden  -m <title> (one line)
+  change:   <new|show|mend|update>: new  --hidden  -m <title> (one line)
             [--tree <project>] (its address, as trees lists it; in its folder the folder's own; else env
             SKEP_TREE)  [--yes=<digest>] (the yes to what is said, where another
             account would read the change at once)  [--for <issue>] (not built
@@ -943,7 +982,8 @@ flags (a flag beats its env variable; a variable set empty is unset):
             [--change <change>] (its address, as change new gave it; else the one that the folder's record names)  [--tree
             <project>]  [--keep <path> or --anew <path> (one file, or its
             document's address), and with either --as-of <position> (the one at
-            which you were shown it)]
+            which you were shown it)]; or update  [--change <change>]  [--tree
+            <project>] (each as at mend)
             [--board <origin>] (in a project's folder the board its record
             names)  [--principal <n>]  [--key <path>]
   seal:     -m <summary> (one line or several)  [--dry-run | --yes=<digest>]

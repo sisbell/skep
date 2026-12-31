@@ -101,7 +101,7 @@ fn public(stand: &Stand) -> BTreeMap<String, String> {
 
 /// A second program of the same account, which reaches the board past the door: it can run
 /// while the door is asked.
-fn second_program(stand: &Stand) -> impl Fn(&[&str]) -> Run + Send + 'static {
+pub fn second_program(stand: &Stand) -> impl Fn(&[&str]) -> Run + Send + 'static {
     let files = FileStore::open(&stand.store);
     let fingerprint = files.all_bindings().unwrap().iter().find_map(|binding| if let Binding::Enrollment { principal: 1, fingerprint, .. } = binding { Some(*fingerprint) } else { None }).expect("the claim bound its key");
     let (key, straight, store) = (files.key_path(&fingerprint), origin(stand._daemon.port()), stand.store.clone());
@@ -116,7 +116,7 @@ fn news(stand: &Stand, before: &BTreeMap<String, String>) -> BTreeMap<String, St
 /// The newest seal of the one change of `project`, read by somebody with no account from
 /// the project's address alone, and each file that it gives.
 #[track_caller]
-fn as_a_guest(stand: &Stand, project: &str) -> (Sealed, Vec<sealed::Laid>) {
+pub fn as_a_guest(stand: &Stand, project: &str) -> (Sealed, Vec<sealed::Laid>) {
     stand.asked(|board, _| {
         let mut reader = Reader::new(board, None);
         let editions = sealed::of_the_project(&reader, project).unwrap();

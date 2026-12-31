@@ -84,7 +84,11 @@ that shows the draft and the one that takes back what was written since
 too; without `--as-of` it goes by the draft as it stands, and says so
 before it writes; the statement before the act on stderr, then one JSON
 document on stdout, its `restore` the whole line that puts the restore
-back, held to the restore's own position. And `hint`, over the library's
+back, held to the restore's own position. Given the document of a change, it
+takes a move of that change back (SOURCE-CLIENT-1601): where anything was edited
+in the change since, also what the change does not count yet, nothing is written,
+exit 3; else it says over which state the change is then, and whether it is whole
+(`change`). And `hint`, over the library's
 `resolve` module (REG-3.2): a registry's root hint printed as one line on
 stdout — the line a reader is given to find this registry, a setting the
 reader can change — its origins in the order given (`--board`, then each
@@ -551,9 +555,11 @@ far the project has come, and those that the change edits to the change's text. 
 what differs is written. From then on the folder is in that change: `.skep-folder/`
 names it, and `skep export` alone writes there what the change did since. The answer
 names the change by its title and its address, the state beneath it, and a later state
-of the project where there is one. Nothing is written of a change that is not whole
+of the project where there is one, with the files of the change that are another there
+and the line that moves the change (CODE-ORGANIZATION-1141). Nothing is written of a change that is not whole
 (TREE-RECORD-1885), as where an edit of it was stopped, or is at work while the export
-reads: the file is named, and that edit's own line finishes it, or `change mend`. Nor is one that holds
+reads: the file is named, and that edit's own line finishes it, or `change mend`. Nor is
+one that a move left something out of (`change update`), nor one that holds
 something which this build does not know. An edit made in the folder by hand is kept as
 at any other export. A folder is in one change: another one, another state, or the
 project without the change goes into a new folder, which is written out first.
@@ -686,11 +692,12 @@ written since, ends 3, and says so.
 `skep diff --change <change>` shows every file that the change edited against the state
 that it is over, and `skep diff <path> --change <change>` one of them. It says that it
 tells nothing of files edited in a folder by hand, and, where the project has a later
-state by then, that it has, and which of the files shown are another there
-(CODE-ORGANIZATION-1141). `skep read-lines <path> --change <change>` gives a file as the
+state by then, that it has, which of the files shown are another there
+(CODE-ORGANIZATION-1141), and the line that moves the change to it. `skep read-lines <path> --change <change>` gives a file as the
 change has it, and says whether the change edited it. These two are given to whom the
 board gives the drafts. With `--json` each of the three has `change`, `state`, `whole`,
-and `not_whole`, a list of the files in doubt; `edit-text` has `outcome`, `draft`, `at`,
+and `not_whole`, a list of the files in doubt, with `left_out` where a move left
+something out: its `places`, by addresses, and `back`; `edit-text` has `outcome`, `draft`, `at`,
 `rows`, `counted`, `was_stopped` and `back`, the line that takes the edit out again; and
 `diff` has `files`, each with the members of a draft's comparison.
 
@@ -724,7 +731,8 @@ and then `change mend`; where a draft was put back it names that alone, since no
 typed again helps there. `skep edit-text <draft>` and `skep restore <draft>`, given the
 draft of a file in a change by its own address, say that the change is not whole now, and
 give the line. With `--json` it is one document, whose `outcome` is `whole`, `in_doubt`,
-`kept`, `anew`, `counted` where there was nothing to settle, or `changed_since`; `files`
+`left_out` where nothing but a move keeps the change from being whole, `kept`, `anew`,
+`counted` where there was nothing to settle, or `changed_since`; `files`
 has for each `why` (`written`, `put_back`, `past_not_kept`, `draft_gone`), `last_written`,
 the members of a comparison, and `lines_to_settle`, with `keep`, `restore` and `anew`.
 
@@ -767,6 +775,47 @@ where nothing stands. With `--json` it is one document, whose `outcome` is `show
 `unsealed` or `refused`; `causes` has for each `is` and `said`, `turn` says whose act comes
 next, `judged` has the judgments by account, `strangers` the number, and `files` the members
 of a comparison for each file.
+
+`change update` moves a change to the newest state of its project (SOURCE-CLIENT-1601).
+`skep change update` is typed in the folder of the change, or with `--change <change>`,
+by its maker alone. Nothing goes into the project by it, and nothing becomes public,
+which it says. A file that the project has not altered since stays as the change has it.
+In one that it has, each edit goes along where the lines that it changed, with the line on
+either side, still stand together there at one place (CHANGE-SETS-1424): every word that
+the maker typed at the address that it has, and every other the project's own.
+
+Where they do not, both sides met, and that edit alone is left out
+(CODE-ORGANIZATION-1139). So it is where those lines stand together at several places
+(CHANGE-SETS-1425), and where they did before and one is left that may be another's. The
+answer opens with why; then it has each place, with the lines as they were, as the change
+has them and as the project has them, up to the nearest line on either side that both
+kept, the change's title and account, and each act of the project that altered the place
+(CHANGE-SETS-1062, CHANGE-SETS-1063, CHANGE-SETS-1431); and then the rest. In the file
+stand the project's lines, and no mark (CHANGE-SETS-1428). It ends 3, `stopped`.
+
+The change is then not whole: `export`, `seal` and `change update` refuse it, edits still
+go into it, and every answer about it names the files. No command of this build settles
+such a place. `skep change mend` names them, and the way on is back.
+
+**The way back** is one line, given with every move: the `skep restore` of the change's own
+document. It leaves the change as it was, each file, draft and address, and writes nothing
+where anything was edited since, or where the board no longer keeps the older state.
+
+It says each time, also where there was nothing to move, what becomes of an older seal
+(CHANGE-SETS-1426), that a folder shows the older state until the next `export` there
+(CHANGE-SETS-1427), that lines moved to another file were not looked for, and what comes
+next. What it cannot move it names, all of it, with nothing written: a file of the change
+that is gone, or has another name; one that is no text, or too large to be read; a change
+of which a seal has landed; and a project that follows a git branch by now.
+
+Of its writes the last alone moves the change (CODE-ORGANIZATION-1138): a stop leaves it as
+it was, or moved whole, and the same line ends with one move. Where the answer to that
+write is lost, or the board has halted, it says that this is not known, exit 4. An edit
+that another program makes meanwhile goes along, or one of the two says that it is not in
+the change, and which draft holds it. With `--json` it is one document, whose `outcome` is
+`moved`, `there`, `stopped`, `refused`, or `not_known`; `places` has for each its `before`,
+`change`, `project`, `above` and `below`, line by line, its `acts` and its `addresses`; and
+`files`, `back`, `older_seal` and `next` stand beside them.
 
 `change new` begins a change of a project, in private (SOURCE-CLIENT-1139). `skep
 change new --hidden -m <title>` is typed in the project's folder, or with `--tree

@@ -176,6 +176,16 @@ fn a_folder_holds_the_change_over_its_own_state_and_nothing_of_a_later() {
         assert_eq!((answer.before.as_ref().map(|before| &before.snapshot), says(&format!("It was at {} before.", states.snapshots[k]))), (Some(&states.snapshots[k]), k != 1));
     }
 
+    // A file of the change that a later state does not have, or has under another name, is
+    // named as one that keeps the change from being moved there.
+    let gone = States::of(&[FIRST, &[("stays.txt", Is::Text("stays\n"))]]);
+    let left = Changing::over(&gone, 0, "x");
+    left.edits("run.sh", "#!/bin/sh\nexit 1\n");
+    let folder = gone.folder("left");
+    gone.exported(0, &folder);
+    let answer = left.run(&left.enters(&folder));
+    assert!(answer.said.iter().any(|line| line.contains("these are another there: run.sh (not there). This build cannot move the change there")), "{:?}", answer.said);
+
     // The line alone goes on with it; and it writes what differs.
     let folder = states.folder("from-1");
     let entry = |path: &str| recorded(&folder).files.expect("a list").into_iter().find(|file| file.path == path).expect("an entry");
@@ -301,7 +311,7 @@ fn a_change_that_is_not_whole_is_not_written() {
         let now = states.rig.board.health().expect("it answers").log_position();
         states.rig.plain(&frames::edit(&change.address, &[frames::minted_atoms(1, 1, &[value])], now, None));
     };
-    for (other, words) in [(head.replace("\"schema\":1", "\"schema\":3"), "its schema is `3`"), (head.replace("\"title\"", "\"removed\":[],\"title\""), "it has a member `removed`"), ("{\"type\":\"other\"}".to_string(), "is no change that this build of skep knows")] {
+    for (other, words) in [(head.replace("\"schema\":1", "\"schema\":4"), "its schema is `4`"), (head.replace("\"title\"", "\"removed\":[],\"title\""), "it has a member `removed`"), ("{\"type\":\"other\"}".to_string(), "is no change that this build of skep knows")] {
         put(other);
         let answer = change.run(&change.goes_on(&shows));
         assert_eq!((answer.ending, answer.wrote), (Ending::Refused, false));

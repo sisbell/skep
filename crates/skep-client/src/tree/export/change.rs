@@ -15,7 +15,11 @@
 //! folder is still as it was: each draft at the position that the change's document
 //! gives for it, and the document as it was read. Where either has moved the run ends
 //! with nothing written. One that this build does not know whole is not written
-//! either (CODE-ORGANIZATION-1128).
+//! either (CODE-ORGANIZATION-1128), nor one that a move left something out of.
+//!
+//! **Behind its project** (CODE-ORGANIZATION-1141). Where the project has another state by
+//! now, that is said, with the files of the change that are another there and the line that
+//! moves the change.
 //!
 //! **Its maker's alone.** Until it is sealed a change is its maker's to work on, so it is
 //! written out for the account whose it is and for no other, though the accounts above
@@ -24,11 +28,12 @@
 use std::collections::BTreeMap;
 
 use crate::address::{account_of, document_of};
+use crate::change::back::LeftOut;
 use crate::change::document::{Fault, File, Met};
 use crate::change::doubt::{looks, Look, Why};
 use crate::change::whole::{whole, NotWhole};
 use crate::change::{Kept, Unread};
-use crate::tree::read::{Found, Reader, Refusal};
+use crate::tree::read::{Found, Notice, Reader, Refusal};
 use crate::tree::record::Config;
 use crate::tree::source::shown;
 
@@ -108,6 +113,15 @@ impl Run<'_> {
             Ok(kept) => kept,
             Err(NotWhole::Unread(Unread::Refused(refusal))) => return Err(read(refusal)),
             Err(NotWhole::Unread(Unread::Unknown(fault))) => return Err(refused(not_known(change, &fault))),
+            Err(NotWhole::LeftOut(kept)) => {
+                self.answer.change = Some(self.titled(&kept, reader).map_err(read)?);
+                let found = self.over(&kept, tree, reader)?;
+                let later = self.later(&found, reader).map_err(read)?;
+                let typed = &self.answer.typed;
+                let path_of = |file: &str| found.state.names().of(file).map_or_else(|| file.to_string(), |named| shown(named.path.as_bytes()));
+                let said = LeftOut::of(reader, &kept, later.as_ref()).map(|left| left.said(change, path_of, &typed.moves(change, tree), typed.settings())).unwrap_or_default();
+                return Err((Stop::Refused { said: [vec!["Nothing is written of a change that is not whole, and the folder is as it was.".to_string()], said].concat(), paths: Vec::new() }, false));
+            }
             Err(NotWhole::Moving) => return Err((self.edited_meanwhile(Vec::new()), false)),
             Err(NotWhole::Moved(kept, files)) => {
                 self.answer.change = Some(self.titled(&kept, reader).map_err(read)?);
@@ -121,7 +135,9 @@ impl Run<'_> {
             }
         };
         self.answer.change = Some(self.titled(&kept, reader).map_err(read)?);
-        let Found { acted, state, others } = self.over(&kept, tree, reader)?;
+        let found = self.over(&kept, tree, reader)?;
+        self.answer.behind = self.later(&found, reader).map(|later| later.map(|later| others(&kept, &found, &later))).map_err(|refusal| refusal.to_string()).transpose();
+        let Found { acted, state, others } = found;
         let drafts: BTreeMap<String, String> = kept.document().files.iter().map(|file| (file.file.clone(), file.draft.clone())).collect();
         let strange: Vec<RefusedPath> = drafts.keys().filter(|file| state.names().of(file).is_none()).map(|file| RefusedPath::of(file, "that state has no such file")).collect();
         if !strange.is_empty() {
@@ -163,6 +179,12 @@ impl Run<'_> {
         reader.at_address(state).map_err(not_read)
     }
 
+    /// Finds the project's current state, where that is another than `found`.
+    fn later(&self, found: &Found, reader: &mut Reader<'_>) -> Result<Option<Found>, Refusal> {
+        let is_another = found.acted.notices.iter().any(|notice| matches!(notice, Notice::NotCurrent { current: Some(_) }));
+        is_another.then(|| reader.current(&found.acted.tree.address)).transpose()
+    }
+
     fn titled(&self, kept: &Kept, reader: &Reader<'_>) -> Result<Change, Refusal> {
         Ok(Change { address: kept.address().to_string(), title: kept.title(reader)?.ok() })
     }
@@ -195,6 +217,15 @@ impl Run<'_> {
             halt: None,
         }
     }
+}
+
+/// Returns the files of the change `kept` that are another in the state `later` than in
+/// `found`: each path, and the one that it has there, where it has one.
+fn others(kept: &Kept, found: &Found, later: &Found) -> Vec<(String, Option<String>)> {
+    let of = |found: &Found, file: &File| found.state.names().of(&file.file).map(|named| (named.path.clone(), named.version.clone()));
+    let mut others: Vec<(String, Option<String>)> = kept.document().files.iter().filter(|file| of(found, file) != of(later, file)).map(|file| (of(found, file).map_or_else(|| file.file.clone(), |(path, _)| path), of(later, file).map(|(path, _)| path))).collect();
+    others.sort();
+    others
 }
 
 fn not_read(refusal: Refusal) -> NotLaid {

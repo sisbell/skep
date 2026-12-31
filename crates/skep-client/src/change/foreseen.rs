@@ -23,7 +23,9 @@
 //!
 //! **What is new** is told by where a word stands, and never by how it reads. A file's
 //! draft quotes its new words from the maker's staging draft (CODE-ORGANIZATION-1129), or
-//! holds them itself, where somebody edited it by its own address. Any other word is
+//! holds them itself, where somebody edited it by its own address; and where that was done
+//! before the change was moved, an older draft does, from which the board says that this
+//! one was made (`older`). Any other word is
 //! public already, or was in the file before. A new word that an earlier seal of this
 //! change published is public too, and the board's own record of that publication says
 //! under which address (CODE-ORGANIZATION-1137).
@@ -57,6 +59,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use crate::address::own_document;
 use crate::allow::Lines as OwnersLines;
 use crate::board::answers::{metadata_answers, publish_cost};
 use crate::board::frames::{self, addrs_end, link_entry, Content, PriceFrame, PublishMembers, T_CORRESPONDENCE, T_FOR_TREE};
@@ -324,6 +327,8 @@ pub enum NotForeseen {
     },
     /// Its title was not read.
     Title(NoTitle),
+    /// A move left something out of it, so a part would go out as all of it.
+    LeftOut,
     /// It was edited while it was read.
     Moved,
     /// A read failed, or the board refused it.
@@ -402,7 +407,7 @@ impl Stretch {
 ///
 /// # Errors
 ///
-/// In this order: [`NotForeseen::Follows`]; [`NotForeseen::Title`];
+/// In this order: [`NotForeseen::LeftOut`]; [`NotForeseen::Follows`]; [`NotForeseen::Title`];
 /// [`NotForeseen::Edition`], [`NotForeseen::PublicElsewhere`]; [`NotForeseen::NotRead`]; [`NotForeseen::Quotes`];
 /// [`NotForeseen::Nothing`]; [`NotForeseen::TooMuch`]; [`NotForeseen::Moved`]; and what
 /// fails of a read, where it does. A secret is no error: it is told with all the rest
@@ -412,6 +417,9 @@ impl Stretch {
 /// and the change was found whole.
 pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, NotForeseen> {
     let Asked { board, token, account, kept, found, current, summary, own, commit } = *asked;
+    if kept.has_left_out() {
+        return Err(NotForeseen::LeftOut);
+    }
     let current = reader.made(current)?;
     if let Some(branch) = current.statement.and_then(|statement| statement.reference) {
         return Err(NotForeseen::Follows { branch });
@@ -690,14 +698,16 @@ fn files_of(asked: &Asked<'_>, reader: &Reader<'_>, staging: &str) -> Result<Cam
     edited.sort_by(|(one, ..), (other, ..)| one.path.cmp(&other.path));
     let drafts: Vec<&str> = edited.iter().map(|(.., draft)| *draft).collect();
     let answers = metadata_answers(&drafts, |frame| reader.op(frame), too_large).map_err(Refusal::from)?;
-    let merged: Vec<bool> = answers.iter().map(|answer| sole_entry(answer).is_some_and(|entry| entry["merge"].is_object())).collect();
+    let merged = answers.iter().map(|answer| sole_entry(answer).is_some_and(|entry| entry["merge"].is_object()));
+    let older = answers.iter().map(|answer| older(reader, sole_entry(answer))).collect::<Result<Vec<_>, _>>()?;
     let (mut came, mut quotes) = (Came { changed: Vec::new(), as_beneath: Vec::new() }, Vec::new());
-    for ((named, version, draft), merged) in edited.into_iter().zip(merged) {
+    for (((named, version, draft), merged), older) in edited.into_iter().zip(merged).zip(&older) {
         if merged {
             strange.push((named.path.clone(), format!("a merge was put into it, and a merge can leave places that nobody settled, for which this build does not look here. `skep merge --undo {draft} --kind <kind>` takes the merge out again, by the kind that it was made with. Where the draft was written in since, `skep restore` puts it back as it stood before the merge, and `skep merge --withdraw {draft} --kind <kind>` then takes the mark of the merge off it. The change does not count either before `skep change mend` has given the line for it")));
             continue;
         }
-        match file_of(asked, reader, staging, named, version, draft)? {
+        let own: Vec<&str> = [staging, draft].into_iter().chain(older.iter().map(String::as_str)).collect();
+        match file_of(asked, reader, &own, named, version, draft)? {
             Ok(Ok(read)) => came.changed.push(*read),
             Ok(Err(made)) => came.as_beneath.push(made),
             Err(NotOne::Strange(met)) => strange.push((named.path.clone(), met)),
@@ -713,6 +723,20 @@ fn files_of(asked: &Asked<'_>, reader: &Reader<'_>, staging: &str) -> Result<Cam
     Ok(came)
 }
 
+/// Returns the drafts that the change had of a file before it was moved, the newest first:
+/// those that the draft which the board describes by `entry` was made from.
+fn older(reader: &Reader<'_>, entry: Option<&serde_json::Value>) -> Result<Vec<String>, Refusal> {
+    // A version is no draft's own address.
+    let made_from = |entry: &serde_json::Value| entry["source"].as_str().filter(|source| own_document(source).as_deref() == Some(*source)).map(str::to_string);
+    let (mut drafts, mut source) = (Vec::new(), entry.and_then(made_from));
+    while let Some(draft) = source.take().filter(|draft| !drafts.contains(draft)) {
+        let Some(entry) = reader.metadata(&draft)?.filter(|entry| entry["published"] == false) else { break };
+        drafts.push(draft);
+        source = made_from(&entry);
+    }
+    Ok(drafts)
+}
+
 /// Why a file is not sealed as it stands.
 enum NotOne {
     /// It holds something that this build does not read.
@@ -722,8 +746,9 @@ enum NotOne {
 }
 
 /// Reads one file: as the change has it or, where that is what the state has, what that is.
+/// Its new words stand in one of `of_the_change`.
 #[allow(clippy::type_complexity)]
-fn file_of(asked: &Asked<'_>, reader: &Reader<'_>, staging: &str, named: &Named, version: &str, draft: &str) -> Result<Result<Result<Box<Read>, Made>, NotOne>, NotForeseen> {
+fn file_of(asked: &Asked<'_>, reader: &Reader<'_>, of_the_change: &[&str], named: &Named, version: &str, draft: &str) -> Result<Result<Result<Box<Read>, Made>, NotOne>, NotForeseen> {
     let asks = Asks { board: asked.board, token: asked.token, at: None };
     let mut sides = Vec::with_capacity(2);
     for address in [version, draft] {
@@ -747,7 +772,7 @@ fn file_of(asked: &Asked<'_>, reader: &Reader<'_>, staging: &str, named: &Named,
     if before == words {
         return Ok(Ok(Err(Made { path: named.path.clone(), hash, executable })));
     }
-    let stretches = match stretches_of(reader, &was, &now, [staging, draft])? {
+    let stretches = match stretches_of(reader, &was, &now, of_the_change)? {
         Ok(stretches) => stretches,
         Err(documents) => return Ok(Err(NotOne::Quotes(documents))),
     };
@@ -761,7 +786,7 @@ fn file_of(asked: &Asked<'_>, reader: &Reader<'_>, staging: &str, named: &Named,
 ///
 /// The inner error is the documents of words that are neither public, nor new, nor in the
 /// version beneath.
-fn stretches_of(reader: &Reader<'_>, was: &Image, now: &Image, of_the_change: [&str; 2]) -> Result<Result<Vec<Stretch>, BTreeSet<String>>, Refusal> {
+fn stretches_of(reader: &Reader<'_>, was: &Image, now: &Image, of_the_change: &[&str]) -> Result<Result<Vec<Stretch>, BTreeSet<String>>, Refusal> {
     let document = |ispan: &ImageIspan| StoredIspan { chain: ispan.prefix.clone(), first: ispan.first, width: ispan.width }.document().unwrap_or_default();
     let mut beneath: BTreeMap<&str, Vec<&ImageIspan>> = BTreeMap::new();
     for old in was.ispans() {
@@ -806,7 +831,7 @@ fn stretches_of(reader: &Reader<'_>, was: &Image, now: &Image, of_the_change: [&
 }
 
 /// Returns why a text was not read, as a clause.
-fn cause_of(answer: &Answer) -> String {
+pub(super) fn cause_of(answer: &Answer) -> String {
     let of = |member: &str| answer.value[member].as_str().unwrap_or("?").to_string();
     match answer.value["cause"].as_str().unwrap_or_default() {
         "too_large" => format!("it is {} bytes, and one of more than {} is not read here", of("positions"), of("cap")),

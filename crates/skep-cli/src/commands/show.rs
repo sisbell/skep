@@ -98,7 +98,7 @@ fn goes(c: &CommandLine, reading: &Reading, address: &str) -> Result<(), Unread>
         let sealed = match sealed::at(reader, address).map_err(|refusal| reading.refused(reader, refusal))? {
             At::Seal(sealed) => sealed,
             At::Private if account.is_some() && skep_client::address::account_of(address).as_deref() == account => {
-                own(reading, reader, address)?;
+                own(reading, reader, account.unwrap_or_default(), address)?;
                 return Ok(Instead::Unsealed);
             }
             At::Private | At::Nothing => return Err(nothing(address, account)),
@@ -137,7 +137,7 @@ fn not_known(address: &str, version: &str, met: &str) -> Unread {
 
 /// Asks that the private document at `address`, the caller's own, is a change that is not
 /// handed in.
-fn own(reading: &Reading, reader: &Reader<'_>, address: &str) -> Result<(), Unread> {
+fn own(reading: &Reading, reader: &mut Reader<'_>, account: &str, address: &str) -> Result<(), Unread> {
     let kept = change::read(reader, address).map_err(|unread| match unread {
         change::Unread::Refused(refusal) => reading.refused(reader, refusal),
         change::Unread::Unknown(fault) => in_change::unknown(address, &fault),
@@ -147,7 +147,9 @@ fn own(reading: &Reading, reader: &Reader<'_>, address: &str) -> Result<(), Unre
     match sealed::at(reader, &edition).map_err(refused)? {
         At::OfAChange { newest } => {
             let more = format!("What you edited in it since is in no seal: `skep diff --change {address}{}` shows all that is in the change now", reading.settings.words());
-            Err(another(reading, &format!("{address} is your change itself, and no seal. It was handed in"), &newest).also([&more]))
+            // What a move left out is said by every answer about the change.
+            let left_out = if kept.has_left_out() { in_change::find(reading, reader, account, address, false)?.left_out(reading) } else { Vec::new() };
+            Err(another(reading, &format!("{address} is your change itself, and no seal. It was handed in"), &newest).also([&more]).also(&left_out))
         }
         At::NotKnown { version, met } => Err(not_known(address, &version, &met.to_string())),
         _ => Err(Unread::refused(format!("your change {address} was published on the page {edition}, and what stands there is no seal that this build of skep reads, so whether it is handed in is not known.")).knowing(json!({"is": "not_known"}))),

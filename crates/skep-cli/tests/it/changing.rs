@@ -565,7 +565,7 @@ fn no_edit_goes_into_a_change_that_is_not_known_whole() {
     let values = stand.asked(|board, token| read(&Reader::new(board, Some(token)), change).unwrap().document().values());
     let put = |at: u64, value: &str| stand.asked(|board, token| asked(board, Some(token), &frames::edit(change, &[frames::minted_atoms(at, 1, &[value.to_string()])], board.health().unwrap().log_position(), None)));
     for (at, other, met) in [
-        (1, values[0].replace("\"schema\":1", "\"schema\":3"), "its schema is `3`, and this build knows 1 and 2 alone"),
+        (1, values[0].replace("\"schema\":1", "\"schema\":4"), "its schema is `4`, and this build knows 1, 2 and 3 alone"),
         (1, values[0].replace("\"title\"", "\"given_up\":true,\"title\""), "it has a member `given_up`"),
         (2, values[1].replace("\"type\":\"file\"", "\"type\":\"removed\""), "it holds a record of the type `removed`"),
         (2, values[1].replace("\"draft\":\"", "\"draft\":\"x"), "its member `draft` has a value of another kind"),

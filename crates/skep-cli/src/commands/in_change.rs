@@ -20,9 +20,11 @@
 //! **What is said beside each answer.** That the change is not whole, with each file
 //! that keeps it from being so (CODE-ORGANIZATION-1125), and what gets on: the line of a
 //! stopped edit, typed again, and then `skep change mend` (`mend`); or that one alone,
-//! where no such line finishes anything. That the project has another
-//! state by now, with the files shown that are another there (CODE-ORGANIZATION-1141);
-//! and that the folder shows another state. Where the change holds something that
+//! where no such line finishes anything. Ahead of that, what a move left out of it, that
+//! no mark stands in the file, and the way back (`skep_client::change::back`,
+//! CHANGE-SETS-1428, CHANGE-SETS-1430). That the project has another
+//! state by now, with the files shown that are another there (CODE-ORGANIZATION-1141) and
+//! the line that moves the change; and that the folder shows another state. Where the change holds something that
 //! this build does not know, nothing is written and nothing is shown
 //! (CODE-ORGANIZATION-1128).
 //!
@@ -32,7 +34,8 @@
 
 use serde_json::{json, Value};
 use skep_client::address::account_of;
-use skep_client::change::document::{Fault, Met};
+use skep_client::change::back::LeftOut;
+use skep_client::change::document::{Fault, Met, Place};
 use skep_client::change::doubt::{looks, Look, Why as InDoubt};
 use skep_client::change::edit::{put, Counted, NotPut, Put, Target, Why};
 use skep_client::change::{self, is_listed, Kept, Unwritten};
@@ -102,6 +105,10 @@ pub(super) struct In {
     /// Why the past of those was not read, where it was not: what each is in doubt for is
     /// then not known.
     pub(super) not_looked: Option<Refusal>,
+    /// What a move left out of the change, where that is not settled.
+    pub(super) left: Option<LeftOut>,
+    /// Whether the change is the caller's own.
+    is_own: bool,
 }
 
 /// Finds the change at `change` for `account`, `writes` saying whether it is to be
@@ -133,7 +140,13 @@ pub(super) fn find(reading: &Reading, reader: &mut Reader<'_>, account: &str, ch
     let is_current = !found.acted.notices.iter().any(|notice| matches!(notice, Notice::NotCurrent { current: Some(_) }));
     let later = if is_current { None } else { Some(reader.current(&tree).map_err(|refusal| reading.refused(reader, refusal))?) };
     let (looks, not_looked) = looks(reader, &kept, found.state.at()).map_err(|refusal| reading.refused(reader, refusal))?;
-    Ok(In { kept, found, later, looks, not_looked })
+    let left = LeftOut::of(reader, &kept, later.as_ref());
+    Ok(In { kept, found, later, looks, not_looked, left, is_own: whose == account })
+}
+
+/// Returns the line that writes the change at `change` into a folder of its project.
+pub(super) fn exports(reading: &Reading, change: &str) -> String {
+    format!("skep export --change {change}{}", reading.settings.words())
 }
 
 /// Returns the refusal of a change that is not known whole (CODE-ORGANIZATION-1128).
@@ -171,10 +184,37 @@ impl In {
         format!("skep {verb}{path} --change {}{tree}{more}{}", self.change(), reading.settings.words())
     }
 
-    /// Returns what is said where the change is not whole: each file, and what
-    /// finishes it.
+    /// Returns whether the change is whole.
+    pub(super) fn is_whole(&self) -> bool {
+        self.looks.is_empty() && self.left.is_none()
+    }
+
+    /// Returns what is said where the change is not whole: what a move left out of it,
+    /// first; and then each file in doubt, and what finishes it.
     pub(super) fn not_whole(&self, reading: &Reading) -> Vec<String> {
-        said_of(self.change(), &self.looks, |document| self.path_of(reading, document), &self.line(reading, "change mend", "", ""))
+        let mut said = self.left_out(reading);
+        said.extend(said_of(self.change(), &self.looks, |document| self.path_of(reading, document), &self.line(reading, "change mend", "", "")));
+        said
+    }
+
+    /// Returns what is said where a move left something out of the change.
+    pub(super) fn left_out(&self, reading: &Reading) -> Vec<String> {
+        let moves = self.line(reading, "change update", "", "");
+        self.left.as_ref().map(|left| left.said(self.change(), |document| self.path_of(reading, document), &moves, &reading.settings)).unwrap_or_default()
+    }
+
+    /// Returns what gets the change to the state `later`, the project's current one: the line
+    /// that moves it or, where this build cannot, the files for which that is so.
+    pub(super) fn moves(&self, reading: &Reading, later: &Found) -> String {
+        let line = self.line(reading, "change update", "", "");
+        let path = |found: &Found, document: &str| found.state.names().of(document).map(|file| file.path.clone());
+        let lacks: Vec<String> = self.kept.document().files.iter().filter(|file| path(later, &file.file) != path(&self.found, &file.file)).map(|file| self.path_of(reading, &file.file)).collect();
+        match (self.is_own, lacks.is_empty()) {
+            (false, _) => "Its maker alone moves it to the newest state.".to_string(),
+            (true, false) => format!("This build cannot move the change to the newest state, which no longer has {}, or has it under another name: `{line}` says so, and writes nothing.", lacks.join(", ")),
+            (true, true) if self.is_whole() => format!("`{line}` moves the change to the newest state."),
+            (true, true) => format!("`{line}` moves the change to the newest state, once it is whole."),
+        }
     }
 
     /// Returns what is said of the project and of the folder, `shown` the documents of
@@ -191,7 +231,9 @@ impl In {
                 (_, 0) => " What is shown here is the same there.".to_string(),
                 _ => format!(" Of what is shown here this is another there: {}.", others.join(", ")),
             };
-            said.push(format!("The project {tree} has {} state by now, {}. This change is over {state}, and goes by that one.{which}", if is_later { "a later" } else { "another" }, later.acted.snapshot));
+            // Where something was left out, how it gets there is said with that.
+            let moves = if self.left.is_some() { String::new() } else { format!(" {}", self.moves(reading, later)) };
+            said.push(format!("The project {tree} has {} state by now, {}. This change is over {state}, and goes by that one.{which}{moves}", if is_later { "a later" } else { "another" }, later.acted.snapshot));
         }
         if self.found.acted.notices.contains(&Notice::OffTheListing) {
             said.push(format!("The owner of {tree} has taken it off their list."));
@@ -208,7 +250,10 @@ impl In {
     /// Returns the members of a document that say which change it is of.
     pub(super) fn facts(&self, reading: &Reading, position: Option<u64>) -> Value {
         let not_whole: Vec<Value> = self.looks.iter().map(|look| doubtful(look, self.found.state.names().of(&look.doubt.file.file))).collect();
-        joined(joined(facts(&self.found, position), reading.of_the_folder()), json!({"change": self.change(), "whole": not_whole.is_empty(), "not_whole": not_whole}))
+        let all = joined(joined(facts(&self.found, position), reading.of_the_folder()), json!({"change": self.change(), "whole": self.is_whole(), "not_whole": not_whole}));
+        let Some(left) = &self.left else { return all };
+        let place = |place: &Place| json!({"path": self.found.state.names().of(&place.file).map(|file| &file.path), "document": place.file, "kind": place.kind.word(), "over": place.state, "older_draft": place.draft, "copy": place.copy.0, "copies": place.copy.1, "addresses": super::update::addresses(place)});
+        joined(all, json!({"left_out": {"places": left.places.iter().map(place).collect::<Vec<_>>(), "back": left.open().map(|back| back.line(self.change(), &reading.settings)), "a_mark_in_the_file": false}}))
     }
 
     /// Returns the file at `path`, from the project's root.
@@ -311,10 +356,16 @@ fn edit_at(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, 
                 // As it stands behind the edit, by whichever run.
                 let now = under.with(|session| {
                     let reader = Reader::new(reading.board(), Some(session.token()));
-                    change::read(&reader, change).ok().and_then(|kept| looks(&reader, &kept, within.found.state.at()).ok())
+                    let kept = change::read(&reader, change).ok()?;
+                    let (looks, _) = looks(&reader, &kept, within.found.state.at()).ok()?;
+                    Some((looks, LeftOut::of(&reader, &kept, within.later.as_ref())))
                 });
                 let is_known = now.is_some();
-                within.looks = now.map(|(looks, _)| looks).unwrap_or_default();
+                if let Some((looks, left)) = now {
+                    (within.looks, within.left) = (looks, left);
+                } else {
+                    within.looks = Vec::new();
+                }
                 return tells(c, reading, under, &within, &file, pairs, &put, is_known);
             }
             // The change was moved to another state between: the path is looked for there.
@@ -341,7 +392,10 @@ fn unput(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, fil
     let nothing = if wrote { "Nothing of this edit is in the change. What was written before is private: words that no file has, or a draft of the file as the state has it." } else { NOTHING };
     let again = format!("{NOT_IN}. {} The same line can be typed again.", if wrote { "What was written before is private, and in no file." } else { NOTHING });
     let not_whole = within.not_whole(reading);
-    let with = |unread: Unread| unread.also(&not_whole).knowing(within.facts(reading, None));
+    // An edit closes the way back from a move that left something out, so that is said
+    // ahead of the word that the line can be typed again.
+    let is_ahead = within.left.is_some() && !matches!(&why, Why::Planned(_) | Why::NoText);
+    let with = |unread: Unread| if is_ahead { unread.behind(&not_whole) } else { unread.also(&not_whole) }.knowing(within.facts(reading, None));
     Err(with(match why {
         Why::Planned(answer) if answer.value["outcome"] == "unchanged" => {
             let said = format!("The new words are the old ones: {name} reads as this edit would leave it, and nothing was written.");
@@ -422,7 +476,7 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, fil
     let text = if c.switch("--json") {
         let earlier = under.said.borrow();
         let all: Vec<&String> = reading.said.iter().chain(earlier.iter()).chain(&said).chain(&fault).collect();
-        let is_whole = if is_known && fault.is_none() { json!(within.looks.is_empty()) } else if is_known || put.counted != Counted::In { json!(false) } else { Value::Null };
+        let is_whole = if is_known && fault.is_none() { json!(within.is_whole()) } else if is_known || put.counted != Counted::In { json!(false) } else { Value::Null };
         let own = json!({"outcome": "edited", "path": file.path, "document": file.document, "version": file.version, "draft": draft, "at": at, "rows": put.rows, "was_stopped": put.was_stopped, "counted": put.counted == Counted::In, "whole": is_whole, "back": back, "said": all, "ending": if fault.is_some() { "in_part" } else { "done" }});
         document_text(&joined(within.facts(reading, Some(*at)), own))
     } else {

@@ -200,7 +200,7 @@ pub(crate) enum Staged<'a> {
 /// store, the device key's signer, a bare token, and the facts the shots
 /// sign with — the restore suite's rig too (`restore.rs`).
 pub(crate) struct Rig {
-    _daemon: Skepd,
+    _daemon: Option<Skepd>,
     pub(crate) origin: String,
     pub(crate) store: PathBuf,
     /// Where the claim wrote its two anchor files, one directory each.
@@ -225,7 +225,20 @@ impl Rig {
             Opened::Token(t) => t,
             other => panic!("the bare bind answered {other:?}"),
         };
-        Rig { _daemon: daemon, origin, store, anchors, board, device, bare }
+        Rig { _daemon: Some(daemon), origin, store, anchors, board, device, bare }
+    }
+
+    /// The claimant's hand on the board of `stand`, which stays that one's to stop. The board
+    /// takes no bare session, so a signed one that is left open stands in its place.
+    pub(crate) fn over(stand: &crate::import::Stand) -> Rig {
+        let board = Board::new(Origin::parse(&stand.at).unwrap(), PlainHttp::new());
+        let files = FileStore::open(&stand.store);
+        let fingerprint = files.all_bindings().unwrap().into_iter().find_map(|binding| if let skep_client::store::Binding::Enrollment { principal: PRINCIPAL, fingerprint, .. } = binding { Some(fingerprint) } else { None }).expect("the claim bound its key");
+        let device = files.load(&files.key_path(&fingerprint)).expect("the device key").signer();
+        let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session).expect("a content session");
+        let bare = session.token().clone();
+        std::mem::forget(session);
+        Rig { _daemon: None, origin: stand.at.clone(), store: stand.store.clone(), anchors: stand.dir.path().join("anchors"), board, device, bare }
     }
 
     /// A content session under the device key, the seeding shots' hand.
@@ -1352,7 +1365,7 @@ fn a_stopped_landing_names_this_commands_way_on_and_the_ispan_that_takes_it_on_s
     let (d_s, s_s, daughter_s, head_s) = (d.to_string(), s.to_string(), daughter.to_string(), head.to_string());
     let into = ["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--into", &s_s];
     let hold = || {
-        let permits: Vec<_> = std::iter::from_fn(|| rig._daemon.daemon().try_hold_scan_permit()).collect();
+        let permits: Vec<_> = std::iter::from_fn(|| rig._daemon.as_ref().expect("its own").daemon().try_hold_scan_permit()).collect();
         assert!(!permits.is_empty(), "the premise: the board's class-scan permits held");
         permits
     };
@@ -1429,7 +1442,7 @@ fn a_fresh_landing_stopped_before_its_record_is_named_by_new_and_landed_again_by
     let position = || rig.board.health().unwrap().log_position();
 
     // --NEW, its record step stopped: the merge stands in a fresh draft F.
-    let permits: Vec<_> = std::iter::from_fn(|| rig._daemon.daemon().try_hold_scan_permit()).collect();
+    let permits: Vec<_> = std::iter::from_fn(|| rig._daemon.as_ref().expect("its own").daemon().try_hold_scan_permit()).collect();
     assert!(!permits.is_empty(), "the premise: the board's class-scan permits held");
     let r = rig.merge(&new);
     assert_eq!(r.code, 3, "{r:?}");
@@ -1763,7 +1776,7 @@ fn a_new_landing_stopped_in_an_earlier_draft_names_into_in_place_of_new() {
     let token = session.token().clone();
     let e = Edited::new(&rig, &session, None);
     let before = rig.read(&token, &frames::find_links_ftt(&e.kind, &e.l))["addrs"].clone();
-    let permits: Vec<_> = std::iter::from_fn(|| rig._daemon.daemon().try_hold_scan_permit()).collect();
+    let permits: Vec<_> = std::iter::from_fn(|| rig._daemon.as_ref().expect("its own").daemon().try_hold_scan_permit()).collect();
     assert!(!permits.is_empty(), "the premise: the board's class-scan permits held");
     let r = e.merge(&rig, &["--new"]);
     assert_eq!(r.code, 3, "{r:?}");

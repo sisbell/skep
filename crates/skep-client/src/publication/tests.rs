@@ -2075,7 +2075,7 @@ fn nothing_of_a_change_is_published_by_hand() {
         let (mut world, _) = World::base();
         world.docs.get_mut(document).unwrap().base = Some(format!("{E}.1"));
         a_change(&mut world, J, A, document, "");
-        let file = Of::File { file: E.to_string(), change: J.to_string(), project: TREE.to_string(), copied_from: None };
+        let file = Of::File { file: E.to_string(), change: J.to_string(), project: TREE.to_string(), copied_from: None, left_by_a_move: false };
         assert_eq!(opened(world), refused(document, file, if document == D { None } else { quoted() }), "the change's draft of a file");
     }
 }

@@ -499,9 +499,9 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// `--old` with `--new`, whose value alone of all may be empty, apart from
 /// `--edits`, with `--tree` and `--change`; `diff`'s is its operand, a path or a draft,
 /// and `--since`, `--tree` and `--change`; and `change`'s is its
-/// operand, what is done, `new` or `mend`, and `-m`, the title, `--tree`, `--for`,
-/// `--yes` and `--hidden` of the one, and `--change`, `--keep` or `--anew`, and `--as-of`
-/// of the other; and `seal`'s is `-m`, the summary, `--tree`, `--change`, and `--yes`
+/// operand, what is done, `new`, `mend` or `update`, and `-m`, the title, `--tree`, `--for`,
+/// `--yes` and `--hidden` of the first, `--change`, `--keep` or `--anew`, and `--as-of`
+/// of the second, and `--change` alone of the third; and `seal`'s is `-m`, the summary, `--tree`, `--change`, and `--yes`
 /// apart from `--dry-run`. An operand is the one argument
 /// a command takes with no flag before it: the thing its verb acts on, read
 /// where a row names one and refused a second. That a side and `--doc` are
@@ -765,14 +765,14 @@ const GRAMMAR: [Row<Command>; 35] = [
     // `--for` is taken so that the refusal can say that it is not built.
     Row {
         command: Command::Change,
-        operands: &["<new|show|mend>", "[<seal>]"],
+        operands: &["<new|show|mend|update>", "[<seal>]"],
         once: &["-m", "--tree", "--for", "--yes", "--change", "--keep", "--anew", "--as-of"],
         repeated: &[],
         switches: &["--hidden"],
         forms: &[
             Form::Joined("--yes", "it names the statement that it answers, as `--yes=<digest>`, by the digest that is given with it"),
             Form::Apart("--keep", "--anew"),
-            Form::Instead("--at", "a change is begun over the project's current state, and `change mend` is told by `--as-of` when you were shown a file"),
+            Form::Instead("--at", "a change is begun over the project's current state and moved to it, and `change mend` is told by `--as-of` when you were shown a file"),
             Form::Instead("--name", "the title is given by `-m <title>`"),
             Form::Instead("--label", NO_LABEL),
         ],

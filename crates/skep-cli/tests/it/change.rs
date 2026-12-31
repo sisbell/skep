@@ -549,7 +549,7 @@ fn a_document_in_a_strangers_form_is_named_and_not_written() {
         asked(&board, Some(&token), &frames::edit(&change, &[frames::minted_atoms(at, 1, &[value.to_string()])], now, None));
     };
     for (at, own, other, met) in [
-        (1, &head_of, head_of.replace("\"schema\":1", "\"schema\":3"), Met::Schema(Some("3".to_string()))),
+        (1, &head_of, head_of.replace("\"schema\":1", "\"schema\":4"), Met::Schema(Some("4".to_string()))),
         (1, &head_of, head_of.replace("\"title\"", "\"given_up\":true,\"title\""), Met::Member("given_up".to_string())),
         (1, &head_of, head_of.replace(&format!("\"{}\"", two.document().state), "7"), Met::Value("state")),
         (2, &entry, entry.replace("\"position\":9", "\"position\":\"9\""), Met::Value("position")),

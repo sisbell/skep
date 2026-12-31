@@ -1,0 +1,670 @@
+//! A CHANGE MOVED TO A LATER STATE of its project, through the binary (`skep change
+//! update`; CODE-ORGANIZATION-1138, CODE-ORGANIZATION-1139, CHANGE-SETS-1057,
+//! CHANGE-SETS-1062, CHANGE-SETS-1426 to CHANGE-SETS-1430, SOURCE-CLIENT-1601): WHAT MET
+//! NOTHING, written out over the newer state and handed in there, held to what somebody
+//! with no account puts together; WHERE BOTH SIDES MET, shown first and whole, and what
+//! each command then says and refuses; THE WAY BACK, by the printed line alone, at once,
+//! after an edit that the change counts and after one that it does not; A MOVE CUT OFF at
+//! each of its writes, a lost answer and a board that has halted among it; and AN EDIT BY A
+//! SECOND PROGRAM at each of them, which is never lost unsaid.
+
+use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+use skep_client::board::frames;
+use skep_client::change::{read, Kept};
+use skep_client::tree::names::{Entry, File};
+use skep_client::tree::read::Reader;
+
+use crate::change::{asked, begun, head, later_state, lines_of, new, publishes};
+use crate::common::{s, Passing, Run};
+use crate::handing_in::{as_a_guest, second_program};
+use crate::import::{document_of, op_of, typed, Stand};
+use crate::merge::{addr, Rig, Staged};
+use crate::sealing::{Made, A, B};
+
+/// What a file's next version is put together from: lines of the last one, by their numbers
+/// from 1, or new words, once in a version.
+enum Of<'a> {
+    Lines(usize, usize),
+    New(&'a str),
+}
+use Of::{Lines, New};
+
+/// A project whose three files stand at its root, where a state names each by itself, with a
+/// folder in a change of it.
+fn made() -> Made {
+    let stand = Stand::new();
+    let folder = stand.folder("project", &[("a.txt", A.as_bytes()), ("b.txt", B.as_bytes()), ("c.txt", b"first\nsecond\nthird\n")]);
+    let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
+    let change = begun(&new(&stand, &["--hidden", "-m", "Mend the door", "--tree", &project]));
+    let made = Made { stand, folder, project, change };
+    assert_eq!(made.here(&["export", "--change", &made.change]).code, 0);
+    made
+}
+
+impl Made {
+    fn current(&self, path: &str) -> File {
+        self.stand.asked(|board, token| {
+            let found = Reader::new(board, Some(token)).current(&self.project).unwrap();
+            let Some(Entry::File(file)) = found.state.names().at(path) else { panic!("{path}") };
+            file.clone()
+        })
+    }
+
+    /// Gives the file at `path` a next version whose kept lines keep their addresses, and the
+    /// project the state that has it: that state.
+    fn lands(&self, path: &str, text: &str, parts: &[Of<'_>]) -> String {
+        let (rig, file) = (Rig::over(&self.stand), self.current(path));
+        let old = file.version.unwrap();
+        let image = asked(&rig.board, Some(&rig.bare), &frames::image(&old, 1, text.len() as u64));
+        let mut places = Vec::new();
+        for span in image["ispans"].as_array().unwrap() {
+            let (origin, first) = span["i_start"].as_str().unwrap().rsplit_once(".0.1.").unwrap();
+            let (first, width): (u64, u64) = (first.parse().unwrap(), span["width"].as_str().unwrap().parse().unwrap());
+            places.extend((first..first + width).map(|n| (origin.to_string(), n)));
+        }
+        let mut starts = vec![0];
+        starts.extend(text.split_inclusive('\n').scan(0, |at, line| {
+            *at += line.len();
+            Some(*at)
+        }));
+        let origins: Vec<_> = places.iter().map(|(origin, _)| addr(origin)).collect();
+        let mut staged = Vec::new();
+        for part in parts {
+            match part {
+                New(text) => staged.push(Staged::Fresh { text }),
+                Lines(from, to) => {
+                    let (mut at, end) = (starts[from - 1], starts[*to]);
+                    while at < end {
+                        let run = (at..end).take_while(|k| places[*k] == (places[at].0.clone(), places[at].1 + (*k - at) as u64)).count();
+                        // The document's own words are signed by their values.
+                        staged.push(if places[at].0 == file.document { Staged::Own { from: places[at].1, text: &text[at..at + run] } } else { Staged::Window { origin: &origins[at], from: places[at].1, width: run as u64 } });
+                        at += run;
+                    }
+                }
+            }
+        }
+        let session = rig.session();
+        let next = rig.shot(&session, &addr(&file.document), Some((&addr(&old), text.len() as u64)), &staged).to_string();
+        let (_, state) = later_state(&self.stand.store, &rig.board, session.token(), &self.project, Some((&old, &next)));
+        session.close().unwrap();
+        state
+    }
+
+    fn change_as_kept(&self, change: &str) -> Kept {
+        self.stand.asked(|board, token| read(&Reader::new(board, Some(token)), change).unwrap())
+    }
+
+    /// Each file of the change with what its draft holds, and where each word of it stands.
+    fn as_it_is(&self, change: &str) -> Vec<(String, String, String, String)> {
+        let kept = self.change_as_kept(change);
+        self.stand.asked(|board, token| {
+            let of = |frame: Value, member: &str| asked(board, Some(token), &frame)[member].to_string();
+            kept.document().files.iter().map(|file| (file.file.clone(), file.draft.clone(), of(frames::retrieve_v(&file.draft, 1, 4000), "items"), of(frames::image(&file.draft, 1, 4000), "ispans"))).collect()
+        })
+    }
+
+    /// The file at `path` as the change has it.
+    #[track_caller]
+    fn reads(&self, change: &str, path: &str) -> String {
+        let document = document_of(&self.on(change, &["read-lines", path, "--json"]));
+        document["lines"].as_array().unwrap_or_else(|| panic!("{document}")).iter().map(|line| line["text"].as_str().unwrap()).collect()
+    }
+
+    fn edit_of(&self, change: &str, path: &str, old: &str, new: &str) -> Run {
+        self.on(change, &["edit-text", path, "--old", old, "--new", new])
+    }
+
+    fn update(&self, change: &str) -> Run {
+        self.on(change, &["change", "update"])
+    }
+
+    /// Runs a printed line from a folder that is none of the project's.
+    fn types(&self, line: &str) -> Run {
+        typed(line, self.stand.dir.path(), &[])
+    }
+}
+
+/// The first printed line of `run` that opens with `opens`.
+#[track_caller]
+fn line(run: &Run, opens: &str) -> String {
+    let all = [lines_of(&run.out), lines_of(&run.err)].concat();
+    all.into_iter().find(|line| line.starts_with(opens)).unwrap_or_else(|| panic!("no `{opens}` in {run:?}"))
+}
+
+fn again_in_words(made: &Made) -> Run {
+    made.here(&["change", "update"])
+}
+
+const NEXT_A: &str = "one red door\ntwo grey walls\nthree green trees\nfour black cats\nfive WHITE clouds\n";
+
+/// A move that met nothing: the change is over the newer state, the folder comes to it by
+/// the printed line, and the seal hands in those very bytes, over that state, on the page of
+/// the first. It is said that nothing went into the project, and what becomes of the older
+/// seal. The way back leaves everything as it was, address for address.
+#[test]
+fn a_moved_change_is_written_out_and_handed_in_over_the_newer_state() {
+    let made = made();
+    let change = made.change.clone();
+    made.edit("a.txt", "red", "blue");
+    made.edit("b.txt", "beta", "BETA");
+    assert_eq!(made.here(&["export"]).code, 0);
+    let digest = |says: &str| document_of(&made.on(&change, &["seal", "-m", says, "--dry-run", "--json"]))["digest"].as_str().unwrap().to_string();
+    let first = made.on(&change, &["seal", "-m", "First.", &format!("--yes={}", digest("First."))]);
+    let seal = first.out.trim().strip_prefix("sealed ").expect("a seal").to_string();
+    let (was, before) = (made.as_it_is(&change), made.change_as_kept(&change));
+    let state = made.lands("a.txt", A, &[Lines(1, 4), New("five WHITE clouds\n")]);
+
+    // Each answer about the change names the line that moves it, and an export the file.
+    let moves = format!("skep change update --change {change}");
+    for args in [&["diff"][..], &["read-lines", "a.txt"], &["change", "mend"], &["seal", "-m", "x", "--dry-run"], &["export"]] {
+        let run = made.here(args);
+        assert!(run.code == 0 && (run.out.clone() + &run.err).contains(&moves), "{args:?}: {run:?}");
+    }
+    assert!(made.here(&["export"]).err.contains("Of the files that the change edits these are another there: a.txt."));
+
+    let run = made.here(&["change", "update"]);
+    assert!(run.code == 0 && run.out.starts_with(&format!("change {change} of the project {}: moved from the state {} to {state}, with every edit. Nothing went into the project.\n", made.project, before.document().state)), "{run:?}");
+    for words in [format!("The last seal of the change, {seal}, stays as it was, over the older state {}", before.document().state), "can land only by a new seal, with a new yes".to_string(), format!("This folder was not touched. It still shows the change over the older state {}", before.document().state), "did not look whether lines were moved to another file".to_string(), "only while nothing was edited in the change since the move, and only as long as the board keeps the older state".to_string()] {
+        assert!(run.err.contains(&words), "`{words}`: {}", run.err);
+    }
+    assert!(!run.err.contains("seal -m x"));
+    let now = NEXT_A.replace("red", "blue");
+    assert_eq!((made.reads(&change, "a.txt"), made.reads(&change, "b.txt")), (now.clone(), B.replace("beta", "BETA")));
+    let of = |all: &[(String, String, String, String)], k: usize| all[k].clone();
+    assert_eq!(of(&made.as_it_is(&change), 1), of(&was, 1), "the file that nobody else touched");
+
+    // There is nothing more to move, and all that follows is said again, the way back too.
+    let again = made.here(&["change", "update", "--json"]);
+    let told = document_of(&again);
+    assert!(again.code == 0 && told["outcome"] == "there" && told["older_seal"]["seal"] == json!(seal) && told["went_into_the_project"] == false, "{told}");
+    // The state is given by another position of the board's, and the move by its own.
+    let back = line(&again_in_words(&made), "skep restore");
+    assert_eq!(told["back"], json!(back));
+    assert_eq!(back.split_once("--as-of").unwrap().1, line(&run, "skep restore").split_once("--as-of").unwrap().1);
+    let restored = made.types(&back);
+    assert!(restored.code == 0 && restored.err.contains("It is whole."), "{restored:?}");
+    assert_eq!((made.as_it_is(&change), made.change_as_kept(&change).document()), (was, before.document()));
+    assert_eq!(made.here(&["export"]).code, 0);
+
+    // Moved again, written out and handed in.
+    assert_eq!(made.update(&change).code, 0);
+    let run = typed(&line(&made.here(&["change", "update"]), "skep export"), &made.folder, &[]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!((fs::read_to_string(made.folder.join("a.txt")).unwrap(), fs::read_to_string(made.folder.join("b.txt")).unwrap()), (now.clone(), B.replace("beta", "BETA")));
+    assert_eq!(made.on(&change, &["seal", "-m", "Second.", &format!("--yes={}", digest("Second."))]).code, 0);
+    let (sealed, files) = as_a_guest(&made.stand, &made.project);
+    assert_eq!((sealed.says.state.as_str(), sealed.edition.as_str(), sealed.version.ends_with(".2")), (state.as_str(), seal.rsplit_once('.').unwrap().0, true));
+    let laid = |path: &str| files.iter().find(|file| file.path == path).map(|file| file.bytes.clone());
+    assert_eq!((laid("a.txt"), laid("b.txt")), (Some(now.into_bytes()), Some(B.replace("beta", "BETA").into_bytes())));
+
+    // Whoever judges it is shown that seal over the newer state: the change's own edits, as
+    // its maker compares them, and none of the project's.
+    let nobody = made.stand.dir.path().join("nobody");
+    let shown = document_of(&crate::common::skep(&["change", "show", &sealed.version, "--board", &made.stand.at, "--dir", s(&nobody), "--json"], &[], None));
+    assert!(shown["state"] == json!(state) && shown["current_state"] == json!(state) && shown["causes"].as_array().unwrap().iter().all(|cause| cause["is"] != "another_state"), "{shown}");
+    let compared = document_of(&made.on(&change, &["diff", "a.txt", "--json"]));
+    let of_a = shown["files"].as_array().unwrap().iter().find(|file| file["path"] == "a.txt").expect("the file");
+    assert!(of_a["rows"].as_array().is_some_and(|rows| !rows.is_empty()) && of_a["rows"] == compared["files"][0]["rows"] && !of_a["rows"].as_array().unwrap().iter().any(|row| row.as_str().unwrap().starts_with('+') && row.as_str().unwrap().contains("five")), "{of_a} {compared}");
+    assert_eq!((&of_a["counted"]["in"], &of_a["counted"]["out"], &of_a["brought_in"]), (&json!(1), &json!(1), &json!([])));
+}
+
+/// Words that were typed by the draft's own address go along too, and are handed in from
+/// the draft that a move replaced.
+#[test]
+fn words_that_stand_in_an_older_draft_are_handed_in_after_a_move() {
+    let made = made();
+    let change = made.change.clone();
+    made.edit("a.txt", "red", "blue");
+    let draft = made.as_it_is(&change)[0].1.clone();
+    let run = made.stand.dir.path().to_path_buf();
+    let by_address = crate::common::skep_in(&run, &["edit-text", &draft, "--old", "grey", "--new", "GREY", "--board", &made.stand.at, "--dir", s(&made.stand.store)], &[], None);
+    assert_eq!(by_address.code, 0, "{by_address:?}");
+    assert_eq!(made.types(&line(&made.on(&change, &["change", "mend"]), "skep change mend")).code, 0);
+    for next in [NEXT_A.to_string(), NEXT_A.replace("WHITE", "PINK")] {
+        let last = next.lines().last().unwrap().to_string() + "\n";
+        made.lands("a.txt", if next == NEXT_A { A } else { NEXT_A }, &[Lines(1, 4), New(&last)]);
+        assert_eq!(made.update(&change).code, 0);
+        assert_eq!(made.reads(&change, "a.txt"), next.replace("red", "blue").replace("grey", "GREY"));
+    }
+    let digest = document_of(&made.on(&change, &["seal", "-m", "x", "--dry-run", "--json"]))["digest"].as_str().expect("a digest").to_string();
+    assert_eq!(made.on(&change, &["seal", "-m", "x", &format!("--yes={digest}")]).code, 0);
+    let (_, files) = as_a_guest(&made.stand, &made.project);
+    assert_eq!(String::from_utf8(files[0].bytes.clone()).unwrap(), NEXT_A.replace("WHITE", "PINK").replace("red", "blue").replace("grey", "GREY"));
+}
+
+/// Where both sides met, why comes first, then the place with all three texts and whose
+/// each is, and then the rest; it ends 3. The document says the same. From then on each
+/// answer says what is missing, where, and that no mark stands there; nothing writes the
+/// change out, moves it or hands it in; and the way back is said ahead of an edit, which
+/// closes it.
+#[test]
+fn what_a_move_left_out_is_shown_and_keeps_the_change_from_being_whole() {
+    let made = made();
+    let (stand, change) = (&made.stand, made.change.clone());
+    made.edit("a.txt", "red", "blue");
+    made.edit("a.txt", "white", "whiter\u{1b}[2J");
+    made.edit("b.txt", "beta", "BETA");
+    assert_eq!(made.here(&["export"]).code, 0);
+    let (was, before) = (made.as_it_is(&change), made.change_as_kept(&change));
+    let state = made.lands("a.txt", A, &[Lines(1, 4), New("five WHITE clouds\n")]);
+    // Shown to its maker, it says what has to come ahead of a seal.
+    let shown = made.here(&["change", "show"]);
+    assert!(shown.code == 0 && shown.out.contains(&format!("The project has another state by now, {state}, and a change that is handed in over this one cannot land.")) && shown.out.contains(&format!("`skep change update --change {change}")) && shown.out.contains(&format!("`skep seal --change {change} -m <summary>")), "{shown:?}");
+    let run = made.here(&["change", "update"]);
+    assert_eq!(run.code, 3, "{run:?}");
+    let older = &was[0].1;
+    let mut at = 0;
+    for words in [
+        "left out of it at 1 place, so the change is NOT whole.\nWhy: ".to_string(),
+        "place 1 of 1: a.txt, from line 5 on".to_string(),
+        format!("before, in the state {}:\n          5\tfive white clouds\n", before.document().state),
+        "the change's side: this change, \"Mend the door\", made by the account 1.0.1:\n    +     5\tfive whiter<U+001B>[2J clouds\n".to_string(),
+        "the project's side, which the file has now, by ".to_string(),
+        format!("made by the account 1.0.1, on {}", "20"),
+        format!("which gave the state {state}:\n    =     5\tfive WHITE clouds\n"),
+        "the lines around, in the project's file:\n".to_string(),
+        "four black cats\n     …\n    below: the file ends here\n".to_string(),
+        "all files of the change:\n  a.txt: 1 edit went along over the project's newer version, 1 left out\n  b.txt: as it was".to_string(),
+    ] {
+        at += run.out[at..].find(&words).unwrap_or_else(|| panic!("`{words}` behind {at} in {}", run.out));
+    }
+    assert!(!run.out.contains('\u{1b}') && run.err.contains("In this build that is the one way on") && run.err.contains("It still shows the change over the older state") && run.err.contains("with each edit that was left out"), "{run:?}");
+    assert!(run.err.contains(&format!("What comes next is `skep change mend --change {change}")) && run.err.contains("settles nothing"), "{}", run.err);
+    let back = line(&run, "skep restore");
+    assert_eq!(made.reads(&change, "a.txt"), NEXT_A.replace("red", "blue"));
+
+    // Each command says so, and three of them refuse with nothing written.
+    let folder = crate::common::tree(&made.folder);
+    let position = head(stand);
+    for (args, code) in [(&["diff"][..], 0), (&["diff", "b.txt"], 0), (&["read-lines", "a.txt"], 0), (&["change", "mend"], 0), (&["export"], 3), (&["change", "update"], 3), (&["seal", "-m", "x", "--dry-run"], 3), (&["edit-text", "a.txt", "--old", "nowhere", "--new", "y"], 3)] {
+        for run in [made.here(args), made.on(&change, args)] {
+            // An export is typed in a folder of the project alone.
+            if args == ["export"] && !run.err.contains("NOT whole") {
+                assert!(run.code != 0, "{run:?}");
+                continue;
+            }
+            let said = &run.err;
+            assert_eq!(run.code, code, "{args:?}: {run:?}");
+            assert!(said.contains(&format!("The change {change} is NOT whole: as it was moved to the state {state}, edits were left out of it at 1 place, in a.txt (1 place).")) && said.contains("no mark stands in it") && said.contains(&format!("{older} holds a.txt")), "{args:?}: {said}");
+            // Typed in the folder, a line has the person of its record too.
+            assert!(said.contains(back.split(" --board").next().unwrap()) && said.contains("No command of this build settles such a place") && !said.contains("typed again, finishes it") && !run.out.contains(" is whole"), "{args:?}: {run:?}");
+            assert!(!said.contains("It is whole") && !said.contains(&format!("{change} is whole")), "{args:?}: {said}");
+        }
+    }
+    let shown = made.here(&["change", "show"]);
+    for words in [&format!("The change {change} is NOT whole: as it was moved to the state {state}"), "no mark stands in it", "It cannot be handed in while it is not whole.", back.split(" --board").next().unwrap()] {
+        assert!(shown.code == 0 && shown.out.contains(words), "`{words}`: {shown:?}");
+    }
+    assert!(!shown.out.contains("`skep seal --change"), "{shown:?}");
+    assert_eq!((head(stand), crate::common::tree(&made.folder)), (position, folder));
+    let told = document_of(&made.here(&["read-lines", "a.txt", "--json"]));
+    assert!(told["whole"] == false && told["left_out"]["places"][0]["path"] == "a.txt" && told["left_out"]["places"][0]["older_draft"] == json!(older) && told["left_out"]["back"] == json!(back), "{told}");
+    let mended = made.here(&["change", "mend"]);
+    assert!(mended.out.contains("NOT whole: a move left edits out of it at 1 place in 1 file") && mended.err.contains("still shows it over the older state"), "{mended:?}");
+    // Another begun beside it names it as one that is not whole.
+    assert!(new(stand, &["--hidden", "-m", "other", "--tree", &made.project]).err.contains("NOT whole: a move left something out of it"));
+    // The older draft is read by the line that is given, in a session of its own.
+    let held = made.types(&line(&run, "skep read-lines"));
+    assert!(held.code == 0 && held.out.contains("five whiter"), "{held:?}");
+
+    // Once the project has moved on, the way back is named first and then a new move.
+    let third = made.lands("b.txt", B, &[Lines(1, 2), New("GAMMA\n")]);
+    let refused = made.on(&change, &["change", "update"]);
+    let (first, then) = (refused.err.find(back.split(" --board").next().unwrap()).expect("the way back"), refused.err.find(&format!("skep change update --change {change}")).expect("a new move"));
+    assert!(refused.code == 3 && first < then && refused.err.contains(&third), "{refused:?}");
+    let restored = made.types(&back);
+    assert!(restored.code == 0 && restored.err.contains("It is whole."), "{restored:?}");
+    assert_eq!((made.as_it_is(&change), made.change_as_kept(&change).document()), (was, before.document()));
+
+    // With `--json` one document holds all of it; and an edit closes the way back, leaves
+    // the place as it stood and is in the change.
+    let told = document_of(&made.on(&change, &["change", "update", "--json"]));
+    let text = |member: &str| told["places"][0][member].as_array().unwrap().iter().map(|row| row["text"].as_str().unwrap()).collect::<String>();
+    assert_eq!((told["outcome"].as_str(), told["ending"].as_str(), told["to"].as_str()), (Some("stopped"), Some("stopped"), Some(third.as_str())));
+    assert_eq!((text("before"), text("change"), text("project")), ("five white clouds\n".to_string(), "five whiter\u{1b}[2J clouds\n".to_string(), "five WHITE clouds\n".to_string()));
+    let back = told["back"].as_str().unwrap().to_string();
+    let places = made.change_as_kept(&change).document().places.clone();
+    let edit = made.on(&change, &["edit-text", "c.txt", "--old", "second", "--new", "2nd"]);
+    assert!(edit.code == 0 && edit.err.contains("NOT whole") && edit.err.contains("the line that takes the move back is closed") && !edit.err.contains("skep restore"), "{edit:?}");
+    let refused = made.types(&back);
+    assert!(refused.code == 3 && refused.err.contains("was edited since") && refused.err.contains("nothing was written"), "{refused:?}");
+    assert_eq!((made.change_as_kept(&change).document().places.clone(), made.reads(&change, "c.txt")), (places.clone(), "first\n2nd\nthird\n".to_string()));
+
+    // Another file in doubt is settled by its word, and the place stays.
+    let draft = made.change_as_kept(&change).document().files.last().unwrap().draft.clone();
+    assert_eq!(made.types(&format!("skep edit-text {draft} --old third --new 3rd --board {} --dir {}", stand.at, s(&stand.store))).code, 0);
+    let both = made.on(&change, &["change", "mend"]);
+    let kept = made.types(&line(&both, "skep change mend"));
+    assert!(kept.code == 0 && kept.err.contains("NOT whole") && !kept.err.contains(&format!("{change} is whole")), "{kept:?}");
+    assert_eq!(made.change_as_kept(&change).document().places, places);
+}
+
+/// A change that was handed in, and then moved with something left out: whoever is shown the
+/// seal is told by what its maker moves it, and that says nothing of the move, which is
+/// private; its maker is told what is missing, by its address and by the yes typed again,
+/// and gets no line for a further seal.
+#[test]
+fn a_seal_that_a_move_left_behind_is_shown_and_its_maker_told_what_is_missing() {
+    let made = made();
+    let (stand, change) = (&made.stand, made.change.clone());
+    made.edit("a.txt", "white", "whiter");
+    let digest = document_of(&made.on(&change, &["seal", "-m", "First.", "--dry-run", "--json"]))["digest"].as_str().expect("a digest").to_string();
+    let hands_in = || made.on(&change, &["seal", "-m", "First.", &format!("--yes={digest}")]);
+    let seal = hands_in().out.trim().strip_prefix("sealed ").expect("a seal").to_string();
+    made.lands("a.txt", A, &[Lines(1, 4), New("five WHITE clouds\n")]);
+    let nobody = stand.dir.path().join("nobody");
+    let by = |store: &std::path::Path, address: &str| crate::common::skep(&["change", "show", address, "--board", &stand.at, "--dir", s(store)], &[], None);
+    let before = by(&nobody, &seal);
+    assert!(before.code == 0 && before.out.contains("so its maker has to move it to the newer one, by `skep change update`, and hand it in again.") && !before.out.contains(&change), "{before:?}");
+    assert_eq!(made.update(&change).code, 3);
+    let after = by(&nobody, &seal);
+    let ahead = |run: &Run| run.out.split_once('\n').unwrap().1.to_string();
+    assert_eq!((after.code, ahead(&after)), (0, ahead(&before)));
+
+    let own = by(&stand.store, &change);
+    assert!(own.code == 3 && own.err.contains(&format!("Its newest is {seal}: `skep change show {seal} ")) && own.err.contains(&format!("The change {change} is NOT whole: ")) && own.err.contains("skep restore"), "{own:?}");
+    let stands = hands_in();
+    assert!(stands.code == 0 && stands.out == format!("stands {seal}\n") && stands.err.contains(&format!("`skep change show {seal} ")) && stands.err.contains("NOT whole") && !stands.err.contains("To hand in what is edited later"), "{stands:?}");
+}
+
+/// The way back writes nothing where the change was edited since: by an edit that it
+/// counts, by one that was stopped ahead of its last write, and by one in the new draft's
+/// own address. And an edit in the draft that is no part of the change says so.
+#[test]
+fn the_way_back_takes_no_edit_with_it() {
+    let made = made();
+    let stand = &made.stand;
+    let flags = ["--board", &stand.at, "--dir", s(&stand.store)];
+    let state = made.lands("c.txt", "first\nsecond\nthird\n", &[Lines(1, 2), New("THIRD\n")]);
+    for how in ["counted", "stopped", "by its address"] {
+        let change = begun(&new(stand, &["--hidden", "-m", how, "--tree", &made.project]));
+        assert_eq!(made.on(&change, &["edit-text", "a.txt", "--old", "red", "--new", "blue"]).code, 0);
+        let old = made.as_it_is(&change)[0].1.clone();
+        let version = made.current("a.txt").version.unwrap();
+        let text = made.stand.asked(|board, token| Reader::new(board, Some(token)).text_at(&version, 9999).unwrap());
+        let skep_client::tree::read::FileRead::Whole(text) = text.came.read else { panic!("{version}") };
+        let text = String::from_utf8(text).unwrap();
+        let later = made.lands("a.txt", &text, &[Lines(1, 4), New(&format!("five {how} clouds\n"))]);
+        assert_ne!(later, state);
+        let run = made.update(&change);
+        assert_eq!(run.code, 0, "{run:?}");
+        let (back, draft) = (line(&run, "skep restore"), made.as_it_is(&change)[0].1.clone());
+        assert_ne!(draft, old);
+        let by_address = |draft: &str| crate::common::skep(&[&["edit-text", draft, "--old", "cats", "--new", "dogs"][..], &flags].concat(), &[], None);
+        match how {
+            "counted" => assert_eq!(made.on(&change, &["edit-text", "a.txt", "--old", "cats", "--new", "dogs"]).code, 0),
+            "stopped" => {
+                crate::changing::cut(stand, 3, false);
+                assert_ne!(made.on(&change, &["edit-text", "a.txt", "--old", "cats", "--new", "dogs"]).code, 0);
+                stand.under(|_, _| Passing::On);
+            }
+            _ => assert_eq!(by_address(&draft).code, 0),
+        }
+        let (position, was) = (head(stand), made.as_it_is(&change));
+        let refused = made.types(&back);
+        assert!(refused.code == 3 && refused.err.contains("was edited since it was put over the state") && refused.err.contains("nothing was written, and the change stands as it is"), "{how}: {refused:?}");
+        assert_eq!((head(stand), made.as_it_is(&change)), (position, was), "{how}");
+        for line in lines_of(&refused.err) {
+            assert_eq!(made.types(&line).code, 0, "{how}: {line}");
+        }
+        // The draft that the move replaced.
+        let told = by_address(&old);
+        assert!(told.code == 0 && told.err.contains("It is NO part of the change now") && told.err.contains(&format!("in {draft}")), "{told:?}");
+    }
+}
+
+const WRITES: [&str; 4] = ["stage", "edit", "insert", "set_arrangement"];
+
+/// What the door does with the write that a move is stopped at, and with each behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Met {
+    Lost,
+    AnswerLost,
+    Halted,
+    HaltedAfter,
+}
+
+fn meets(made: &Made, n: usize, met: Met) {
+    let count = AtomicUsize::new(0);
+    made.stand.under(move |_, body| {
+        let op = op_of(body);
+        if !WRITES.contains(&op.as_str()) || count.fetch_add(1, Ordering::SeqCst) < n {
+            return Passing::On;
+        }
+        let poisoned = json!({"resp": "rejected", "op": op, "code": "poisoned", "disposition": "halt"}).to_string();
+        match met {
+            Met::Lost => Passing::Lost,
+            Met::AnswerLost => Passing::AnswerLost,
+            Met::Halted => Passing::Answered(200, poisoned),
+            Met::HaltedAfter => Passing::AnsweredAfter(200, poisoned),
+        }
+    });
+}
+
+/// A change with an edit in each of two files that the project has altered, one of which
+/// meets it where `meeting`, and one in a file that it has not: with its newest state.
+fn behind(meeting: bool) -> (Made, String) {
+    let made = made();
+    made.edit("a.txt", "red", "blue");
+    made.edit("b.txt", "alpha", "ALPHA");
+    made.edit("c.txt", "second", "2nd");
+    made.lands("a.txt", A, &[Lines(1, 4), New("five WHITE clouds\n")]);
+    let state = if meeting { made.lands("b.txt", B, &[New("aleph\n"), Lines(2, 3)]) } else { made.lands("b.txt", B, &[Lines(1, 2), New("GAMMA\n")]) };
+    (made, state)
+}
+
+/// A move that is stopped at any of its writes leaves the change as it was or moved whole,
+/// and says no more than is known; the same line ends with one move.
+fn stopped_at(met: Met, meeting: bool) {
+    // Two drafts made and filled, and the document.
+    side_by_side((0..5).collect(), |n| {
+        let what = format!("{met:?}, write {n}, meeting {meeting}");
+        let (made, state) = behind(meeting);
+        let change = made.change.clone();
+        let (was, before) = (made.as_it_is(&change), made.change_as_kept(&change));
+        meets(&made, n, met);
+        let run = made.update(&change);
+        made.stand.under(|_, _| Passing::On);
+        let now = made.change_as_kept(&change);
+        let is_moved = now.document().state == state;
+        if !is_moved {
+            assert_eq!((now.document(), made.as_it_is(&change)), (before.document(), was.clone()), "{what}");
+        }
+        assert!(!run.err.contains("the board refused"), "{what}: {run:?}");
+        assert_eq!(is_moved, n == 4 && matches!(met, Met::AnswerLost | Met::HaltedAfter), "{what}");
+        assert_eq!((run.code == 4 && run.out.is_empty(), run.code), (!is_moved, if !is_moved { 4 } else if meeting { 3 } else { 0 }), "{what}: {run:?}");
+        if is_moved {
+            // The change itself was read, and says it.
+            assert!(run.out.contains(&format!("to {state}")), "{what}: {run:?}");
+        } else if n == 4 {
+            assert!(run.err.contains(&format!("whether the change {change} is moved to the state {state} is not known")) && !run.err.contains("othing was written"), "{what}: {}", run.err);
+        } else {
+            assert!(run.err.contains(&format!("The change {change} stands where it was, over the state {}", before.document().state)), "{what}: {}", run.err);
+        }
+        // The same line, where the last one has not said all; else the way back of that.
+        let again = if is_moved && meeting { run } else { made.update(&change) };
+        assert_eq!(again.code, if meeting { 3 } else { 0 }, "{what}: {again:?}");
+        let now = made.change_as_kept(&change);
+        assert_eq!((now.document().state.as_str(), now.document().places.len()), (state.as_str(), usize::from(meeting)), "{what}");
+        assert_eq!((made.reads(&change, "a.txt"), made.reads(&change, "b.txt"), made.reads(&change, "c.txt")), (NEXT_A.replace("red", "blue"), if meeting { "aleph\nbeta\ngamma\n" } else { "ALPHA\nbeta\nGAMMA\n" }.to_string(), "first\n2nd\nthird\n".to_string()), "{what}");
+        // Whatever was told, the line that takes all of it back is given now.
+        let restored = made.types(&line(&again, "skep restore"));
+        assert_eq!((restored.code, made.as_it_is(&change)), (0, was), "{what}: {restored:?}");
+    });
+}
+
+/// Runs `one` for each of `all`, a few at one time.
+fn side_by_side<T: Send>(all: Vec<T>, one: impl Fn(T) + Sync) {
+    let all = Mutex::new(all.into_iter());
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| loop {
+                let Some(next) = all.lock().unwrap().next() else { break };
+                one(next);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_move_that_is_cut_off_at_any_write_is_made_or_not_there() {
+    stopped_at(Met::Lost, false);
+}
+
+#[test]
+fn a_move_whose_answers_are_lost_is_found_by_the_same_line() {
+    stopped_at(Met::AnswerLost, false);
+}
+
+#[test]
+fn a_move_that_left_something_out_and_was_cut_off_names_the_place_once() {
+    stopped_at(Met::AnswerLost, true);
+}
+
+#[test]
+fn a_board_that_halts_under_a_move_has_refused_nothing() {
+    stopped_at(Met::Halted, false);
+}
+
+#[test]
+fn a_board_that_halts_behind_a_move_leaves_it_known_to_the_next_line() {
+    stopped_at(Met::HaltedAfter, true);
+}
+
+/// Runs `theirs` by a second program at the write number `n` of what goes through the door,
+/// ahead of it, or behind it and ahead of the request that follows: what came of it.
+fn meanwhile(made: &Made, n: usize, ahead: bool, theirs: Vec<String>) -> Arc<Mutex<Option<Run>>> {
+    let second = second_program(&made.stand);
+    let (count, came): (_, Arc<Mutex<Option<Run>>>) = (AtomicUsize::new(0), Arc::default());
+    let kept = Arc::clone(&came);
+    made.stand.under(move |_, body| {
+        let is_write = WRITES.contains(&op_of(body).as_str());
+        let met = count.fetch_add(usize::from(is_write), Ordering::SeqCst);
+        let mut run = kept.lock().unwrap();
+        if run.is_none() && if ahead { is_write && met == n } else { met == n + 1 } {
+            *run = Some(second(&theirs.iter().map(String::as_str).collect::<Vec<_>>()));
+        }
+        Passing::On
+    });
+    came
+}
+
+/// At each write of a move a second program edits a file that is being moved, one that
+/// stays, or moves the change itself. All of an edit is in the change over the newer state,
+/// and both programs say so; and of two moves one is made.
+fn beside(what_it_does: &'static str) {
+    side_by_side((0..5).flat_map(|n| [(n, true), (n, false)]).collect(), |(n, ahead)| {
+        let what = format!("{what_it_does}, write {n}, ahead {ahead}");
+        let (made, state) = behind(false);
+        let change = made.change.clone();
+        let (line, path, word) = match what_it_does {
+            "the same file" => (&["edit-text", "a.txt", "--old", "grey", "--new", "gray"][..], "a.txt", "gray"),
+            "a file that stays" => (&["edit-text", "c.txt", "--old", "first", "--new", "1st"][..], "c.txt", "1st"),
+            _ => (&["change", "update"][..], "a.txt", "blue"),
+        };
+        let theirs = meanwhile(&made, n, ahead, line.iter().chain(&["--change", &change]).map(ToString::to_string).collect());
+        let own = made.update(&change);
+        made.stand.under(|_, _| Passing::On);
+        let theirs = theirs.lock().unwrap().take().unwrap_or_else(|| panic!("{what}: it never came to that"));
+        assert_eq!((own.code, theirs.code, made.change_as_kept(&change).document().state.as_str()), (0, 0, state.as_str()), "{what}: {own:?} {theirs:?}");
+        assert!(made.reads(&change, path).contains(word), "{what}");
+        if what_it_does == "the change itself" {
+            let there = [&own, &theirs].iter().filter(|run| run.out.contains("nothing to move")).count();
+            assert_eq!(there, 1, "{what}: of two moves one is made");
+        }
+        // Nothing of the maker's earlier edits is gone, nor of the project's.
+        let now = ["a.txt", "b.txt", "c.txt"].map(|path| made.reads(&change, path));
+        assert!(now[0].contains("blue") && now[0].contains("WHITE") && now[1] == "ALPHA\nbeta\nGAMMA\n" && now[2].contains("2nd"), "{what}: {now:?}");
+    });
+}
+
+/// An edit by the older draft's own address, which the change does not count: ahead of the
+/// last look it keeps the change from being moved, and behind that the move names it.
+#[test]
+fn an_edit_in_an_older_draft_while_it_is_replaced_is_named() {
+    side_by_side((0..5).collect(), |n| {
+        let (made, state) = behind(false);
+        let change = made.change.clone();
+        let older = made.as_it_is(&change)[0].1.clone();
+        let theirs = meanwhile(&made, n, true, ["edit-text", &older, "--old", "grey", "--new", "gray"].map(str::to_string).to_vec());
+        let own = made.update(&change);
+        made.stand.under(|_, _| Passing::On);
+        let theirs = theirs.lock().unwrap().take().expect("it ran");
+        assert_eq!((own.code, theirs.code), (3, 0), "{n}: {own:?} {theirs:?}");
+        let is_moved = made.change_as_kept(&change).document().state == state;
+        assert_eq!(is_moved, n == 4, "{n}");
+        if is_moved {
+            assert!(own.err.contains(&format!("what it put there is in {older} and NOT in the change")) && !made.reads(&change, "a.txt").contains("gray"), "{n}: {own:?}");
+        } else {
+            assert!(own.err.contains("a change is moved only while it is whole") && made.reads(&change, "a.txt").contains("gray"), "{n}: {own:?}");
+        }
+    });
+}
+
+/// The change is moved by a second program at each write of an edit: the edit is in the
+/// change over the newer state, or its own answer says that it is not and which draft holds
+/// it. The same line then puts it in.
+#[test]
+fn an_edit_that_the_change_is_moved_away_from_says_so() {
+    for (path, old, new, writes) in [("a.txt", "grey", "gray", 3), ("a.txt", "two grey walls\n", "", 2)] {
+        side_by_side((0..writes).flat_map(|n| [(n, true), (n, false)]).collect(), |(n, ahead)| {
+            let what = format!("{path}, write {n}, ahead {ahead}");
+            let (made, state) = behind(false);
+            let change = made.change.clone();
+            let theirs = meanwhile(&made, n, ahead, ["change", "update", "--change", &change].map(str::to_string).to_vec());
+            let own = made.edit_of(&change, path, old, new);
+            made.stand.under(|_, _| Passing::On);
+            let Some(theirs) = theirs.lock().unwrap().take() else { return assert!(!ahead && n + 1 == writes, "{what}") };
+            let is_in = || !made.reads(&change, path).contains(old.trim_end());
+            let is_moved = made.change_as_kept(&change).document().state == state;
+            assert_eq!(theirs.code == 0, is_moved, "{what}: {theirs:?}");
+            if own.code != 0 {
+                assert!(own.code == 3 && is_moved && !is_in() && own.err.contains("which is no part of the change"), "{what}: {own:?} {theirs:?}");
+                assert_eq!(made.edit_of(&change, path, old, new).code, 0, "{what}");
+            }
+            assert!(is_in(), "{what}: lost, and nobody says so: {own:?} {theirs:?}");
+        });
+    }
+}
+
+#[test]
+fn an_edit_of_a_file_that_is_being_moved_is_never_lost_unsaid() {
+    beside("the same file");
+}
+
+#[test]
+fn an_edit_of_a_file_that_stays_where_it_is_goes_along() {
+    beside("a file that stays");
+}
+
+#[test]
+fn of_two_moves_at_one_moment_one_is_made() {
+    beside("the change itself");
+}
+
+/// What is asked of a change by a word that is no act is told all that can be done with one;
+/// a flag of another act is refused at this one, and a word that an act does not take at
+/// each, before a board is asked.
+#[test]
+fn what_can_be_done_with_a_change_is_named() {
+    for (args, code) in [(&["change", "list"][..], 3), (&["change", "rebase"], 2), (&["change"], 2)] {
+        let run = crate::common::skep(args, &[], None);
+        assert_eq!(run.code, code, "{run:?}");
+        for act in ["skep edit-text <path>", "skep diff", "skep read-lines <path>", "skep export", "skep change mend", "skep change update", "skep seal -m <summary>", "skep change show <seal>", "can be left out in a folder of the change"] {
+            assert!(run.err.contains(act), "`{act}`: {}", run.err);
+        }
+    }
+    for act in ["new", "mend", "update"] {
+        let run = crate::common::skep(&["change", act, "1.0.1.0.64"], &[], None);
+        assert!(run.code == 2 && run.err.contains(&format!("`skep change {act}` takes nothing behind it but its flags: `1.0.1.0.64` is one too many")), "{run:?}");
+    }
+    for flag in ["--hidden", "-m=x", "--keep=a", "--as-of=3"] {
+        let flag: Vec<&str> = flag.split('=').collect();
+        let run = crate::common::skep(&[&["change", "update"], &flag[..]].concat(), &[], None);
+        assert!(run.code == 2 && run.err.contains(flag[0]), "{run:?}");
+    }
+}

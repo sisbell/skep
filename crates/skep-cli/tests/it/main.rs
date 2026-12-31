@@ -90,7 +90,11 @@
 //! `unsealed` drives the lines that would
 //! let out something of a change by hand — a share of the draft of its new
 //! words, a merge that would publish a passage of it — and types the lines that are
-//! given in their place; `tidy` reads the crate's own source for the
+//! given in their place; `updating` drives `skep change update` — a change moved to a later
+//! state of its project, written out there and handed in; a place where both sides met, as it
+//! is shown and as each command then speaks of it; the way back by its printed line, at once
+//! and after an edit that the change counts or does not; and a move that is stopped at each
+//! of its writes, or that a second program edits into; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
 mod allow;
@@ -125,3 +129,4 @@ mod showing;
 mod tidy;
 mod trees;
 mod unsealed;
+mod updating;

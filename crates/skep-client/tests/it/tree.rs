@@ -43,6 +43,7 @@ mod export;
 mod import;
 mod judging;
 mod reading;
+mod updating;
 
 const ACCOUNT: &str = "1.0.1";
 const LISTING: &str = "1.0.1.0.1";

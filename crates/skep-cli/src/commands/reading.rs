@@ -118,6 +118,15 @@ impl Unread {
         self
     }
 
+    /// Returns the same with `ahead` said before it, where nothing is printed yet that says
+    /// it.
+    pub(super) fn behind(mut self, ahead: &[String]) -> Unread {
+        if let (Stop::Ended { said, .. }, false) = (&mut *self.stop, self.printed) {
+            *said = [ahead, std::slice::from_ref(said)].concat().join("\n  ");
+        }
+        self
+    }
+
     /// Returns the refusal of something that was read: beneath it stands of what,
     /// `read` naming it as the first line of an answer does, and then `beside`,
     /// what an answer says beside it (TREE-RECORD-1330).

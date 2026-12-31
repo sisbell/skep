@@ -304,6 +304,10 @@ pub struct Left {
     pub apart: bool,
 }
 
+/// The files of a change that are another in a later state of its project: each path, with
+/// the one that it has there, `None` where the file is gone.
+pub type Others = Vec<(String, Option<String>)>;
+
 /// What a run did, and what stands after it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Answer {
@@ -326,6 +330,10 @@ pub struct Answer {
     pub before: Option<Base>,
     /// The change that is laid over the state; `None` where the folder is in none.
     pub change: Option<Change>,
+    /// Where the project has another state by now than the one that the change is over,
+    /// which of the change's files are another there. The inner error is that this was
+    /// not read.
+    pub behind: Option<Result<Others, String>>,
     /// Every path written, those of `again` among them.
     pub written: Vec<String>,
     /// Every path removed.
@@ -381,6 +389,7 @@ impl Answer {
             snapshot: None,
             before: None,
             change: None,
+            behind: None,
             written: Vec::new(),
             removed: Vec::new(),
             again: Vec::new(),

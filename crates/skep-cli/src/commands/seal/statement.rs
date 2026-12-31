@@ -14,6 +14,7 @@ use skep_client::change::foreseen::lines::Lines;
 use skep_client::change::foreseen::{Foreseen, Touched};
 use skep_client::change::sealed::says::Moved;
 use skep_client::leak_gate::{checked_json, lines_read, Said};
+use skep_client::tree::read::Found;
 use skep_client::tree::record::{self, Standing};
 
 use super::super::in_change::In;
@@ -220,16 +221,18 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, foreseen: &Foreseen, folder: &
 
 /// Returns what is said of a project that has another state than the change is over by
 /// now, `sealed` saying that the change is handed in.
-pub(super) fn behind(within: &In, current: Option<(&str, bool)>, sealed: bool) -> Option<String> {
-    let (state, is_later) = current?;
+pub(super) fn behind(reading: &Reading, within: &In, current: Option<&Found>, sealed: bool) -> Option<String> {
+    let current = current?;
+    let (state, moves) = (&current.acted.snapshot, within.moves(reading, current));
+    let is_later = current.state.at().zip(within.found.state.at()).is_none_or(|(now, own)| now > own);
     let so = if sealed { "so this one, sealed as it is, cannot land" } else { "so this one, sealed as it is, could not land" };
-    Some(format!("The project has {} state by now, {state}. A change lands only over the state that it was made over, {}, {so}, and this build cannot move it to the newer one.", if is_later { "a later" } else { "another" }, within.state()))
+    Some(format!("The project has {} state by now, {state}. A change lands only over the state that it was made over, {}, {so}. {} What was moved can then land by a new seal alone.", if is_later { "a later" } else { "another" }, within.state(), moves))
 }
 
 /// Returns what speaks against a seal now, each by itself (CHANGE-SETS-1369).
 fn all_against(reading: &Reading, within: &In, folder: &Folder) -> Vec<String> {
     let mut said = Vec::new();
-    said.extend(behind(within, within.later.as_ref().map(|later| (later.acted.snapshot.as_str(), later.state.at().zip(within.found.state.at()).is_none_or(|(now, own)| now > own))), false));
+    said.extend(behind(reading, within, within.later.as_ref(), false));
     said.push("This build lands no change, so nobody can let this one in with it yet. And any other change of the project that lands first, on whatever lines, leaves this one to be moved to the new state and sealed again.".to_string());
     said.push("Nothing was run over it: no build and no test of the project. A seal would say so to everybody.".to_string());
     said.extend(of_the_folder(reading, within, folder));

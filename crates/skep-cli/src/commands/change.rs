@@ -1,6 +1,7 @@
 //! `skep change new`, the thirty-fourth command, over `skep_client::change`: a change
 //! of a project begun, in private (SOURCE-CLIENT-1139). `skep change mend` is the
-//! module `mend`'s, and `skep change show` the module `show`'s.
+//! module `mend`'s, `skep change show` the module `show`'s, and `skep change update` the
+//! module `update`'s.
 //!
 //! **Hidden, where that is asked for.** `--hidden` begins a change that nobody else is
 //! told of. By the design a line without it begins one that everybody sees from its
@@ -44,6 +45,7 @@ use super::reading::{a_tree, document_text, ended, inert, joined, named, prints,
 use super::mend::mends;
 use super::share::confirm_by;
 use super::show::shows;
+use super::update::updates;
 use super::{clipped, has_terminal, talk, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
@@ -61,13 +63,17 @@ const NOTHING: &str = "Nothing was written.";
 const BEGIN: &str = "begin";
 
 /// What later builds do with a change, and this one does not.
-const LATER: [&str; 5] = ["use", "list", "update", "wait", "give-up"];
+const LATER: [&str; 4] = ["use", "list", "wait", "give-up"];
 
-/// Begins a change, shows one (`show`), or makes one whole (`mend`).
+/// What can be done with a change, each by its line.
+const CAN: &str = "What can be done with one: `skep change new --hidden -m <title>` begins it, `skep edit-text <path>` edits a file in it, `skep diff` shows what it did and `skep read-lines <path>` a file as it has it, `skep export` writes it into a folder, `skep change mend` shows what keeps it from being whole, `skep change update` moves it to the project's newest state, `skep seal -m <summary>` hands it in, and `skep change show <seal>` shows one that was handed in, by the address that `skep seal` gave, to whoever is to judge it. All but the first and the last take `--change <change>`, which can be left out in a folder of the change";
+
+/// Begins a change, shows one (`show`), makes one whole (`mend`), or moves one (`update`).
 ///
 /// # Errors
 ///
-/// [`mends`]' and [`shows`]'; and of a start, in this order: a line that does not say what it must, exit 2; one that asks for
+/// [`shows`]', [`mends`]' and [`updates`]'; a word behind an act that takes none, exit 2;
+/// and of a start, in this order: a line that does not say what it must, exit 2; one that asks for
 /// what this build cannot do; what [`Reading::of`] gives; no project named, and no key;
 /// a project that is not there, that may not be read, that has no state, that is a look
 /// or follows a branch; a yes that is owed; and what became of the writes.
@@ -76,6 +82,7 @@ pub fn change(c: &CommandLine) -> Result<(), Stop> {
         (Some("show"), _) => shows(c),
         (Some(act), Some(other)) => Err(Usage(format!("`skep change {}` takes nothing behind it but its flags: `{}` is one too many", clipped(act), clipped(other))).into()),
         (Some("mend"), _) => ended(c, mends(c)),
+        (Some("update"), _) => ended(c, updates(c)),
         _ => ended(c, begins(c)),
     }
 }
@@ -99,12 +106,13 @@ fn begins(c: &CommandLine) -> Result<(), Unread> {
 fn asked(c: &CommandLine) -> Result<&str, Unread> {
     match c.operand() {
         Some("new") => {}
-        Some(act) if LATER.contains(&act) => return Err(refused(format!("`skep change {act}` is not built yet: `skep change` begins a change, by `{FORM}`, shows one, by `skep change show`, or makes one whole, by `skep change mend`, and does nothing else with one."))),
-        Some(other) => return Err(Usage(format!("{} is nothing that is done with a change: one is begun by `{FORM}`, shown by `skep change show`, and made whole by `skep change mend`", named(clipped(other).as_bytes()))).into()),
-        None => return Err(Usage(format!("what is to be done is required: a change is begun by `{FORM}`, shown by `skep change show`, and made whole by `skep change mend`")).into()),
+        Some(act) if LATER.contains(&act) => return Err(refused(format!("`skep change {act}` is not built yet. {NOTHING} {CAN}."))),
+        Some(other) => return Err(Usage(format!("{} is nothing that is done with a change. {CAN}", named(clipped(other).as_bytes()))).into()),
+        None => return Err(Usage(format!("what is to be done is required. {CAN}")).into()),
     }
     if let Some(flag) = ["--change", "--keep", "--anew", "--as-of"].into_iter().find(|flag| c.value(flag).is_some()) {
-        return Err(Usage(format!("`{flag}` belongs to `skep change mend`, and `skep change new` begins another change")).into());
+        let of = if flag == "--change" { "names a change that stands already" } else { "belongs to `skep change mend`" };
+        return Err(Usage(format!("`{flag}` {of}, and `skep change new` begins another change")).into());
     }
     let title = c.value("-m").ok_or_else(|| Usage(format!("a title is required, by `-m`: `{FORM}`. It says what the change is for")))?;
     let title = change::title(title).map_err(|fault| {
@@ -235,13 +243,14 @@ fn before(reading: &Reading, found: &Found, plan: &Plan, whose: &Whose<'_>) -> V
 
 /// Says which changes the maker has open on the project.
 fn opened(plan: &Plan) -> Vec<String> {
-    let Plan { open, account, .. } = plan;
+    let Plan { open, account, left_out, .. } = plan;
     if open.is_empty() {
         return Vec::new();
     }
     let (count, them) = if open.len() == 1 { ("one change".to_string(), "it") } else { (format!("{} changes", open.len()), "them") };
     let mut said = vec![format!("{account} has {count} open on this project already. The new one is another, and holds nothing of {them}:")];
     said.extend(open.iter().map(|Open { address, title }| match title {
+        Ok(title) if left_out.contains(address) => format!("  {address}  {}  (NOT whole: a move left something out of it, which `skep change mend --change {address}` names)", inert(title).0),
         Ok(title) => format!("  {address}  {}", inert(title).0),
         Err(NoTitle::Unknown(fault)) => format!("  {address}  is not read by this build, which writes nothing in it: {fault}. A build of skep that knows this can go on with it."),
         Err(NoTitle::NotThere { address: at }) => format!("  {address}  has no title that can be read: its document says that it stands at {at}"),

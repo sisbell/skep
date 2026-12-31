@@ -47,7 +47,7 @@ use super::foreseen::composed::{spelled, Composed};
 use super::foreseen::lines::others;
 use super::foreseen::{edition_of, made_by, Foreseen, Ready};
 use super::sealed::{self, Sealed};
-use super::{acked_addr, acked_at, id, read, types_all, write, Kept, NotEntered, Unread, Unwritten, TRIES};
+use super::{acked_addr, acked_at, id, not_halted, read, types_all, write, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::address::{account_of, document_of};
 use crate::allow::Lines as OwnersLines;
 use crate::board::frames::{self, Content, T_FOR_TREE, T_READ_WITH};
@@ -236,13 +236,9 @@ impl From<NotSigned> for Why {
     }
 }
 
-/// Takes the answer of a board that has halted for no refusal: what it was sent may stand
-/// once it is started again.
+/// Returns why a write was not made ([`not_halted`]).
 fn halted(unwritten: Unwritten) -> Why {
-    Why::Unwritten(match unwritten {
-        Unwritten::Refused(rejection, _) if rejection.code() == "poisoned" => Unwritten::Unknown("the board has halted (`poisoned`): it takes no write until whoever runs it starts it again, and what it was sent before may stand then".to_string()),
-        unwritten => unwritten,
-    })
+    Why::Unwritten(not_halted(unwritten))
 }
 
 impl Run<'_, '_> {
@@ -436,13 +432,18 @@ pub struct Since {
 ///
 /// # Errors
 ///
-/// What fails of a read, and a change or a seal that does not read by now, as a clause.
+/// What fails of a read, and a change or a seal that does not read by now, as a clause. So
+/// is a change that was moved to another state since: its files have the project's new
+/// lines too, which the seal lacks and nobody edited.
 pub fn edited_since(by: &By<'_>, reader: &mut Reader<'_>, change: &str, sealed: &Sealed) -> Result<Vec<Since>, String> {
     let said = |refusal: Refusal| refusal.to_string();
     let kept = read(reader, change).map_err(|unread| match unread {
         Unread::Refused(refusal) => refusal.to_string(),
         Unread::Unknown(fault) => fault.to_string(),
     })?;
+    if kept.document().state != sealed.says.state {
+        return Err(format!("the change was moved to the state {} of the project since, so its files hold lines of the project's too that this seal does not have", kept.document().state));
+    }
     let own = &kept.document().files;
     let named: Vec<crate::tree::names::File> = own.iter().map(|file| crate::tree::names::File { path: String::new(), link: String::new(), document: file.draft.clone(), version: None, executable: None }).collect();
     let changed = reader.changed_at(&named.iter().collect::<Vec<_>>()).map_err(said)?;

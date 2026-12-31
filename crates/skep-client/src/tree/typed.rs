@@ -351,6 +351,12 @@ impl Typed {
         format!("skep export --change {}{}", shell_word(change), self.settings.words())
     }
 
+    /// Returns the line that shows what keeps the change at `change`, of the project
+    /// `tree`, from being whole.
+    pub fn mends(&self, change: &str, tree: &str) -> String {
+        format!("skep change mend --change {} --tree {}{}", shell_word(change), shell_word(tree), self.settings.words())
+    }
+
     /// Returns the line that exports `tree` into the folder at `into`, at the
     /// snapshot `at` where one is named.
     pub fn exports(&self, tree: &str, into: &Path, at: Option<&str>) -> String {

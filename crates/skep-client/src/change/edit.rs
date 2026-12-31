@@ -53,6 +53,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::document::{Fault, File};
+use super::doubt::WRITES;
 use super::{acked_addr, acked_at, id, read, types, write, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::board::frames;
 use crate::board::{Answer as Answered, AtAnswer, Board, ChangesAnswer, ChangesQuery, Rejection, Token, Walked};
@@ -67,9 +68,6 @@ use crate::tree::source::class::is_text;
 /// wrote in the draft, and how long is waited before each.
 const WAITS: usize = 5;
 const WAIT: Duration = Duration::from_millis(200);
-
-/// The writes that change what a draft holds, by the change feed's names for them.
-const WRITES: [&str; 8] = ["insert", "copy", "reinstate", "delete", "rearrange", "edit", "set_arrangement", "publish"];
 
 /// The file that is edited, and the change that it is edited in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

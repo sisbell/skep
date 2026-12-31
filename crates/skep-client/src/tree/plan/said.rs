@@ -984,7 +984,7 @@ pub(in crate::tree) fn day(time: u64) -> String {
 }
 
 /// Returns `time` as `2026-12-24 at 17:31 UTC`.
-pub(in crate::tree) fn clock(time: u64) -> String {
+pub fn clock(time: u64) -> String {
     let minutes = time / 60_000 % 1_440;
     format!("{} at {:02}:{:02} UTC", day(time), minutes / 60, minutes % 60)
 }

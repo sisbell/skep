@@ -73,7 +73,7 @@ paths, and `skep read-lines <path> --tree <project>` the lines of one file, with
 their numbers; `skep change new --hidden -m <title>` begins a private change of a
 project, `skep edit-text <path> --change <change>` edits a file in it by exact words,
 and `skep diff --change <change>` shows what it did so far; both take a private draft
-by its address too; `skep seal --dry-run -m <summary>` shows what handing the change in
+by its address too; `skep change mend` settles what a stop left half done in one; `skep seal --dry-run -m <summary>` shows what handing the change in
 would make public, which this build cannot do yet; and `skep export <tree> <folder>` writes a tree's files out again, for a build or
 a test, and later brings the folder up to date. `skep help` lists every
 command, and `skep help <command>` says what one does and which flags it has.

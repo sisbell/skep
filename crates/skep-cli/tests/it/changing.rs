@@ -25,19 +25,19 @@ use crate::hire::{agent_keygen, claimed, hired};
 use crate::import::{document_of, op_of, typed, Stand};
 use crate::merge::{Rig, Staged};
 
-const A: &str = "one red door\ntwo grey walls\nthree green trees\nfour black cats\nfive white clouds\n";
+pub const A: &str = "one red door\ntwo grey walls\nthree green trees\nfour black cats\nfive white clouds\n";
 const FILES: [(&str, &[u8]); 4] = [("a.txt", A.as_bytes()), ("src/b.txt", b"alpha\nbeta\ngamma\n"), ("src/c.txt", b"first\nsecond\nthird\n"), ("logo.png", b"\x89PNG\0\0")];
 
 /// A project of [`FILES`], its folder, and a change of it.
-struct Made {
-    stand: Stand,
-    folder: PathBuf,
-    project: String,
-    change: String,
+pub struct Made {
+    pub stand: Stand,
+    pub folder: PathBuf,
+    pub project: String,
+    pub change: String,
 }
 
 impl Made {
-    fn new() -> Made {
+    pub fn new() -> Made {
         let stand = Stand::new();
         let folder = stand.folder("project", &FILES);
         let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
@@ -46,26 +46,26 @@ impl Made {
     }
 
     /// Another change of the same project.
-    fn another(&self) -> String {
+    pub fn another(&self) -> String {
         begun(&new(&self.stand, &["--hidden", "-m", "x", "--tree", &self.project]))
     }
 
     /// Runs a line outside of any folder, in the change `change`.
-    fn on(&self, change: &str, args: &[&str]) -> Run {
+    pub fn on(&self, change: &str, args: &[&str]) -> Run {
         skep(&[args, &["--change", change, "--tree", &self.project, "--board", &self.stand.at, "--dir", s(&self.stand.store)]].concat(), &[], None)
     }
 
-    fn edit(&self, change: &str, path: &str, old: &str, new: &str) -> Run {
+    pub fn edit(&self, change: &str, path: &str, old: &str, new: &str) -> Run {
         self.on(change, &["edit-text", path, "--old", old, "--new", new])
     }
 
     /// The file at `path` as `change` has it, by `read-lines`.
-    fn reads(&self, change: &str, path: &str) -> String {
+    pub fn reads(&self, change: &str, path: &str) -> String {
         let document = document_of(&self.on(change, &["read-lines", path, "--json"]));
         document["lines"].as_array().unwrap_or_else(|| panic!("{document}")).iter().map(|line| line["text"].as_str().unwrap()).collect()
     }
 
-    fn is_whole(&self, change: &str) -> bool {
+    pub fn is_whole(&self, change: &str) -> bool {
         self.stand.asked(|board, token| {
             let reader = Reader::new(board, Some(token));
             doubts(&reader, &read(&reader, change).unwrap()).unwrap().is_empty()
@@ -73,12 +73,12 @@ impl Made {
     }
 
     /// The file at `path` as the project's current state names it.
-    fn file(&self, path: &str) -> File {
+    pub fn file(&self, path: &str) -> File {
         self.stand.asked(|board, token| file_of(board, token, &self.project, path))
     }
 
     /// The draft that `change` names for the file at `path`.
-    fn draft(&self, change: &str, path: &str) -> String {
+    pub fn draft(&self, change: &str, path: &str) -> String {
         let file = self.file(path).document;
         self.stand.asked(|board, token| read(&Reader::new(board, Some(token)), change).unwrap().document().files.iter().find(|own| own.file == file).expect("an entry").draft.clone())
     }
@@ -333,7 +333,7 @@ fn is_a_write(body: &[u8]) -> bool {
 
 /// Lets `count - 1` writes on, and cuts everything off at the next: before the board has
 /// it, or with its answer lost.
-fn cut(stand: &Stand, count: usize, lost_answer: bool) {
+pub fn cut(stand: &Stand, count: usize, lost_answer: bool) {
     let mut met = 0;
     stand.under(move |_, body| {
         met += usize::from(is_a_write(body));
@@ -374,7 +374,9 @@ fn cut_off_at_each_write(old: &str, new: &str, count: usize) {
             assert_eq!(made.is_whole(&change), is_whole, "{what}");
             for run in [made.on(&change, &["diff"]), made.on(&change, &["read-lines", "src/b.txt"]), made.edit(&change, "src/b.txt", "gamma", "gamma")] {
                 assert_eq!(run.err.contains(&format!("The change {change} is NOT whole.")) && run.err.contains("in a.txt (written at position "), !is_whole, "{what}: {run:?}");
-                assert!(!run.err.contains("change mend"), "{run:?}");
+                // The line that was stopped is named first, and then the one that needs none.
+                let (own, mend) = (run.err.find("The line that wrote it, typed again, finishes it"), run.err.find("`skep change mend --change "));
+                assert!(if is_whole { (own, mend) == (None, None) } else { own.is_some() && own < mend }, "{what}: {run:?}");
             }
             if is_in {
                 assert!(!stopped.err.contains("Nothing was written") && !stopped.err.contains("Nothing of this edit"), "{what}: {stopped:?}");

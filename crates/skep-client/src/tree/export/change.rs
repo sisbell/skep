@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 
 use crate::address::{account_of, document_of};
 use crate::change::document::{Fault, File, Met};
+use crate::change::doubt::{looks, Look, Why};
 use crate::change::whole::{whole, NotWhole};
 use crate::change::{Kept, Unread};
 use crate::tree::read::{Found, Reader, Refusal};
@@ -112,11 +113,8 @@ impl Run<'_> {
                 self.answer.change = Some(self.titled(&kept, reader).map_err(read)?);
                 // Their paths are the state's to tell.
                 let found = self.over(&kept, tree, reader)?;
-                let which = if files.len() == 1 { "an edit of one file".to_string() } else { format!("edits of {} files", files.len()) };
-                let said = format!(
-                    "{} is not whole: {which} was stopped before the change had it, or is still at work. Nothing is written of a change that is not whole. The line of that edit, typed again, finishes it; and then this one writes the change.",
-                    capital(&self.answer.change.as_ref().map(Change::named).unwrap_or_default())
-                );
+                let (looks, _) = looks(reader, &kept, found.state.at()).map_err(read)?;
+                let said = self.not_whole(&looks, files.len(), &self.answer.typed.mends(change, tree));
                 let paths = files.iter().map(|file| moved(file, &found)).collect();
                 // A board that was put back lacks the edits too.
                 return Err((Stop::Refused { said: vec![said], paths }, true));
@@ -130,6 +128,30 @@ impl Run<'_> {
             return Err((Stop::Refused { said: vec![format!("The change {change} edits what the state it is over, {}, does not have, so this build does not know what it is. Nothing of it is written.", acted.snapshot)], paths: strange }, false));
         }
         Ok(Laid { kept, found: Found { state: state.laid_over(&drafts), acted, others } })
+    }
+
+    /// Says that the change is not whole, and what gets on: the line of an edit that was
+    /// stopped, typed again, and then `mends`; or that one alone, where no such line
+    /// finishes anything. `looks` are its `files` files in doubt, as they were looked at.
+    fn not_whole(&self, looks: &[Look], files: usize, mends: &str) -> String {
+        let named = capital(&self.answer.change.as_ref().map(Change::named).unwrap_or_default());
+        let count = |n: usize, one: &str, many: &str| if n == 1 { format!("{one} of one file") } else { format!("{many} of {n} files") };
+        let of = |why: Why| looks.iter().filter(|look| look.why == why).count();
+        let (put_back, lost) = (of(Why::PutBack), of(Why::NotKept) + of(Why::Gone));
+        // One that was finished meanwhile is told of as an edit at work.
+        let written = files.saturating_sub(put_back + lost);
+        let mut why = Vec::new();
+        if written > 0 {
+            why.push(format!("{} {} stopped before the change had it, or is still at work", count(written, "an edit", "edits"), if written == 1 { "was" } else { "were" }));
+        }
+        if put_back > 0 {
+            why.push(format!("{} put back, and the change does not count that yet", count(put_back, "the draft", "the drafts") + if put_back == 1 { " was" } else { " were" }));
+        }
+        if lost > 0 {
+            why.push(format!("{} written in since, and the board no longer keeps how it stood", count(lost, "the draft", "the drafts") + if lost == 1 { " was" } else { " were" }));
+        }
+        let gets_on = if written > 0 { format!("The line of that edit, typed again, finishes it; and then this one writes the change. Without that line, or where it does not: `{mends}` shows what is in doubt, and how it is settled.") } else { format!("No line typed again finishes that. `{mends}` shows what is in doubt, and how it is settled; and then this line writes the change.") };
+        format!("{named} is not whole: {}. Nothing is written of a change that is not whole. {gets_on}", why.join("; "))
     }
 
     /// Finds the state that `kept` is made over, a state of `tree`.
@@ -163,7 +185,11 @@ impl Run<'_> {
     fn edited_meanwhile(&self, paths: Vec<RefusedPath>) -> Stop {
         let named = self.answer.change.as_ref().map(Change::named).unwrap_or_default();
         Stop::NotRead {
-            said: format!("{} was edited while this run read it, so nothing of it was written. The same line writes it once that edit is done; where the edit was stopped, its own line, typed again, finishes it first.", capital(&named)),
+            said: format!(
+                "{} was edited while this run read it, so nothing of it was written. The same line writes it once that edit is done; where the edit was stopped, its own line, typed again, finishes it first. Without that line, `{}` shows what is in doubt, and how it is settled.",
+                capital(&named),
+                self.answer.typed.mends(self.answer.change.as_ref().map_or("", |change| &change.address), self.answer.tree.as_deref().unwrap_or("<project>"))
+            ),
             paths,
             lost: false,
             halt: None,

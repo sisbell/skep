@@ -74,7 +74,7 @@ pub const MAX_NEW_BYTES: usize = 1 << 18;
 ///
 /// The board clips a region to the arrangement, so one read over it answers
 /// every ispan the document arranges, whatever its extent.
-pub(super) const WHOLE_CONTENT: u64 = u64::MAX;
+pub(crate) const WHOLE_CONTENT: u64 = u64::MAX;
 
 /// The calls that an edit or a comparison makes.
 pub trait Calls {
@@ -721,7 +721,7 @@ pub(super) fn answer_too_long(refusal: &impl Fault) -> bool {
 /// between the reads — and `unread` for an answer that is no extent and no
 /// delivery. The outer one is the board's or the caller's refusal of a read,
 /// a part's for its size only where the part is one position.
-pub(crate) fn read<C: Calls>(calls: &C, doc: &str) -> Result<Result<Read, Answer>, C::Refusal> {
+pub fn read<C: Calls>(calls: &C, doc: &str) -> Result<Result<Read, Answer>, C::Refusal> {
     let set = calls.op(frames::span_set(doc))?;
     let (Some(as_of), Some(extent)) = (set["as_of"].as_u64(), content_extent(&set)) else {
         return Ok(Err(unread(doc, "retrieve_doc_v_span_set")));

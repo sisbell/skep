@@ -65,7 +65,9 @@
 //! `i_start`, `width`), `extent` and `covered` (the state's positions, and
 //! how many a record re-composed), `marker` (the merge marker as it stands,
 //! `{at, head, head_copied, sides}`, else null), `restore` (the line that puts
-//! the restore back). `--json` is every command's flag and changes nothing here:
+//! the restore back), and where the draft is that of a file in a change of a project
+//! `in_change`, which says that the change is not whole now, and gives the line that
+//! shows and settles it. `--json` is every command's flag and changes nothing here:
 //! the report is JSON always.
 
 use serde_json::{json, Value};
@@ -85,6 +87,7 @@ use super::{
     board_of, data_verbatim, key_named, known_flags, principal_or_bound, refused, select_key, store_of, talk,
     Step, Stop,
 };
+use super::texting::of_a_change;
 use crate::args::{CommandLine, Usage};
 
 /// What the command line asks, judged whole before any socket opens.
@@ -209,6 +212,10 @@ fn run(board: &Board, session: &Session<'_>, asked: &Asked, known: &str) -> Resu
     say_restored(&restored, &back);
     let mut report = report(&p, &restored)?;
     report["restore"] = json!(back);
+    if let Some(of) = of_a_change(board, session.token(), session.account(), &draft.to_string(), &format!(" {known}")) {
+        talk(&of.said);
+        report["in_change"] = of.facts;
+    }
     data_verbatim(report.to_string().as_bytes())?;
     Ok(())
 }

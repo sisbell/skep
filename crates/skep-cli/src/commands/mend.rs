@@ -1,0 +1,462 @@
+//! `skep change mend`, over `skep_client::change::{doubt, mend}`: what keeps a change from
+//! being whole, and the word of its maker that settles it (SOURCE-CLIENT-1588).
+//!
+//! **Which change.** The one that `--change` names, else the one of the folder that the
+//! line is typed in, by the rules of `in_change`. It is the caller's own.
+//!
+//! **What it shows, and writes nothing.** Of each file whose draft has changed since the
+//! position that the change's document gives for it: what has changed since, as `diff`
+//! shows it; when it was last written, and that a run may be at work there still, since no
+//! read tells a stopped run from a live one (SOURCE-CLIENT-1807); and the lines that
+//! settle it, each with the position that the draft was read at (SOURCE-CLIENT-1808). A
+//! change that is whole is told to be.
+//!
+//! **The two ways.** `--keep` counts the draft as it stands (SOURCE-CLIENT-1723). `skep
+//! restore` puts it back as the change had it; that is a write like any other, so the
+//! change is not whole after it, and this command then says that the draft stands as the
+//! change had it, with the line that counts it.
+//!
+//! **Where the board no longer keeps the older text** nothing shows what was written since
+//! (CODE-ORGANIZATION-1127). All that the change did in the file is shown instead, and two
+//! ways are left: to keep it, or `--anew`, by which the file is made again from the state
+//! beneath the change, with none of its edits. The draft that held them stays, private,
+//! and the answer names it. `--anew` is taken there alone.
+//!
+//! **A word holds for what its giver saw** (SOURCE-CLIENT-1225). `--keep` and `--anew` each
+//! settle one file, and need `--as-of`. Where the draft has changed since that position
+//! nothing is written, the file is shown again, and the line ends 3.
+//!
+//! **What it prints.** On stdout a line that names the change, its project, its state and
+//! the position, and beneath it each file with its rows, or the word `kept` or `anew` with
+//! the file; on stderr what is said of each, and its lines. With `--json` one document,
+//! whose `outcome` is `whole`, `in_doubt`, `kept`, `anew`, `counted` where the change
+//! counted the file already, or `changed_since`.
+
+use serde_json::{json, Value};
+use skep_client::board::Token;
+use skep_client::change::document::File as Entry;
+use skep_client::change::doubt::{Look, Why};
+use skep_client::change::mend::{settle, How, NotSettled, Settled};
+use skep_client::change::{self, Unwritten};
+use skep_client::halt::Halt;
+use skep_client::media::MAX_FILE_BYTES;
+use skep_client::sheet::shell_word;
+use skep_client::text::compare::diff_since;
+use skep_client::text::draft::{read as text_of, Calls};
+use skep_client::text::rows::Bounds;
+use skep_client::tree::plan::said::clock;
+use skep_client::tree::read::Reader;
+
+use super::diff::{mapped, Sides};
+use super::in_change::{against, all_anew, asked, find, is_apart, none, of_the_folder, told_as, unknown, In, Told};
+use super::read_lines::{parts, resolved, whole_of};
+use super::reading::{a_tree, as_of, document_text, is_a_document, joined, named, position, prints, On, Reading, Unread};
+use super::texting::Under;
+use super::{clipped, talk};
+use crate::args::{CommandLine, Usage};
+
+/// How the line is typed.
+const FORM: &str = "skep change mend";
+
+/// What a line that failed did not do.
+const UNDONE: &str = "nothing was settled";
+
+/// What is said beneath a refusal.
+const NOTHING: &str = "Nothing was written.";
+
+/// How often the change is read again where it went on changing while it was shown.
+const TRIES: usize = 5;
+
+/// What the maker says of one file.
+struct Word<'c> {
+    /// The file, by its path or by its document's address.
+    what: &'c str,
+    /// Whether it is to be made again, and not kept.
+    anew: bool,
+    /// The position at which it was shown.
+    as_of: u64,
+}
+
+impl Word<'_> {
+    fn flag(&self) -> &'static str {
+        if self.anew { "--anew" } else { "--keep" }
+    }
+}
+
+/// Shows what keeps a change from being whole, or settles one file of it.
+///
+/// # Errors
+///
+/// In this order: a line that does not say what it must, exit 2; what [`Reading::of`]
+/// gives; no change named, exit 2, and no key; what [`find`] gives; a file that the change
+/// does not edit; one that has changed since the position given, which is shown again; and
+/// what became of the write.
+pub(super) fn mends(c: &CommandLine) -> Result<(), Unread> {
+    let word = word_of(c)?;
+    let tree = c.value("--tree").map(a_tree).transpose()?;
+    let change = asked(c)?;
+    let reading = Reading::of(c, On::Project(tree), UNDONE)?;
+    let change = change.or_else(|| of_the_folder(&reading)).ok_or_else(|| none(&reading, "what is made whole is one"))?;
+    let _patiently = reading.board().patiently();
+    let under = Under::open(&reading)?;
+    let made = match &word {
+        None => shows(c, &reading, &under, &change, None),
+        Some(word) => settles(c, &reading, &under, &change, word),
+    };
+    under.close();
+    made.map_err(|unread| unread.knowing(json!({"change": change})).after(&reading.said))
+}
+
+/// Returns what the line says of a file; `None` where it asks to be shown.
+fn word_of(c: &CommandLine) -> Result<Option<Word<'_>>, Usage> {
+    let of_new = ["-m", "--for", "--yes"].into_iter().find(|flag| c.value(flag).is_some()).or_else(|| c.switch("--hidden").then_some("--hidden"));
+    if let Some(flag) = of_new {
+        return Err(Usage(format!("`{flag}` belongs to `skep change new`, and `{FORM}` has no use for it")));
+    }
+    let (what, anew) = match (c.value("--keep"), c.value("--anew")) {
+        (Some(what), _) => (what, false),
+        (None, Some(what)) => (what, true),
+        (None, None) if c.value("--as-of").is_some() => return Err(Usage(format!("`--as-of` says at which position you saw a file, and belongs to `{FORM} --keep <path>`"))),
+        (None, None) => return Ok(None),
+    };
+    let flag = if anew { "--anew" } else { "--keep" };
+    let as_of = c.value("--as-of").ok_or_else(|| Usage(format!("`--as-of <position>` is required beside `{flag}`: the position at which you were shown the file, so that nothing is settled that you have not seen. `{FORM}` shows it, and gives the whole line")))?;
+    let as_of = as_of.parse().map_err(|_| Usage(format!("--as-of: '{}' is no position of the board, a number as `{FORM}` gives it", clipped(as_of))))?;
+    if !is_a_document(what) {
+        parts(what)?;
+    }
+    Ok(Some(Word { what, anew, as_of }))
+}
+
+// ── what is in doubt ──────────────────────────────────────────────────────
+
+/// A file in doubt, as it is told.
+struct Shown {
+    /// Its first line and its rows.
+    text: String,
+    /// What is said of it, with the lines that settle it.
+    said: Vec<String>,
+    facts: Value,
+}
+
+/// Shows each file in doubt, or the one whose document is `only`; nothing is written.
+fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, only: Option<(&str, &str)>) -> Result<(), Unread> {
+    let mut tried = 0;
+    let (within, come, each) = loop {
+        let (within, come) = under.with(|session| {
+            let mut reader = Reader::new(reading.board(), Some(session.token()));
+            let within = looked(reading, &mut reader, session.account(), change)?;
+            let come = position(&reader, &within.found, None);
+            Ok::<_, Unread>((within, come))
+        })?;
+        let mut looks: Vec<(String, &Look)> = within.looks.iter().filter(|look| only.is_none_or(|(document, _)| look.doubt.file.file == document)).map(|look| (within.path_of(reading, &look.doubt.file.file), look)).collect();
+        looks.sort_by(|(one, _), (other, _)| one.cmp(other));
+        let each = looks.iter().map(|(name, look)| shown(c, reading, under, &within, name, look)).collect::<Result<Vec<_>, _>>();
+        tried += 1;
+        // What is said of a file and what is shown of it are to be of one moment.
+        let is_as_read = under.with(|session| {
+            let reader = Reader::new(reading.board(), Some(session.token()));
+            let still = |look: &Look| change::doubts(&reader, &within.kept).is_ok_and(|now| now.contains(&look.doubt));
+            within.kept.since(&reader).map(|since| !since.document && since.files.len() == within.looks.len() && within.looks.iter().all(still)).map_err(|refusal| reading.refused(&reader, refusal))
+        })?;
+        if is_as_read {
+            break (within, come, each?);
+        }
+        if tried == TRIES {
+            return Err(Unread::refused(format!("the change {change} was written in as often as it was read, so a run is at work in it. {NOTHING} Type the same line once that is done.")));
+        }
+    };
+    let files = within.kept.document().files.len();
+    let edits = if files == 1 { "1 file that it edits".to_string() } else { format!("{files} files that it edits") };
+    let is_whole = within.looks.is_empty();
+    let is = if is_whole { format!("whole: the change counts all that stands in the {edits}") } else { format!("NOT whole: {} of the {edits} {} in doubt", within.looks.len(), if within.looks.len() == 1 { "is" } else { "are" }) };
+    let mut said = Vec::new();
+    said.extend(only.map(|(_, why)| why.to_string()));
+    said.extend(each.iter().flat_map(|shown| shown.said.iter().cloned()));
+    if !is_whole {
+        said.push(format!("Nothing was written by this. While a file is in doubt the change is neither written out nor sealed: `{}` writes it out once it is whole.", exports(reading, &within)));
+    }
+    said.extend(within.beside(reading, &[]));
+    if c.switch("--json") {
+        let all: Vec<&String> = reading.said.iter().chain(&said).collect();
+        let outcome = if only.is_some() { "changed_since" } else if is_whole { "whole" } else { "in_doubt" };
+        let files_shown: Vec<&Value> = each.iter().map(|shown| &shown.facts).collect();
+        prints(&document_text(&joined(within.facts(reading, come), json!({"files": files_shown, "edits": files, "outcome": outcome, "said": all, "ending": if only.is_some() { "refused" } else { "done" }}))))?;
+    } else {
+        let text: String = each.iter().map(|shown| shown.text.as_str()).collect();
+        prints(&format!("change {change} of the project {}, over its state {}, {}: {is}\n{text}", within.tree(), within.state(), as_of(come)))?;
+    }
+    said.iter().for_each(talk);
+    Ok(())
+}
+
+/// Finds the change, with the past of each file in doubt: without it nothing is shown, and
+/// nothing is settled.
+fn looked(reading: &Reading, reader: &mut Reader<'_>, account: &str, change: &str) -> Result<In, Unread> {
+    let mut within = find(reading, reader, account, change, true)?;
+    match within.not_looked.take() {
+        None => Ok(within),
+        Some(refusal) => Err(reading.refused(reader, refusal)),
+    }
+}
+
+/// Returns the line that writes the change into a folder of the project.
+fn exports(reading: &Reading, within: &In) -> String {
+    format!("skep export --change {}{}", within.change(), reading.settings.words())
+}
+
+/// The reads of a text as it stood at one position.
+struct Stood<'u, 'r> {
+    under: &'u Under<'r>,
+    at: u64,
+}
+
+impl Calls for Stood<'_, '_> {
+    type Refusal = Halt;
+
+    fn op(&self, frame: Value) -> Result<Value, Halt> {
+        self.under.op(json!({"at": self.at, "frame": frame}))
+    }
+
+    fn changes(&self, doc: &str, since: u64) -> Result<Value, Halt> {
+        self.under.changes(doc, since)
+    }
+
+    fn key(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Compares the draft of the file called `name` with how it stood at `at`, where the
+/// change counted it up to `counted`.
+fn since(c: &CommandLine, reading: &Reading, under: &Under<'_>, name: &str, draft: &str, at: u64, counted: u64) -> Result<Told, Unread> {
+    let halted = |halt: Halt| reading.no_answer(halt);
+    let mut answer = diff_since(under, draft, at, &|before, now| mapped(under, before, now), Bounds::NONE).map_err(halted)?.into_value();
+    if is_apart(&answer) {
+        let before = text_of(&Stood { under, at }, draft).map_err(halted)?;
+        let now = under.with(|session| {
+            let reader = Reader::new(reading.board(), Some(session.token()));
+            reader.text_at(draft, MAX_FILE_BYTES).map_err(|refusal| reading.refused(&reader, refusal))
+        })?;
+        if let (Ok(before), Some(now)) = (before, whole_of(&now.came)) {
+            if before.text.gaps.is_empty() {
+                all_anew(&mut answer, &before.text.bytes, now);
+            }
+        }
+    }
+    let side = format!("the change's own text of it, at position {counted}");
+    told_as(reading, c.switch("--json"), &Sides { is: format!("{name} in the change"), now: draft, since: &side }, name, answer)
+}
+
+/// Shows a file in doubt, with the lines that settle it.
+fn shown(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, name: &str, look: &Look) -> Result<Shown, Unread> {
+    let Look { doubt, why, written, kept_at, as_counted } = look;
+    let Entry { file, draft, position: counted } = &doubt.file;
+    let version = within.found.state.names().of(file).and_then(|file| file.version.clone());
+    let when = match (doubt.changed_at, written) {
+        (Some(at), Some(time)) => format!("{name} was last written at position {at}, on {}.", clock(*time)),
+        (Some(at), None) => format!("{name} was last written at position {at}; the board does not say when."),
+        (None, _) => format!("The board does not have {draft}, the draft of {name}, as where it was put back to an older copy of itself."),
+    };
+    let told = match (kept_at, doubt.changed_at, &version) {
+        (Some(at), Some(_), _) => since(c, reading, under, name, draft, *at, *counted)?,
+        (None, Some(_), Some(version)) => against(reading, under, c.switch("--json"), name, draft, version)?,
+        _ => {
+            let come = under.with(|session| {
+                let reader = Reader::new(reading.board(), Some(session.token()));
+                reader.stands(within.change()).map(|_| reader.oldest()).map_err(|refusal| reading.refused(&reader, refusal))
+            })?;
+            Told { first: format!("{name} in the change: its draft, {draft}, is not there"), rows: String::new(), more: Vec::new(), answer: json!({"as_of": come}) }
+        }
+    };
+    // The position that the draft was read at holds each line to what is shown here.
+    let read_at = told.answer["as_of"].as_u64().ok_or_else(|| Unread::refused(format!("nothing was shown: the board did not say at which position it gave {name}. The same line can be typed again.")))?;
+    let line = |flag: &str| within.line(reading, "change mend", "", &format!(" {flag} {name} --as-of {read_at}"));
+    let (keep, anew) = (line("--keep"), line("--anew"));
+    let restore = kept_at.filter(|_| !as_counted).map(|at| format!("skep restore {draft} --at {at} --as-of {read_at}{}", reading.settings.words()));
+    let mut said = vec![format!("{when}{}", if doubt.changed_at.is_some() { " A run may still be at work there: nothing on the board tells a stopped run from one that goes on. Where one does, let it end first, and type this line again." } else { "" })];
+    let mut lines = json!({"keep": keep, "restore": restore, "anew": null});
+    let half = format!("Where an edit in it is only half made, finish it first by `{}`, and type `{}` again.", within.line(reading, "edit-text", name, " --old <words> --new <words>"), within.line(reading, FORM.trim_start_matches("skep "), "", ""));
+    match (why, &restore) {
+        (Why::Gone, _) => {
+            lines["keep"] = Value::Null;
+            lines["anew"] = json!(anew);
+            said.push(format!("What is left is to make {name} again as the state beneath the change has it: `{anew}`. All that the change did in this file is lost by it."));
+        }
+        (Why::NotKept, _) => {
+            lines["anew"] = json!(anew);
+            said.push(format!("The board no longer keeps {name} as it stood at position {counted}, where the change last counted it, so nothing can show what was written since, and it cannot be put back to that. What is shown is all that the change did in this file, against the version that the state beneath has. Two ways are left:"));
+            said.push(format!("To keep {name} as it stands: `{keep}`. Nothing that stands there is lost; but where an edit was stopped half way, that half counts as meant, so read it first. {half}"));
+            said.push(format!("To make {name} again as the state beneath the change has it: `{anew}`. The change loses every edit of this file, all that is shown here; they still stand in the private draft {draft}, which is then no part of the change. No other file is touched."));
+        }
+        (_, None) => {
+            said.push(format!("The draft of {name} stands as the change had it at position {counted}: nothing in it is another. It was written since all the same, so the change does not count it until you say so: `{keep}`"));
+        }
+        (_, Some(restore)) => {
+            if *why == Why::Written {
+                said.push(format!("Where you have the line of an edit that was stopped in {name}, type that line again, and nothing of what follows: it finishes the edit."));
+            } else {
+                said.push(format!("The draft of {name} was put back since the change last counted it. No line of an edit, typed again, settles that."));
+            }
+            said.push(format!("To keep {name} as it stands, with what is shown here: `{keep}`. {half}"));
+            said.push(format!("To put {name} back as the change had it, without what is shown here: `{restore}`. The change is not whole after that either, since it is a write too: `{}` then gives the line that counts it.", within.line(reading, FORM.trim_start_matches("skep "), "", "")));
+        }
+    }
+    said.extend(told.more.iter().map(|more| format!("{name}: {more}")));
+    let facts = json!({"path": within.found.state.names().of(file).map(|file| &file.path), "document": file, "version": version, "last_written": {"position": doubt.changed_at, "time": written}, "as_the_change_had_it": as_counted, "past_is_kept": kept_at.is_some(), "compared_with": if kept_at.is_some() { "the_change" } else { "the_state" }, "lines_to_settle": lines});
+    let counts = within.facts(reading, None)["not_whole"].as_array().and_then(|all| all.iter().find(|one| one["document"] == *file)).cloned().unwrap_or(Value::Null);
+    Ok(Shown { text: format!("{}\n{}", told.first, told.rows), said, facts: joined(told.answer, joined(counts, facts)) })
+}
+
+// ── a file settled ────────────────────────────────────────────────────────
+
+/// Takes the maker's word on one file.
+fn settles(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, word: &Word<'_>) -> Result<(), Unread> {
+    let nothing = [NOTHING.to_string()];
+    let (within, document, name, made) = under.with(|session| {
+        let mut reader = Reader::new(reading.board(), Some(session.token()));
+        let within = looked(reading, &mut reader, session.account(), change).map_err(|unread| unread.also(&nothing))?;
+        let (document, name) = named_by(reading, &within, word).map_err(|unread| unread.also(&nothing))?;
+        // Nobody was shown a draft where the board has not been.
+        let come = reader.oldest().unwrap_or_default();
+        if word.as_of > come {
+            return Err(Unread::refused(format!("the board has not come to position {} yet: it was at {come} when it was asked, so nobody was shown {name} there. {NOTHING} `{}` shows it, and gives the whole line.", word.as_of, within.line(reading, "change mend", "", ""))));
+        }
+        let made = tries(reading, session.token(), &reader, &within, &document, word);
+        Ok((within, document, name, made))
+    })?;
+    let made = match made {
+        Ok(made) => made,
+        Err(Tried::StillKept) => {
+            shows(c, reading, under, change, Some((&document, &format!("{NOTHING} The board still keeps {name} as the change had it, so none of its edits need be lost: it can be put back to that."))))?;
+            return Err(Unread::in_part(format!("{name} was not made again: the board still keeps it as the change had it. {NOTHING}")));
+        }
+        Err(Tried::Not(NotSettled::Changed(at))) => {
+            let at = at.map_or_else(String::new, |at| format!(", at position {at}"));
+            let why = format!("{name} has changed since position {}{at}, so `{}` settles nothing: that word was given for what stood there before. It is shown again as it stands.", word.as_of, word.flag());
+            shows(c, reading, under, change, Some((&document, &why)))?;
+            return Err(Unread::in_part(format!("{name} has changed since position {}{at}. {NOTHING}", word.as_of)));
+        }
+        Err(Tried::Not(no)) => return Err(not_settled(reading, under, &within, &name, no)),
+    };
+    tells(c, reading, under, change, word, &document, &name, made)
+}
+
+/// Why nothing was settled.
+enum Tried {
+    /// The file is to be made again, and the board keeps it as the change had it.
+    StillKept,
+    /// What the library says.
+    Not(NotSettled),
+}
+
+fn tries(reading: &Reading, token: &Token, reader: &Reader<'_>, within: &In, document: &str, word: &Word<'_>) -> Result<Option<Settled>, Tried> {
+    let version = within.found.state.names().of(document).and_then(|file| file.version.clone());
+    let how = match (word.anew, &version) {
+        (false, _) => How::Keep,
+        (true, Some(version)) => How::Anew { state: within.state(), version },
+        (true, None) => return Err(Tried::Not(NotSettled::NotEdited)),
+    };
+    let look = within.looks.iter().find(|look| look.doubt.file.file == document);
+    // One that was written since is shown again, whatever else is so of it.
+    let is_seen = look.is_some_and(|look| look.doubt.changed_at.is_none_or(|at| at <= word.as_of));
+    if word.anew && is_seen && look.is_some_and(|look| look.kept_at.is_some()) {
+        return Err(Tried::StillKept);
+    }
+    settle(reading.board(), token, reader, within.change(), document, word.as_of, how).map_err(Tried::Not)
+}
+
+/// Returns the document of the file that the line names, and its name as it is typed here.
+///
+/// # Errors
+///
+/// A path with no file at it, and a file that the change does not edit.
+fn named_by(reading: &Reading, within: &In, word: &Word<'_>) -> Result<(String, String), Unread> {
+    let files = &within.kept.document().files;
+    let document = if is_a_document(word.what) {
+        // The draft's address names the file too: no document is both.
+        files.iter().find(|own| own.draft == word.what).map_or_else(|| word.what.to_string(), |own| own.file.clone())
+    } else {
+        let path = resolved(&parts(word.what)?, reading.inside.as_ref())?;
+        within.file(reading, &path, word.what.ends_with('/'))?.document.clone()
+    };
+    let name = within.path_of(reading, &document);
+    if files.iter().any(|own| own.file == document) {
+        return Ok((document, name));
+    }
+    Err(Unread::refused(format!("the change {} does not edit {name}, so there is nothing of it to settle.", within.change())).also(&within.not_whole(reading)))
+}
+
+/// Ends a line that settled nothing, or of which that is not known.
+fn not_settled(reading: &Reading, under: &Under<'_>, within: &In, name: &str, no: NotSettled) -> Unread {
+    let again = format!("{NOTHING} The same line can be typed again.");
+    match no {
+        NotSettled::Unread(change::Unread::Unknown(fault)) | NotSettled::Fault(fault) => unknown(within.change(), &fault).also([&NOTHING.to_string()]),
+        NotSettled::Unread(change::Unread::Refused(refusal)) => under.with(|session| reading.refused(&Reader::new(reading.board(), Some(session.token())), refusal)),
+        NotSettled::NotEdited => Unread::refused(format!("the change {} does not edit {name} by now, so there is nothing of it to settle. {NOTHING}", within.change())),
+        NotSettled::Changed(_) | NotSettled::Moving => Unread::refused(format!("other runs wrote in the change first, as often as it was tried. {again}")),
+        NotSettled::NotKnown(why) => Unread::not_known(format!("whether {name} is settled is not known: no answer came that says so ({why}). `{}` shows how the change stands. The same line can be typed again: it does nothing twice.", within.line(reading, "change mend", "", ""))).knowing(json!({"outcome": "not_known"})),
+        NotSettled::Unwritten(Unwritten::Refused(rejection, _)) => Unread::by_the_board(format!("the board refused the write ({}{}). {again}", named(rejection.code().as_bytes()), rejection.detail().map(|detail| format!(", {}", named(clipped(detail).as_bytes()))).unwrap_or_default())),
+        NotSettled::Unwritten(Unwritten::Unknown(why)) => Unread::not_known(format!("no answer came to a write ahead of the one that settles {name} ({why}), so nothing is settled. What it may have left is a private draft that nothing names. The same line can be typed again.")),
+        NotSettled::Unwritten(Unwritten::Failed(halt)) => reading.no_answer(halt),
+        NotSettled::Unwritten(Unwritten::SessionEnded) => Unread::refused(format!("the board ended the session meanwhile. {again}")),
+    }
+}
+
+/// Tells a file that is settled, and what of the change is in doubt still.
+///
+/// # Errors
+///
+/// Where the change was not read again; and where whoever reads the output takes no more
+/// of it: the file is settled all the same, and that is said.
+#[allow(clippy::too_many_arguments)]
+fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, word: &Word<'_>, document: &str, name: &str, made: Option<Settled>) -> Result<(), Unread> {
+    let (outcome, first) = match &made {
+        None => ("counted", format!("{name} in the change {change}: nothing to settle, the change counts it as it stands")),
+        Some(made) if word.anew => ("anew", format!("anew {name} in the change {change}, at position {}: it is as the state beneath the change has it", made.at)),
+        Some(made) => ("kept", format!("kept {name} in the change {change}, at position {}: the change counts it as it stands", made.at)),
+    };
+    let mut said = Vec::new();
+    // The document as it stood is one write away while nothing else was entered in it.
+    let back = made.as_ref().map(|made| format!("skep restore {change} --at {} --as-of {}{}", made.before, made.at, reading.settings.words()));
+    if let Some(made) = made.as_ref().filter(|_| word.anew) {
+        let was = &made.was.draft;
+        said.push(format!("Every edit that the change had of {name} is out of it. They still stand in the private draft {was}, which is no part of the change any more: `skep read-lines {was}{}` shows it.", reading.settings.words()));
+    }
+    let now = under.with(|session| {
+        let mut reader = Reader::new(reading.board(), Some(session.token()));
+        find(reading, &mut reader, session.account(), change, true)
+    });
+    let (whole, facts) = match &now {
+        Ok(within) => {
+            let not_whole = within.not_whole(reading);
+            if not_whole.is_empty() {
+                said.push(format!("The change {change} is whole. `{}` writes it out, to build and to test it, and `{}` shows all that it did.", exports(reading, within), within.line(reading, "diff", "", "")));
+            }
+            said.extend(not_whole);
+            (json!(within.looks.is_empty()), within.facts(reading, None))
+        }
+        Err(_) => {
+            said.push(format!("Whether the change is whole now could not be read. `{FORM} --change {}{}` says it.", shell_word(change), reading.settings.words()));
+            (Value::Null, json!({"change": change}))
+        }
+    };
+    if let Some(back) = &back {
+        said.push(format!("To take this word back, so that {name} is in doubt again: `{back}`. It writes nothing once anything else was entered in the change."));
+    }
+    let text = if c.switch("--json") {
+        let all: Vec<&String> = reading.said.iter().chain(&said).collect();
+        let own = json!({"outcome": outcome, "path": name_of(&now, document), "document": document, "draft": made.as_ref().map(|made| &made.is.draft), "was_draft": made.as_ref().map(|made| &made.was.draft), "counted_at": made.as_ref().map(|made| made.is.position), "at": made.as_ref().map(|made| made.at), "whole": whole, "back": back, "said": all, "ending": "done"});
+        document_text(&joined(facts, own))
+    } else {
+        format!("{first}\n")
+    };
+    prints(&text).map_err(|_| Unread::in_part(format!("{first}; but whoever reads this output took no more of it.")))?;
+    said.iter().for_each(talk);
+    Ok(())
+}
+
+/// Returns the path of the file `document`, where the change was read again.
+fn name_of(now: &Result<In, Unread>, document: &str) -> Option<String> {
+    now.as_ref().ok()?.found.state.names().of(document).map(|file| file.path.clone())
+}

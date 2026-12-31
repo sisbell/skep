@@ -1,7 +1,7 @@
 //! A file of a project in a change of it: what `edit-text`, `diff` and
 //! `read-lines` do where a path is typed and a change is named, over
 //! `skep_client::change` (CODE-ORGANIZATION-1117 to CODE-ORGANIZATION-1120). `seal`
-//! finds its change by the same rules.
+//! and `change mend` find their change by the same rules.
 //!
 //! **Which change.** The one that `--change` names, by the address that `skep change
 //! new` gave; else the one that the record of the project's folder names. With
@@ -18,7 +18,9 @@
 //! above the maker's and beneath it among them.
 //!
 //! **What is said beside each answer.** That the change is not whole, with each file
-//! that keeps it from being so (CODE-ORGANIZATION-1125); that the project has another
+//! that keeps it from being so (CODE-ORGANIZATION-1125), and what gets on: the line of a
+//! stopped edit, typed again, and then `skep change mend` (`mend`); or that one alone,
+//! where no such line finishes anything. That the project has another
 //! state by now, with the files shown that are another there (CODE-ORGANIZATION-1141);
 //! and that the folder shows another state. Where the change holds something that
 //! this build does not know, nothing is written and nothing is shown
@@ -31,15 +33,16 @@
 use serde_json::{json, Value};
 use skep_client::address::account_of;
 use skep_client::change::document::{Fault, Met};
+use skep_client::change::doubt::{looks, Look, Why as InDoubt};
 use skep_client::change::edit::{put, Counted, NotPut, Put, Target, Why};
-use skep_client::change::{self, doubts, is_listed, Doubt, Kept, Unwritten};
+use skep_client::change::{self, is_listed, Kept, Unwritten};
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::sheet::shell_word;
 use skep_client::text::compare::{diff as compare, Asked, NowSide};
 use skep_client::text::edit::Pair;
 use skep_client::text::rows::Bounds;
 use skep_client::tree::names::{Entry, File};
-use skep_client::tree::read::{Came, Found, Notice, Reader};
+use skep_client::tree::read::{Found, Notice, Reader, Refusal};
 
 use super::diff::{drawn, mapped, Sides};
 use super::edit_text::{counted, refused};
@@ -94,7 +97,11 @@ pub(super) struct In {
     pub(super) found: Found,
     /// The project's current state, where that is another.
     pub(super) later: Option<Found>,
-    doubts: Vec<Doubt>,
+    /// The files that keep the change from being whole.
+    pub(super) looks: Vec<Look>,
+    /// Why the past of those was not read, where it was not: what each is in doubt for is
+    /// then not known.
+    pub(super) not_looked: Option<Refusal>,
 }
 
 /// Finds the change at `change` for `account`, `writes` saying whether it is to be
@@ -125,12 +132,12 @@ pub(super) fn find(reading: &Reading, reader: &mut Reader<'_>, account: &str, ch
     let found = reader.at_address(&kept.document().state).map_err(|refusal| reading.refused(reader, refusal))?;
     let is_current = !found.acted.notices.iter().any(|notice| matches!(notice, Notice::NotCurrent { current: Some(_) }));
     let later = if is_current { None } else { Some(reader.current(&tree).map_err(|refusal| reading.refused(reader, refusal))?) };
-    let doubts = doubts(reader, &kept).map_err(|refusal| reading.refused(reader, refusal))?;
-    Ok(In { kept, found, later, doubts })
+    let (looks, not_looked) = looks(reader, &kept, found.state.at()).map_err(|refusal| reading.refused(reader, refusal))?;
+    Ok(In { kept, found, later, looks, not_looked })
 }
 
 /// Returns the refusal of a change that is not known whole (CODE-ORGANIZATION-1128).
-fn unknown(change: &str, fault: &Fault) -> Unread {
+pub(super) fn unknown(change: &str, fault: &Fault) -> Unread {
     let is_none = fault.position == 1 && matches!(fault.met, Met::Nothing | Met::NoValue | Met::NoObject | Met::Type(_));
     Unread::refused(if is_none {
         format!("what stands at {change} is no change of a project: {fault}. A change is named by the address that `skep change new` gave.")
@@ -153,7 +160,7 @@ impl In {
     }
 
     /// Returns the path of the file `document`, as it is typed here.
-    fn path_of(&self, reading: &Reading, document: &str) -> String {
+    pub(super) fn path_of(&self, reading: &Reading, document: &str) -> String {
         self.found.state.names().of(document).map_or_else(|| document.to_string(), |file| named(reading.typed(&file.path).as_bytes()))
     }
 
@@ -167,12 +174,12 @@ impl In {
     /// Returns what is said where the change is not whole: each file, and what
     /// finishes it.
     pub(super) fn not_whole(&self, reading: &Reading) -> Vec<String> {
-        said_of(self.change(), &self.doubts, |document| self.path_of(reading, document))
+        said_of(self.change(), &self.looks, |document| self.path_of(reading, document), &self.line(reading, "change mend", "", ""))
     }
 
     /// Returns what is said of the project and of the folder, `shown` the documents of
     /// the files that the answer gives.
-    fn beside(&self, reading: &Reading, shown: &[&str]) -> Vec<String> {
+    pub(super) fn beside(&self, reading: &Reading, shown: &[&str]) -> Vec<String> {
         let (tree, state) = (self.tree(), self.state());
         let mut said = Vec::new();
         if let Some(later) = &self.later {
@@ -200,12 +207,12 @@ impl In {
 
     /// Returns the members of a document that say which change it is of.
     pub(super) fn facts(&self, reading: &Reading, position: Option<u64>) -> Value {
-        let not_whole: Vec<Value> = self.doubts.iter().map(|doubt| doubtful(doubt, self.found.state.names().of(&doubt.file.file))).collect();
+        let not_whole: Vec<Value> = self.looks.iter().map(|look| doubtful(look, self.found.state.names().of(&look.doubt.file.file))).collect();
         joined(joined(facts(&self.found, position), reading.of_the_folder()), json!({"change": self.change(), "whole": not_whole.is_empty(), "not_whole": not_whole}))
     }
 
     /// Returns the file at `path`, from the project's root.
-    fn file<'f>(&'f self, reading: &Reading, path: &str, slash: bool) -> Result<&'f File, Unread> {
+    pub(super) fn file<'f>(&'f self, reading: &Reading, path: &str, slash: bool) -> Result<&'f File, Unread> {
         match stands_at(reading, &self.found, path, slash)? {
             Entry::File(file) => Ok(file),
             Entry::Symlink(_) => Err(Unread::refused("a symlink has no words of its own")),
@@ -214,16 +221,48 @@ impl In {
 }
 
 /// Returns a file that keeps a change from being whole, as a document names it.
-fn doubtful(doubt: &Doubt, file: Option<&File>) -> Value {
-    json!({"path": file.map(|file| &file.path), "document": doubt.file.file, "draft": doubt.file.draft, "counted_at": doubt.file.position, "changed_at": doubt.changed_at})
+fn doubtful(look: &Look, file: Option<&File>) -> Value {
+    let Look { doubt, why, .. } = look;
+    json!({"path": file.map(|file| &file.path), "document": doubt.file.file, "draft": doubt.file.draft, "counted_at": doubt.file.position, "changed_at": doubt.changed_at, "why": word_of(*why)})
 }
 
-fn said_of(change: &str, doubts: &[Doubt], path_of: impl Fn(&str) -> String) -> Vec<String> {
-    if doubts.is_empty() {
+/// Returns the word by which a document says why a file is in doubt.
+fn word_of(why: InDoubt) -> &'static str {
+    match why {
+        InDoubt::Written => "written",
+        InDoubt::PutBack => "put_back",
+        InDoubt::NotKept => "past_not_kept",
+        InDoubt::Gone => "draft_gone",
+    }
+}
+
+/// Says that the change is not whole, `mends` the line that shows and settles it.
+fn said_of(change: &str, looks: &[Look], path_of: impl Fn(&str) -> String, mends: &str) -> Vec<String> {
+    if looks.is_empty() {
         return Vec::new();
     }
-    let each: Vec<String> = doubts.iter().map(|doubt| format!("{} (written at {}, counted up to {})", path_of(&doubt.file.file), doubt.changed_at.map_or_else(|| "a position that the board does not say".to_string(), |at| format!("position {at}")), doubt.file.position)).collect();
-    vec![format!("The change {change} is NOT whole. Something was written that it does not count yet, by a line that was stopped or by a run that is still at work, in {}. The line that wrote it, typed again, finishes it, and puts nothing in twice.", each.join(", "))]
+    let those = |why: InDoubt| {
+        let at = |look: &Look| look.doubt.changed_at.map_or_else(|| "a position that the board does not say".to_string(), |at| format!("position {at}"));
+        let each: Vec<String> = looks.iter().filter(|look| look.why == why).map(|look| format!("{} (written at {}, counted up to {})", path_of(&look.doubt.file.file), at(look), look.doubt.file.position)).collect();
+        (!each.is_empty()).then(|| each.join(", "))
+    };
+    let written = those(InDoubt::Written);
+    let is_written = written.is_some();
+    let mut said = format!("The change {change} is NOT whole.");
+    if let Some(files) = written {
+        said += &format!(" Something was written that it does not count yet, by a line that was stopped or by a run that is still at work, in {files}. The line that wrote it, typed again, finishes it, and puts nothing in twice.");
+    }
+    if let Some(files) = those(InDoubt::PutBack) {
+        said += &format!(" The draft was put back, which it does not count yet, and which no line typed again finishes, of {files}.");
+    }
+    if let Some(files) = those(InDoubt::NotKept) {
+        said += &format!(" Something was written that it does not count, and the board no longer keeps how the draft stood before, so no line typed again finishes it, in {files}.");
+    }
+    if let Some(files) = those(InDoubt::Gone) {
+        said += &format!(" The board does not have the draft of {files}.");
+    }
+    said += &if is_written { format!(" Without that line, or where it finishes nothing: `{mends}` shows what is in doubt, and how it is settled.") } else { format!(" `{mends}` shows what is in doubt, and how it is settled.") };
+    vec![said]
 }
 
 // ── an edit ───────────────────────────────────────────────────────────────
@@ -272,10 +311,10 @@ fn edit_at(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, 
                 // As it stands behind the edit, by whichever run.
                 let now = under.with(|session| {
                     let reader = Reader::new(reading.board(), Some(session.token()));
-                    change::read(&reader, change).ok().and_then(|kept| doubts(&reader, &kept).ok())
+                    change::read(&reader, change).ok().and_then(|kept| looks(&reader, &kept, within.found.state.at()).ok())
                 });
                 let is_known = now.is_some();
-                within.doubts = now.unwrap_or_default();
+                within.looks = now.map(|(looks, _)| looks).unwrap_or_default();
                 return tells(c, reading, under, &within, &file, pairs, &put, is_known);
             }
             // The change was moved to another state between: the path is looked for there.
@@ -286,7 +325,7 @@ fn edit_at(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, 
                 under.said.borrow_mut().push(line);
             }
             Err(NotPut { why, wrote: some, past_is_gone }) => {
-                let gone = past_is_gone.then(|| format!("The board no longer keeps {} as it stood when the change was whole, so whether this line is the one that was stopped cannot be told. No act of this build makes the change whole then.", within.path_of(reading, &file.document)));
+                let gone = past_is_gone.then(|| format!("The board no longer keeps {} as it stood when the change was whole, so whether this line is the one that was stopped cannot be told.", within.path_of(reading, &file.document)));
                 return unput(c, reading, under, &within, &file, pairs, why, wrote || some).map_err(|unread| unread.also(&gone));
             }
         }
@@ -345,7 +384,8 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, fil
     let Put { draft, at, .. } = put;
     let fault = match &put.counted {
         Counted::In if !is_known => Some(format!("Whether the change {change} is whole could not be read.")),
-        Counted::In => within.doubts.iter().any(|doubt| doubt.file.file == file.document).then(|| format!("The edit is in, and another run has written in {name} since, which the change does not count yet.")),
+        Counted::In => within.looks.iter().any(|look| look.doubt.file.file == file.document).then(|| format!("The edit is in, and another run has written in {name} since, which the change does not count yet.")),
+        Counted::Behind if within.looks.iter().any(|look| look.doubt.file.file == file.document && look.why != InDoubt::Written) => Some(format!("The edit is in the draft of {name}, and the change does not count it: ahead of it something was written in that draft which no line typed again finishes.")),
         Counted::Behind => Some(format!("The edit is in the draft of {name}, and the change does not count it: ahead of it stands an edit that another line left unfinished, or that another run is still making. Type that line again first, and then this one: neither is put in twice.")),
         Counted::Elsewhere(Some(other)) => Some(format!("The edit is in the draft {draft}, which is no part of the change {change} any more: by now it names another draft for {name}, {other}. The same line typed again puts the edit in there.")),
         Counted::Elsewhere(None) => Some(format!("The edit is in the draft {draft}, which is no part of the change {change} any more: by now it names no draft for {name}. The same line typed again makes the edit there.")),
@@ -382,7 +422,7 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, fil
     let text = if c.switch("--json") {
         let earlier = under.said.borrow();
         let all: Vec<&String> = reading.said.iter().chain(earlier.iter()).chain(&said).chain(&fault).collect();
-        let is_whole = if is_known && fault.is_none() { json!(within.doubts.is_empty()) } else if is_known || put.counted != Counted::In { json!(false) } else { Value::Null };
+        let is_whole = if is_known && fault.is_none() { json!(within.looks.is_empty()) } else if is_known || put.counted != Counted::In { json!(false) } else { Value::Null };
         let own = json!({"outcome": "edited", "path": file.path, "document": file.document, "version": file.version, "draft": draft, "at": at, "rows": put.rows, "was_stopped": put.was_stopped, "counted": put.counted == Counted::In, "whole": is_whole, "back": back, "said": all, "ending": if fault.is_some() { "in_part" } else { "done" }});
         document_text(&joined(within.facts(reading, Some(*at)), own))
     } else {
@@ -437,18 +477,7 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, pa
             return Err(Unread::refused(format!("nothing was compared: the change {change} edits the document {}, and the state {} has no such file.", own.file, within.state())));
         };
         let name = named(reading.typed(&file.path).as_bytes());
-        let asked = Asked { now: NowSide::Doc(&own.draft), since: version, stat: false, hunk: 1 };
-        let mut answer = compare(under, &asked, &|before, now| mapped(under, before, now), Bounds::NONE).map_err(|halt| reading.no_answer(halt))?.into_value();
-        if answer["outcome"] == "diffed" && answer["rows"].is_null() {
-            let read = under.with(|session| {
-                let reader = Reader::new(reading.board(), Some(session.token()));
-                [version, own.draft.as_str()].map(|address| reader.text_at(address, MAX_FILE_BYTES).map_err(|refusal| reading.refused(&reader, refusal)))
-            });
-            let [before, now] = read;
-            all_anew(&mut answer, &before?.came, &now?.came);
-        }
-        let sides = Sides { is: format!("{name} in the change"), now: &own.draft, since: version };
-        let (first, rows, more) = drawn(reading, c.switch("--json"), &sides, &answer).ok_or_else(|| Unread::refused(format!("nothing was compared: {}, of {name}. The same line can be typed again.", super::texting::cause_of(&answer))).knowing(answer.clone()))?;
+        let Told { first, rows, more, answer } = against(reading, under, c.switch("--json"), &name, &own.draft, version)?;
         text += &format!("{first}\n{rows}");
         said.extend(more.into_iter().map(|more| if edited.len() > 1 { format!("{name}: {more}") } else { more }));
         files.push(joined(json!({"path": file.path, "document": file.document}), answer));
@@ -477,10 +506,49 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, pa
     Ok(())
 }
 
+/// A comparison as it is told: its first line, its rows, what is said beside them, and
+/// the library's answer.
+pub(super) struct Told {
+    pub(super) first: String,
+    pub(super) rows: String,
+    pub(super) more: Vec<String>,
+    pub(super) answer: Value,
+}
+
+/// Compares the draft of the file called `name` with `version`, the one that the state
+/// beneath the change has.
+pub(super) fn against(reading: &Reading, under: &Under<'_>, is_json: bool, name: &str, draft: &str, version: &str) -> Result<Told, Unread> {
+    let asked = Asked { now: NowSide::Doc(draft), since: version, stat: false, hunk: 1 };
+    let mut answer = compare(under, &asked, &|before, now| mapped(under, before, now), Bounds::NONE).map_err(|halt| reading.no_answer(halt))?.into_value();
+    if is_apart(&answer) {
+        let read = under.with(|session| {
+            let reader = Reader::new(reading.board(), Some(session.token()));
+            [version, draft].map(|address| reader.text_at(address, MAX_FILE_BYTES).map_err(|refusal| reading.refused(&reader, refusal)))
+        });
+        let [before, now] = read;
+        let (before, now) = (before?.came, now?.came);
+        if let Some((before, now)) = whole_of(&before).zip(whole_of(&now)) {
+            all_anew(&mut answer, before, now);
+        }
+    }
+    told_as(reading, is_json, &Sides { is: format!("{name} in the change"), now: draft, since: version }, name, answer)
+}
+
+/// Returns whether the two texts of a comparison share no word, so that it has no rows.
+pub(super) fn is_apart(answer: &Value) -> bool {
+    answer["outcome"] == "diffed" && answer["rows"].is_null()
+}
+
+/// Returns the comparison `answer`, of the file called `name`, as it is told.
+pub(super) fn told_as(reading: &Reading, is_json: bool, sides: &Sides<'_>, name: &str, answer: Value) -> Result<Told, Unread> {
+    let (first, rows, more) = drawn(reading, is_json, sides, &answer).ok_or_else(|| Unread::refused(format!("nothing was compared: {}, of {name}. The same line can be typed again.", super::texting::cause_of(&answer))).knowing(answer.clone()))?;
+    Ok(Told { first, rows, more, answer })
+}
+
 /// Gives a comparison of two texts that share no word the rows of all of both, where each
-/// came whole and is UTF-8: what a change did is shown, all of it.
-fn all_anew(answer: &mut Value, before: &Came, now: &Came) {
-    let lines = |came: &Came| Some(std::str::from_utf8(whole_of(came)?).ok()?.split_inclusive('\n').map(|line| line.strip_suffix('\n').unwrap_or(line).to_string()).collect::<Vec<_>>());
+/// is UTF-8: what a change did is shown, all of it.
+pub(super) fn all_anew(answer: &mut Value, before: &[u8], now: &[u8]) {
+    let lines = |bytes: &[u8]| Some(std::str::from_utf8(bytes).ok()?.split_inclusive('\n').map(|line| line.strip_suffix('\n').unwrap_or(line).to_string()).collect::<Vec<_>>());
     let Some((before, now)) = lines(before).zip(lines(now)) else { return };
     let rows = |sign: char, lines: &[String]| lines.iter().enumerate().map(|(k, line)| format!("{sign}{}\t{line}", k + 1)).collect::<Vec<_>>();
     answer["rows"] = json!([vec![format!("@@ -1,{} +1,{} @@", before.len(), now.len())], rows('-', &before), rows('+', &now)].concat());

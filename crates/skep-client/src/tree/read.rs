@@ -78,10 +78,10 @@ use skep_registry::{honored_links, ChainLink, ChainTypes};
 
 use crate::address::{account_of, document_of};
 pub use crate::board::PAUSES;
-use crate::board::answers::{self, ListFault};
+use crate::board::answers::{self, at_document, ListFault};
 use crate::board::frames::{self, Slot, MAX_WIRE_LIST, T_REPLACES, T_SNAPSHOT};
 use crate::board::{
-    answer_too_large, link_value_page_listed, link_values, read_list, sole_entry, Answer, Board, ChangesQuery, LinkSpan, LinkValue, LinkValuePage, ListAnswer, Rejection, Testimony, Token, Walked,
+    answer_too_large, link_value_page_listed, link_values, read_list, sole_entry, Answer, AtAnswer, Board, ChangesQuery, LinkSpan, LinkValue, LinkValuePage, ListAnswer, Rejection, Testimony, Token, Walked,
 };
 use crate::dial::DialError;
 use crate::halt::Halt;
@@ -678,6 +678,20 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Sends one frame to be answered as of the position `at`. That the board keeps no
+    /// state so old, or that `at` is no position of it, is an answer and no fault.
+    pub(crate) fn op_at(&self, at: u64, frame: &Value) -> Result<AtAnswer, Refusal> {
+        let ask = || match self.board.op_at(self.token, at, frame)? {
+            // Its refusal, by which a busy board is asked again.
+            busy @ AtAnswer::Busy => at_document(busy).map(|_| AtAnswer::Busy).map_err(Halt::Refused),
+            answer => Ok(answer),
+        };
+        match patiently(self.board, ask)? {
+            AtAnswer::Closed => Err(Refusal::SessionEnded),
+            answer => Ok(answer),
+        }
+    }
+
     /// Sends one frame and answers it as a list, its entries left as bytes.
     pub(crate) fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
         let answer = patiently(self.board, || self.board.op_list(self.token, frame))?.ok_or(Refusal::SessionEnded)?;
@@ -737,7 +751,7 @@ impl<'a> Reader<'a> {
 
     /// Reads the change feed under this reader's session, handing each row to
     /// `each` ([`Board::feed_after`]).
-    pub(in crate::tree) fn feed_after(&self, query: &ChangesQuery<'_>, mut each: impl FnMut(&Value)) -> Result<Walked<()>, Refusal> {
+    pub(crate) fn feed_after(&self, query: &ChangesQuery<'_>, mut each: impl FnMut(&Value)) -> Result<Walked<()>, Refusal> {
         let row = |row: &Value| {
             each(row);
             None

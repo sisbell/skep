@@ -157,7 +157,12 @@ pub struct Asked<'a> {
 /// answer that is no whole image. The outer one is the board's or the
 /// caller's refusal of the read.
 pub fn image<C: Calls>(calls: &C, doc: &str, of: &str) -> Result<Result<(Image, u64), Answer>, C::Refusal> {
-    let answer = paged_image(&frames::image(of, 1, WHOLE_CONTENT), |frame, at| page(calls, frame, at))?;
+    image_at(calls, doc, of, None)
+}
+
+/// Reads the whole image of `of` as [`image`] does, or as it stood at the position `stood`.
+fn image_at<C: Calls>(calls: &C, doc: &str, of: &str, stood: Option<u64>) -> Result<Result<(Image, u64), Answer>, C::Refusal> {
+    let answer = paged_image(&frames::image(of, 1, WHOLE_CONTENT), |frame, at| page(calls, frame, stood.or(at)))?;
     Ok(whole_image(&answer).zip(answer["as_of"].as_u64()).ok_or_else(|| unread(doc, "image")))
 }
 
@@ -437,6 +442,22 @@ fn note(note: &Note) -> Value {
 /// The board's verdict on a read, or the caller's refusal of it; `map`'s
 /// refusal. Every other outcome is an [`Answer`].
 pub fn diff<C: Calls>(calls: &C, asked: &Asked<'_>, map: &Mapping<'_, C::Refusal>, bounds: Bounds) -> Result<Answer, C::Refusal> {
+    compared(calls, asked, None, map, bounds)
+}
+
+/// Compares the draft `doc` with itself as it stood at the position `stood`: every hunk,
+/// as [`diff`] answers one, its `since` the draft too.
+///
+/// # Errors
+///
+/// [`diff`]'s; a position whose state the board does not keep is the caller's refusal of
+/// the read.
+pub fn diff_since<C: Calls>(calls: &C, doc: &str, stood: u64, map: &Mapping<'_, C::Refusal>, bounds: Bounds) -> Result<Answer, C::Refusal> {
+    compared(calls, &Asked { now: NowSide::Doc(doc), since: doc, stat: false, hunk: 1 }, Some(stood), map, bounds)
+}
+
+/// Makes the diff `asked`, its `since` as it stands or as it stood at `stood`.
+fn compared<C: Calls>(calls: &C, asked: &Asked<'_>, stood: Option<u64>, map: &Mapping<'_, C::Refusal>, bounds: Bounds) -> Result<Answer, C::Refusal> {
     let Asked { now: side, since, stat, hunk } = asked;
     let (since, stat, hunk) = (*since, *stat, *hunk);
     // The document an answer names: the draft, or — the now side given as
@@ -445,7 +466,7 @@ pub fn diff<C: Calls>(calls: &C, asked: &Asked<'_>, map: &Mapping<'_, C::Refusal
         NowSide::Doc(doc) => doc,
         NowSide::Ispans(_) => since,
     };
-    let (before, read_at) = match image(calls, doc, since)? {
+    let (before, read_at) = match image_at(calls, doc, since, stood)? {
         Ok(read) => read,
         Err(answer) => return Ok(answer),
     };

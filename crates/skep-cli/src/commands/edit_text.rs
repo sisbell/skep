@@ -21,7 +21,9 @@
 //! **What it prints.** On stdout a line that names the draft and the position of
 //! the edit, and beneath it the lines that changed as `diff` shows them: what
 //! went, and what stands now, with two lines around it. On stderr the line that
-//! puts the draft back (SOURCE-CLIENT-1296). With `--json` one document: the
+//! puts the draft back (SOURCE-CLIENT-1296); and where the draft is that of a file in a
+//! change of a project, that the change is not whole now, with the line of `skep change
+//! mend`. With `--json` one document: the
 //! members of the tool's answer, with `as_of`, `rows`, `restore`, `said` and
 //! `ending`.
 //!
@@ -45,7 +47,7 @@ use skep_client::tree::read::Reader;
 use super::in_change;
 use super::reading::{document_text, ended, joined, named, On, Reading, Unread};
 use super::restore::in_a_look;
-use super::texting::{cause_of, draft_of, path_of, rows_of, said_otherwise, Under, MASKED};
+use super::texting::{cause_of, draft_of, of_a_change, path_of, rows_of, said_otherwise, Under, MASKED};
 use super::{clipped, data_verbatim, talk, Stop};
 use crate::args::{CommandLine, Usage};
 
@@ -245,9 +247,12 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, draft: &str, ans
     let (rows, otherwise) = rows_of(&answer["rows"]);
     let mut said = vec![format!("To put {draft} back as it stood: `{back}`, while the board keeps that state.")];
     said.extend((answer["masked"] == true).then(|| MASKED.to_string()));
+    let of = under.with(|session| of_a_change(reading.board(), session.token(), session.account(), draft, &reading.settings.words()));
+    said.extend(of.as_ref().map(|of| of.said.clone()));
     let text = if c.switch("--json") {
         let all: Vec<String> = reading.said.iter().chain(under.said.borrow().iter()).chain(&said).cloned().collect();
-        document_text(&joined(answer, json!({"restore": back, "said": all, "ending": "done"})))
+        let of = of.map_or_else(|| json!({}), |of| json!({"in_change": of.facts}));
+        document_text(&joined(joined(answer, of), json!({"restore": back, "said": all, "ending": "done"})))
     } else {
         said.extend(said_otherwise(otherwise));
         let count = |sign: char| rows.lines().filter(|row| row.starts_with(sign)).count();

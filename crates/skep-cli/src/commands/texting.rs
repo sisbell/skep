@@ -19,10 +19,12 @@
 use std::cell::{Cell, RefCell};
 
 use serde_json::{json, Value};
-use skep_client::board::{Answer, AtAnswer, Board, ChangesAnswer, ChangesQuery, Rejection};
+use skep_client::address::parse_address;
+use skep_client::board::{Answer, AtAnswer, Board, ChangesAnswer, ChangesQuery, Rejection, Token};
 use skep_client::ceremony::handshake::Session;
 use skep_client::halt::Halt;
 use skep_client::text::draft::{Calls, Fault};
+use skep_client::unsealed::{file_of_a_change, FileDraft};
 
 use super::reading::{inert, is_an_address, named, Reading, Unread};
 use super::{clipped, talk};
@@ -56,6 +58,35 @@ pub(super) fn path_of<'c>(c: &'c CommandLine, form: &str) -> Result<Option<&'c s
     match ["--change", "--tree"].iter().find(|flag| c.value(flag).is_some()) {
         Some(flag) => Err(Usage(format!("`{what}` reads as an address, which names one text by itself, and `{flag}` belongs to a path: type `./{what}` for the file that is called so, or leave out `{flag}`, as in `{form}`"))),
         None => Ok(None),
+    }
+}
+
+/// What is said of a write into a draft by its own address where a change of a project
+/// has it for one of its files: the change does not count that write.
+pub(super) struct OfAChange {
+    /// The sentence.
+    pub(super) said: String,
+    /// What a document says of it; null where it is not known.
+    pub(super) facts: Value,
+}
+
+/// Returns what is to be said of the write that was just made in `draft`, a draft of
+/// `account`'s; `None` where no change has it. `words` are the settings that stand behind
+/// a line, with a space ahead of each.
+///
+/// Whether one has it is asked behind the write, which stands whatever the answer is: a
+/// look that failed is said, and is no reason to end otherwise (SP-14).
+pub(super) fn of_a_change(board: &Board, token: &Token, account: &str, draft: &str, words: &str) -> Option<OfAChange> {
+    let address = parse_address(draft)?;
+    match file_of_a_change(board, token, account, &address) {
+        Ok(None) => None,
+        Ok(Some((FileDraft { change, file, path, .. }, project))) => {
+            let mends = format!("skep change mend --change {change} --tree {project}{words}");
+            let name = path.as_ref().map_or_else(|| file.clone(), |path| named(path.as_bytes()));
+            let said = format!("{draft} is the draft of {name} in the change {change}, which is NOT whole now: it does not count what was written here by the draft's own address, and no line typed again makes it. `{mends}` shows what is in doubt, and gives the line that counts it.");
+            Some(OfAChange { said, facts: json!({"change": change, "path": path, "document": file, "whole": false, "mend": mends}) })
+        }
+        Err(why) => Some(OfAChange { said: format!("Whether {draft} is the draft of a file in a change of a project, which would then not be whole now, is not known: {why}."), facts: Value::Null }),
     }
 }
 

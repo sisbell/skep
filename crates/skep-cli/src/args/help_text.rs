@@ -463,7 +463,8 @@ usage: skep <command> [flags]
                change is over, also where your folder shows another, and a
                second edit goes on from the first. Where a line was stopped half
                way the change is not whole: it says so, with the file, and the
-               same line typed again finishes it. Where another run wrote in the
+               same line typed again finishes it, or else skep change mend.
+               Where another run wrote in the
                same file meanwhile and the change does not count this edit yet,
                it says that and ends 3. Nothing is written in a change that holds
                something this build does not know
@@ -533,7 +534,8 @@ usage: skep <command> [flags]
                It writes nothing; no person door
   change       begin a change of a project, in private: skep change new
                --hidden -m <title>, in the project's folder or with --tree
-               <project>. A change is one piece of work on the project's files,
+               <project>; or make one whole that a stop left half made: skep
+               change mend, below. A change is one piece of work on the project's files,
                and the place that later edits of them go into. The title says
                what it is for, in one line
                --hidden is required: nobody else is told of the change, not its
@@ -576,6 +578,29 @@ usage: skep <command> [flags]
                2 where the line is wrong or names no project; 3 where skep
                refuses, and where it waits for a yes; 4 where no answer came: it
                says that no change was begun, or that this is not known
+               skep change mend, in the folder of the change or with --change
+               <change>, shows what keeps a change of yours from being whole,
+               and writes nothing: each file in which something was written that
+               the change does not count, by an edit that was stopped or by a
+               run still at work; what was written, as diff shows it; when; and
+               the lines that settle it. A change that is not whole is neither
+               written out nor sealed
+               One of the two keeps the file as it stands: skep change mend
+               --keep <path> --as-of <position>. The other is a skep restore,
+               which puts the file's draft back as the change had it; skep
+               change mend then gives the line that counts that. Each line
+               settles one file, holds the position at which you were shown it,
+               and writes nothing where the file has changed since: it is then
+               shown again
+               Where the board no longer keeps the file as the change had it, it
+               says so, and shows all that the change did there. In the place of
+               the restore stands --anew <path> --as-of <position>, by which the
+               file is made again as the project's state has it, with no edit of
+               the change's; what was edited stays in a private draft, which is
+               named. Where the board still keeps it, --anew is refused
+               It ends 0 where it shows the change, whole or not, and where a
+               file is settled or was counted already; 3 where the file has
+               changed since, and where skep refuses; 4 where no answer came
                It publishes nothing; no person door
   seal         show what handing in a change would make public, before anything
                is: skep seal --dry-run -m <summary>, in the folder of the
@@ -863,11 +888,16 @@ flags (a flag beats its env variable; a variable set empty is unset):
             else the version that the draft was made from)
             [--board <origin>] (as at edit-text)  [--principal <n>]
             [--key <path>]
-  change:   new  --hidden  -m <title> (one line)  [--tree <project>] (its address,
+  change:   <new|mend>: new  --hidden  -m <title> (one line)  [--tree <project>] (its address,
             as trees lists it; in its folder the folder's own; else env
             SKEP_TREE)  [--yes=<digest>] (the yes to what is said, where another
             account would read the change at once)  [--for <issue>] (not built
-            yet)  [--board <origin>] (in a project's folder the board its record
+            yet); or mend  [--change <change>] (its address, as change new
+            gave it; else the one that the folder's record names)  [--tree
+            <project>]  [--keep <path> or --anew <path> (one file, or its
+            document's address), and with either --as-of <position> (the one at
+            which you were shown it)]
+            [--board <origin>] (in a project's folder the board its record
             names)  [--principal <n>]  [--key <path>]
   seal:     --dry-run  -m <summary> (one line or several)  [--change <change>]
             (its address, as change new gave it; else the one that the folder's

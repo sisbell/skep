@@ -553,7 +553,7 @@ names it, and `skep export` alone writes there what the change did since. The an
 names the change by its title and its address, the state beneath it, and a later state
 of the project where there is one. Nothing is written of a change that is not whole
 (TREE-RECORD-1885), as where an edit of it was stopped, or is at work while the export
-reads: the file is named, and that edit's own line finishes it. Nor is one that holds
+reads: the file is named, and that edit's own line finishes it, or `change mend`. Nor is one that holds
 something which this build does not know. An edit made in the folder by hand is kept as
 at any other export. A folder is in one change: another one, another state, or the
 project without the change goes into a new folder, which is written out first.
@@ -678,7 +678,7 @@ not know (CODE-ORGANIZATION-1128).
 A change is whole while its document counts every edit (CODE-ORGANIZATION-1125). A line
 that is stopped half way leaves it not whole: each of the three commands then says so,
 with the file, and the same line typed again finishes the edit and puts nothing in
-twice. Of two lines that were stopped in one file the first is typed first. Where two
+twice; without that line `change mend` settles it, below. Of two lines that were stopped in one file the first is typed first. Where two
 runs edit one file at one moment, each plans over what stands. An edit that is in the
 file's draft and that the change does not count yet, or behind which another run has
 written since, ends 3, and says so.
@@ -693,6 +693,40 @@ board gives the drafts. With `--json` each of the three has `change`, `state`, `
 and `not_whole`, a list of the files in doubt; `edit-text` has `outcome`, `draft`, `at`,
 `rows`, `counted`, `was_stopped` and `back`, the line that takes the edit out again; and
 `diff` has `files`, each with the members of a draft's comparison.
+
+`change mend` shows what keeps a change from being whole, and settles it by its maker's
+word (SOURCE-CLIENT-1588). `skep change mend` is typed in the folder of the change, or
+with `--change <change>`, by its maker alone. It writes nothing. For each file whose
+draft has changed since the change last counted it, it shows what has changed, as `diff`
+does; when the draft was last written, and that a run may still be at work there
+(SOURCE-CLIENT-1807); and the lines that settle it (SOURCE-CLIENT-1808). A whole change
+is told to be whole.
+
+`skep change mend --keep <path> --as-of <position>` counts the file as it stands
+(SOURCE-CLIENT-1723). The `skep restore` that is given beside it puts the draft back as
+the change had it. That is a write too, so `change mend` then says that the draft stands
+as the change had it, and gives the `--keep` line that counts it. Each line settles one
+file, given by its path or its document's address, and holds the position at which the
+file was shown. Where the draft has changed since, nothing is written, the file is shown
+again, and the line ends 3 (SOURCE-CLIENT-1225). What a `--keep` wrote is taken back by a
+line that it gives.
+
+A board drops its past from the oldest on. Where it no longer keeps the draft as the
+change had it, nothing can show what was written since (CODE-ORGANIZATION-1127): that is
+said, and all that the change did in the file is shown instead. Two ways are left.
+`--keep` loses nothing, but counts an edit that was stopped half way as meant. `--anew
+<path> --as-of <position>` makes the file again from the state beneath the change: the
+change loses every edit of it, and the private draft that holds them is named. Where the
+board still keeps the older text `--anew` is refused, and the file is shown.
+
+A command that meets a change which is not whole names the line that was stopped first,
+and then `change mend`; where a draft was put back it names that alone, since no line
+typed again helps there. `skep edit-text <draft>` and `skep restore <draft>`, given the
+draft of a file in a change by its own address, say that the change is not whole now, and
+give the line. With `--json` it is one document, whose `outcome` is `whole`, `in_doubt`,
+`kept`, `anew`, `counted` where there was nothing to settle, or `changed_since`; `files`
+has for each `why` (`written`, `put_back`, `past_not_kept`, `draft_gone`), `last_written`,
+the members of a comparison, and `lines_to_settle`, with `keep`, `restore` and `anew`.
 
 `change new` begins a change of a project, in private (SOURCE-CLIENT-1139). `skep
 change new --hidden -m <title>` is typed in the project's folder, or with `--tree

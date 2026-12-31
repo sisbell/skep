@@ -317,6 +317,36 @@ pub fn no_staging_draft(board: &Board, token: &Token, document: &Address) -> Res
     }
 }
 
+/// Finds the change of `account` that has `draft` for the draft of one of its files, and
+/// the path of that file; `None` where it is none of a change's.
+///
+/// **Cost.** One search; where the account has a change, one read of what the board says
+/// of the draft, two for each change, and three for the path.
+///
+/// # Errors
+///
+/// Why it is not known, as a sentence without its stop.
+pub fn file_of_a_change(board: &Board, token: &Token, account: &str, draft: &Address) -> Result<Option<(FileDraft, String)>, String> {
+    let door = Door::new(board, token);
+    let look = || -> Result<Option<Of>, Fault> {
+        let Some(own) = trunk_of(&draft.to_string()) else { return Ok(None) };
+        Looked::over(&door, account, std::slice::from_ref(&own))?.of(&own, false)
+    };
+    match look() {
+        Ok(Some(Of::File { file, change, project, .. })) => {
+            let path = path_of(&door, &project, &file);
+            Ok(Some((FileDraft { change, file, path, draft: draft.to_string() }, project)))
+        }
+        Ok(Some(Of::NotKnown { change, .. })) => Err(format!("the change {change} holds something that this build of skep does not know")),
+        Ok(_) => Ok(None),
+        Err(Fault::SessionEnded) => Err("the board had ended the session".to_string()),
+        Err(fault) => match not_known(draft, fault) {
+            Fault::ChangeNotKnown { why, .. } => Err(why),
+            fault => Err(fault.to_string()),
+        },
+    }
+}
+
 /// Why a document is not shared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoShare {

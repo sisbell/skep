@@ -269,7 +269,9 @@
 //! * `change` — a change of a project, begun in private: its own document, whose form
 //!   `change::document` spells; its two links to the project; the changes that an
 //!   account has open there; and what its maker is told before one is begun. The
-//!   `skep` command's `change new` runs it.
+//!   `skep` command's `change new` runs it. And what keeps one from being whole,
+//!   `change::doubt`, with its maker's word that settles it, `change::mend`, which
+//!   `change mend` runs.
 //!   And whose word lets one in: `change::judges`, the form of the record in which a
 //!   project names its judges; `change::whose`, of an account and a change whether
 //!   its yes counts, and why not; and `change::judged`, which of an account's

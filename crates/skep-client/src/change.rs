@@ -46,7 +46,9 @@
 //! **Whole, or not** ([`doubts`]). A change is whole while each draft that its document
 //! names stands as it did at the position that the document gives for it
 //! (CODE-ORGANIZATION-1125). A draft that has changed since holds what a stopped run
-//! left, or what another run is writing.
+//! left, or what another run is writing. Why each is in doubt, and what of its past the
+//! board still keeps, is [`doubt`]'s; the maker's word that settles one is taken by
+//! [`mend`].
 //!
 //! **What is refused** ([`plan`]). No change is begun in a private look, which takes no
 //! act, nor on a project that follows a git branch (CODE-ORGANIZATION-1111). Whether it
@@ -85,12 +87,14 @@ use crate::unsealed::{one_document, values_of};
 
 pub use crate::unsealed::document;
 
+pub mod doubt;
 #[cfg(feature = "merge")]
 pub mod edit;
 #[cfg(feature = "merge")]
 pub mod foreseen;
 pub mod judged;
 pub mod judges;
+pub mod mend;
 pub mod whole;
 pub mod whose;
 

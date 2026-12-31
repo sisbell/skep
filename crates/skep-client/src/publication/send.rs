@@ -863,12 +863,15 @@ fn lineage_race(door: &Door<'_>, p: &Publisher<'_>, original: &Address, cause: L
 /// Reads the race's key: the newest row under `draft` — the document whose
 /// change the refusal follows — since `since` on the drafts page, under the
 /// token.
+///
+/// A page past what the board serves at once is asked again at the length that
+/// fits, as rows of a landing of many files need.
 fn race_key(p: &Publisher<'_>, draft: &Address, since: u64) -> Result<Option<RaceKey>, Fault> {
     let draft = draft.to_string();
     let mut newest: Option<RaceKey> = None;
-    let mut cursor = since;
+    let (mut cursor, mut limit) = (since, None);
     loop {
-        let query = ChangesQuery { since: cursor, under: Some(&draft), drafts: true, limit: None };
+        let query = ChangesQuery { since: cursor, under: Some(&draft), drafts: true, limit };
         match p.board.changes(Some(p.token), &query)? {
             ChangesAnswer::Page(page) => {
                 if let Some(row) = page.changes.last() {
@@ -886,7 +889,7 @@ fn race_key(p: &Publisher<'_>, draft: &Address, since: u64) -> Result<Option<Rac
                 }
                 cursor = next;
             }
-            ChangesAnswer::TooLarge { .. } => return Ok(newest),
+            ChangesAnswer::TooLarge { fits } => limit = Some(fits),
             ChangesAnswer::Closed => return Err(Fault::SessionEnded),
         }
     }

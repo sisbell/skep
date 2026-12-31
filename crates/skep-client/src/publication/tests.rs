@@ -186,6 +186,9 @@ struct World {
     memo: BTreeMap<String, Value>,
     /// The next publish is answered this document, applied not.
     refuse_next: Option<Value>,
+    /// The most rows that a page of the feed fits, where it fits few: rows as
+    /// long as a landing's of many files.
+    rows_fit: Option<usize>,
     /// What an op's answers hold in place of what the world says: the op, the
     /// place in the answer and what stands there, an answer that does not
     /// read.
@@ -1359,6 +1362,9 @@ impl World {
                 Some(("drafts", _)) => {}
                 _ => panic!("an unknown `/changes` member: {pair}"),
             }
+        }
+        if let Some(fits) = self.rows_fit.filter(|fits| *fits < limit) {
+            return reply(400, json!({"error": "malformed_changes", "budget": 2_097_152, "fits": fits, "detail": "past the page budget"}));
         }
         let visible: Vec<&FeedRow> = self.rows.iter().filter(|r| r.at > since).filter(|r| under.as_ref().is_none_or(|u| r.docs.iter().any(|d| d == u || d.starts_with(&format!("{u}."))))).collect();
         let page: Vec<Value> = visible.iter().take(limit).map(|r| json!({"at": r.at, "op": r.op, "docs": r.docs, "key": r.key, "time": null})).collect();
@@ -4822,6 +4828,15 @@ fn every_refusal_arm_carries_its_face_data() {
     let Sent::Refused(Refusal::KeptPlaceMoved { index, draft, race }) = sent else { panic!("{sent:?}") };
     assert_eq!((index, draft), (1, a(D)), "the entry and the draft the board names");
     assert_eq!(race, Some(RaceKey { at: 999, key: Some("ab".repeat(32)), signed: false }), "whose write moved the words");
+    // Rows so long that a page holds one: read on, a page at a time.
+    dialer.world().rows.push(FeedRow { at: 1001, op: "insert", docs: vec![D.to_string()], key: Some("ef".repeat(32).leak()) });
+    dialer.world().rows_fit = Some(1);
+    refuse("kept_place_moved", json!({"site": {"index": 1, "addr": D}}));
+    let sent = send(&p, &inputs(), &mut request).unwrap();
+    let Sent::Refused(Refusal::KeptPlaceMoved { race, .. }) = sent else { panic!("{sent:?}") };
+    assert_eq!(race.map(|race| race.at), Some(1001), "the newest row, on the last page");
+    dialer.world().rows_fit = None;
+    dialer.world().rows.pop();
     refuse("kept_place_moved", json!({"site": {"index": 1}}));
     assert!(matches!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::KeptPlaceMoved { draft, .. }) if draft == a(D)), "an older board naming no draft: the rendering draft");
     refuse("stray_place_unrecorded", json!({"site": {"index": 0, "addr": D}}));

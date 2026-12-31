@@ -163,10 +163,12 @@ struct Spelling {
 /// (CHANGE-SETS-1082).
 ///
 /// The seal is named as CHANGE-SETS-1083 has it, the words that say why as
-/// CHANGE-SETS-1084, and what the judgment corrects as CHANGE-SETS-1089.
+/// CHANGE-SETS-1084, and what the judgment corrects as CHANGE-SETS-1089. A judgment of a
+/// flag names the comment that tells of it beside the seal, by the comment's own link.
 const OF_A_SEAL_OR_AN_ISSUE: &str =
     "from: the words that say why, by the positions at which they stand; to: what is judged, and \
-     beside it each earlier judgment of the same account that this one corrects, by that link's \
+     beside it each earlier judgment of the same account that this one corrects, and, where it \
+     is of a flag on a sealed change, the comment that tells of the flag, each by that link's \
      own address. What is judged is, of a sealed change, the version that is the seal, by that \
      version's own address and never by the edition's; of an issue, the issue's own document, by \
      its own address and never by a version's or by words in it.";
@@ -1069,7 +1071,8 @@ const SPELLINGS: &[Spelling] = &[
         endsets: "from: the words that say why, and what to alter, by the positions at which they \
                   stand; to: the version that is the seal judged, by that version's own address \
                   and never by the edition's, and beside it each earlier judgment of the same \
-                  account that this one corrects, by that link's own address.",
+                  account that this one corrects, and, where it is of a flag on that change, \
+                  the comment that tells of the flag, each by that link's own address.",
     },
     Spelling {
         ordinals: &[64],

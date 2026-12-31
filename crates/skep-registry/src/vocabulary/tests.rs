@@ -520,7 +520,7 @@ fn the_own_work_family_stands_at_3_65_with_its_words() {
 /// sealed for the landing, and never that it landed (CODE-ORGANIZATION-1209).
 #[test]
 fn a_judgment_a_changes_links_and_a_landings_links_stand_with_their_words() {
-    let of_a_seal_or_an_issue = "from: the words that say why, by the positions at which they stand; to: what is judged, and beside it each earlier judgment of the same account that this one corrects, by that link's own address. What is judged is, of a sealed change, the version that is the seal, by that version's own address and never by the edition's; of an issue, the issue's own document, by its own address and never by a version's or by words in it.";
+    let of_a_seal_or_an_issue = "from: the words that say why, by the positions at which they stand; to: what is judged, and beside it each earlier judgment of the same account that this one corrects, and, where it is of a flag on a sealed change, the comment that tells of the flag, each by that link's own address. What is judged is, of a sealed change, the version that is the seal, by that version's own address and never by the edition's; of an issue, the issue's own document, by its own address and never by a version's or by words in it.";
     let rows: [(&[u32], &str, &str, &str); 8] = [
         (
             &[63, 8],
@@ -544,7 +544,7 @@ fn a_judgment_a_changes_links_and_a_landings_links_stand_with_their_words() {
             &[63, 8, 3],
             "asked",
             "An account asks for another seal of a sealed change, never of an issue; this type stands alone in the link's type slot, and beside another it makes no judgment.",
-            "from: the words that say why, and what to alter, by the positions at which they stand; to: the version that is the seal judged, by that version's own address and never by the edition's, and beside it each earlier judgment of the same account that this one corrects, by that link's own address.",
+            "from: the words that say why, and what to alter, by the positions at which they stand; to: the version that is the seal judged, by that version's own address and never by the edition's, and beside it each earlier judgment of the same account that this one corrects, and, where it is of a flag on that change, the comment that tells of the flag, each by that link's own address.",
         ),
         (
             &[66],

@@ -1214,7 +1214,7 @@ static WALKS: Mutex<()> = Mutex::new(());
 ///
 /// Its drop releases the hold, pass or fail, so a red leaves no later walk
 /// parked.
-struct OneWalk(#[allow(dead_code)] parking_lot::MutexGuard<'static, ()>);
+pub(super) struct OneWalk(#[allow(dead_code)] parking_lot::MutexGuard<'static, ()>);
 
 impl Drop for OneWalk {
     fn drop(&mut self) {
@@ -1223,7 +1223,7 @@ impl Drop for OneWalk {
 }
 
 /// Takes the walks for a test's span.
-fn one_walk_at_a_time() -> OneWalk {
+pub(super) fn one_walk_at_a_time() -> OneWalk {
     OneWalk(WALKS.lock())
 }
 
@@ -1232,7 +1232,7 @@ fn one_walk_at_a_time() -> OneWalk {
 /// # Panics
 ///
 /// Panics where the open fails.
-fn open_the_write_path(dir: &std::path::Path, engine: &Engine) -> Commits {
+pub(super) fn open_the_write_path(dir: &std::path::Path, engine: &Engine) -> Commits {
     Commits::open(dir, engine, Arc::new(CellIndex::new())).expect("the write path opens")
 }
 
@@ -1244,7 +1244,7 @@ fn open_the_write_path(dir: &std::path::Path, engine: &Engine) -> Commits {
 /// # Panics
 ///
 /// Panics where the mint is refused.
-fn mint_a_draft(wp: &Commits, stores: &EngineStores) -> (Address, u64) {
+pub(super) fn mint_a_draft(wp: &Commits, stores: &EngineStores) -> (Address, u64) {
     mint_a_draft_attested(wp, stores, None)
 }
 
@@ -1731,7 +1731,7 @@ fn a_torn_board(dir: &std::path::Path, engine: &Engine) -> Vec<u64> {
 /// # Panics
 ///
 /// Panics where the file cannot be read or written, or a line is no JSON.
-fn tear_to(dir: &std::path::Path, low: u64) -> Vec<u8> {
+pub(super) fn tear_to(dir: &std::path::Path, low: u64) -> Vec<u8> {
     let path = dir.join("commits.log");
     let text = std::fs::read_to_string(&path).expect("commits.log");
     let kept: String = text
@@ -1751,7 +1751,7 @@ fn tear_to(dir: &std::path::Path, low: u64) -> Vec<u8> {
 /// # Panics
 ///
 /// Panics where `done` has not held within the minute, naming `what`.
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -1760,7 +1760,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// Returns `class`'s page from `since`: every visible entry above it.
-fn page_from(wp: &Commits, class: &FeedClass<'_>, since: u64) -> ChangesAnswer {
+pub(super) fn page_from(wp: &Commits, class: &FeedClass<'_>, since: u64) -> ChangesAnswer {
     let limit = std::num::NonZeroUsize::new(4096).expect("non-zero");
     wp.changes(class, &ChangesQuery { since, limit, under: None, drafts_only: false })
 }
@@ -1782,7 +1782,7 @@ fn page_object(answer: ChangesAnswer) -> serde_json::Value {
 /// # Panics
 ///
 /// Panics where the feed refused the page.
-fn served(answer: ChangesAnswer) -> std::collections::BTreeMap<u64, serde_json::Value> {
+pub(super) fn served(answer: ChangesAnswer) -> std::collections::BTreeMap<u64, serde_json::Value> {
     let page = page_object(answer);
     let entries = page["changes"].as_array().expect("the page's changes").clone();
     entries.into_iter().map(|e| (e["at"].as_u64().expect("at"), e)).collect()

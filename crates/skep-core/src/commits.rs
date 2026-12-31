@@ -207,6 +207,7 @@ use skep_util::notice::{self, Class};
 mod classify;
 mod doubt;
 mod feed;
+mod landing;
 mod sidecar;
 
 // The published head writer, which commits through this module's own door.

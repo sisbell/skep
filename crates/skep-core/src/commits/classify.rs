@@ -25,6 +25,7 @@ use skep_namespace::{
     BOOTSTRAP_PRINCIPAL,
 };
 
+use super::landing::Landing;
 use super::sidecar::{JournalTerms, OpTerms};
 
 /// One document an entry names, as the feed classified it.
@@ -118,7 +119,7 @@ pub(super) fn parse_dotted(s: &str) -> Option<Address> {
 /// reachable by no read the daemon holds). Four witnesses, together exact
 /// for the mask:
 ///
-/// 0. the version member the commit minted ([`minted_member`]) with M5's
+/// 0. the version member the commit minted ([`minted_documents`]) with M5's
 ///    placing record for it — a `publish`'s member, named FIRST, as the
 ///    recorded row names it (the link-sets design §5.7's pinned order, the
 ///    one the mirror reads the member by): a published document, so it
@@ -145,10 +146,13 @@ pub(super) fn parse_dotted(s: &str) -> Option<Address> {
 /// 3. the drafts whose arrangement the commit moved — an insert, delete,
 ///    copy, rearrange or seat into a draft that already existed.
 ///
-/// What it cannot name is a *published* document an arrangement write or a
-/// mint touched (no public read enumerates them), save the home witness 1
-/// reads off its mailbox — and it need not: a
-/// single-document commit into a published document classifies empty here,
+/// A landing's commit ([`Landing::read`]) is named as its recorded row names
+/// it: the tree, every version the commit made, then the rest, which is what
+/// the witnesses find and each document the commit made (CHANGE-SETS-1179).
+///
+/// What it cannot name of any other commit is a *published* document an
+/// arrangement write or a mint touched, save the home witness 1 reads off
+/// its mailbox — and it need not: a single-document commit into a published document classifies empty here,
 /// and an empty class is served to every class, which is exactly the answer
 /// a recorded `[P]` earns (P is readable by all); the two-document ops
 /// (`nullify`, `edit_link`) name link homes, which witness 2 enumerates in
@@ -181,21 +185,21 @@ pub(super) fn parse_dotted(s: &str) -> Option<Address> {
 /// Paid once per bare boundary at the open that reconstructs it, never at
 /// serve.
 pub(super) fn derived_docs(before: &World, after: &World) -> Vec<Address> {
-    derived_docs_over(before, after, &new_links(before, after), minted_member(before, after))
+    derived_docs_over(before, after, &new_links(before, after), &minted_documents(before, after))
 }
 
 /// Returns the journal's whole answer for one bare commit.
 ///
 /// That is its documents ([`derived_docs`]) and its terms
-/// ([`derived_terms_over`]), the links deposited and the member minted each
+/// ([`derived_terms_over`]), the links deposited and the documents minted each
 /// enumerated *once* for both — what the reconstruction walk asks per
 /// boundary.
 pub(super) fn derived_journal(before: &World, after: &World) -> (Vec<Address>, JournalTerms) {
     let links = new_links(before, after);
-    let member = minted_member(before, after);
+    let minted = minted_documents(before, after);
     (
-        derived_docs_over(before, after, &links, member.clone()),
-        derived_terms_over(before, after, &links, member),
+        derived_docs_over(before, after, &links, &minted),
+        derived_terms_over(before, after, &links, &minted),
     )
 }
 
@@ -214,20 +218,21 @@ fn new_links(before: &World, after: &World) -> Vec<Address> {
         .collect()
 }
 
-/// Returns [`derived_docs`]'s answer over `links` and `member` already
+/// Returns [`derived_docs`]'s answer over `links` and `minted` already
 /// enumerated: the shot's member first where the commit minted one with its
 /// placing record, or the home where an account's first mint created one
-/// beside its mailbox, then the rest in address order.
+/// beside its mailbox, then the rest in address order; a landing's in the
+/// landing's own order.
 fn derived_docs_over(
     before: &World,
     after: &World,
     links: &[Address],
-    member: Option<Address>,
+    minted: &Minted,
 ) -> Vec<Address> {
     // 0. The member a shot minted, led with — `shot_terms` tells a shot's
     //    member from a `version`'s, whose row names it as `Minted` does and
     //    whose mask it moves as little.
-    let shot_member = member.filter(|m| after.m5().shot_terms(m).is_some());
+    let shot_member = minted.members.first().filter(|m| after.m5().shot_terms(m).is_some()).cloned();
     let mut docs: BTreeSet<Address> = BTreeSet::new();
     // 1. Drafts minted by this commit — and the home an account's first mint
     //    created beside its mailbox (M3's mailbox rule): the account's doc 1,
@@ -275,6 +280,10 @@ fn derived_docs_over(
             }
         }
     }
+    if let Some(landing) = Landing::read(after, links, &minted.members) {
+        docs.extend(minted.trunks.iter().cloned());
+        return landing.docs(docs);
+    }
     let mut out: Vec<Address> = Vec::with_capacity(docs.len() + 2);
     for first in shot_member.into_iter().chain(home) {
         docs.remove(&first);
@@ -311,14 +320,21 @@ fn home_minted_beside(before: &World, after: &World, minted: &Address) -> Option
 /// and ω composing the wrong `account`. The terms are the op's own members
 /// as the recorded row would have carried them, read off the two worlds
 /// through the engine's public surface alone, and the op itself where the
-/// facts name one op and no other. One commit is one op, so the four
-/// witnesses are exclusive and are read in this order:
+/// facts name one op and no other.
+///
+/// A landing's commit ([`Landing::read`]) names no op and no term
+/// (CHANGE-SETS-1394). It makes versions as a publication does, and told as
+/// the publication of one of them, its signature would be held to that
+/// version alone and an honest landing read as unsigned.
+///
+/// Every other commit is one op of the ones below, so the four witnesses are
+/// exclusive and are read in this order:
 ///
 /// 1. A principal seated ([`seated_principal`]) — `delegate` alone seats
 ///    one (`register_node` registers a node and seats nobody) — so the row
 ///    is a `delegate`'s, with its pair: `new_prefix` the seat, `new_id` the
 ///    principal, both as `effective_owner` answers them at `after`.
-/// 2. A version member minted ([`minted_member`]) — with M5's placing record
+/// 2. A version member minted ([`minted_documents`]) — with M5's placing record
 ///    for it ([`skep_arrangement::M5State::shot_terms`], signed-ops D25) the
 ///    row is a `publish`'s, with `placed`, `base_extent` and `base` exactly
 ///    as `doc_metadata` serves them for that member (its `base` as
@@ -353,8 +369,8 @@ fn home_minted_beside(before: &World, after: &World, minted: &Address) -> Option
 /// a create or a fork minted that first; the last op creates at a reserved
 /// slot, which no witness here reads, so its row stays unnamed with the
 /// rest), of a plain `make_link`
-/// against an `emit` or `assert_sup`, of an `edit_link`; a `delegate` under
-/// a node that `register_node` admitted and that no enumeration from the
+/// against an `emit` or `assert_sup`, of an `edit_link`, of a landing; a
+/// `delegate` under a node that `register_node` admitted and that no enumeration from the
 /// bootstrap and system nodes reaches (that enumeration follows account
 /// frontiers, and M3 enumerates no nodes). Every member a witness rules out
 /// is absent on the row, as on the recorded one; every member no witness
@@ -363,16 +379,16 @@ fn home_minted_beside(before: &World, after: &World, minted: &Address) -> Option
 /// **Cost.** Beside [`derived_docs`]'s, one walk of the board's principal
 /// list at `after` with a frontier read at `before` per account or node, and
 /// one pass over M3's registered documents at `after` with a registration
-/// probe at `before` and a base read at both per document; the member minted
-/// arrives enumerated, the documents' pass being [`derived_docs`]'s. Paid
+/// probe at `before` and a base read at both per document; the documents minted
+/// arrive enumerated, the documents' pass being [`derived_docs`]'s. Paid
 /// once per bare boundary — by the walk that reconstructs it, or at the
 /// commit whose unwind left it bare — never at serve. Reached through
-/// [`derived_journal`] alone, over the links and the member it enumerated.
+/// [`derived_journal`] alone, over the links and the documents it enumerated.
 fn derived_terms_over(
     before: &World,
     after: &World,
     links: &[Address],
-    member: Option<Address>,
+    minted: &Minted,
 ) -> JournalTerms {
     if let Some((prefix, id)) = seated_principal(before, after) {
         return JournalTerms {
@@ -380,9 +396,12 @@ fn derived_terms_over(
             terms: Some(OpTerms::Delegate { new_prefix: prefix.to_string(), new_id: id.0 }),
         };
     }
-    if let Some(member) = member {
-        return match after.m5().shot_terms(&member) {
-            Some(t) if before.m5().shot_terms(&member).is_none() => JournalTerms {
+    if Landing::read(after, links, &minted.members).is_some() {
+        return JournalTerms::default();
+    }
+    if let Some(member) = minted.members.first() {
+        return match after.m5().shot_terms(member) {
+            Some(t) if before.m5().shot_terms(member).is_none() => JournalTerms {
                 op: Some("publish".into()),
                 terms: Some(OpTerms::Publish {
                     placed: t.placed.to_string(),
@@ -443,7 +462,7 @@ fn components(a: &Address) -> Vec<Nat> {
 /// slot of (M3 §1: a chain's realized set is `{c₁..cₘ}`, a gap
 /// unrepresentable, so `next = …·(m+1)` names every member below it). `None`
 /// where the result is no address, which no chain M3 minted produces.
-fn chain_member(next: &Address, k: &Nat) -> Option<Address> {
+pub(super) fn chain_member(next: &Address, k: &Nat) -> Option<Address> {
     let mut comps = components(next);
     *comps.last_mut()? = k.clone();
     validate(Tumbler::new(comps).ok()?).ok()
@@ -452,7 +471,7 @@ fn chain_member(next: &Address, k: &Nat) -> Option<Address> {
 /// Returns the ordinal of the chain's next slot, `m + 1` for `m` members.
 ///
 /// It is the frontier's last component, read by M1's own [`ordinal`].
-fn next_ordinal(next: &Address) -> Nat {
+pub(super) fn next_ordinal(next: &Address) -> Nat {
     ordinal(next.tumbler()).clone()
 }
 
@@ -507,26 +526,34 @@ fn seated_principal(before: &World, after: &World) -> Option<(Address, Principal
     None
 }
 
-/// Returns the version member the commit minted, if one.
+/// The documents a commit minted, told apart by whether each is a version.
+struct Minted {
+    /// The version members, each a document whose trunk is another.
+    members: Vec<Address>,
+    /// The documents that are no version of another.
+    trunks: Vec<Address>,
+}
+
+/// Returns the documents the commit minted.
 ///
-/// It is the document `after` registers and `before` does not that is a
-/// *member* of a chain — its trunk another document ([`trunk_of`],
-/// PUB-2.15) — read off M3's own enumeration of every registered document,
-/// versions included and under every node (`M3State::documents`). A minted
-/// trunk (`create_new_document`, `fork`, a cross-owner `version`) names no
-/// member. Registration is asked of both worlds per entry, as that
-/// enumeration's card advises a reader of a checkpoint; an entry the map
-/// omits answers `None`, never another member.
-fn minted_member(before: &World, after: &World) -> Option<Address> {
+/// They are the documents `after` registers and `before` does not. A
+/// *member* of a chain, its trunk another document ([`trunk_of`],
+/// PUB-2.15), is a version: one for a `publish` or a `version`, several for
+/// a landing, none for a trunk's mint (`create_new_document`, `fork`, a
+/// cross-owner `version`). Both are read off M3's own enumeration of every
+/// registered document, versions included and under every node
+/// (`M3State::documents`). Registration is asked of both worlds per entry,
+/// as that enumeration's card advises a reader of a checkpoint; an entry the
+/// map omits is not answered, never another member in its place.
+fn minted_documents(before: &World, after: &World) -> Minted {
     let (b, a) = (before.m3(), after.m3());
-    a.documents()
+    let (trunks, members) = a
+        .documents()
         .map(|(doc, _)| doc)
-        .find(|doc| {
-            !b.is_registered_document(doc)
-                && a.is_registered_document(doc)
-                && trunk_of(doc) != **doc
-        })
+        .filter(|doc| !b.is_registered_document(doc) && a.is_registered_document(doc))
         .cloned()
+        .partition(|doc| trunk_of(doc) == *doc);
+    Minted { members, trunks }
 }
 
 /// Returns the draft the commit staged with its base recorded, if one.
@@ -537,7 +564,7 @@ fn minted_member(before: &World, after: &World) -> Option<Address> {
 /// `before`'s does not ([`skep_arrangement::M5State::draft_base`]): the
 /// record the staging operation journals beside its snapshot (the staging
 /// act, B3-S10), which no other op writes for a document it mints. Read off
-/// M3's own enumeration of every registered document, as [`minted_member`]
+/// M3's own enumeration of every registered document, as [`minted_documents`]
 /// reads it. A `stage` that recorded no base — an alternative of a draft the
 /// board held no base for — answers `None`, as a `fork` does.
 fn staged_draft(before: &World, after: &World) -> Option<Address> {

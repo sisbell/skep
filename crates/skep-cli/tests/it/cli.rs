@@ -292,9 +292,9 @@ fn the_person_doors_refuse_without_a_terminal_and_the_rest_run_without_one() {
     assert_eq!(lines.len(), 3, "the fingerprint flat, then grouped on two lines: {:?}", lines);
     assert_eq!(lines[0].len(), 64);
     assert_eq!(lines[1].split_whitespace().count(), 4);
-    assert!(r.err.contains("[AUTH-5.42]") && r.err.contains("permanent and cannot be edited"), "the box statements render for a flag-fixed label: {}", r.err);
+    assert!(r.err.starts_with("This name is permanent and cannot be edited"), "the box statements render for a flag-fixed label: {}", r.err);
     assert!(
-        r.err.contains("[AUTH-5.42] It holds the DEVICE's name") && r.err.contains("[AUTH-5.42] at this notebook it is readable by anything on the machine"),
+        r.err.contains("\nIt holds the DEVICE's name") && r.err.contains("\nat this notebook it is readable by anything on the machine"),
         "the device's box, its consequence the one at this venue: {}",
         r.err
     );
@@ -439,7 +439,7 @@ fn the_hosted_loop_runs_its_seven_commands_through_the_binary() {
     let token = r.out.trim().to_string();
     assert_eq!(token.len(), 32);
     assert!(token.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
-    assert!(r.err.contains("content") && r.err.contains("AUTH-4.53"), "{}", r.err);
+    assert!(r.err.contains("a captured token is this principal's content capability for that long"), "{}", r.err);
     assert!(
         r.err.contains(&format!("the token is a CONTENT session for principal 1 at account 1.0.1, opened at {board} by key {fp} (label customer notebook)")),
         "the token joined to what the board records its writes under: {}",
@@ -553,7 +553,7 @@ fn the_hosted_loop_runs_its_seven_commands_through_the_binary() {
     // A mis-pathed key file: halt naming the path, never a fallback.
     let r = skep(&["session", "--board", &board, "--dir", s(&store), "--key", "/nonexistent/key.key", "--principal", "1"], &[], None);
     assert_eq!(r.code, 3, "{r:?}");
-    assert!(r.err.contains("/nonexistent/key.key") && r.err.contains("AUTH-5.67"), "{}", r.err);
+    assert!(r.err.contains("/nonexistent/key.key") && r.err.contains("is HALT AND SURFACE, never a fallback"), "{}", r.err);
 }
 
 /// THE TOKEN `session` PRINTS IS CONTENT-SCOPED (§2.1's `session` row,
@@ -665,7 +665,7 @@ fn verify_halts_on_a_planted_key_and_admits_the_honest_genesis_from_anchor_files
     assert_eq!(r.code, 0, "{r:?}");
     let r = skep(&["verify", "--board", &board, "--dir", s(&store), "--principal", "1", "--payload", "-"], &[], Some(payload.as_bytes()));
     assert_eq!(r.code, 3, "{r:?}");
-    assert!(r.err.contains("NOT yours to keep as it stands (AUTH-5.53)"), "{}", r.err);
+    assert!(r.err.contains("NOT yours to keep as it stands: the genesis record of"), "{}", r.err);
     assert!(r.err.contains("a key you did not send stands in the genesis") && r.err.contains("planted"), "{}", r.err);
     assert!(r.err.contains("the acts by cell") && r.err.contains("the state is PERMANENT where the flags did not — or decline the account"), "{}", r.err);
     // Membership alone would pass: the one-key read does.
@@ -771,7 +771,7 @@ fn bind_asks_which_landing_where_no_anchor_says_and_compares_the_decline_arm_who
     // halts, ahead of any session and any line.
     let r = skep(&bind, &[], Some(b"alone\n"));
     assert_eq!(r.code, 3, "{r:?}");
-    assert!(r.err.contains("NOT yours to keep as it stands (AUTH-5.53)"), "{}", r.err);
+    assert!(r.err.contains("NOT yours to keep as it stands: the genesis record of"), "{}", r.err);
     assert!(r.err.contains("a key you did not send stands in the genesis") && r.err.contains("planted"), "{}", r.err);
     assert!(r.out.is_empty(), "no facts, no agent space: {}", r.out);
     assert_eq!(bindings(), before, "no binding line written");
@@ -1133,7 +1133,7 @@ fn the_plaintext_warning_precedes_a_session_and_the_store_defaults_to_home() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("store");
     let r = skep(&["session", "--board", "http://192.0.2.1:9", "--dir", s(&store)], &[], None);
-    assert!(r.err.contains("plaintext non-loopback origin") && r.err.contains("AUTH-4.53"), "{}", r.err);
+    assert!(r.err.contains("plaintext non-loopback origin") && r.err.contains("a plaintext non-loopback bind is signed-session-unsafe for the dialing client"), "{}", r.err);
     assert_eq!(r.code, 3, "halts on the store, no socket opened: {r:?}");
     // No warning at loopback.
     let r = skep(&["session", "--board", "http://127.0.0.1:1", "--dir", s(&store)], &[], None);
@@ -1252,7 +1252,7 @@ fn keygen_without_a_label_asks_the_box_on_stdin_and_asks_again_on_a_refused_name
     assert_eq!(r.code, 0, "{r:?}");
     assert_eq!(r.lines().len(), 3, "the fingerprint, flat and grouped: {}", r.out);
     assert_eq!(r.err.matches("name this device: ").count(), 2, "asked again after the refusal: {}", r.err);
-    assert!(r.err.contains("[AUTH-1.24] that name is refused at the box: the label is empty"), "{}", r.err);
+    assert!(r.err.contains("that name is refused at the box: the label is empty"), "{}", r.err);
     for statement in ["This name is permanent and cannot be edited", "It holds the DEVICE's name — never your own", "at this notebook it is readable by anything on the machine"]
     {
         assert!(r.err.contains(statement), "the box's statement `{statement}`: {}", r.err);

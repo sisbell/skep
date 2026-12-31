@@ -152,7 +152,8 @@ impl Door {
         let Some(full) = full else {
             return Err(Halt::face(
                 format!("the board's claimant, {account}, is no account of its own node"),
-                "a door's binding-writing account is an account of the board it is on, `1.0.<n>` in that board's own form (REG-2.4)",
+                // REG-2.4.
+                "a door's binding-writing account is an account of the board it is on, `1.0.<n>` in that board's own form",
                 "this is a fault in the board; nothing was written",
             ));
         };
@@ -182,7 +183,8 @@ pub struct Console<'a> {
 pub(crate) fn no_policy(no: &NoPolicy) -> Halt {
     Halt::face(
         no.to_string(),
-        "a door with no policy standing is shut: no request is admitted, no approval and no denial is written (REG-4.139)",
+        // REG-4.139.
+        "a door with no policy standing is shut: no request is admitted, no approval and no denial is written",
         "publish the door's policy — `skep set-policy <file>` — and run this again; nothing was written",
     )
 }

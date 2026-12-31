@@ -2253,7 +2253,8 @@ pub fn verify(board: &Board, token: Option<&Token>, record: &Record) -> Result<V
                 }
                 Err(e) => return Err(e),
             };
-            let placed = meta.placed.ok_or_else(|| Halt::face(format!("{member} carries no `placed` term"), "a member a shot minted carries the positions the client placed (wire.md §Namespace, `doc_metadata`)", "this member was not minted by a shot this library can verify"))?;
+            // wire.md §Namespace.
+            let placed = meta.placed.ok_or_else(|| Halt::face(format!("{member} carries no `placed` term"), "a member a shot minted carries the positions the client placed (`doc_metadata`)", "this member was not minted by a shot this library can verify"))?;
             // A shot that named its stretches placed its change among the
             // head's positions: the member holds M over as many leading
             // positions as M is wide, and is read that far. Which of the two

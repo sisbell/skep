@@ -175,7 +175,7 @@ fn a_door_identifier_that_is_none_halts_at_a_terminal_before_any_file_or_key() {
         assert!(!seen.contains("requires a controlling terminal"), "past the door: {seen}");
         assert!(seen.contains("is not a door identifier") && seen.contains("`realm:<64 lowercase hex> door:<address>`"), "{what}: the command's refusal of the identifier: {seen}");
         assert!(seen.contains("refused before anything is asked, generated or written"), "{what}: {seen}");
-        assert!(!seen.contains("AUTH-5.54") && !seen.contains("anchor file written"), "{what}: no moment ran: {seen}");
+        assert!(!seen.contains("THERE IS NO RESET") && !seen.contains("DESTROYED IS NOT LOST") && !seen.contains("anchor file written"), "{what}: no moment ran: {seen}");
         assert!(places.iter().all(|p| !p.exists()), "{what}: no anchor file in any --anchor-out directory");
         assert!(tree(&store).is_empty(), "{what}: no key in the store: {:?}", tree(&store).keys().collect::<Vec<_>>());
         assert!(out.is_empty(), "{what}: nothing printed: {out}");
@@ -232,7 +232,7 @@ fn a_fresh_registration_typed_at_a_terminal_prints_a_request_that_verifies() {
     for said in ["name this device", "name the org root pair's sheet a", "name the org root pair's sheet b", "name the node pair's sheet a", "name the node pair's sheet b"] {
         assert!(seen.contains(said), "{said}:\n{seen}");
     }
-    for said in ["[AUTH-5.54 (a)]", "(b) FOUR FILES, TWO PLACES YOU CONTROL", "[REG-4.103] THE FILING RULE IS CROSS-PAIR", "[REG-4.103] THE FILING RULE AGAIN", "[AUTH-5.44 (create-org)] keep the anchor files — all four", "[§3a] key file written: "] {
+    for said in ["(a) THIS KEY SET IS THIS IDENTITY AND THERE IS NO RESET", "(b) FOUR FILES, TWO PLACES YOU CONTROL", "THE FILING RULE IS CROSS-PAIR", "THE FILING RULE AGAIN", "keep the anchor files — all four", "key file written: "] {
         assert!(seen.contains(said), "{said}:\n{seen}");
     }
     assert!(!seen.contains("are in this one place"), "one sheet of each pair to a place is the rule followed:\n{seen}");
@@ -243,7 +243,7 @@ fn a_fresh_registration_typed_at_a_terminal_prints_a_request_that_verifies() {
     shown.push(("device key, in both key sets".into(), "laptop".into(), signer));
     let request_said = seen.find("the request is the ONE LINE on standard output").expect("said");
     for (named, label, fingerprint) in &shown {
-        let block = lines(&format!("[AUTH-5.57 step 3] {named} — `{label}`\n  {}\n", group_hex(&fingerprint.to_hex()).replace('\n', "\n  ")));
+        let block = lines(&format!("\n{named} — `{label}`\n  {}\n", group_hex(&fingerprint.to_hex()).replace('\n', "\n  ")));
         let at = seen.find(&block).unwrap_or_else(|| panic!("`{label}` beside its grouped fingerprint:\n{seen}"));
         assert!(at > request_said, "the scannable form stands under the request");
     }
@@ -251,7 +251,7 @@ fn a_fresh_registration_typed_at_a_terminal_prints_a_request_that_verifies() {
     assert_eq!(thread.len(), 5);
     let keyed = lines(&format!("these 5 fingerprints, in this order:\n  {}\n", thread.iter().map(Fingerprint::to_hex).collect::<Vec<_>>().join("\n  ")));
     assert!(seen.contains(&keyed), "the thread's key, ascending:\n{seen}");
-    assert!(seen.contains(&format!("[AUTH-5.57 step 4] THIS REQUEST IS FOR ONE DOOR, `{DOOR}`, and serves that door alone")), "{seen}");
+    assert!(seen.contains(&format!("THIS REQUEST IS FOR ONE DOOR, `{DOOR}`, and serves that door alone")), "{seen}");
     assert!(seen.contains("these sheets belong to THIS application") && seen.contains("destroy them, all four, both pairs, and generate fresh ones for any other door"), "the disposition:\n{seen}");
 }
 
@@ -313,7 +313,7 @@ fn a_board_that_carries_on_names_the_stores_key_and_halts_where_it_holds_none() 
     let (exit, out, seen) = at_a_terminal(dir.path(), &empty, &["--door", DOOR, "--existing-board", "--anchor-label", "na", "--anchor-label", "nb", "--anchor-out", s(&nowhere[0]), "--anchor-out", s(&nowhere[1])], "");
     assert_eq!(exit, 3, "{seen}");
     assert!(seen.contains("the key store holds no device key, and a registration whose board carries on names one and generates none"), "{seen}");
-    assert!(!seen.contains("AUTH-5.54") && !seen.contains("name the node pair"), "before any box: {seen}");
+    assert!(!seen.contains("THERE IS NO RESET") && !seen.contains("DESTROYED IS NOT LOST") && !seen.contains("name the node pair"), "before any box: {seen}");
     assert!(out.is_empty() && tree(&empty).is_empty() && nowhere.iter().all(|p| !p.exists()), "no anchor file, no key");
 }
 
@@ -365,18 +365,18 @@ fn keygen_anchors_keeps_its_three_key_payload_its_one_door_line_and_its_order() 
     // Its own copy: one pair, the hosted signup's one door.
     for said in [
         "(b) TWO FILES, TWO PLACES YOU CONTROL: the pair is two files",
-        "[AUTH-5.42] anchor a is named `sheet a`: this names the SHEET and never where you keep it; public forever and uncorrectable\r\n",
-        "[AUTH-5.42] anchor b is named `sheet b`",
-        "[AUTH-5.44 (create-org)] keep the anchor files — if you lose every device you have signed in on, they are the only way back in",
+        "anchor a is named `sheet a`: this names the SHEET and never where you keep it; public forever and uncorrectable\r\n",
+        "anchor b is named `sheet b`",
+        "keep the anchor files — if you lose every device you have signed in on, they are the only way back in",
         "this three-key payload serves ONE door, the hosted signup — never the enroll hop",
     ] {
         assert!(seen.contains(said), "{said}:\n{seen}");
     }
-    for unsaid in ["REG-4.103", "CROSS-PAIR", "org root", "node pair", "skep register", "THE REQUEST", "THIS REQUEST IS FOR ONE DOOR"] {
+    for unsaid in ["THE FILING RULE", "CROSS-PAIR", "org root", "node pair", "skep register", "THE REQUEST", "THIS REQUEST IS FOR ONE DOOR"] {
         assert!(!seen.contains(unsaid), "nothing of the registration's arm: `{unsaid}`:\n{seen}");
     }
-    assert_eq!(seen.matches("[AUTH-5.40] anchor file written: ").count(), 2, "two exports:\n{seen}");
+    assert_eq!(seen.matches("anchor file written: ").count(), 2, "two exports:\n{seen}");
     // Its order: the device key is generated after the moment.
-    let (keep, custody, one_door) = (seen.find("[AUTH-5.44 (create-org)]").unwrap(), seen.find("key file written: ").expect("the custody line"), seen.find("this three-key payload serves ONE door").unwrap());
+    let (keep, custody, one_door) = (seen.find("keep the anchor files — ").unwrap(), seen.find("key file written: ").expect("the custody line"), seen.find("this three-key payload serves ONE door").unwrap());
     assert!(keep < custody && custody < one_door, "the moment, then the device key, then the payload's line:\n{seen}");
 }

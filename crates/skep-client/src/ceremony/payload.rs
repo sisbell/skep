@@ -46,7 +46,8 @@ use crate::sheet::{group_hex, render_inert};
 ///
 /// Bytes that are not UTF-8 halt.
 pub fn payload_text(payload: &[u8]) -> Result<String, Halt> {
-    let text = std::str::from_utf8(payload).map_err(|_| Halt::face("the payload is not UTF-8", "a canonical record is UTF-8 text (AUTH-2.130)", "re-take the payload from the device that generated it; never edit it here"))?;
+    // AUTH-2.130.
+    let text = std::str::from_utf8(payload).map_err(|_| Halt::face("the payload is not UTF-8", "a canonical record is UTF-8 text", "re-take the payload from the device that generated it; never edit it here"))?;
     Ok(text.trim_end_matches(['\n', '\r']).to_string())
 }
 
@@ -59,8 +60,10 @@ pub fn parse_payload(text: &str) -> Result<Vec<Enrollment>, Halt> {
     parse_enroll(text.as_bytes()).map_err(|e| {
         Halt::face(
             "the payload is not a canonical enrollment record",
-            format!("`parse_enroll` refused it: {e} — malformed_payload (AUTH-2.130 admits the canonical encoding and nothing else)"),
-            "re-take the payload from the device that generated it (`skep keygen --payload`); never edit it here (AUTH-5.57 step 3's echo-back)",
+            // AUTH-2.130.
+            format!("`parse_enroll` refused it: {e} — malformed_payload (it admits the canonical encoding and nothing else)"),
+            // AUTH-5.57.
+            "re-take the payload from the device that generated it (`skep keygen --payload`); never edit it here",
         )
     })
 }
@@ -191,7 +194,8 @@ pub fn refuse_anchor_flagged(entries: &[Enrollment], door: &str) -> Result<(), H
     if let Some(e) = entries.iter().find(|e| e.anchor) {
         return Err(Halt::face(
             format!("the payload carries an ANCHOR-flagged entry ({}) and `{door}` enrolls device keys alone", Fingerprint::of(&e.key)),
-            "a post-genesis anchor enrollment needs a session an anchor established (AUTH-3.20/3.22) and is a walk of its own; the flag is fixed for the fingerprint's life (AUTH-1.26), so it is never stripped here",
+            // AUTH-3.20; AUTH-3.22.
+            "a post-genesis anchor enrollment needs a session an anchor established and is a walk of its own; the flag is fixed for the fingerprint's life, so it is never stripped here",
             "the walks that exist: `skep recover --anchor-lost` where a paper was lost (the loss arm), and the anchor REPLACEMENT rotation, LATER with the attendant campaign; a device is added with `skep keygen --payload`'s one device-flagged key",
         ));
     }
@@ -214,10 +218,10 @@ pub fn refuse_anchor_flagged_at_hire(entries: &[Enrollment]) -> Result<(), Halt>
     if let Some(e) = entries.iter().find(|e| e.anchor) {
         return Err(Halt::face(
             format!("the payload carries an ANCHOR-flagged entry ({}) and a hire takes the agent's one working key alone", Fingerprint::of(&e.key)),
-            "an agent account's anchors are the OWNER'S OWN custody pair, made by this command and never fetched (AUTH-5.58 step 4; \
-             AUTH-5.62: never on the agent's host) — committed, an anchor-flagged entry from the agent's side would latch in the \
-             genesis (AUTH-2.100), which no anchor gate judges (AUTH-3.21), and the agent's host would hold an anchor of its own \
-             account for good; the flag is fixed for the fingerprint's life (AUTH-1.26), so it is never stripped here",
+            "an agent account's anchors are the OWNER'S OWN custody pair, made by this command and never fetched (never \
+             on the agent's host) — committed, an anchor-flagged entry from the agent's side would latch in the \
+             genesis, which no anchor gate judges, and the agent's host would hold an anchor of its own \
+             account for good; the flag is fixed for the fingerprint's life, so it is never stripped here",
             "re-take the record from the agent's host: `skep keygen --payload` there prints its one device-flagged working key",
         ));
     }
@@ -251,7 +255,7 @@ pub fn the_one_device_entry(entries: &[Enrollment]) -> Result<&Enrollment, Halt>
             Err(Halt::face(
                 format!("the payload carries {count} device-flagged entries, and a hire takes EXACTLY ONE: the agent's one working key"),
                 format!(
-                    "AUTH-5.58 step 4 (AUTH RES-211): every entry of the record committed latches in the genesis (AUTH-2.100), so a \
+                    "every entry of the record committed latches in the genesis, so a \
                      second would be a second working key in this agent's set from its birth, which the comparison never showed you \
                      — the one group you type is one fingerprint's; the entries:\n  {}",
                     listed.join("\n  ")
@@ -278,8 +282,8 @@ pub fn labelled(entry: &Enrollment) -> Result<&str, Halt> {
     entry.label().ok_or_else(|| {
         Halt::face(
             format!("the payload's key {} carries NO label, and a hire never commits an empty byline", Fingerprint::of(&entry.key)),
-            "AUTH-5.58 step 4; AUTH-5.42: the label is the public, permanent, uncorrectable byline on every write this agent's key \
-             makes, and the genesis fixes it (AUTH-2.100) — an empty one would stand beside every other agent's forever, and every \
+            "the label is the public, permanent, uncorrectable byline on every write this agent's key \
+             makes, and the genesis fixes it — an empty one would stand beside every other agent's forever, and every \
              later rotation carries it forward",
             "have the record recomposed under the name you intend: `skep keygen --label <name> --payload` on the agent's host, a \
              fresh key under that label, then run `skep hire` again with it",
@@ -374,13 +378,14 @@ pub fn compare_handoff(person: &mut dyn Person, entries: &[Enrollment]) -> Resul
 /// An abandoned comparison halts.
 pub fn compare_hire_payload(person: &mut dyn Person, entry: &Enrollment, anchorless: bool) -> Result<bool, Halt> {
     let consequence = if anchorless {
+        // AUTH-5.62.
         "a substituted payload committed here is another party's key at the head of this agent's account from its birth, with no \
          custody pair behind it: the account is dead at birth where nobody holds that key, and where somebody does it is a LIVE \
-         principal under their keys inside your own prefix, which no act of yours reaches (AUTH-5.62 (iii); AUTH-5.65) — what is \
+         principal under their keys inside your own prefix, which no act of yours reaches — what is \
          left is the disavowal and the report, beside a fresh hire."
     } else {
         "a substituted payload committed here is another party's key at the head of this agent's account from its birth: the agent's \
-         own first handshake then fails its pre-check (AUTH-5.65), and what is left is one act under the custody pair — the stop, \
+         own first handshake then fails its pre-check, and what is left is one act under the custody pair — the stop, \
          `skep recover` with a sheet — and a fresh hire."
     };
     say(
@@ -423,7 +428,8 @@ fn compare(person: &mut dyn Person, asked: &[Asked<'_>], consequence: &str) -> R
                 fp,
                 group_hex(&fp.to_hex()).replace('\n', "\n  "),
                 labelled_or_none(e),
-                "this label is PUBLIC, PERMANENT and UNCORRECTABLE, the byline on every write this key makes; it was typed on the generating device and the hand that commits it here never typed it (AUTH-5.42)",
+                // AUTH-5.42.
+                "this label is PUBLIC, PERMANENT and UNCORRECTABLE, the byline on every write this key makes; it was typed on the generating device and the hand that commits it here never typed it",
                 e.anchor
             ),
         );
@@ -432,7 +438,7 @@ fn compare(person: &mut dyn Person, asked: &[Asked<'_>], consequence: &str) -> R
         person,
         "R48",
         format!(
-            "what the parse PROVES: that these bytes parsed as a canonical record — and nothing about who composed them. Compare each fingerprint above against the one the generating device displays, over the channel the payload came by, BEFORE anything depends on it (AUTH-5.39's discipline over a pubkey): {consequence}"
+            "what the parse PROVES: that these bytes parsed as a canonical record — and nothing about who composed them. Compare each fingerprint above against the one the generating device displays, over the channel the payload came by, BEFORE anything depends on it: {consequence}"
         ),
     );
     for Asked { entry, question, .. } in asked {
@@ -589,7 +595,7 @@ mod tests {
         for (anchorless, own) in [(false, "one act under the custody pair"), (true, "with no custody pair behind it")] {
             let mut person = Scripted::new(vec![Script::Confirm(true)]);
             assert_eq!(compare_hire_payload(&mut person, &device, anchorless), Ok(true));
-            assert!(person.said(own) && person.said("label: scribe") && person.said("AUTH-5.42"), "{}", person.transcript.join("\n"));
+            assert!(person.said(own) && person.said("label: scribe") && person.said("this label is PUBLIC, PERMANENT and UNCORRECTABLE"), "{}", person.transcript.join("\n"));
             assert!(!person.said("co-holder") && !person.said("skep retire"), "{}", person.transcript.join("\n"));
         }
         let mut person = Scripted::new(vec![Script::Typed(group[..7].to_string()); 3]);

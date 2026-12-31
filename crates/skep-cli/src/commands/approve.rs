@@ -215,7 +215,8 @@ fn unattended(board: &Board, console: &Console<'_>) -> Result<(), Stop> {
 fn withheld(does: &str, why: &str) -> Halt {
     Halt::face(
         format!("the unattended hand {does}: {why}"),
-        "`skep approve --auto` approves only at a door whose policy is open admission approved by `auto` (REG-4.108); under every other policy the approval is an officer's",
+        // REG-4.108.
+        "`skep approve --auto` approves only at a door whose policy is open admission approved by `auto`; under every other policy the approval is an officer's",
         "publish the policy the door means (`skep set-policy <file>`), or approve by hand: `skep approve <request>`; nothing was written",
     )
 }

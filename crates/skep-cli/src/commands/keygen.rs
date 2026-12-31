@@ -104,13 +104,13 @@ pub fn keygen(c: &CommandLine) -> Result<(), Stop> {
         .iter()
         .map(|l| Label::new(l))
         .collect::<Result<_, _>>()
-        .map_err(|fault| Halt::face(format!("an anchor label is refused at the box: {fault}"), "AUTH-1.24's domain", "pass labels inside the domain"))?;
+        .map_err(|fault| Halt::face(format!("an anchor label is refused at the box: {fault}"), "a label's domain", "pass labels inside the domain"))?;
     let mut person = Terminal;
     // The device-name box: `--label`, or asked; the statements whenever a
     // label is fixed; the domain test at the box (P13).
     let label = match c.value("--label") {
         Some(text) => {
-            let label = Label::new(text).map_err(|fault| Halt::face(format!("the label is refused at the box: {fault}"), "AUTH-1.24's domain: non-empty, no line break, at most 128 bytes of UTF-8", "pass a label inside the domain"))?;
+            let label = Label::new(text).map_err(|fault| Halt::face(format!("the label is refused at the box: {fault}"), "a label's domain: non-empty, no line break, at most 128 bytes of UTF-8", "pass a label inside the domain"))?;
             for s in device_box_statements(door_side) {
                 person.say(Public(Statement { rule: "AUTH-5.42", text: s }));
             }

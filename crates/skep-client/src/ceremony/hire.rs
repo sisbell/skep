@@ -300,8 +300,9 @@ fn standing_statements(person: &mut dyn Person, cell: &A4Cell, anchorless: bool,
             person,
             "AUTH-5.44 (hire)",
             format!(
+                // AUTH-5.62.
                 "THE CUSTODY PAIR: this hire makes two anchor sheets for this agent, fresh for it, yours to keep and never on the \
-                 agent's host (AUTH-5.62) — a sixth agent is a twelfth sheet. Of them: {}",
+                 agent's host — a sixth agent is a twelfth sheet. Of them: {}",
                 hire_keep_line("sheets", None)
             ),
         );
@@ -329,10 +330,11 @@ fn anchorless_choice(person: &mut dyn Person, cell: &A4Cell, health: &Health, ag
         person,
         "AUTH-5.62",
         format!(
+            // AUTH-3.20; AUTH-3.22.
             "THE ANCHORLESS CHOICE (`--anchorless`), at {agent} — WHAT ONLY AN ANCHOR SESSION COULD DO HERE AND WHAT A DEVICE KEY ALONE \
              CAN DO AFTER: only a session an anchor of this account opened lets YOU act as this agent at all — to mint its home for \
              it, to stop it by retiring its working key, to re-key it after a loss or a leak — and a set born with no anchor can never \
-             gain one, since a later anchor enrollment needs an anchor session too (AUTH-3.20/3.22). After this write the working key \
+             gain one, since a later anchor enrollment needs an anchor session too. After this write the working key \
              alone does everything this account can do, for whoever holds it or a copy of it: it enrolls further keys and retires \
              itself out, and nothing of yours outranks it."
         ),
@@ -340,8 +342,9 @@ fn anchorless_choice(person: &mut dyn Person, cell: &A4Cell, health: &Health, ag
     say(
         person,
         "AUTH-5.62 (i)",
+        // AUTH-2.98.
         "(i) COMPROMISE of the working key is a PERMANENT TAKEOVER: its holder enrolls a key of their own and retires the working key, \
-         and a retired key never re-enters the set (AUTH-2.98). LOSS takes the same account from the agent as finally: the working key \
+         and a retired key never re-enters the set. LOSS takes the same account from the agent as finally: the working key \
          is the one artifact here with no backup, so a failed disk under its file is as terminal as an attacker, and the likelier \
          arrival.",
     );
@@ -380,8 +383,9 @@ fn anchorless_choice(person: &mut dyn Person, cell: &A4Cell, health: &Health, ag
                  that is said now, at the choice, and not first at a recovery."
             )
         }
+        // AUTH-4.56.
         A4Cell::Served | A4Cell::HandoffRecipient { .. } => "AT THIS VENUE: on a hosted board an agent whose key file sits in a container stays signable by the party that runs that \
-             container, and the custody pair you are declining is the ONLY counterweight to that host (AUTH-4.56): declined, nothing \
+             container, and the custody pair you are declining is the ONLY counterweight to that host: declined, nothing \
              of yours outranks what the host can sign as this agent."
             .to_string(),
     };
@@ -443,8 +447,8 @@ fn unminted_stop(agent: &str, home: &str) -> Halt {
         format!("the hire of {agent} stopped between its first key record and its doc-1 mint, and this run writes nothing"),
         format!(
             "`key_set({agent})` holds this payload's key beside a custody pair, and {home} is NOT yet minted: an earlier run wrote the \
-             genesis and ended before AUTH-5.58 step 5, and the custody material it held was dropped with it. The order is the \
-             genesis, then the owner's mint of the agent's doc 1, and only then its principal (AUTH-5.61) — an agent woken first \
+             genesis and ended before that mint, and the custody material it held was dropped with it. The order is the \
+             genesis, then the owner's mint of the agent's doc 1, and only then its principal — an agent woken first \
              puts its own first write in the born-published slot — so no principal is answered here"
         ),
         format!(
@@ -477,8 +481,8 @@ fn predecessor(board: &Board, person: &mut dyn Person, space: &str, address: &st
     if parent_account(address).as_deref() != Some(space) {
         return Err(Halt::face(
             format!("{address} is no agent of yours: it is not a child of your agent space {space}"),
-            "`--replaces` names the agent's account this hire replaces, and your agents are the children of the space for them \
-             (AUTH-5.87; AUTH-5.58 step 3)",
+            // AUTH-5.87.
+            "`--replaces` names the agent's account this hire replaces, and your agents are the children of the space for them",
             format!("name the account being replaced, `{space}.<n>`, or leave `--replaces` out for a first hire"),
         ));
     }
@@ -487,7 +491,7 @@ fn predecessor(board: &Board, person: &mut dyn Person, space: &str, address: &st
         return Err(Halt::face(
             format!("{address} holds no key set: no hire stands there to replace"),
             "`key_set` answers it no account, or an empty set — a prefix delegated and never seeded is resumed by a re-run, and is \
-             no predecessor (AUTH-5.58 step 7)",
+             no predecessor",
             "leave `--replaces` out, or name the hired agent's account",
         ));
     }
@@ -531,7 +535,7 @@ fn fresh_against(board: &Board, replaced: &Predecessor, entry: &Enrollment) -> R
     };
     Err(Halt::face(
         format!("the payload's key {fp} is NOT A FRESH KEY: it stands {list} at {}, the account this hire replaces", replaced.account),
-        "AUTH-5.58 step 4's re-hire test (AUTH-5.64's fetch test; I4, AUTH-2.98): a replacement host provisioned from the same image \
+        "the re-hire test: a replacement host provisioned from the same image \
          or backup serves its predecessor's working key, and committed here the genesis would latch that fingerprint into the new \
          account — whoever holds its private half would own the successor from its birth",
         "generate a NEW key on a clean host — `skep keygen --label <name> --payload` there — and run `skep hire --replaces` again \
@@ -724,7 +728,7 @@ pub fn hire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &Hi
             format!("{owner} holds no key set of its own, and no hire lands beneath it"),
             format!(
                 "it opens by reference to the set at {}: a topic holds no set and reserves no agent space, and the holder's agents are \
-                 at that account's own agent space, working on a topic by grant (AUTH-5.87)",
+                 at that account's own agent space, working on a topic by grant",
                 pre.walk.set_account
             ),
             format!("hire from the account whose set this is — {}, with its own `--principal`", pre.walk.set_account),
@@ -734,7 +738,8 @@ pub fn hire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &Hi
     if let Some(above) = &setup.hired_by {
         return Err(Halt::face(
             format!("{owner} is itself a hired agent's account, and an agent holds no agent space"),
-            format!("its first child is its first worker (AUTH-5.63), and an agent's sub-hire is a hire it proposes and its owner's client performs, landing as a sibling beneath the agent space of {above} (AUTH-5.87)"),
+            // AUTH-5.63.
+            format!("its first child is its first worker, and an agent's sub-hire is a hire it proposes and its owner's client performs, landing as a sibling beneath the agent space of {above}"),
             format!("run `skep hire` as the owner, at {above}"),
         ));
     }
@@ -745,9 +750,10 @@ pub fn hire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &Hi
     if matches!(board.key_set(&space)?, KeySetAnswer::Set(set) if !set.is_empty()) {
         return Err(Halt::face(
             format!("no agent space stands at {owner}: {space} holds a key set of its own"),
+            // I3.
             "a NON-EMPTY `key_set` at the first sub-account is the signal that the account was handed away — seeded before this \
-             account came to you, given away on purpose, or seized under a stolen key — and that set never re-empties (AUTH-5.87's \
-             cells test; I3), so no hire can ever land beneath it",
+             account came to you, given away on purpose, or seized under a stolen key — and that set never re-empties, \
+             so no hire can ever land beneath it",
             "the hire door at this account is closed for good; agents already hired beneath that space keep their own sets and \
              custody sheets, and a new agent needs another account of yours",
         ));
@@ -786,14 +792,15 @@ pub fn hire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &Hi
                 (true, ..) => {
                     return Err(Halt::face(
                         format!("no agent space stands at {owner}: {space} was seeded by another hand"),
-                        "the setup act met a first sub-account already holding a set of its own, and adopts nothing (AUTH-5.87's residue cell; AUTH-5.90 (iii))",
+                        // AUTH-5.90.
+                        "the setup act met a first sub-account already holding a set of its own, and adopts nothing",
                         "the hire door at this account is closed for good",
                     ))
                 }
                 (_, Some(diagnosis), _) => {
                     return Err(Halt::face(
                         format!("the space for your agents could not be reserved: this key stands {diagnosis} in the set that opens {space}"),
-                        "the setup act is sent not at all where its key is not enrolled there (P13)",
+                        "the setup act is sent not at all where its key is not enrolled there",
                         "run `skep hire` with a key enrolled at your account",
                     ))
                 }
@@ -930,8 +937,9 @@ pub fn hire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &Hi
         person,
         "AUTH-5.58 step 4",
         format!(
+            // AUTH-5.91.
             "the first key record of {agent} is written in {space_home}, your own composition under your own hand: {}. It is the row a \
-             roster reads — nothing more is written for it (AUTH-5.91).",
+             roster reads — nothing more is written for it.",
             if anchors.is_empty() { "the agent's one working key and nothing else".to_string() } else { "the agent's working key and the two custody anchors, three entries".to_string() }
         ),
     );
@@ -973,9 +981,10 @@ pub fn hire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &Hi
         person,
         "AUTH-5.58 step 6",
         format!(
+            // AUTH-5.65.
             "the agent's principal is {agent_principal} — the hire's own id, which lives nowhere but here and on the board: carry it to \
              the agent's host as its `SKEP_PRINCIPAL`, beside this board's origin and the agent's own key store. An agent's program \
-             takes those three as settings and runs no `skep bind`; its first signed session proves its key (AUTH-5.65)."
+             takes those three as settings and runs no `skep bind`; its first signed session proves its key."
         ),
     );
     Ok(Hired {

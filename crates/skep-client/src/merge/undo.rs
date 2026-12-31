@@ -595,7 +595,7 @@ pub fn undo(
                     version: member.ok_or_else(|| {
                         own_fault_face(
                             "the draft's latest publication names no member",
-                            format!("{draft}'s latest `publish` row on the feed names no member first, which every `publish` row the wire serves names (wire.md §The change feed)"),
+                            format!("{draft}'s latest `publish` row on the feed names no member first, which every `publish` row the wire serves names"),
                         )
                     })?,
                 },
@@ -713,7 +713,8 @@ impl Restorable {
             (Some(at), Some(head_copied)) => Ok(Restorable { marker, at, head_copied }),
             _ => Err(own_fault_face(
                 "the marker names no position or no extent",
-                format!("{draft}'s `doc_metadata` {before} carries a merge with no `at` or no `head_copied`, which every marker the wire serves carries (wire.md §The response envelope)"),
+                // wire.md §The response envelope.
+                format!("{draft}'s `doc_metadata` {before} carries a merge with no `at` or no `head_copied`, which every marker the wire serves carries"),
             )),
         }
     }
@@ -782,7 +783,8 @@ fn by_marker(
     let at = marker.at.ok_or_else(|| {
         own_fault_face(
             "the marker names no position",
-            format!("{draft}'s `doc_metadata` carries a merge with no `at`, which every marker the wire serves carries (wire.md §The response envelope)"),
+            // wire.md §The response envelope.
+            format!("{draft}'s `doc_metadata` carries a merge with no `at`, which every marker the wire serves carries"),
         )
     })?;
     let (then, image) = match before(reader, draft, at, "the position before the landing")? {
@@ -796,7 +798,8 @@ fn by_marker(
         _ => {
             return Err(own_fault_face(
                 "the draft recorded no base before the landing",
-                format!("{draft} carries a base record and a marker now, and `doc_metadata` as of the position before the landing answers none: a landing records a base only where one stood (wire.md §Arrangement, `no_base_to_record`)"),
+                // wire.md §Arrangement.
+                format!("{draft} carries a base record and a marker now, and `doc_metadata` as of the position before the landing answers none: a landing records a base only where one stood (`no_base_to_record`)"),
             ))
         }
     };
@@ -961,7 +964,8 @@ pub fn withdraw(
         _ => {
             return Err(own_fault_face(
                 "the draft carries a marker and no base",
-                format!("{draft}'s `doc_metadata` carries a merge beside no base record, and the marker is recorded only beside a base (wire.md §Arrangement)"),
+                // wire.md §Arrangement.
+                format!("{draft}'s `doc_metadata` carries a merge beside no base record, and the marker is recorded only beside a base"),
             ))
         }
     };
@@ -1103,7 +1107,8 @@ pub fn unwithdraw(
                 version: member.ok_or_else(|| {
                     own_fault_face(
                         "the draft's latest publication names no member",
-                        format!("{draft}'s latest `publish` row on the feed names no member first, which every `publish` row the wire serves names (wire.md §The change feed)"),
+                        // wire.md §The change feed.
+                        format!("{draft}'s latest `publish` row on the feed names no member first, which every `publish` row the wire serves names"),
                     )
                 })?,
             },
@@ -1281,7 +1286,8 @@ impl Act {
 fn unpositioned(draft: &Address) -> Halt {
     Halt::face(
         "`doc_metadata` answered no `as_of`",
-        format!("the read of {draft} named no position (wire.md §The response envelope: every response names where it sits)"),
+        // wire.md §The response envelope.
+        format!("the read of {draft} named no position (every response names where it sits)"),
         "this board is not speaking the wire this client expects; nothing was written",
     )
 }
@@ -1526,7 +1532,8 @@ pub(crate) fn whole_change(draft: &Address, count: Option<u64>, wanted: &Image) 
     let count = count.ok_or_else(|| {
         Halt::face(
             "`doc_metadata` answered no `own_count`",
-            format!("the read of {draft} named no content count of its own (wire.md §The response envelope, `doc_metadata`), and the write replaces every position the draft holds"),
+            // wire.md §The response envelope.
+            format!("the read of {draft} named no content count of its own (`doc_metadata`), and the write replaces every position the draft holds"),
             "this board is not speaking the wire this client expects; nothing was written",
         )
     })?;

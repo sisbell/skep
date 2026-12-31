@@ -98,8 +98,9 @@ pub enum ClaimOutcome {
 fn residue_halt(next: &str) -> Halt {
     Halt::face(
         format!("this board carries pre-claim residue — re-genesis before claiming (next_account_prefix answers {next}, past 1.0.2)"),
+        // PUB-6.63; wire.md §Credential refusals.
         "more than one principal stands above the genesis floor, so the claim refuses `claim_residue` from every hand and \
-         the board is claimable by nobody (PUB-6.63; wire.md §Credential refusals); the retry that delegates again is the \
+         the board is claimable by nobody; the retry that delegates again is the \
          one that makes it so, so this client delegates nothing",
         "stop the daemon, remove its data directory, start it fresh, and run `skep claim` again",
     )
@@ -233,7 +234,8 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
         };
         if acked_addr(&v).is_none() {
             let r = Rejection::of(&v).map(|r| r.token()).unwrap_or_else(|| v.to_string());
-            return Err(Halt::face(format!("the first delegate was refused: {r}"), "AUTH-5.55 step 1's delegate from principal 0", "re-run `skep claim`; a `claim_first` here is impossible by AUTH-3.82 and is surfaced verbatim"));
+            // AUTH-3.82.
+            return Err(Halt::face(format!("the first delegate was refused: {r}"), "the claim's delegate from principal 0", "re-run `skep claim`; a `claim_first` here is impossible by rule and is surfaced verbatim"));
         }
         let _ = board.session_close(&boot);
         principal
@@ -250,7 +252,7 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
         };
         if acked_addr(&v).is_none() {
             let r = Rejection::of(&v).map(|r| r.token()).unwrap_or_else(|| v.to_string());
-            return Err(Halt::face(format!("the home mint was refused: {r}"), "AUTH-5.55 step 2", "re-run `skep claim`"));
+            return Err(Halt::face(format!("the home mint was refused: {r}"), "the claim's home mint", "re-run `skep claim`"));
         }
     }
 
@@ -266,7 +268,7 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
             format!("account {account} already holds a key set and it is not this store's"),
             "a genesis landed in the window: an earlier run of this walk whose store is gone, or another hand's partial (the \
              board is still unclaimed, so this is no foreign claim)",
-            "if you hold THAT run's anchor sheets the act is AUTH-5.56 boundary 4's — the resume claim signed by an imported \
+            "if you hold THAT run's anchor sheets the act is the resume claim signed by an imported \
              paper anchor — and NO COMMAND IN THIS VERSION PERFORMS IT; otherwise re-genesis (stop the daemon, remove its data \
              directory, start it fresh) and run `skep claim` again — never a fresh `delegate`",
         ));
@@ -334,7 +336,7 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
             }
             "claim_residue" => return Err(residue_halt("past 1.0.2")),
             "claimant_keyless" => {
-                return Err(Halt::face("the genesis did not land", "claimant_keyless at the claim: S4 is still owed", "re-run `skep claim`; the walk resumes from S4 by reading"))
+                return Err(Halt::face("the genesis did not land", "claimant_keyless at the claim: the genesis is still owed", "re-run `skep claim`; the walk resumes from the genesis by reading"))
             }
             _ => return Err(r.refused(&v)),
         }
@@ -359,7 +361,8 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
     }
     match after.signed_origins() {
         Some(listed) if !listed.is_empty() => {}
-        Some(_) => warnings.push("warning: this board is claimed with no configured origin — signed_origins is empty and every signed session will be refused until the daemon is relaunched with `--origin` (wire.md §The claim ceremony and credentials)".into()),
+        // wire.md §The claim ceremony and credentials.
+        Some(_) => warnings.push("warning: this board is claimed with no configured origin — signed_origins is empty and every signed session will be refused until the daemon is relaunched with `--origin`".into()),
         None => warnings.push(UNREAD_SIGNED_ORIGINS.into()),
     }
     if after.local_trust() {
@@ -391,7 +394,8 @@ fn s9_name(person: &mut dyn Person, opts: &NotebookOptions) -> Result<Option<Str
     let display_name = match &opts.display_name {
         Some(n) => Some(n.clone()),
         None => {
-            say(person, "AUTH-5.55 step 9", "your display name is a LABEL, changeable later, and never an identity — unlike the device name, which is permanent and the byline on every write that key makes (R44; AUTH-5.3)");
+            // R44; AUTH-5.3.
+            say(person, "AUTH-5.55 step 9", "your display name is a LABEL, changeable later, and never an identity — unlike the device name, which is permanent and the byline on every write that key makes");
             let answer = person.ask(Public(Question { text: "display name (leave empty to skip): ".into() })).ok();
             answer.filter(|n| !n.trim().is_empty())
         }
@@ -405,8 +409,9 @@ fn s9_name(person: &mut dyn Person, opts: &NotebookOptions) -> Result<Option<Str
 fn foreign_claimant(claimant: &str) -> Halt {
     Halt::face(
         format!("another hand claimed this board: {claimant}"),
-        "the claim is irreversible (I6, AUTH-2.101), so this account and this board are gone and no act on this board \
-         recovers either (AUTH-5.15's foreign-claimant arm)",
+        // I6; AUTH-2.101; AUTH-5.15.
+        "the claim is irreversible, so this account and this board are gone and no act on this board \
+         recovers either",
         "a FRESH board, claimed before it is exposed",
     )
 }
@@ -446,8 +451,9 @@ fn bare_session(board: &Board, principal: u64, health: &crate::board::Health) ->
         Opened::Rejected => Err(Halt::face(
             format!("the bare bind as principal {principal} was refused"),
             format!(
+                // AUTH-4.14; AUTH-4.26.
                 "/health reads claimant {:?}, local_trust {}: either the board is claimed, or you dialed it through a published \
-                 port — on an unclaimed board the bare bind reduces to the peer being loopback (AUTH-4.14; AUTH-4.26)",
+                 port — on an unclaimed board the bare bind reduces to the peer being loopback",
                 health.claimant(),
                 health.local_trust()
             ),

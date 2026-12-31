@@ -245,7 +245,7 @@ fn compare_facts(file: &KeyFile, cx: &ImportContext<'_>) -> Result<(), Halt> {
     }
     Err(Halt::face(
         "the artifact's facts disagree with the board and principal named",
-        format!("AUTH-5.22: the address/principal read is made off the artifact before any `/challenge`, and it disagrees:\n  {}", faults.join("\n  ")),
+        format!("the address/principal read is made off the artifact before any `/challenge`, and it disagrees:\n  {}", faults.join("\n  ")),
         "name the board and principal the artifact carries, or hand in the artifact of this account — no nonce was spent",
     ))
 }
@@ -263,7 +263,8 @@ fn retired_sheet(cx: &ImportContext<'_>, fp: &Fingerprint) -> Halt {
         Some(rec) => match (&rec.hand, rec.position) {
             (Hand::Key(hand), Some(at)) => {
                 let hand_label = cx.records.label_of(hand).map(|l| render_inert(&l)).unwrap_or_default();
-                let whose = if cx.own.iter().any(|(f, _)| f == hand) { "this store's own key (AUTH-5.28)" } else { "ANOTHER hand (AUTH-5.77)" };
+                // AUTH-5.28.
+                let whose = if cx.own.iter().any(|(f, _)| f == hand) { "this store's own key" } else { "ANOTHER hand" };
                 format!("retired at position {at} by {hand} {hand_label} — {whose}")
             }
             (Hand::Bare, Some(at)) => format!("retired at position {at} by a bare session"),
@@ -274,14 +275,16 @@ fn retired_sheet(cx: &ImportContext<'_>, fp: &Fingerprint) -> Halt {
     let other_anchor = cx.set.enrolled.iter().any(|e| e.anchor && e.fingerprint != *fp);
     let every_other = !cx.set.enrolled.iter().any(|e| cx.own.iter().any(|(f, _)| *f == e.fingerprint));
     let act = if other_anchor {
-        "import your other paper anchor and try again (AUTH-5.16's first arm)".to_string()
+        // AUTH-5.16.
+        "import your other paper anchor and try again".to_string()
     } else if every_other {
-        "every key the set still lists is another's: AUTH-5.77's LIMIT — no key you hold opens this account".to_string()
+        "every key the set still lists is another's: the LIMIT — no key you hold opens this account".to_string()
     } else {
         "no anchor of this account stands enrolled beside it: no anchor act on this account is possible from a paper".to_string()
     };
     Halt::face(
-        format!("a sheet whose key stands RETIRED opens nothing, ever (AUTH-2.98): {fp} ({label})"),
+        // AUTH-2.98.
+        format!("a sheet whose key stands RETIRED opens nothing, ever: {fp} ({label})"),
         cause,
         act,
     )
@@ -299,11 +302,13 @@ pub fn no_artifact_face(person: &mut dyn Person, cx: &ImportContext<'_>) -> Halt
         return Halt::face(
             format!("both custody sheets of the agent at {} are unheld", cx.set_account),
             format!(
-                "AUTH-5.16's AGENT form: the two papers are the OWNER's custody pair (AUTH-5.62) and there is no person working on under them — the AGENT keeps working under its working key and the OWNER has lost R39's one roster act; the anchors still enrolled: {}",
+                // AUTH-5.62; R39.
+                "the AGENT form: the two papers are the OWNER's custody pair and there is no person working on under them — the AGENT keeps working under its working key and the OWNER has lost the one roster act; the anchors still enrolled: {}",
                 anchors.join(", ")
             ),
             format!(
-                "the acts that exist are AUTH-5.64's anchorless arm's, none on this account: a fresh hire on a clean host — `skep hire --replaces {}`, run by the owner, the new agent named apart from this one — the old account named as permanent LIVE residue, then the disavowal and the report; the roster act that re-keys an agent in place, and its fetch channel, land with the attendant campaign — this client performs the hire, and neither of those",
+                // AUTH-5.64.
+                "the acts that exist are the anchorless arm's, none on this account: a fresh hire on a clean host — `skep hire --replaces {}`, run by the owner, the new agent named apart from this one — the old account named as permanent LIVE residue, then the disavowal and the report; the roster act that re-keys an agent in place, and its fetch channel, land with the attendant campaign — this client performs the hire, and neither of those",
                 cx.set_account
             ),
         );
@@ -312,7 +317,8 @@ pub fn no_artifact_face(person: &mut dyn Person, cx: &ImportContext<'_>) -> Halt
         person,
         "AUTH-5.16",
         format!(
-            "NO ARTIFACT: both papers are gone. Loss is not retirement (AUTH-5.47), so both anchors stand ENROLLED ({}) — what the set holds is senior credentials nobody holds, and nothing clears it from below: retiring one anchor and enrolling a replacement each need an anchor session (AUTH-3.20/3.22), and the only hand that could open one is a finder's.",
+            // AUTH-5.47; AUTH-3.20; AUTH-3.22.
+            "NO ARTIFACT: both papers are gone. Loss is not retirement, so both anchors stand ENROLLED ({}) — what the set holds is senior credentials nobody holds, and nothing clears it from below: retiring one anchor and enrolling a replacement each need an anchor session, and the only hand that could open one is a finder's.",
             anchors.join(", ")
         ),
     );
@@ -321,22 +327,28 @@ pub fn no_artifact_face(person: &mut dyn Person, cx: &ImportContext<'_>) -> Halt
     };
     if !destroyed {
         return Halt::face(
-            "the papers may be FINDABLE: until they are destroyed whoever finds one outranks every device session permanently (AUTH-5.47)",
-            "AUTH-5.16's FINDABLE branch",
-            "abandon this account and succeed to a fresh one (AUTH-5.72) — no act on this account clears a findable paper",
+            // AUTH-5.47.
+            "the papers may be FINDABLE: until they are destroyed whoever finds one outranks every device session permanently",
+            "the FINDABLE branch",
+            // AUTH-5.72.
+            "abandon this account and succeed to a fresh one — no act on this account clears a findable paper",
         );
     }
     let succession = match cx.cell {
         A4Cell::HandoffRecipient { giver } => format!(
-            "succeed on this board while this account can still sign the handoff — at a handed-off subdivision the same-board succession is TWO ACTS OF THE GIVER's ({giver}: a `delegate` of a fresh sibling and its genesis) and no act of yours (AUTH-5.72); your act is to ask for them while this account can still sign — no command performs them"
+            // AUTH-5.72.
+            "succeed on this board while this account can still sign the handoff — at a handed-off subdivision the same-board succession is TWO ACTS OF THE GIVER's ({giver}: a `delegate` of a fresh sibling and its genesis) and no act of yours; your act is to ask for them while this account can still sign — no command performs them"
         ),
-        _ => "succeed on this board while this account can still sign the handoff — at the bootstrap tier there is no handoff door (AUTH-5.90's last clause), so what is named is the OPS and not a command: a `delegate` from 0 and the claimant's genesis into the claimant's own doc 1 (AUTH-5.10), no ceremony walking them (AUTH-5.73) — this client does not perform them".to_string(),
+        // AUTH-5.90; AUTH-5.10; AUTH-5.73.
+        _ => "succeed on this board while this account can still sign the handoff — at the bootstrap tier there is no handoff door, so what is named is the OPS and not a command: a `delegate` from 0 and the claimant's genesis into the claimant's own doc 1, no ceremony walking them — this client does not perform them".to_string(),
     };
     Halt::face(
         "the papers were DESTROYED: you work on normally under senior credentials nobody will ever hold — said at the last moment any of the three acts below is cheap, this device key still signing and every act dying with it",
-        "AUTH-5.16's DESTROYED branch; AUTH-5.72's boundary line: the successor is a FRESH SIBLING and never a delegate, so the subtree clause reaches nothing the predecessor held — its PUBLISHED documents fork, every DRAFT it holds freezes permanently, every GRANT it issued stands forever (a revocation needs a session nobody will open), and the one exception running the other way is a surviving ANCHORED agent's custody pile, a full read of the predecessor's drafts and a republish path",
+        // AUTH-5.72.
+        "the DESTROYED branch; the boundary line: the successor is a FRESH SIBLING and never a delegate, so the subtree clause reaches nothing the predecessor held — its PUBLISHED documents fork, every DRAFT it holds freezes permanently, every GRANT it issued stands forever (a revocation needs a session nobody will open), and the one exception running the other way is a surviving ANCHORED agent's custody pile, a full read of the predecessor's drafts and a republish path",
         format!(
-            "(1) ENROLL A SECOND DEVICE NOW — `skep keygen --payload` there, `skep enroll` here, `skep bind` there; (2) on a notebook COPY THE VOLUME off this machine (AUTH-5.44's line; AUTH-5.60 step 1); (3) {succession}"
+            // AUTH-5.44; AUTH-5.60.
+            "(1) ENROLL A SECOND DEVICE NOW — `skep keygen --payload` there, `skep enroll` here, `skep bind` there; (2) on a notebook COPY THE VOLUME off this machine; (3) {succession}"
         ),
     )
 }
@@ -394,7 +406,7 @@ pub fn import_anchor(person: &mut dyn Person, cx: &ImportContext<'_>) -> Result<
                     if !ok {
                         return Err(Halt::face(
                             "the paper's facts disagree with the board and principal named",
-                            "AUTH-5.22: a mistyped principal is faced at import, before any signature — no nonce was spent",
+                            "a mistyped principal is faced at import, before any signature — no nonce was spent",
                             "name the board and principal the paper carries",
                         ));
                     }
@@ -411,7 +423,8 @@ pub fn import_anchor(person: &mut dyn Person, cx: &ImportContext<'_>) -> Result<
         KeyDiagnosis::Enrolled { anchor: false } => {
             return Err(Halt::face(
                 format!("{fp} is a DEVICE key's material, not an anchor's"),
-                "`key_set` lists this fingerprint enrolled with `anchor: false`; the walk needs a paper (AUTH-3.20)",
+                // AUTH-3.20.
+                "`key_set` lists this fingerprint enrolled with `anchor: false`; the walk needs a paper",
                 "hand in an anchor of this account",
             ))
         }
@@ -419,7 +432,8 @@ pub fn import_anchor(person: &mut dyn Person, cx: &ImportContext<'_>) -> Result<
             return Err(Halt::face(
                 format!("THE WRONG SHEET: this account's records do not list this key ({fp})"),
                 format!(
-                    "AUTH-5.25 (iii): `key_set` at {} holds it in neither list — another account's or another board's paper; this walk is at {} (principal {}) on {}",
+                    // AUTH-5.25.
+                    "`key_set` at {} holds it in neither list — another account's or another board's paper; this walk is at {} (principal {}) on {}",
                     cx.set_account, cx.account, cx.principal, cx.board.dialed()
                 ),
                 "hand in the paper of THIS account, or name the board and principal that paper carries",
@@ -433,7 +447,8 @@ pub fn import_anchor(person: &mut dyn Person, cx: &ImportContext<'_>) -> Result<
     if published != Signer::public_key(&signer) {
         return Err(Halt::face(
             "this paper's key does not sign as the key the board publishes",
-            "AUTH-5.54 step 5's client-local sign-and-verify failed against `key_set`'s `key` for this fingerprint",
+            // AUTH-5.54.
+            "the client-local sign-and-verify failed against `key_set`'s `key` for this fingerprint",
             "this is not the key this paper names — re-scan",
         ));
     }
@@ -477,7 +492,8 @@ pub fn import_anchor(person: &mut dyn Person, cx: &ImportContext<'_>) -> Result<
 /// beside its words, never in them (§4b.3: the file's pick is native, its path
 /// with it).
 fn import_file(person: &mut dyn Person, cx: &ImportContext<'_>, path: &Path) -> Result<Handed, Halt> {
-    let not_shown = "what was typed is not shown, since a sheet's seed can be typed for a path (AUTH-5.67: HALT AND SURFACE, never a fallback)";
+    // AUTH-5.67.
+    let not_shown = "what was typed is not shown, since a sheet's seed can be typed for a path (HALT AND SURFACE, never a fallback)";
     let act = "check the path and hand it in again; a seed is typed at the PRINT's answer, never here";
     match std::fs::metadata(path) {
         Ok(found) if found.is_dir() => return Err(Halt::face("the path typed names a folder, not a file", not_shown, act)),
@@ -489,7 +505,8 @@ fn import_file(person: &mut dyn Person, cx: &ImportContext<'_>, path: &Path) -> 
         return Err(Halt::face_at(
             path,
             "the anchor file handed in lies inside the key store",
-            "no path under the store ever holds an anchor's seed (§3.4; AUTH-5.54 step 3): the store is the device key's place",
+            // §3.4.
+            "no path under the store ever holds an anchor's seed: the store is the device key's place",
             "move the anchor file out of the store, then re-run",
         ));
     }
@@ -505,21 +522,24 @@ fn import_file(person: &mut dyn Person, cx: &ImportContext<'_>, path: &Path) -> 
         .kept_or_placed(Secret(HandedPath { path: path.to_path_buf(), text: "is this the KEPT artifact (retained), or a PLACED copy (destroyed when this ceremony ends)?".into() }))
         .map_err(|_| abandoned())?;
     let bytes = read_key_file(path).map_err(|e| {
-        Halt::face_at(path, format!("the anchor file is missing, unreadable or mis-pathed: {e}"), "AUTH-5.67: HALT AND SURFACE naming the path, never a fallback", "check the path")
+        // AUTH-5.67.
+        Halt::face_at(path, format!("the anchor file is missing, unreadable or mis-pathed: {e}"), "HALT AND SURFACE naming the path, never a fallback", "check the path")
     })?;
     let file = KeyFile::parse(&bytes).map_err(|e| {
         if matches!(e, KeyFileError::NotKeyFile) && cut_short(&bytes) {
             return Halt::face_at(
                 path,
                 "the anchor file is cut short: the export that wrote it did not finish",
-                "a run killed inside an anchor's write leaves the front of a key file at its final name (client.md §4.2); the \
+                // client.md §4.2.
+                "a run killed inside an anchor's write leaves the front of a key file at its final name; the \
                  export and its read-back come before any enroll, so the key this file would have held was enrolled nowhere and \
                  no account was ever bound to it",
                 "use the other artifact — the pair's other file, or the print — and destroy this one; where the pair's export \
                  never completed, the ceremony that exports a pair is re-run from the start",
             );
         }
-        Halt::face_at(path, format!("the anchor file is refused: {e}"), "the file's own contents decide this (§3.2)", "hand in the anchor file the backup moment wrote")
+        // §3.2.
+        Halt::face_at(path, format!("the anchor file is refused: {e}"), "the file's own contents decide this", "hand in the anchor file the backup moment wrote")
     })?;
     if !file.anchor {
         return Err(Halt::face_at(

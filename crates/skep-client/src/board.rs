@@ -1366,7 +1366,7 @@ impl Board {
         let missing = |member: &str| {
             Halt::face(
                 format!("the challenge carried no {member}"),
-                format!("`GET /challenge` answered a body without the {member} the wire pins (wire.md §Sessions)"),
+                format!("`GET /challenge` answered a body without the {member} the wire pins"),
                 "this board is not speaking the wire this client expects; nothing was written",
             )
         };
@@ -1896,7 +1896,8 @@ impl Board {
         let unreadable = |why: &str| {
             Halt::face(
                 "the board's head record (`H.1`) stands and cannot be read",
-                format!("{why}; a signed write's entry frame signs over the position and chain it names (signed-ops D13), so none can be made at this board"),
+                // signed-ops D13.
+                format!("{why}; a signed write's entry frame signs over the position and chain it names, so none can be made at this board"),
                 "this is the board's own record, never your keys: its operator restores it, and no signature is made at this board until it reads",
             )
         };

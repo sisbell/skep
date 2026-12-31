@@ -133,7 +133,8 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
             // Never shown: it may be what was typed at the command's prompt,
             // where a seed can be pasted (SP-15).
             "the address given is not a subdivision's address",
-            "AUTH RES-162: the giver's beat (a) is complete before the recipient's key generation, and the giver hands the recipient the ADDRESS over the channel the keys come back on; a top-level address is no handoff's",
+            // AUTH RES-162.
+            "the giver's beat (a) is complete before the recipient's key generation, and the giver hands the recipient the ADDRESS over the channel the keys come back on; a top-level address is no handoff's",
             "ask the giver for the address and pass it as `--account <address>`",
         ));
     }
@@ -150,7 +151,8 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         let above = board.effective_owner(&account)?.map(|o| format!("{} (principal {})", o.prefix, o.principal)).unwrap_or_else(|| "nothing".into());
         return Err(Halt::face(
             format!("{account} is not yet delegated: the giver's beat (a) is still owed"),
-            format!("`effective_owner({account})` answers the seat above — {above} — and not this address (AUTH-6.37's allocation test); unfaced, this beat would print the giver's principal on your sheets as this account's own and mint a key set for an account that does not exist"),
+            // AUTH-6.37.
+            format!("`effective_owner({account})` answers the seat above — {above} — and not this address; unfaced, this beat would print the giver's principal on your sheets as this account's own and mint a key set for an account that does not exist"),
             "the act is the GIVER's: `skep handoff --account <address>` without `--payload`; re-run `skep accept` once they hand you the address",
         ));
     };
@@ -161,7 +163,8 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     if !own_set.enrolled.is_empty() {
         return Err(Halt::face(
             format!("{account} already holds a key set: it has already been handed away"),
-            "a NON-EMPTY `key_set` is exactly the signal that the account has been handed away (AUTH-6.19); a second run at a seeded address generates nothing",
+            // AUTH-6.19.
+            "a NON-EMPTY `key_set` is exactly the signal that the account has been handed away; a second run at a seeded address generates nothing",
             "the act is the GIVER's — ask them; this beat is safe to re-run",
         ));
     }
@@ -186,7 +189,7 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     // The device key into the store.
     let label = match &opts.label {
         Some(text) => {
-            let l = Label::new(text).map_err(|f| Halt::face(format!("the label is refused at the box: {f}"), "AUTH-1.24's domain", "pass a label inside the domain"))?;
+            let l = Label::new(text).map_err(|f| Halt::face(format!("the label is refused at the box: {f}"), "a label's domain", "pass a label inside the domain"))?;
             for s in device_box() {
                 say(person, "AUTH-5.42", s);
             }
@@ -211,7 +214,8 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
             person,
             "AUTH-5.62",
             format!(
-                "THE DECLINE (`--no-anchors`): a set born with no anchor can never gain one — a post-genesis anchor-flagged enrollment needs an ANCHOR SESSION in every mode (AUTH-3.20/3.22) — so AUTH-5.16's 'permanently impossible on this account' is this account's standing state from its genesis, and the loss of the one device key is AUTH-5.62 (ii)'s ANCHORLESS END at an account inside the giver's prefix that no party can act at, no retirement reaches and no report can end. WHAT ONLY AN ANCHOR SESSION COULD DO HERE AND WHAT A DEVICE KEY ALONE CAN DO AFTER: every subdivision this account comes to open by reference — the agents' home at {first_space}, every topic delegated after, their drafts with them — is takeable at a handoff genesis by this one device key alone, or by any copy of it; a copied device key then seizes what a paper would have held (AUTH-5.89's SEIZED class), and no later act restores the grade."
+                // AUTH-3.20; AUTH-3.22; AUTH-5.16; AUTH-5.89.
+                "THE DECLINE (`--no-anchors`): a set born with no anchor can never gain one — a post-genesis anchor-flagged enrollment needs an ANCHOR SESSION in every mode — so 'permanently impossible on this account' is this account's standing state from its genesis, and the loss of the one device key is the ANCHORLESS END at an account inside the giver's prefix that no party can act at, no retirement reaches and no report can end. WHAT ONLY AN ANCHOR SESSION COULD DO HERE AND WHAT A DEVICE KEY ALONE CAN DO AFTER: every subdivision this account comes to open by reference — the agents' home at {first_space}, every topic delegated after, their drafts with them — is takeable at a handoff genesis by this one device key alone, or by any copy of it; a copied device key then seizes what a paper would have held, and no later act restores the grade."
             ),
         );
         let typed = person.confirm_typed(Consent(Confirmation { text: "CONFIRM THE DECLINE of the anchor pair — type `decline` to accept these costs, or `no`".into(), expected: "decline".into() })).map_err(|_| abandoned())?;
@@ -265,7 +269,7 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         person,
         "AUTH-5.90 (vii)",
         format!(
-            "(vii) the giver will return: \"{keep}: {account}, principal {principal}, {}. Nothing else on this board tells you which account is yours.\" — land it with `skep bind --board {} --dir <store> --account {account} --principal {principal}{}`, which runs this account's FIRST SIGNED SESSION in its pinned order: the doc-1 mint, then the setup act. Until it runs this account has NO DOC 1: the first note written here becomes a DRAFT doc 1 and answers `unpublished` at every later credential act with no clearing act, and every credential write homes its atom in a document the board does not hold — the papers just printed reaching a recovery, a rotation and an enrollment that all land there (AUTH-5.90 (iii)).",
+            "(vii) the giver will return: \"{keep}: {account}, principal {principal}, {}. Nothing else on this board tells you which account is yours.\" — land it with `skep bind --board {} --dir <store> --account {account} --principal {principal}{}`, which runs this account's FIRST SIGNED SESSION in its pinned order: the doc-1 mint, then the setup act. Until it runs this account has NO DOC 1: the first note written here becomes a DRAFT doc 1 and answers `unpublished` at every later credential act with no clearing act, and every credential write homes its atom in a document the board does not hold — the papers just printed reaching a recovery, a rotation and an enrollment that all land there.",
             board.dialed(),
             board.dialed(),
             if declined_pair { String::new() } else { " --anchor <a> --anchor <b>".into() }
@@ -323,7 +327,7 @@ pub fn reprint(store: &FileStore, key: Option<&Path>, anchors: &[PathBuf], board
         if !path.is_file() {
             return Err(Halt::face(
                 format!("no artifact remains at {}", path.display()),
-                "a `--paper` file destroyed under AUTH-5.41's offer composes nothing: the record needs the anchor FILES, which by rule never enter the store",
+                "a `--paper` file destroyed under the offer to keep the print composes nothing: the record needs the anchor FILES, which by rule never enter the store",
                 "re-run `skep accept` under a fresh pair, the dead one disposed of as the abandonment exit says",
             ));
         }

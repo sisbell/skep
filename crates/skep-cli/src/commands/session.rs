@@ -114,8 +114,8 @@ pub fn session(c: &CommandLine) -> Result<(), Stop> {
     session.into_token();
     talk(format!(
         "the token is a CONTENT session for principal {principal} at account {account}, opened at {} by key {} — the board testifies each \
-         write under it by that fingerprint (AUTH-4.48): it reads, holds its draft visibility and writes content; a credential act under it \
-         answers content_session. It is live until `skep session --close -`, the key's retirement, or a daemon restart (AUTH-4.53: a \
+         write under it by that fingerprint: it reads, holds its draft visibility and writes content; a credential act under it \
+         answers content_session. It is live until `skep session --close -`, the key's retirement, or a daemon restart (a \
          captured token is this principal's content capability for that long)",
         board.dialed(),
         key_named(&key)

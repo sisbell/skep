@@ -134,7 +134,8 @@ fn g0(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &HandoffO
     let Some(giving) = parent_account(&account) else {
         return Err(Halt::face(
             format!("{account} is a top-level address: at the bootstrap tier there is no handoff and no door"),
-            "a second top-level account is a sibling no by-reference resolution reaches, and v1 has no gesture that creates one (AUTH-5.90's last clause)",
+            // AUTH-5.90.
+            "a second top-level account is a sibling no by-reference resolution reaches, and v1 has no gesture that creates one",
             "hand off a SUBDIVISION of your own account (`<your account>.2` and beyond)",
         ));
     };
@@ -162,15 +163,18 @@ fn g0(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &HandoffO
     if !own_set.enrolled.is_empty() {
         return Err(Halt::face(
             format!("{account} already holds a key set of its own: it is already another party's"),
-            "a NON-EMPTY `key_set` is exactly the signal that the account has been handed away (AUTH-6.19); a second genesis meets the latch (AUTH-2.71; I5)",
-            "nothing of yours re-opens it (AUTH-5.90 clause 1); hand off another subdivision",
+            // AUTH-6.19; AUTH-2.71; I5.
+            "a NON-EMPTY `key_set` is exactly the signal that the account has been handed away; a second genesis meets the latch",
+            // AUTH-5.90.
+            "nothing of yours re-opens it; hand off another subdivision",
         ));
     }
     let walk = walk_to_set(board, if principal.is_some() { &account } else { &giving })?;
     if walk.set_account != giver_account {
         return Err(Halt::face(
             format!("{account} is not yours to give: the set that opens it stands at {}, another party's", walk.set_account),
-            "THE OWNERSHIP TEST is where AUTH-5.21's walk terminates, never prefix containment: a subdivision beneath an account you handed away is that party's to give (AUTH-5.90; AUTH-5.59's scope)",
+            // AUTH-5.90; AUTH-5.59.
+            "THE OWNERSHIP TEST is where the walk to the set that opens it terminates, never prefix containment: a subdivision beneath an account you handed away is that party's to give",
             "hand off a subdivision that still opens against your own set",
         ));
     }
@@ -181,7 +185,8 @@ fn g0(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &HandoffO
         person,
         "AUTH RES-187",
         match cell {
-            A4Cell::LoopbackNotebook => "THE PRECONDITION: the board must be one the recipient's client can dial. This is a LOOPBACK-BOUND notebook, which only a co-resident client dials — a handoff to any other party presupposes the bind-override standing FIRST (the operator's own act, AUTH-4.7, with the cost AUTH-5.35 (a) states); a door run to its last beat for a party who cannot dial the board has given the subdivision away all the same",
+            // AUTH-4.7; AUTH-5.35.
+            A4Cell::LoopbackNotebook => "THE PRECONDITION: the board must be one the recipient's client can dial. This is a LOOPBACK-BOUND notebook, which only a co-resident client dials — a handoff to any other party presupposes the bind-override standing FIRST (the operator's own act, with a cost of its own); a door run to its last beat for a party who cannot dial the board has given the subdivision away all the same",
             _ => "THE PRECONDITION: the board must be one the recipient's client can dial — every beat of theirs (the sign-in, the doc-1 mint, the setup act, the reply's use) is a request to this board",
         },
     );
@@ -265,7 +270,8 @@ pub fn handoff(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
     let Some(principal) = g.principal else {
         return Err(Halt::face(
             format!("{account} is not yet delegated: beat (a) is still owed"),
-            "`effective_owner` answers the seat above, not this address (AUTH-6.37's allocation test)",
+            // AUTH-6.37.
+            "`effective_owner` answers the seat above, not this address",
             format!("run `skep handoff --board {} --account {account}` without `--payload` first, and hand the recipient the address", board.dialed()),
         ));
     };
@@ -278,11 +284,12 @@ pub fn handoff(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
     if let Some(fp) = payload_fps.iter().find(|fp| g.set.enrolled(fp).is_some() || g.set.retired(fp).is_some()) {
         return Err(Halt::face(
             format!("the payload names a key that already stands in the set that opens {account}: {fp}"),
-            "the fold's latch refuses a genesis naming any key of the set above (AUTH-2.71): a handoff gives an account to a party that could not already open it (AUTH-5.90)",
-            "string (ii): use THEIR keys, not yours — ask the recipient for a NEW key made for this account",
+            "the fold's latch refuses a genesis naming any key of the set above: a handoff gives an account to a party that could not already open it",
+            "use THEIR keys, not yours — ask the recipient for a NEW key made for this account",
         ));
     }
-    say(person, "AUTH-5.90", "what the latch does NOT test, said: it reaches the set ABOVE and no other set on this board (a board-wide disjointness test is DECLINED), so a key that already opens ANOTHER account of the recipient's is refused by nothing here — string (vi) at their beat is the whole guard, and such an account is one no recovery of that other account reaches (AUTH-5.89)");
+    // AUTH-5.89.
+    say(person, "AUTH-5.90", "what the latch does NOT test, said: it reaches the set ABOVE and no other set on this board (a board-wide disjointness test is DECLINED), so a key that already opens ANOTHER account of the recipient's is refused by nothing here — string (vi) at their beat is the whole guard, and such an account is one no recovery of that other account reaches");
     // The comparison beat, over every key of the record.
     if !compare_handoff(person, &entries)? {
         return Err(Halt::face("the comparison was declined: nothing was written", "the typed answer was `no`", "compare with the recipient over the channel the address went out on, and re-run"));
@@ -319,7 +326,8 @@ pub fn handoff(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
         say(
             person,
             "AUTH-5.16",
-            "THE ANCHORLESS LINE: the account you are creating has no paper tier and its holder can never gain one — a post-genesis anchor enrollment needs an anchor session (AUTH-3.20/3.22) and there will never be one; the loss of that one device key is AUTH-5.62 (ii)'s anchorless end at an account no party can act at, no retirement reaches and no report can end. Where that is not what they intended: ask them to re-run `skep accept` with an anchor pair.",
+            // AUTH-3.20; AUTH-3.22; AUTH-5.62.
+            "THE ANCHORLESS LINE: the account you are creating has no paper tier and its holder can never gain one — a post-genesis anchor enrollment needs an anchor session and there will never be one; the loss of that one device key is the anchorless end at an account no party can act at, no retirement reaches and no report can end. Where that is not what they intended: ask them to re-run `skep accept` with an anchor pair.",
         );
     }
     if !home_present {
@@ -339,7 +347,7 @@ pub fn handoff(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
         let cx = ImportContext { board, store, account: &g.giver_account, principal: opts.principal, set_account: &g.set_account, set: &g.set, records: &records, own: &own, anchor_path: opts.anchor.as_deref(), whose: Whose::Own, cell: &g.cell };
         match import_anchor(person, &cx)? {
             ImportOutcome::Anchor(a) => Some(*a),
-            ImportOutcome::Neither => return Err(Halt::face("no anchor was handed in, and this handoff is anchor-grade", "AUTH-3.21: wherever the set that opens the account holds an anchor, the genesis needs a session an anchor of that set established", "hand in a paper anchor of your account (`--anchor <path>`, or at the prompt)")),
+            ImportOutcome::Neither => return Err(Halt::face("no anchor was handed in, and this handoff is anchor-grade", "wherever the set that opens the account holds an anchor, the genesis needs a session an anchor of that set established", "hand in a paper anchor of your account (`--anchor <path>`, or at the prompt)")),
         }
     } else {
         None
@@ -377,8 +385,9 @@ pub fn handoff(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
             Err(DepositHalt::NotGenesisRegistry(_)) => {
                 return Err(Halt::face(
                     format!("this IS where {account}'s first keys go — but not these"),
-                    format!("`not_genesis_registry` at {giving_home}, the doc 1 of the account the subdivision hangs from, with none of the payload's keys contained in the set: a key of the payload already opens the account above (AUTH-2.71's latch; AUTH-3.56's split row)"),
-                    "ask the recipient for a NEW key made for this account (string (ii)); where the home above is wrong, this is this client's frame",
+                    // AUTH-3.56.
+                    format!("`not_genesis_registry` at {giving_home}, the doc 1 of the account the subdivision hangs from, with none of the payload's keys contained in the set: a key of the payload already opens the account above"),
+                    "ask the recipient for a NEW key made for this account; where the home above is wrong, this is this client's frame",
                 ))
             }
             Err(other) => return Err(other.into()),
@@ -395,7 +404,8 @@ pub fn handoff(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
         person,
         "AUTH-5.90 (vii)",
         format!(
-            "THE REPLY for the recipient's string (vii): account {account}, principal {principal}, origin {} — they land it with `skep bind`; your own sessions AS {account} and anything beneath it are dead from the genesis's commit (AUTH-4.63), and the act is complete only when the reply stands with them",
+            // AUTH-4.63.
+            "THE REPLY for the recipient's string (vii): account {account}, principal {principal}, origin {} — they land it with `skep bind`; your own sessions AS {account} and anything beneath it are dead from the genesis's commit, and the act is complete only when the reply stands with them",
             board.dialed()
         ),
     );

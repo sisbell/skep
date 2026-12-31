@@ -204,7 +204,7 @@ pub fn key_face(board: &Board, walk: &Walk, fp: &Fingerprint, own: &[(Fingerprin
             let retirement = records.as_ref().and_then(|r| r.retirement_of(fp).map(|rec| (rec.hand.clone(), rec.position, r.label_of_hand(&rec.hand))));
             let cause = match retirement {
                 Some((Hand::Key(hand), Some(at), hand_label)) => {
-                    let whose = if own.iter().any(|(f, _)| *f == hand) { "this store's own key — the person did this (AUTH-5.28)" } else { "ANOTHER hand (AUTH-5.77)" };
+                    let whose = if own.iter().any(|(f, _)| *f == hand) { "this store's own key — the person did this" } else { "ANOTHER hand" };
                     let hand_text = match hand_label {
                         Some(l) => format!("{hand} ({})", crate::sheet::render_inert(&l)),
                         None => hand.to_string(),
@@ -216,48 +216,53 @@ pub fn key_face(board: &Board, walk: &Walk, fp: &Fingerprint, own: &[(Fingerprin
             };
             Err(Halt::face(
                 format!("key {named} is retired at account {} — it is never accepted again", walk.set_account),
-                format!("{cause}; I4 (AUTH-2.98): a retired fingerprint never re-enters the set, and no act on this key changes it"),
+                format!("{cause}; a retired fingerprint never re-enters the set, and no act on this key changes it"),
                 "the one act is a fresh keypair under a new byline (`skep keygen`), enrolled by a key still in the set — never 'check your key path'",
             ))
         }
         KeyDiagnosis::Neither => {
             let act = match site {
                 Site::Session | Site::Tail => format!(
-                    "at a board this store claimed, the key on your paper is not the key in the set (the wrong sheet, \
-                     AUTH-5.25 (i)/(iii)); at a board this store is keyless for, either enroll this key from a device of yours \
+                    "at a board this store claimed, the key on your paper is not the key in the set (the wrong sheet); \
+                     at a board this store is keyless for, either enroll this key from a device of yours \
                      still signed in (`skep keygen --payload` here, `skep enroll` there, `skep bind` back here) or recover \
                      from a paper anchor (`skep keygen` here, then `skep recover`); the set the walk reached is {}'s",
                     walk.set_account
                 ),
                 Site::Recover => format!(
-                    "THE WRONG SHEET (AUTH-5.25 (iii)): the key on this paper is not a key of the set at {} — another account's \
+                    "THE WRONG SHEET: the key on this paper is not a key of the set at {} — another account's \
                      or another board's paper; check the three facts it carries against the board and the principal you named",
                     walk.set_account
                 ),
                 Site::Giver => format!(
+                    // AUTH-5.90.
                     "the giver's key stands in neither list of the set that opens the giving account ({}); a handoff is made \
-                     by a key of the set that opens the account above the subdivision (AUTH-5.90)",
+                     by a key of the set that opens the account above the subdivision",
                     walk.set_account
                 ),
-                Site::Claim => "the genesis recorded a pubkey this key does not match; AUTH-5.25 (iii)'s act is a pinned order — \
+                Site::Claim => "the genesis recorded a pubkey this key does not match; the act is a pinned order — \
                      import a paper anchor and sign the claim with it, the device key enrolled as the resume's next act — and NO \
                      COMMAND IN THIS VERSION PERFORMS IT"
                     .to_string(),
+                // P13.
                 Site::Setup => "the key that would open the agents' home stands in neither list of the set that opens it; the \
-                     setup act is sent not at all (P13)"
+                     setup act is sent not at all"
                     .to_string(),
+                // AUTH-5.53.
                 Site::Hosted => "this is exactly the arrival the hosted reply's first act exists to produce: this account is not \
-                     yours to keep (AUTH-5.53) — never a re-run"
+                     yours to keep — never a re-run"
                     .to_string(),
                 Site::Hire => format!(
+                    // AUTH-5.58.
                     "a hire is made by a key of the owner's own set, which opens the space for its agents by reference, and the \
-                     agent's doc 1 is minted by the custody anchor the hire's own genesis enrolled (AUTH-5.58 steps 2 and 5): the \
+                     agent's doc 1 is minted by the custody anchor the hire's own genesis enrolled: the \
                      set at {} lists neither, so this is another account's key or the genesis did not land as composed — run `skep \
                      hire` again, which reads what stands before it writes",
                     walk.set_account
                 ),
                 Site::Console => format!(
-                    "every binding and every answer a door writes is a keyed act in the registrar's own set (REG-4.108): this console's \
+                    // REG-4.108.
+                    "every binding and every answer a door writes is a keyed act in the registrar's own set: this console's \
                      key is not enrolled at {}. Enroll it from an officer's device still signed in (`skep keygen --payload` here, `skep \
                      enroll` there, `skep bind` back here), or name the key that is (`--key`, `--dir`)",
                     walk.set_account
@@ -266,7 +271,8 @@ pub fn key_face(board: &Board, walk: &Walk, fp: &Fingerprint, own: &[(Fingerprin
             Err(Halt::face(
                 format!("this account's records do not list this key: {fp} is in neither list of the set at {}", walk.set_account),
                 format!(
-                    "AUTH-5.25 cell (iii): `key_set` at {} (reached by AUTH-5.21's walk from {}) holds the key neither enrolled nor retired",
+                    // AUTH-5.21.
+                    "`key_set` at {} (reached by the walk from {}) holds the key neither enrolled nor retired",
                     walk.set_account, walk.account
                 ),
                 act,
@@ -320,9 +326,10 @@ pub fn handshake_prechecked<'b>(board: &'b Board, scope: Scope, signer: &dyn Sig
                     // mis-signing.
                     return Err(Halt::face(
                         "the board did not accept the sign-in",
+                        // AUTH-5.26.
                         "two `401 session_rejected` in a row after a pre-check that passed — this key is enrolled and this \
                          origin is answered for — so the cause is transient: the board may be busy, or a third party is \
-                         evicting nonces (AUTH-5.26, indistinguishable from load)",
+                         evicting nonces (indistinguishable from load)",
                         "try again",
                     ));
                 }
@@ -493,13 +500,13 @@ mod tests {
         let fp = Fingerprint::parse_hex(&"ab".repeat(32)).unwrap();
         let acts: [(&[Site], &str); 8] = [
             (&[Site::Session, Site::Tail], "then `skep recover`)"),
-            (&[Site::Recover], "THE WRONG SHEET (AUTH-5.25 (iii))"),
+            (&[Site::Recover], "THE WRONG SHEET: "),
             (&[Site::Giver], "a handoff is made by a key of the set that opens the account above the subdivision"),
             (&[Site::Claim], "NO COMMAND IN THIS VERSION PERFORMS IT"),
-            (&[Site::Setup], "sent not at all (P13)"),
-            (&[Site::Hosted], "not yours to keep (AUTH-5.53) — never a re-run"),
+            (&[Site::Setup], "the setup act is sent not at all"),
+            (&[Site::Hosted], "not yours to keep — never a re-run"),
             (&[Site::Hire], "a hire is made by a key of the owner's own set"),
-            (&[Site::Console], "a keyed act in the registrar's own set (REG-4.108)"),
+            (&[Site::Console], "a keyed act in the registrar's own set"),
         ];
         for (sites, act) in acts {
             for site in sites {

@@ -256,7 +256,7 @@ fn no_terminal(door: Door) -> Halt {
         format!("`{}` is a person door and requires a controlling terminal", door.form),
         format!(
             "what a person answers here — {} — is read at the terminal, and stdin and stderr are not both a terminal: a \
-             wrapper that captured one and fed the other would answer it with no person (§2.4)",
+             wrapper that captured one and fed the other would answer it with no person",
             door.moments
         ),
         "run it at a terminal; a script that must drive this walk drives the library's scripted Person in-process",
@@ -289,14 +289,16 @@ fn read_payload(arg: &str) -> Result<Vec<u8>, Halt> {
         io::stdin().take(limit).read_to_end(&mut bytes).map_err(|e| Halt::face("the payload could not be read from stdin", e.to_string(), "pipe the payload in"))?;
     } else {
         File::open(arg).and_then(|file| file.take(limit).read_to_end(&mut bytes)).map_err(|e| {
-            Halt::face(format!("the payload file {arg} could not be read: {e}"), "AUTH-5.67: a mis-pathed file is a halt naming the path, never a fallback", "check the path")
+            // AUTH-5.67.
+            Halt::face(format!("the payload file {arg} could not be read: {e}"), "a mis-pathed file is a halt naming the path, never a fallback", "check the path")
         })?;
     }
     if bytes.len() > MAX_PAYLOAD_BYTES {
         let at = if arg == "-" { "stdin" } else { arg };
         return Err(Halt::face(
             format!("the payload at {at} runs past {MAX_PAYLOAD_BYTES} bytes and is read no further"),
-            format!("a payload is one enrollment record of at most {MAX_RECORD_BYTES} bytes (AUTH-1.18) and its line ending, or a reply's few lines: past the cap it is neither"),
+            // AUTH-1.18.
+            format!("a payload is one enrollment record of at most {MAX_RECORD_BYTES} bytes and its line ending, or a reply's few lines: past the cap it is neither"),
             "pass the record or the reply as it was printed, and nothing beside it",
         ));
     }
@@ -312,7 +314,7 @@ fn read_payload(arg: &str) -> Result<Vec<u8>, Halt> {
 fn record_refused(e: LabelError) -> Halt {
     Halt::face(
         format!("the label is refused by the enrollment record: {e}"),
-        "AUTH-1.25: the record admits a label inside AUTH-1.24's domain alone, and a key's label is fixed in its file",
+        "the record admits a label inside the label's domain alone, and a key's label is fixed in its file",
         "generate a key named inside the domain (`skep keygen --label <name>`)",
     )
 }
@@ -400,7 +402,7 @@ fn registrar_principal(board: &Board, given: Option<u64>) -> Result<u64, Halt> {
     let Some(claimant) = health.claimant() else {
         return Err(Halt::face(
             format!("the board at {} is unclaimed: it has no door", board.dialed()),
-            "a registry's door is its board's claimant, the account that writes its bindings (REG-2.4), and `/health` names none",
+            "a registry's door is its board's claimant, the account that writes its bindings, and `/health` names none",
             "claim the board first (`skep claim`), or check that --board (or SKEP_BOARD) names the registry's board",
         ));
     };
@@ -434,7 +436,7 @@ fn print_facts(f: &Facts) -> Result<(), Halt> {
 /// does not end in one, and one after it, since the file's reader never
 /// reads a last line without one.
 const BY_HAND: &str = "as a line of its own — a newline before it where the file does not end in one, and one after it (a last line \
-     without one is never read — §3.7)";
+     without one is never read)";
 
 /// Returns the line a binding a command landed is said by.
 ///
@@ -548,7 +550,7 @@ fn compare_genesis(board: &Board, walk: &Walk, own: &[(Fingerprint, PublicKey)],
     };
     if !whole.differences.is_empty() {
         return Err(Halt::face(
-            format!("this account is NOT yours to keep as it stands (AUTH-5.53): the genesis record of {} differs from what you hold", walk.set_account),
+            format!("this account is NOT yours to keep as it stands: the genesis record of {} differs from what you hold", walk.set_account),
             difference_lines(&whole.differences).join("\n  "),
             format!(
                 "the acts by cell: a planted DEVICE key is retired from this device's own session; a planted ANCHOR only under an anchor of \
@@ -573,7 +575,8 @@ fn difference_lines(diffs: &[Difference]) -> Vec<String> {
             Difference::Added { fingerprint, anchor, label } => format!(
                 "a key you did not send stands in the genesis: {fingerprint} anchor={anchor} label={} — {}",
                 label.as_deref().map(render_inert).unwrap_or_else(|| "(none)".into()),
-                if *anchor { "an anchor planted: the remedy is your OWN anchor where the flags survived (AUTH-4.56), and the state is PERMANENT where they did not" } else { "a device key planted: retire it from this device's own session (`skep retire --fingerprint <prefix>`)" }
+                // AUTH-4.56.
+                if *anchor { "an anchor planted: the remedy is your OWN anchor where the flags survived, and the state is PERMANENT where they did not" } else { "a device key planted: retire it from this device's own session (`skep retire --fingerprint <prefix>`)" }
             ),
             Difference::Missing { fingerprint, anchor, label } => format!(
                 "a key you sent is missing from the genesis: {fingerprint} anchor={anchor} label={}",

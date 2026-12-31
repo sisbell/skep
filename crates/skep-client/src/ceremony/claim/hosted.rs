@@ -66,7 +66,8 @@ pub fn hosted(board: &Board, payload: &[u8], principal: u64) -> Result<HostedOut
     }
     let local_trust = health.local_trust();
     if local_trust {
-        log.push("warning: this daemon runs with local trust ON, so the flip will be into CLAIMED-PERMISSIVE: any party reaching its loopback — every process in the container's namespace, this sidecar included — reads every draft this customer writes, writes drafts as them, and mints permanent dead accounts under their prefix, with `key: \"bare\"` testimony and no key anywhere in it (AUTH-4.52; AUTH-4.57 pin (i) is the image's obligation)".into());
+        // AUTH-4.52; AUTH-4.57.
+        log.push("warning: this daemon runs with local trust ON, so the flip will be into CLAIMED-PERMISSIVE: any party reaching its loopback — every process in the container's namespace, this sidecar included — reads every draft this customer writes, writes drafts as them, and mints permanent dead accounts under their prefix, with `key: \"bare\"` testimony and no key anywhere in it (keeping local trust off is the image's obligation)".into());
     }
     // The configured set (§4.5 H0): `origins` minus the three loopback
     // defaults exactly — plain `http` over the daemon's three loopback names
@@ -77,10 +78,12 @@ pub fn hosted(board: &Board, payload: &[u8], principal: u64) -> Result<HostedOut
     let is_default = |o: &&str| crate::origin::Origin::parse(o).is_some_and(|x| !x.is_https() && x.port() == port && ["127.0.0.1", "[::1]", "localhost"].contains(&x.host()));
     let configured = health.origins().map(|origins| origins.iter().any(|o| !is_default(o)));
     if configured.is_none() {
-        log.push("warning: this board's `/health` lists its origins in a form this client does not read, so nothing here says whether one is configured — where none is, once claimed every signed session will be refused until the daemon is relaunched with `--origin`; the daemon's `auth:` line at start names its configured origins exactly (wire.md §The claim ceremony and credentials)".into());
+        // wire.md §The claim ceremony and credentials.
+        log.push("warning: this board's `/health` lists its origins in a form this client does not read, so nothing here says whether one is configured — where none is, once claimed every signed session will be refused until the daemon is relaunched with `--origin`; the daemon's `auth:` line at start names its configured origins exactly".into());
     }
     if configured == Some(false) {
-        log.push("warning: this board answers no origin beyond its three loopback defaults — if none of those was configured on purpose, once claimed its signed set is EMPTY and every signed session will be refused until the daemon is relaunched with `--origin`; this check cannot tell a default configured on purpose from the daemon's own, and the daemon's `auth:` line at start names its configured origins exactly (wire.md §The claim ceremony and credentials)".into());
+        // wire.md §The claim ceremony and credentials.
+        log.push("warning: this board answers no origin beyond its three loopback defaults — if none of those was configured on purpose, once claimed its signed set is EMPTY and every signed session will be refused until the daemon is relaunched with `--origin`; this check cannot tell a default configured on purpose from the daemon's own, and the daemon's `auth:` line at start names its configured origins exactly".into());
     }
     // H1
     match board.next_account_prefix("1")?.as_deref() {
@@ -110,7 +113,8 @@ pub fn hosted(board: &Board, payload: &[u8], principal: u64) -> Result<HostedOut
     }
     let anchorless = !entries.iter().any(|e| e.anchor);
     if anchorless {
-        log.push("this payload carries no anchor-flagged entry: the account it founds is ANCHORLESS PERMANENTLY — no anchor act on it is ever possible, `skep recover` is unavailable forever, the only remaining path being the enroll hop from another signed-in device; a captured token is the account (AUTH-5.16's second arm; AUTH-5.62; AUTH-4.53)".into());
+        // AUTH-5.16; AUTH-5.62; AUTH-4.53.
+        log.push("this payload carries no anchor-flagged entry: the account it founds is ANCHORLESS PERMANENTLY — no anchor act on it is ever possible, `skep recover` is unavailable forever, the only remaining path being the enroll hop from another signed-in device; a captured token is the account".into());
     }
     // H3: bare 0 → delegate; bare N → the mint.
     let account = "1.0.1".to_string();
@@ -121,7 +125,7 @@ pub fn hosted(board: &Board, payload: &[u8], principal: u64) -> Result<HostedOut
     };
     if acked_addr(&v).is_none() {
         let r = Rejection::of(&v).map(|r| r.token()).unwrap_or_else(|| v.to_string());
-        return Err(Halt::face(format!("the delegate was refused: {r}"), "H3", "re-run the hosted claim on a fresh data directory"));
+        return Err(Halt::face(format!("the delegate was refused: {r}"), "the claim's delegate", "re-run the hosted claim on a fresh data directory"));
     }
     let owner = hosted_bare(board, principal)?;
     let home = doc_1_of(&account);
@@ -132,7 +136,7 @@ pub fn hosted(board: &Board, payload: &[u8], principal: u64) -> Result<HostedOut
         };
         if acked_addr(&v).is_none() {
             let r = Rejection::of(&v).map(|r| r.token()).unwrap_or_else(|| v.to_string());
-            return Err(Halt::face(format!("the home mint was refused: {r}"), "H3", "re-run the hosted claim"));
+            return Err(Halt::face(format!("the home mint was refused: {r}"), "the claim's home mint", "re-run the hosted claim"));
         }
     }
     // H4: the record verbatim, declared, from N's bare session.
@@ -146,7 +150,7 @@ pub fn hosted(board: &Board, payload: &[u8], principal: u64) -> Result<HostedOut
     }
     // H5: the claim from N's bare session (testimony `key: "bare"`).
     let v = match board.op(Some(&owner), &frames::make_link(&home, &[&account], &[], T_CLAIM, Some("hosted.claim")))? {
-        Answer::Closed => return Err(Halt::face("the owner's bare session ended at the claim", "closed", "re-run; H6 reads /health.auth.claimant for the answer")),
+        Answer::Closed => return Err(Halt::face("the owner's bare session ended at the claim", "closed", "re-run; the last step reads /health.auth.claimant for the answer")),
         Answer::Document(v) => v,
     };
     if acked_addr(&v).is_none() {
@@ -178,7 +182,8 @@ pub fn hosted(board: &Board, payload: &[u8], principal: u64) -> Result<HostedOut
 fn payload_face(why: &str) -> Halt {
     Halt::face(
         "the payload is not a canonical enrollment record",
-        format!("`parse_enroll` admits the canonical encoding and nothing else (AUTH-2.130): {why}"),
+        // AUTH-2.130.
+        format!("`parse_enroll` admits the canonical encoding and nothing else: {why}"),
         "the customer re-takes the payload from the device that generated it (`skep keygen --payload` or `--anchors`); nothing was written",
     )
 }

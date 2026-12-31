@@ -292,11 +292,13 @@ fn abandoned(e: Abandoned) -> Halt {
 fn statements(person: &mut dyn Person, venue: &Venue, paper: bool) {
     let operator = match venue {
         Venue::Notebook { .. } => String::new(),
-        Venue::DoorSide => " — on the board you are joining another party runs the daemon: it can read what you write there before you publish it and withhold or delay it; anything it writes in your name carries no signature of yours, and the app you install shows it as unsigned; it never learns your keys and can never act as you anywhere else; on that board it can still retire your keys and continue as you, which every copy that checks signatures will show was not you; your way back is a fresh account, and the board is portable (AUTH-5.43's create-org sibling; AUTH-4.54)".to_string(),
+        // AUTH-5.43; AUTH-4.54.
+        Venue::DoorSide => " — on the board you are joining another party runs the daemon: it can read what you write there before you publish it and withhold or delay it; anything it writes in your name carries no signature of yours, and the app you install shows it as unsigned; it never learns your keys and can never act as you anywhere else; on that board it can still retire your keys and continue as you, which every copy that checks signatures will show was not you; your way back is a fresh account, and the board is portable".to_string(),
         Venue::Handoff { operator, .. } => format!(" — {operator}"),
         Venue::Hire { facts, .. } => format!(
+            // AUTH-5.62.
             " — at this hire the account is your AGENT's, {}: these two sheets are its senior credential, whoever holds one \
-             outranks the agent's own key, and you hold no other key of it (AUTH-5.62)",
+             outranks the agent's own key, and you hold no other key of it",
             facts.account
         ),
         Venue::Registration { board_carries_on } => registration_operator(*board_carries_on),
@@ -360,17 +362,18 @@ fn registration_operator(board_carries_on: bool) -> String {
          show was not you";
     if board_carries_on {
         format!(
+            // REG-4.102; AUTH-5.43; AUTH-4.54.
             " — said here of the node account this registration asks for, your org's node identity, whose key set is the pair made here \
-             and the device key your board's own set already holds (REG-4.102). It lives on the registry's board, the door's, where \
-             another party runs the daemon: {RUNS_IT}; your way back there is a fresh account (AUTH-5.43's create-org sibling; AUTH-4.54)"
+             and the device key your board's own set already holds. It lives on the registry's board, the door's, where \
+             another party runs the daemon: {RUNS_IT}; your way back there is a fresh account"
         )
     } else {
         format!(
+            // REG-4.102; AUTH-5.43; AUTH-4.54.
             " — and this registration founds TWO such key sets, your org's own root's and its node identity's, each its own identity \
-             under its own pair, the one device key in both (REG-4.102). The node account lives on the registry's board, the door's, \
+             under its own pair, the one device key in both. The node account lives on the registry's board, the door's, \
              where another party runs the daemon, and your org's own board is run by whoever hosts it: where another party runs a board \
-             {RUNS_IT}; your way back is a fresh account, and your org's own board is portable (AUTH-5.43's create-org sibling; \
-             AUTH-4.54)"
+             {RUNS_IT}; your way back is a fresh account, and your org's own board is portable"
         )
     }
 }
@@ -522,10 +525,12 @@ impl Filing {
 /// An abandoned box halts.
 fn anchor_box(person: &mut dyn Person, venue: &Venue, slot: Slot, default: String) -> Result<Label, Halt> {
     let consequence = match venue {
-        Venue::Notebook { .. } => "at this notebook the name is readable by anything on the machine (AUTH-5.85's reader clause)",
+        // AUTH-5.85.
+        Venue::Notebook { .. } => "at this notebook the name is readable by anything on the machine",
         Venue::DoorSide => "at the door this payload serves the name rides onto a public thread, approved or DENIED, forever",
-        Venue::Handoff { .. } => "at this door the name rides the genesis record into the GIVER's own doc 1, on a board you may not be able to read, under a byline you can never correct (AUTH-5.42)",
-        Venue::Hire { .. } => "at this door the name rides the genesis record into the home document of the space for your agents, where it sits beside every OTHER agent's sheets forever, uncorrectable and never an identity — and the account it names never goes away: name it so this agent's sheets read apart from every other agent's (AUTH-5.58 step 3)",
+        Venue::Handoff { .. } => "at this door the name rides the genesis record into the GIVER's own doc 1, on a board you may not be able to read, under a byline you can never correct",
+        // AUTH-5.58.
+        Venue::Hire { .. } => "at this door the name rides the genesis record into the home document of the space for your agents, where it sits beside every OTHER agent's sheets forever, uncorrectable and never an identity — and the account it names never goes away: name it so this agent's sheets read apart from every other agent's",
         Venue::Registration { .. } => "at the door this request serves the name rides onto a public thread, approved or DENIED, forever",
     };
     let sheets = if Pair::of(venue).len() > 1 { "four" } else { "two" };
@@ -533,7 +538,7 @@ fn anchor_box(person: &mut dyn Person, venue: &Venue, slot: Slot, default: Strin
     if let Venue::Registration { board_carries_on } = venue {
         statements.push(pair_line(slot.pair, *board_carries_on).to_string());
         statements.push(
-            "A sheet made here carries no address and no principal, so this name is the only mark on it that says WHICH account it opens: keep the pair's name in it (REG-4.103)."
+            "A sheet made here carries no address and no principal, so this name is the only mark on it that says WHICH account it opens: keep the pair's name in it."
                 .to_string(),
         );
     }
@@ -622,13 +627,14 @@ pub(crate) fn hire_keep_line(noun: &str, account: Option<&str>) -> String {
         None => "this agent".to_string(),
     };
     format!(
+        // AUTH-5.64.
         "keep both {noun} — they are the only way to open a session as {agent}, and so the only way to re-key it or retire its \
          keys; lose both and no act of yours ever reaches this account again, while the agent keeps working. This agent's own key is \
          UNBACKED BY DESIGN — no ceremony here backs it up and no copy of it is a custody artifact: if it is lost, these {noun} are \
          what re-key this agent. A copy of the agent's key file — its host's backup, a restored image — is a SECOND COPY OF THIS \
-         AGENT'S IDENTITY, on the ladder's worst rung: the agent host's backups are credential material (AUTH-5.40). In this version \
+         AGENT'S IDENTITY, on the ladder's worst rung: the agent host's backups are credential material. In this version \
          the act a sheet performs is the STOP — `skep recover --anchor <sheet>` at the agent's principal, answered \"an agent's\": \
-         its working keys retired, nothing enrolled (AUTH-5.64) — and its replacement is a fresh hire, `skep hire --replaces <its \
+         its working keys retired, nothing enrolled — and its replacement is a fresh hire, `skep hire --replaces <its \
          address>`; a fresh key on this same account is not yet a command."
     )
 }
@@ -692,7 +698,8 @@ fn destination(person: &mut dyn Person, opts: &BackupOptions, which: usize, slot
         if inside(given) {
             return Err(Halt::face(
                 format!("{} lies inside the key store", given.display()),
-                "no path under the store ever holds an anchor's seed (§3.4; AUTH-5.54 step 3): the store is the device key's \
+                // AUTH-5.54.
+                "no path under the store ever holds an anchor's seed: the store is the device key's \
                  place and the ladder's worst rung for a paper",
                 "name a directory outside the store with `--anchor-out`, once per anchor",
             ));
@@ -794,7 +801,7 @@ fn moment(person: &mut dyn Person, venue: &Venue, opts: &BackupOptions, hold: bo
                 // in one line — and at a registration what the name is for.
                 let which_account = match filing {
                     Filing::Pair => "",
-                    Filing::CrossPair { .. } => " — and the only mark on the sheet that says which account it opens (REG-4.103)",
+                    Filing::CrossPair { .. } => " — and the only mark on the sheet that says which account it opens",
                 };
                 say(
                     person,
@@ -1022,7 +1029,8 @@ fn run_once(
             let anchor = format!("{} (`{}`)", slots[i].named(), crate::sheet::render_inert(artifact.label.as_str()));
             say(person, "AUTH-5.41", format!("{anchor}: its file is {} — the file the next question offers to destroy", path.display()));
             let destroy_it = person
-                .yes_no(Public(Question { text: format!("the print of {anchor} passed its re-type and is the KEPT artifact; destroy its file and keep the print? (AUTH-5.40)") }))
+                // AUTH-5.40.
+                .yes_no(Public(Question { text: format!("the print of {anchor} passed its re-type and is the KEPT artifact; destroy its file and keep the print?") }))
                 .map_err(abandoned)?;
             if destroy_it && destroy(person, "the file", &path, "AUTH-5.41") {
                 artifact.file = None;
@@ -1068,9 +1076,10 @@ fn run_once(
             person,
             "AUTH-5.44 (handoff)",
             format!(
+                // AUTH-5.54.
                 "keep the papers — they are the way back into {} if you lose the device you sign in on, and the rules give nobody \
                  a channel to re-key this account for you: not the person who gave it to you, not an operator, host, officer or \
-                 registrar (AUTH-5.54 (a)); lose both and no anchor act on this account is ever possible again.",
+                 registrar; lose both and no anchor act on this account is ever possible again.",
                 facts.account
             ),
         ),

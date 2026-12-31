@@ -20,7 +20,7 @@ pub fn health(c: &CommandLine) -> Result<(), Stop> {
     data_verbatim(&health.raw)?;
     let mode = Mode::of(&health);
     talk(format!(
-        "mode {} at {} (claimant {}, local_trust {}) — derived from the pair, no mode field (AUTH-5.86)",
+        "mode {} at {} (claimant {}, local_trust {}) — derived from the pair, no mode field",
         mode.name(),
         board.dialed(),
         health.claimant().unwrap_or("null"),
@@ -33,7 +33,7 @@ pub fn health(c: &CommandLine) -> Result<(), Stop> {
     if health.body["writes"]["halted"].as_bool() == Some(true) {
         talk(format!(
             "writes HALTED at {}: every write is refused `poisoned` until the daemon restarts; reads serve — where the volume is full, \
-             make room before the restart: a daemon restarted at a full volume does not open (RUNBOOK.md §1, steps 4 and 5)",
+             make room before the restart: a daemon restarted at a full volume does not open",
             board.dialed()
         ));
     }

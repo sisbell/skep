@@ -145,7 +145,7 @@ fn resolve_refuses_by_name_and_prints_nothing() {
     refused(&r, 4, "skep: transport: connect: ");
     let mirror = mirror_under(&store, &dead);
     assert!(r.err.contains(&format!("reading the registry the root hint names ({DEAD}) as a guest; its mirror is kept under {}", mirror.display())), "{}", r.err);
-    assert!(r.err.contains("no answer is given from the copy held (REG-3.10); its root is the root hint's — --root-hint, or SKEP_ROOT_HINT"), "{}", r.err);
+    assert!(r.err.contains("no answer is given from the copy held; its root is the root hint's — --root-hint, or SKEP_ROOT_HINT"), "{}", r.err);
     for name in ["feed.jsonl", "fetched.jsonl"] {
         assert_eq!(std::fs::read(mirror.join(name)).unwrap(), b"", "{name} holds no line");
     }
@@ -154,7 +154,7 @@ fn resolve_refuses_by_name_and_prints_nothing() {
     let no_board = format!("{} realm:{realm}", canned(404, b"not found"));
     let r = skep(&["resolve", "--address", address, "--root-hint", &no_board, "--dir", s(&store)], &[], None);
     refused(&r, 4, "skep: what answered is no answer of a board's: http_error:not found (HTTP 404)");
-    assert!(r.err.contains("no answer is given from the copy held (REG-3.10)") && !r.err.contains("reclaimed"), "{}", r.err);
+    assert!(r.err.contains("no answer is given from the copy held") && !r.err.contains("reclaimed"), "{}", r.err);
     let reclaimed = format!("{} realm:{}", canned(410, br#"{"error":"history_reclaimed","floor":40}"#), "ef".repeat(32));
     let r = skep(&["resolve", "--address", address, "--root-hint", &reclaimed, "--dir", s(&store)], &[], None);
     refused(&r, 1, "skep: the board refused: history_reclaimed (HTTP 410)");
@@ -228,7 +228,7 @@ fn resolve_names_an_addresss_state_off_a_registry_read_afresh_into_a_mirror_besi
     let r = skep(&["resolve", "--address", "1.9.0.1.0.64", "--root-hint", &hint, "--dir", s(&store)], &[("SKEP_ROOT_HINT", &dead)], None);
     refused(&r, 3, "skep: UNREGISTERED: no binding on this registry names the prefix 1.9\n");
     assert!(r.err.contains(&format!("reading the registry the root hint names ({board}) as a guest; its mirror is kept under {}", mirror.display())), "{}", r.err);
-    assert!(r.err.contains(&format!("registry read at {board} to its head, position ")) && r.err.contains(": the copy read from the registry's genesis (REG-3.12)"), "{}", r.err);
+    assert!(r.err.contains(&format!("registry read at {board} to its head, position ")) && r.err.contains(": the copy read from the registry's genesis"), "{}", r.err);
     assert!(r.err.contains("\n  act: check that the address is the global one"), "a halt's face: {}", r.err);
     let first_head = head_said(&r);
 
@@ -238,7 +238,7 @@ fn resolve_names_an_addresss_state_off_a_registry_read_afresh_into_a_mirror_besi
     assert_eq!(r.out.lines().count(), 1, "one object on stdout and nothing else: {:?}", r.out);
     assert_eq!(serde_json::from_str::<Value>(&r.out).expect("JSON"), json!({ "face": "UNREGISTERED", "address": "1.9.0.1.0.64", "prefix": "1.9" }));
     assert!(r.err.contains("skep: UNREGISTERED: no binding on this registry names the prefix 1.9\n"), "the face is said on stderr too: {}", r.err);
-    assert!(r.err.contains("the copy held here resumed, its ") && r.err.contains(" checked against the root first (REG-3.18)"), "{}", r.err);
+    assert!(r.err.contains("the copy held here resumed, its ") && r.err.contains(" checked against the root first"), "{}", r.err);
     assert_eq!(head_said(&r), first_head, "the board has not moved");
     let r = skep(&["resolve", "--address", "1.9.0.1.0.64", "--root-hint", &dead, "--dir", s(&store)], &[("SKEP_ROOT_HINT", &hint)], None);
     refused(&r, 4, "skep: transport: connect: ");
@@ -302,7 +302,7 @@ fn resolve_names_an_addresss_state_off_a_registry_read_afresh_into_a_mirror_besi
         args.extend(json.then_some("--json"));
         let r = skep(&args, &[], None);
         refused(&r, 4, "skep: transport: connect: ");
-        assert!(r.err.contains("no answer is given from the copy held (REG-3.10)"), "{}", r.err);
+        assert!(r.err.contains("no answer is given from the copy held"), "{}", r.err);
     }
     assert_eq!(std::fs::read(mirror.join("feed.jsonl")).unwrap(), copy, "and the copy stands as it was");
 }

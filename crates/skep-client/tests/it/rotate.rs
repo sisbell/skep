@@ -91,7 +91,7 @@ fn rotate_runs_t0_to_t5_and_a_re_run_after_t3_writes_no_second_trail() {
     let mut person = Scripted::new(vec![Script::Confirm(true)]);
     let done2 = rotate(&board2, &store2, &mut person, &opts(None, None)).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
     let t = person.transcript.join("\n");
-    assert!(person.said("T2 stands done, read off `key_set`"), "{t}");
+    assert!(person.said("its enrollment stands done, read off `key_set`"), "{t}");
     assert!(person.said("the trail already stands") && person.said("no second trail is written"), "{t}");
     assert!(!person.said("PUBLIC label"), "the box is not asked on a resume");
     assert_eq!((done2.old, done2.new, done2.trail.as_str()), (old2, new2, trail2.as_str()));
@@ -172,7 +172,7 @@ fn a_closed_before_t4_names_the_other_hand() {
     });
     let err = rotate(&board, &store, &mut person, &opts(None, None)).expect_err("closed before T4");
     let text = err.to_string();
-    assert!(text.contains("retired under this walk") && text.contains("ANOTHER hand (AUTH-5.77)") && text.contains(&other_fp.to_string()) && text.contains("tablet"), "{text}");
+    assert!(text.contains("retired under this walk") && text.contains("ANOTHER hand") && text.contains(&other_fp.to_string()) && text.contains("tablet"), "{text}");
     assert!(!person.inner.said("the supersession trail is written"), "halted at the first undone state");
 }
 

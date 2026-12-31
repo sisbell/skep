@@ -107,13 +107,14 @@ fn closed_before_t4(board: &Board, reads: &Reads, old: &Fingerprint, own: &[(Fin
     let Ok(records) = credential_records(board, &reads.walk.set_account, own) else { return h };
     let Some(rec) = records.retirement_of(old) else { return h };
     let hand = match (&rec.hand, rec.position) {
-        (Hand::Key(hand), Some(at)) => format!("retired at position {at} by {hand} ({}) — ANOTHER hand (AUTH-5.77)", records.label_of(hand).map(|l| render_inert(&l)).unwrap_or_default()),
-        _ => "retired; the hand and the position were not readable at this board — no hand is asserted (AUTH-5.77's no-hand form)".into(),
+        (Hand::Key(hand), Some(at)) => format!("retired at position {at} by {hand} ({}) — ANOTHER hand", records.label_of(hand).map(|l| render_inert(&l)).unwrap_or_default()),
+        _ => "retired; the hand and the position were not readable at this board — no hand is asserted".into(),
     };
     Halt::face(
         format!("the old key {old} was retired under this walk, before its own retire-old"),
-        format!("{hand}; the session died at that commit (AUTH-4.63)"),
-        "the walk halts at the first undone state and resumes by reading (T2 by `key_set`, T3 by the trail's presence); sign in with a key you still hold",
+        // AUTH-4.63.
+        format!("{hand}; the session died at that commit"),
+        "the walk halts at the first undone state and resumes by reading (the new key's enrollment by `key_set`, the trail by its presence); sign in with a key you still hold",
     )
 }
 
@@ -175,7 +176,8 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     let reads = r0(board, person, opts.principal, Act::Enrollment, &own)?;
     let account = reads.account.clone();
     if reads.walk.set.retired(&old_fp).is_some() {
-        return Err(Halt::face(format!("the old key {old_fp} is already retired at {account}"), "I4 (AUTH-2.98): a retired fingerprint never re-enters the set; this rotation already ended, or another hand ended it", "sign in with a key you still hold (`skep session`)"));
+        // I4; AUTH-2.98.
+        return Err(Halt::face(format!("the old key {old_fp} is already retired at {account}"), "a retired fingerprint never re-enters the set; this rotation already ended, or another hand ended it", "sign in with a key you still hold (`skep session`)"));
     }
     // The old key's enroll link — at a first rotation the genesis link's,
     // homed in the genesis registry (AUTH-2.127): this account's own doc 1
@@ -184,7 +186,7 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     let Some(old_link) = reads.records.enrollment_of(&old_fp).map(|r| r.link.clone()) else {
         return Err(Halt::face(
             format!("the enroll link of {old_fp} was not found at {account}"),
-            "the trail's `old` is the address the admitted read returns (AUTH-5.59 step 2); the read found no enrollment naming this key",
+            "the trail's `old` is the address the admitted read returns; the read found no enrollment naming this key",
             "this is a board fault, or the account is not the one the key was enrolled at",
         ));
     };
@@ -239,19 +241,20 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
             NewKey::Payload { text, fp }
         }
         (None, Some(resumed)) => {
-            say(person, "AUTH-5.59 step 1", format!("resumed: the new key {} ({}) is already enrolled — T2 stands done, read off `key_set`", resumed.fingerprint, resumed.label.as_deref().map(render_inert).unwrap_or_default()));
+            say(person, "AUTH-5.59 step 1", format!("resumed: the new key {} ({}) is already enrolled — its enrollment stands done, read off `key_set`", resumed.fingerprint, resumed.label.as_deref().map(render_inert).unwrap_or_default()));
             NewKey::Resumed(resumed)
         }
         (None, None) => {
             let label = match &opts.label {
-                Some(text) => Label::new(text).map_err(|f| Halt::face(format!("the label is refused at the box: {f}"), "AUTH-1.24's domain: non-empty, no line break, at most 128 bytes of UTF-8", "pass a label inside the domain"))?,
+                Some(text) => Label::new(text).map_err(|f| Halt::face(format!("the label is refused at the box: {f}"), "a label's domain: non-empty, no line break, at most 128 bytes of UTF-8", "pass a label inside the domain"))?,
                 None => loop {
                     let text = person
                         .label(Public(LabelBox {
                             title: "name the NEW device".into(),
                             statements: vec![
-                                "This name is permanent and cannot be edited: fixing a typo costs a keypair (AUTH-5.42).".into(),
-                                "It is a byline: this name appears beside every write you make with the NEW key, forever — the byline moves from the retiring key's label to this one (AUTH-5.69).".into(),
+                                "This name is permanent and cannot be edited: fixing a typo costs a keypair.".into(),
+                                // AUTH-5.69.
+                                "It is a byline: this name appears beside every write you make with the NEW key, forever — the byline moves from the retiring key's label to this one.".into(),
                                 "It holds the DEVICE's name — never your own and never your organisation's.".into(),
                                 format!("prefilled from the retiring key's label{}", old_label.as_deref().map(|l| format!(" (`{}`)", render_inert(l))).unwrap_or_default()),
                             ],
@@ -306,14 +309,15 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         let link = match outcome {
             Ok(DepositOutcome::Deposited { link, .. }) => link,
             Ok(DepositOutcome::Committed { reason }) => {
-                say(person, "AUTH-5.17", format!("T2 stands: {reason}"));
+                say(person, "AUTH-5.17", format!("the new key's enrollment stands: {reason}"));
                 let records = credential_records(board, &account, &own)?;
                 records.enrollment_of(&fp).map(|r| r.link.clone()).ok_or_else(|| Halt::face("the new key's enroll link was not found", "the record read after a reconciled enrollment names no link for it", "re-run; the walk resumes by reading"))?
             }
             Err(DepositHalt::SetFull(_)) => {
                 return Err(Halt::face(
                     format!("the set at {account} is full (`too_many_enrolled`), and this rotation enrolls before it retires"),
-                    "AUTH-5.13: the face names the act, never the count — and retire-first of THIS key is not the act here, since T4's retirement of the old key follows in this same session",
+                    // AUTH-5.13.
+                    "the face names the act, never the count — and retire-first of THIS key is not the act here, since the retirement of the old key follows in this same session",
                     "retire a key you no longer hold first (`skep retire --fingerprint <prefix>`), then re-run `skep rotate`",
                 ));
             }
@@ -341,13 +345,13 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     let id = format!("rotate.retire.{}", &old_fp.to_hex()[..8]);
     match deposit(board, session.token(), &Deposit { home: &home, subject: &account, kind: DepositKind::Retire(vec![old_fp]), hand: Some(&*old), id: &id }) {
         Ok(DepositOutcome::Deposited { .. }) => {}
-        Ok(DepositOutcome::Committed { reason }) => say(person, "AUTH-5.17", format!("T4 stands: {reason}")),
+        Ok(DepositOutcome::Committed { reason }) => say(person, "AUTH-5.17", format!("the old key's retirement stands: {reason}")),
         Err(DepositHalt::SessionClosed(h)) => return Err(closed_before_t4(board, &reads, &old_fp, &own, h)),
         Err(other) => return Err(other.into()),
     }
     // AUTH-4.63: T4's commit ended the old key's session.
     session.ended_by_commit();
-    say(person, "AUTH-5.28", "ROTATION'S EXPECTED END: the commit ended the old key's session (AUTH-4.63) and no close is sent; the `closed` any later request would meet is this end and never a death face — the last step is a sign-in with the new key");
+    say(person, "AUTH-5.28", "ROTATION'S EXPECTED END: the commit ended the old key's session and no close is sent; the `closed` any later request would meet is this end and never a death face — the last step is a sign-in with the new key");
     // T5: the binding for the new key where it is this store's.
     let binding_line = match &new_stored {
         Some(key) => {
@@ -358,7 +362,8 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
             Some(line.to_string())
         }
         None => {
-            say(person, "AUTH-5.32", "the `--payload` arm appends no binding: the three facts below are for `skep bind` on the new device; this device's own line meets `verify`'s I4 face at its next pre-check");
+            // I4.
+            say(person, "AUTH-5.32", "the `--payload` arm appends no binding: the three facts below are for `skep bind` on the new device; this device's own line meets `verify`'s retired-key face at its next pre-check");
             None
         }
     };

@@ -43,7 +43,8 @@ pub fn review(c: &CommandLine) -> Result<(), Stop> {
     let dialer: Arc<dyn Dialer> = Arc::new(mirror_dialer());
     let door = Door::read(&board, dialer)?;
     let queue = read_queue(&board, None, &door)?;
-    talk(format!("this door: `{}` — the identifier a request to it is framed for (REG-4.74); its account on this board is {}", door.id, door.account));
+    // REG-4.74.
+    talk(format!("this door: `{}` — the identifier a request to it is framed for; its account on this board is {}", door.id, door.account));
     match queue.policy.standing() {
         Ok(standing) => {
             let hand = match standing.policy.approval_hand() {
@@ -63,12 +64,14 @@ pub fn review(c: &CommandLine) -> Result<(), Stop> {
             ));
         }
         Err(no) => talk(format!(
-            "{no}. A door with no policy is shut: no request is admitted, so none is listed, and no approval or denial is written (REG-4.139). Publish the \
+            // REG-4.139.
+            "{no}. A door with no policy is shut: no request is admitted, so none is listed, and no approval or denial is written. Publish the \
              door's policy with `skep set-policy <file>`"
         )),
     }
     for passed in &queue.passed_over {
-        talk(format!("not a request, and not listed: {} — {} (REG-4.78)", passed.link, passed.why));
+        // REG-4.78.
+        talk(format!("not a request, and not listed: {} — {}", passed.link, passed.why));
     }
     block("WAITING", &queue, State::Waiting)?;
     block("APPROVED AND NOT COLLECTED", &queue, State::ApprovedNotCollected)?;

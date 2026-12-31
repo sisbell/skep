@@ -282,7 +282,7 @@ fn hint_refuses_by_name_and_prints_nothing() {
     });
     let r = skep(&["hint", "--board", &no_genesis], &[], None);
     refused(&r, 3, &format!("skep: the claim of the board at {no_genesis} names no genesis record: no realm can be computed"));
-    assert!(r.err.contains("never the set the account holds now (REG-3.39)"), "{}", r.err);
+    assert!(r.err.contains("never the set the account holds now"), "{}", r.err);
 
     // A read the board refused: the feed's start reclaimed, and a root that
     // is no board's.

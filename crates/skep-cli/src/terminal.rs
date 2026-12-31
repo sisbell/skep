@@ -511,9 +511,11 @@ mod moment {
 
     use super::{arm, boxed, path_line, prefix_line, seed_line, sheet_rows, Arm, Screen};
 
-    /// Says a statement, with the rule it renders.
+    /// Says a statement: its text, and never the rule it renders.
+    ///
+    /// A person has nowhere to look a rule up.
     pub fn say(screen: &mut impl Screen, s: &Statement) {
-        screen.talk(&format!("[{}] {}", s.rule, s.text));
+        screen.talk(&s.text);
     }
 
     /// Asks a name box (AUTH-5.42), its title and its statements said first.

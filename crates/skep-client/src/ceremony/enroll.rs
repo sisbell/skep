@@ -98,8 +98,10 @@ pub fn enroll(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         let at = principal_of(board, &pre.walk.set_account)?.map(|p| p.to_string()).unwrap_or_else(|| "?".into());
         return Err(Halt::face(
             format!("{} opens by reference and holds no keys of its own, so no key is enrolled AT it", pre.account),
-            format!("`key_set({})` is empty and the set that opens it stands at {} (AUTH-4.30 (i); AUTH-6.19)", pre.account, pre.walk.set_account),
-            format!("make the act at {} — principal {at} — where the set that opens it stands (AUTH-6.37; the enrollment-side twin of `not_holder_retirement`'s redirect)", pre.walk.set_account),
+            // AUTH-4.30; AUTH-6.19.
+            format!("`key_set({})` is empty and the set that opens it stands at {}", pre.account, pre.walk.set_account),
+            // AUTH-6.37.
+            format!("make the act at {} — principal {at} — where the set that opens it stands (the enrollment-side twin of `not_holder_retirement`'s redirect)", pre.walk.set_account),
         ));
     }
     crate::ceremony::handshake::key_face(board, &pre.walk, &key.fingerprint, &[(key.fingerprint, key.public.clone())], Site::Session)?;
@@ -115,7 +117,8 @@ pub fn enroll(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     let done = first_session(board, &reads, &session, &*signer, Some(store))?;
     let mut warnings = done.warnings.clone();
     if done.minted_home {
-        warnings.push(format!("the home {} was minted ahead of the enrollment (AUTH-5.90 (iii): the first signed session's first act)", reads.home));
+        // AUTH-5.90.
+        warnings.push(format!("the home {} was minted ahead of the enrollment (the first signed session's first act)", reads.home));
     }
     // The deposit: the pasted bytes verbatim as the sig-less body.
     let id = format!("enroll.{}", &fp.to_hex()[..8]);
@@ -156,7 +159,8 @@ pub fn reply(board: &Board, principal: u64, prefix: &str) -> Result<Enrolled, Ha
     match matches.as_slice() {
         [] => Err(Halt::face(
             format!("no enrolled key of {} starts with `{prefix}`", walk.set_account),
-            "the reply is offered again only for a fingerprint ENROLLED in the set the walk reaches (AUTH-5.32)",
+            // AUTH-5.32.
+            "the reply is offered again only for a fingerprint ENROLLED in the set the walk reaches",
             "run the hop first: `skep enroll --payload`",
         )),
         [_] => Ok(Enrolled { facts: Facts { account, principal, origin: board.dialed().clone() }, fingerprints: matches, reconciled: true, warnings: Vec::new() }),

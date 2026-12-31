@@ -75,7 +75,8 @@ pub fn hint(c: &CommandLine) -> Result<(), Stop> {
     // The one line, and nothing else on stdout: what a reader pastes.
     data(hint.to_string())?;
     talk(format!(
-        "realm read at {board} as a guest: the fingerprint of the key set its claimant {} enrolled at its genesis, the claim at position {} (REG-3.39)",
+        // REG-3.39.
+        "realm read at {board} as a guest: the fingerprint of the key set its claimant {} enrolled at its genesis, the claim at position {}",
         genesis.claimant, genesis.claim_at
     ));
     if !also.is_empty() {

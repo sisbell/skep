@@ -97,14 +97,16 @@ fn the_import_arm_is_the_persons_answer_never_a_guess_from_the_text() {
     assert_eq!(arm("/home/me/anchor-a.skep-key"), None, "a path");
 }
 
-/// A statement is said with the rule it renders; a question's text is
-/// its prompt, and its answer comes back as typed.
+/// A statement is said by its text alone, and the rule it renders is
+/// nowhere in what is said; a question's text is its prompt, and its
+/// answer comes back as typed.
 #[test]
-fn a_statement_is_said_with_its_rule_and_a_question_answered_as_typed() {
+fn a_statement_is_said_without_its_rule_and_a_question_answered_as_typed() {
     let mut screen = script(&["  http://127.0.0.1:8642 "]);
     moment::say(&mut screen, &Statement { rule: "AUTH-5.42", text: "this name is permanent".into() });
     assert_eq!(moment::ask(&mut screen, &question("the board: ")), Ok("  http://127.0.0.1:8642 ".into()));
-    assert_eq!(screen.said, ["[AUTH-5.42] this name is permanent", "the board: "]);
+    assert_eq!(screen.said, ["this name is permanent", "the board: "]);
+    assert!(!screen.said.concat().contains("AUTH-5.42"), "the rule is for the code, never for the person: {:?}", screen.said);
 }
 
 /// A name box says its title and statements, offers its default and

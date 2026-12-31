@@ -189,8 +189,9 @@ pub fn act_beside(h: &Halt) -> Option<String> {
     match h {
         Halt::Dial(d) => Some(transport_act(d)),
         Halt::Refused(r) if r.status == 503 && r.code != "index_failed" => Some(
-            "the board was busy and took nothing of this request (a retry-class refusal, wire.md §HTTP status codes): run the same \
-             command again in a moment — a ceremony reads what landed before it acts again (client.md §4.4)"
+            // client.md §4.4.
+            "the board was busy and took nothing of this request (a retry-class refusal): run the same \
+             command again in a moment — a ceremony reads what landed before it acts again"
                 .to_string(),
         ),
         Halt::Refused(r) if r.is_halted() => Some(POISONED_ACT.to_string()),
@@ -208,11 +209,12 @@ pub fn act_beside(h: &Halt) -> Option<String> {
 /// 4 and 5). The write refused so may land at the restart — the one that
 /// halted the kernel mid-commit may leave its frames in the journal — so
 /// the run after it reads what landed before it acts again.
-const POISONED_ACT: &str = "the board refuses every write until its daemon restarts, and serves reads meanwhile (wire.md §Rejection \
-     codes; `skep health` answers `writes.halted`): on a board you run, read its stream for the cause and, where the volume is full, make \
-     room BEFORE the restart — a daemon restarted at a full volume does not open, and a board that served reads is then down (RUNBOOK.md \
-     §1, steps 4 and 5); on another's, tell its operator. Run this again once it has restarted: a write refused so may land at the \
-     restart, and a ceremony reads what landed before it acts again (client.md §4.4)";
+// RUNBOOK.md §1, steps 4 and 5; client.md §4.4.
+const POISONED_ACT: &str = "the board refuses every write until its daemon restarts, and serves reads meanwhile (`skep \
+     health` answers `writes.halted`): on a board you run, read its stream for the cause and, where the volume is full, make \
+     room BEFORE the restart — a daemon restarted at a full volume does not open, and a board that served reads is then down; \
+     on another's, tell its operator. Run this again once it has restarted: a write refused so may land at the \
+     restart, and a ceremony reads what landed before it acts again";
 
 /// The act beneath a write refused `durability` (wire.md §Rejection codes).
 ///
@@ -220,9 +222,10 @@ const POISONED_ACT: &str = "the board refuses every write until its daemon resta
 /// lands until room is freed — after which the next one lands by itself
 /// and no restart is owed (`RUNBOOK.md` §1, step 5) — room made by never
 /// touching a file of the data directory (step 2).
-const DURABILITY_ACT: &str = "the write did nothing (wire.md §Rejection codes): at a full volume no write lands until room is freed \
-     there, and the next one then lands by itself, no restart owed (RUNBOOK.md §1, step 5) — on a board you run, make room, never by \
-     deleting, moving or truncating a file of its data directory (step 2); on another's, tell its operator; then run this again";
+// RUNBOOK.md §1, step 5.
+const DURABILITY_ACT: &str = "the write did nothing: at a full volume no write lands until room is freed \
+     there, and the next one then lands by itself, no restart owed — on a board you run, make room, never by \
+     deleting, moving or truncating a file of its data directory; on another's, tell its operator; then run this again";
 
 /// The act beneath a board that was lost once the run had sent a write to it.
 const AFTER_A_WRITE: &str = "part of this act was sent to the board before it was lost, as is said below: check that a daemon serves that \
@@ -256,7 +259,8 @@ fn transport_act(d: &DialError) -> String {
             format!("nothing was sent: check that a daemon serves that origin — `skep health` against it answers — and {WHICH_BOARD}")
         }
         DialError::Timeout(_) => format!(
-            "a daemon still opening its journal takes a connection and answers nothing until it serves (RUNBOOK.md §3, step 5): its \
+            // RUNBOOK.md §3, step 5.
+            "a daemon still opening its journal takes a connection and answers nothing until it serves: its \
              `open:` lines say how far it has got, and its `serving` line when it serves — this client waits {} s for a connection \
              and {} s on a read or a write. Run this again once it serves, reading back first what a write did: a request written \
              before the wait ran out may be taken when it serves. Where no daemon is opening, check that one serves that origin and {WHICH_BOARD}",
@@ -264,15 +268,17 @@ fn transport_act(d: &DialError) -> String {
             IO_TIMEOUT.as_secs()
         ),
         DialError::Io(_) | DialError::Truncated { .. } => {
+            // client.md §4.4.
             "the connection broke during the exchange, so the board may have taken the request: read back what it did — `skep \
-             fingerprint`, `skep verify`, or the ceremony's own reads when it runs again (client.md §4.4) — before acting again"
+             fingerprint`, `skep verify`, or the ceremony's own reads when it runs again — before acting again"
                 .to_string()
         }
         // What mends it is in the dialer's own words, above this line.
         DialError::NotQuantumSafe(_) => format!(
+            // RUNBOOK.md §10, step 1.
             "nothing was sent, and no flag, variable or setting goes round this: on a board you run, update the server in front of it — \
-             Caddy makes this connection by itself from 2.10.0 on, where its Caddyfile names no `curves` and no `protocols` (RUNBOOK.md §10, \
-             step 1) — and on another's, tell its operator; then run this again. Check too {WHICH_BOARD}"
+             Caddy makes this connection by itself from 2.10.0 on, where its Caddyfile names no `curves` and no `protocols` — and on \
+             another's, tell its operator; then run this again. Check too {WHICH_BOARD}"
         ),
         DialError::Tls(_) => {
             "check that the origin serves https under a certificate this machine trusts; where the exchange broke after the request \

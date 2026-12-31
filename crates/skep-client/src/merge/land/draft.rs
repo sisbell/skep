@@ -223,7 +223,8 @@ impl Writer<'_> {
                 let count = meta.own_count.ok_or_else(|| {
                     Halt::face(
                         "`doc_metadata` answered no `own_count`",
-                        format!("the read of {into} named no content count of its own (wire.md §The response envelope, `doc_metadata`), and the write replaces every position the draft holds"),
+                        // wire.md §The response envelope.
+                        format!("the read of {into} named no content count of its own (`doc_metadata`), and the write replaces every position the draft holds"),
                         "this board is not speaking the wire this client expects",
                     )
                 })?;

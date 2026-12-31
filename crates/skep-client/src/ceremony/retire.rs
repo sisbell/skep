@@ -98,7 +98,8 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         Err(StoreError::NoSelection { keys }) => {
             return Err(Halt::face(
                 format!("this store holds no key that opens a session at {} ({} key(s) in it, none bound to principal {})", board.dialed(), keys.len(), opts.principal),
-                "on the notebook DEVICE LOSS IS BOARD LOSS: there is no session to retire from at the moment of a loss (AUTH-5.60 step 1)",
+                // AUTH-5.60.
+                "on the notebook DEVICE LOSS IS BOARD LOSS: there is no session to retire from at the moment of a loss",
                 "the acts at that moment are the VOLUME BACKUP already taken and `skep recover` on a restored board (a paper import); where another device of yours is signed in, retire from it",
             ))
         }
@@ -133,7 +134,8 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
             let listed: Vec<String> = many.iter().map(|e| format!("{} {}", e.fingerprint, reads.records.label_of(&e.fingerprint).map(|l| render_inert(&l)).unwrap_or_default())).collect();
             return Err(Halt::face(
                 format!("`{prefix}` matches more than one enrolled key"),
-                format!("neither a prefix nor a label is unique by rule (AUTH-5.3):\n  {}", listed.join("\n  ")),
+                // AUTH-5.3.
+                format!("neither a prefix nor a label is unique by rule:\n  {}", listed.join("\n  ")),
                 "give a longer prefix; never a pick",
             ));
         }
@@ -141,7 +143,8 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     if target.anchor {
         return Err(Halt::face(
             format!("{} is an ANCHOR, and `skep retire` retires device keys alone", target.fingerprint),
-            "an anchor's retirement needs an anchor session (AUTH-3.20/3.22) and is a walk of its own — refused ahead of any frame",
+            // AUTH-3.20; AUTH-3.22.
+            "an anchor's retirement needs an anchor session and is a walk of its own — refused ahead of any frame",
             "its walks: `skep recover --anchor-lost` where the paper was lost (the lost paper retired under the surviving one), and the anchor REPLACEMENT rotation, LATER with the attendant campaign",
         ));
     }
@@ -163,7 +166,8 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         Previewed::Unwritable => {
             return Err(Halt::face(
                 format!("the retirement of {} cannot be written: it would empty the set at {set_account}", target.fingerprint),
-                "`would_empty`: no anchor stands and this is the account's only device key — the preview said so and took no confirmation (§4a.4)",
+                // §4a.4.
+                "`would_empty`: no anchor stands and this is the account's only device key — the preview said so and took no confirmation",
                 "the acts that exist while this key still signs: the hop from this session (`skep keygen --payload` on the second device, `skep enroll` here, `skep bind` there), and the volume copy where the board is your own",
             ));
         }
@@ -190,9 +194,10 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
             person,
             "AUTH-5.28",
             if another_held {
-                "this session's own key was retired: the commit ended the session (AUTH-4.63), no close is sent, and the `closed` any later request meets is the EXPECTED END — the next act is a sign-in with the key you still hold: `skep session`"
+                "this session's own key was retired: the commit ended the session, no close is sent, and the `closed` any later request meets is the EXPECTED END — the next act is a sign-in with the key you still hold: `skep session`"
             } else {
-                "this session's own key was retired: the commit ended the session (AUTH-4.63), no close is sent, and the `closed` any later request meets is the EXPECTED END; no enrolled key is held here, so the next act is the keyless face's — `skep keygen`, then `skep recover` with a paper (AUTH-5.32)"
+                // AUTH-5.32.
+                "this session's own key was retired: the commit ended the session, no close is sent, and the `closed` any later request meets is the EXPECTED END; no enrolled key is held here, so the next act is the keyless face's — `skep keygen`, then `skep recover` with a paper"
             },
         );
         RetireEnd::EndedByCommit { another_held }

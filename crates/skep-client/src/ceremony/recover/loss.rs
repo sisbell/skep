@@ -76,7 +76,8 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
     let account = reads.account.clone();
     let anchors: Vec<Fingerprint> = reads.walk.set.enrolled.iter().filter(|e| e.anchor).map(|e| e.fingerprint).collect();
     if anchors.is_empty() {
-        return Err(Halt::face(format!("no anchor is enrolled at {}", reads.walk.set_account), "AUTH-5.16's second arm: no paper exists to lose or to survive", "the loss arm does not run here"));
+        // AUTH-5.16.
+        return Err(Halt::face(format!("no anchor is enrolled at {}", reads.walk.set_account), "no paper exists to lose or to survive", "the loss arm does not run here"));
     }
     say(person, "AUTH-5.47", "LOSS IS NOT RETIREMENT: until this arm runs the lost paper OUTRANKS EVERY DEVICE SESSION PERMANENTLY, and one paper stands between this account and the both-lost state — this is the only recovery from a single anchor's loss this design has");
     // Every enrolled anchor, with the record that enrolled it.
@@ -131,7 +132,8 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
                     [one] => **one,
                     // What was typed is not shown: a sheet's seed can be typed
                     // for its fingerprint (SP-15).
-                    _ => return Err(Halt::face("the answer names no single anchor", "pick by a prefix of at least one R42 group", "re-run with `--lost <fp-prefix>`")),
+                    // R42.
+                    _ => return Err(Halt::face("the answer names no single anchor", "pick by a prefix of at least one group of the fingerprint", "re-run with `--lost <fp-prefix>`")),
                 }
             }
         }
@@ -164,7 +166,8 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
                     .label(Public(LabelBox {
                         title: format!("name fresh anchor {which}{}", if attempt > 0 { format!(" (re-run {attempt}, a fresh pair)") } else { String::new() }),
                         statements: vec![
-                            "two distinct permanent names, distinct from EACH OTHER and from the LOST paper's own — this names the SHEET and never where you keep it (AUTH-5.42)".into(),
+                            // AUTH-5.42.
+                            "two distinct permanent names, distinct from EACH OTHER and from the LOST paper's own — this names the SHEET and never where you keep it".into(),
                             format!("prefilled from the LOST paper's label (`{}`); the surviving file's label is `{}` — avoid it", lost_label.as_deref().map(render_inert).unwrap_or_else(|| "none".into()), surviving_label.as_deref().map(render_inert).unwrap_or_else(|| "none".into())),
                             "public forever and uncorrectable: fixing a typo costs a keypair".into(),
                         ],
@@ -197,7 +200,8 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
     }
     if whose == Whose::Agent {
         surviving.dispose(person);
-        return Err(Halt::face("the loss arm at an agent's account is the owner's custody rotation", "AUTH-5.62: the custody pair is the owner's; this arm enrolls a fresh pair for a PERSON's own account", "run the walk at your own account; the agent's custody rotation lands with the attendant campaign"));
+        // AUTH-5.62.
+        return Err(Halt::face("the loss arm at an agent's account is the owner's custody rotation", "the custody pair is the owner's; this arm enrolls a fresh pair for a PERSON's own account", "run the walk at your own account; the agent's custody rotation lands with the attendant campaign"));
     }
     let session = match handshake(board, Scope::Full, &surviving.signer, opts.principal, Site::Recover) {
         Ok(session) => session,
@@ -328,7 +332,7 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
                     break unaccounted;
                 }
                 round += 1;
-                say(person, "AUTH-5.64", format!("race round {round}: {} fingerprint(s) enrolled since L0 — a finder's device key as much as an anchor", unaccounted.len()));
+                say(person, "AUTH-5.64", format!("race round {round}: {} fingerprint(s) enrolled since this walk began — a finder's device key as much as an anchor", unaccounted.len()));
                 for fp in unaccounted {
                     retire_one(board, person, &session, &surviving.signer, &reads, &set, &records, &fp, &held, PreviewSite::LossArm)?;
                     retired.push(fp);
@@ -336,7 +340,8 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
                 }
             };
             if standing.is_empty() {
-                say(person, "AUTH-5.64 (residual)", "COMPLETION is the read after the last write, and it found no key enrolled since L0 that this walk did not write or retire; the recovery read over this account (AUTH-5.89) and, at a served board, the report (AUTH-5.60 step 4) are acts beside this one, and this walk made neither");
+                // AUTH-5.89; AUTH-5.60.
+                say(person, "AUTH-5.64 (residual)", "COMPLETION is the read after the last write, and it found no key enrolled since this walk began that this walk did not write or retire; the recovery read over this account and, at a served board, the report are acts beside this one, and this walk made neither");
             } else {
                 let residual = format!(
                     "eight rounds and a hand still enrolling: TERMINATION IS NOT GUARANTEED — the walk stops here with that stated, never reported closed; {} still enrolled at {account}: {}; retire each as it stands — a device key by `skep recover --lost <fp-prefix>`, an anchor by `skep recover --anchor-lost --lost <fp-prefix>`",
@@ -367,7 +372,8 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
         person,
         "AUTH-5.59 step 5",
         format!(
-            "THE END: {anchors} — the trail at {trail}. Keep the fresh {noun} apart from each other (statement (b)) and the OLD sheet apart from both, as senior as they are and still outranking every device session (AUTH-5.47), or destroy it — never discard it where it can be found. The LOST sheet, retired, opens nothing, ever, if it turns up (AUTH-2.98): destroy it so it is not filed beside the sheets that replaced it. NO COMMAND IN THIS VERSION RETIRES THE SURVIVING OLD PAPER — that is the anchor REPLACEMENT run under its own session, LATER. No `closed` arrives and nothing waits for one."
+            // AUTH-2.98.
+            "THE END: {anchors} — the trail at {trail}. Keep the fresh {noun} apart from each other (statement (b)) and the OLD sheet apart from both, as senior as they are and still outranking every device session, or destroy it — never discard it where it can be found. The LOST sheet, retired, opens nothing, ever, if it turns up: destroy it so it is not filed beside the sheets that replaced it. NO COMMAND IN THIS VERSION RETIRES THE SURVIVING OLD PAPER — that is the anchor REPLACEMENT run under its own session, LATER. No `closed` arrives and nothing waits for one."
         ),
     );
     Ok(Recovered { facts, enrolled: artifacts.iter().map(|a| a.fingerprint).collect(), retired, binding_line: None, containment: false, recovery_read: Vec::new(), warnings })

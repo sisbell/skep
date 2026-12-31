@@ -94,7 +94,7 @@ fn a_transport_halt_and_a_busy_board_name_their_act() {
         |d: DialError| act_beside(&Halt::Dial(d)).expect("every transport halt carries an act");
     let quantum = act(DialError::NotQuantumSafe("refused".into()));
     assert!(
-        quantum.starts_with("nothing was sent") && quantum.contains("no flag, variable or setting goes round this") && quantum.contains("RUNBOOK.md §10"),
+        quantum.starts_with("nothing was sent") && quantum.contains("no flag, variable or setting goes round this") && quantum.contains("names no `curves` and no `protocols`"),
         "{quantum}"
     );
     for unsent in [DialError::Connect("refused".into()), DialError::Resolve("no addresses".into())]
@@ -118,7 +118,7 @@ fn a_transport_halt_and_a_busy_board_name_their_act() {
     let a = act(DialError::Timeout("read".into()));
     assert!(
         a.contains("still opening its journal")
-            && a.contains("RUNBOOK.md §3, step 5")
+            && a.contains("answers nothing until it serves")
             && a.contains(&format!(
                 "{} s for a connection and {} s on a read",
                 CONNECT_TIMEOUT.as_secs(),
@@ -169,7 +169,7 @@ fn a_halted_board_and_a_full_volume_name_their_act() {
     assert!(
         poisoned.contains("until its daemon restarts")
             && poisoned.contains("make room BEFORE the restart")
-            && poisoned.contains("RUNBOOK.md §1, steps 4 and 5"),
+            && poisoned.contains("a daemon restarted at a full volume does not open, and a board that served reads is then down"),
         "{poisoned}"
     );
     let durability = act_beside(&rejected("durability")).expect("durability names its act");

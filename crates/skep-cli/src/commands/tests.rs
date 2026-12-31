@@ -73,7 +73,7 @@ fn the_commands_own_stops_finish_with_their_exit_codes() {
 fn a_merges_session_end_keeps_its_face_and_finishes_with_exit_three() {
     let face = Halt::face(
         "the session ended while linking the record",
-        "the board answered `Skepd-Session: closed` (wire.md §Sessions)",
+        "the board answered `Skepd-Session: closed`",
         "open a session again and resume: every step of the landing resumes by reading",
     );
     for step in [Step::Compose, Step::Publish, Step::Draft, Step::Undo, Step::Withdraw, Step::Restore] {

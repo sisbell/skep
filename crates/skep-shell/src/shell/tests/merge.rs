@@ -435,7 +435,7 @@ fn only_the_librarys_typed_session_end_ends_the_session() {
     assert_eq!(shell.call("merge.land", &json!({"session": standing})).unwrap_err().name(), "no_merge", "the session stands");
     let end = Halt::face(
         "the session ended while reading",
-        "the board answered `Skepd-Session: closed` (wire.md §Sessions)",
+        "the board answered `Skepd-Session: closed`",
         "open a session again and run this again: it reads what stands before it writes",
     );
     let died = shell.merge_refusal(&shell.sessions.get(&ending).unwrap(), Library::SessionEnded(end));

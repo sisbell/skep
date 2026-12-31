@@ -238,7 +238,8 @@ pub fn past(board: &Board, token: &Token, draft: &Address, at: u64) -> Result<Pa
     let as_of = as_of.ok_or_else(|| {
         Halt::face(
             "`doc_metadata` answered no `as_of`",
-            format!("the read of {draft} named no position (wire.md §The response envelope: every response names where it sits)"),
+            // wire.md §The response envelope.
+            format!("the read of {draft} named no position (every response names where it sits)"),
             "this board is not speaking the wire this client expects; nothing was written",
         )
     })?;

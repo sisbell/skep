@@ -336,18 +336,23 @@ impl fmt::Display for Refusal {
             // reader to name.
             Refusal::AlreadyShared(g) if g.grantee == Grantee::Privashed => write!(f, "{} is open already to every account on this board: the grant at {} opened it, and a second one would open nothing more; nothing was written — to withdraw it, revoke that grant", g.prefix, g.at),
             Refusal::AlreadyShared(g) => write!(f, "{} is already shared with {}: the grant at {} stands, and a second record would open nothing; nothing was written — to withdraw the share, revoke that grant", g.prefix, g.grantee.text(), g.at),
-            Refusal::NotAPrefix(a) => write!(f, "{a} is neither a document nor an account: a share covers one document, or one account with every document you own under it (PUB-5.10)"),
-            Refusal::NotADocument(a) => write!(f, "privashing a whole account is not available: privashing opens ONE draft to every account on this board (PUB-5.108), and {a} is an account — name a document, or share the account with one account"),
-            Refusal::NotADraft(a) => write!(f, "{a} is published already, so every reader has it; privashing is for a draft (PUB-5.108)"),
+            // PUB-5.10.
+            Refusal::NotAPrefix(a) => write!(f, "{a} is neither a document nor an account: a share covers one document, or one account with every document you own under it"),
+            // PUB-5.108.
+            Refusal::NotADocument(a) => write!(f, "privashing a whole account is not available: privashing opens ONE draft to every account on this board, and {a} is an account — name a document, or share the account with one account"),
+            // PUB-5.108.
+            Refusal::NotADraft(a) => write!(f, "{a} is published already, so every reader has it; privashing is for a draft"),
             Refusal::NoSuchDocument(a) => write!(f, "{a} is not registered at this board"),
             Refusal::NotOwner { prefix, owner } => {
                 write!(f, "{prefix} is not yours to share")?;
                 if let Some(o) = owner {
                     write!(f, " — it is {o}'s")?;
                 }
-                f.write_str(": only an owner shares what it owns (PUB-5.3), and a grant from any other hand opens nothing; nothing was written")
+                // PUB-5.3.
+                f.write_str(": only an owner shares what it owns, and a grant from any other hand opens nothing; nothing was written")
             }
-            Refusal::NoSuchAccount(a) => write!(f, "{a} is no account on this board: a share names one account by its address (PUB-5.5)"),
+            // PUB-5.5.
+            Refusal::NoSuchAccount(a) => write!(f, "{a} is no account on this board: a share names one account by its address"),
             Refusal::ToYourself(a) => write!(f, "{a} is your own account: you read your own drafts already, and a share to yourself opens nothing"),
             Refusal::NotAGrant(a) => write!(f, "no grant of yours stands at {a}: the address names a revocation, or nothing"),
             Refusal::NotYours { grant, issuer } => {
@@ -355,7 +360,8 @@ impl fmt::Display for Refusal {
                 if let Some(i) = issuer {
                     write!(f, " — it is homed in {i}'s doc 1")?;
                 }
-                f.write_str(": only the issuer revokes a share (PUB-5.13)")
+                // PUB-5.13.
+                f.write_str(": only the issuer revokes a share")
             }
             Refusal::AlreadyRevoked { grant, by } => write!(f, "{grant} is revoked already, by the record at {by}; nothing was written"),
             Refusal::NotStanding(a) => write!(f, "{a} was honoured for nothing — a duplicate of a share that stands, or a re-share a later record passed — so there is nothing to revoke there; revoke the grant that stands for its key"),
@@ -1291,8 +1297,10 @@ fn refused_write(v: &Value, what: &str) -> Refusal {
         "not_owner" => own_fault("this session does not own its doc 1", &r),
         "doc_not_registered" => Refusal::Halt(Halt::face(
             "your account has no home document yet",
-            format!("{}: the record is homed in your doc 1 (PUB-5.17), which is not registered", r.token()),
-            "an account's first signed session mints its doc 1 (AUTH-2.109); open one, then share again",
+            // PUB-5.17.
+            format!("{}: the record is homed in your doc 1, which is not registered", r.token()),
+            // AUTH-2.109.
+            "an account's first signed session mints its doc 1; open one, then share again",
         )),
         // The board's state, never this library's frame (a reorder).
         "attestation_invalid:board_unavailable" => {
@@ -1320,7 +1328,8 @@ fn head_owed(what: &str, cause: String) -> Halt {
 
 /// Faces the death signal under the session.
 fn closed(during: &str) -> Halt {
-    Halt::face(format!("the session ended while {during}"), "the board answered `Skepd-Session: closed` (wire.md §Sessions)", "open a session again and run this again: it reads what stands before it writes")
+    // wire.md §Sessions.
+    Halt::face(format!("the session ended while {during}"), "the board answered `Skepd-Session: closed`", "open a session again and run this again: it reads what stands before it writes")
 }
 
 /// Faces a lost acknowledgement whose read-back found nothing standing.

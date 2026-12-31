@@ -183,7 +183,8 @@ fn pick_device(devices: Vec<KeyFacts>, set: &KeySet) -> Result<(KeyFacts, bool),
             let d = &devices[0];
             Err(Halt::face(
                 format!("the store's device key {} is RETIRED at this account — it is never accepted again", d.fingerprint),
-                "I4 (AUTH-2.98): a retired fingerprint never re-enters the set",
+                // AUTH-2.98.
+                "a retired fingerprint never re-enters the set",
                 "the one act is a fresh keypair under a new byline: `skep keygen`, then `skep recover` again",
             ))
         }
@@ -256,7 +257,7 @@ fn targets(person: &mut dyn Person, set: &KeySet, records: &Records, held: &[Fin
     let unheld: Vec<Fingerprint> = set.enrolled.iter().filter(|e| !e.anchor && !held.contains(&e.fingerprint)).map(|e| e.fingerprint).collect();
     match unheld.as_slice() {
         [] => {
-            say(person, "AUTH-5.47", "no enrolled non-anchor fingerprint stands that this store does not hold: nothing is retired at R4");
+            say(person, "AUTH-5.47", "no enrolled non-anchor fingerprint stands that this store does not hold: nothing is retired at this step");
             Ok(Vec::new())
         }
         [one] => {
@@ -278,7 +279,8 @@ fn targets(person: &mut dyn Person, set: &KeySet, records: &Records, held: &[Fin
                 let matches: Vec<&Fingerprint> = many.iter().filter(|f| f.to_hex().starts_with(&prefix)).collect();
                 match matches.as_slice() {
                     [one] => out.push(**one),
-                    _ => return Err(Halt::face(format!("word {} of the answer names no single key of the list", n + 1), "pick by a prefix of at least one R42 group", "re-run with `--lost <fp-prefix>`")),
+                    // R42.
+                    _ => return Err(Halt::face(format!("word {} of the answer names no single key of the list", n + 1), "pick by a prefix of at least one group of the fingerprint", "re-run with `--lost <fp-prefix>`")),
                 }
             }
             Ok(out)
@@ -351,14 +353,15 @@ fn closed_arm(board: &Board, reads: &Reads, session_key: &Fingerprint) -> Halt {
             });
             return Halt::face(
                 format!("the anchor session died under the walk: the anchor {session_key} was retired by ANOTHER hand"),
-                hand.unwrap_or_else(|| "the hand and the position were not readable at this board — no hand is asserted (AUTH-5.77's no-hand form)".into()),
-                "AUTH-5.77: no act on this key opens anything; import another anchor of this account where one stands enrolled",
+                hand.unwrap_or_else(|| "the hand and the position were not readable at this board — no hand is asserted".into()),
+                "no act on this key opens anything; import another anchor of this account where one stands enrolled",
             );
         }
     }
     Halt::face(
         "the anchor session died under the walk",
-        "the daemon restarted (AUTH-5.31), or the account was listed under the walk — a re-open meeting `403 prefix_blocked` is the BLOCK's arm (RES-65)",
+        // RES-65.
+        "the daemon restarted, or the account was listed under the walk — a re-open meeting `403 prefix_blocked` is the BLOCK's arm",
         "re-run `skep recover`: the walk resumes at the first undone state by reading `key_set`; a standing anchor-grade token on a hosted board dies only at the daemon's restart — the operator's reach, not yours",
     )
 }
@@ -409,7 +412,8 @@ fn recovery_read(board: &Board, person: &mut dyn Person, reads: &Reads, stolen: 
                         format!("{subject}: genesis written by {hand} ({label}) at position {at}, homed in {}{marker}", g.home)
                     }
                     (Hand::Bare, Some(at)) => format!("{subject}: genesis written by a bare session at position {at}, homed in {}", g.home),
-                    _ => format!("{subject}: genesis homed in {} — UNATTRIBUTABLE: the writing key and the position are not readable at this board's retention (AUTH-5.91's disposition)", g.home),
+                    // AUTH-5.91.
+                    _ => format!("{subject}: genesis homed in {} — UNATTRIBUTABLE: the writing key and the position are not readable at this board's retention", g.home),
                 },
                 None => format!("{subject}: an enrollment link at {link} whose record could not be read — UNATTRIBUTABLE"),
             };
@@ -423,14 +427,16 @@ fn recovery_read(board: &Board, person: &mut dyn Person, reads: &Reads, stolen: 
         say(person, "AUTH-5.89", format!("GENESES RETURNED:\n  {}", returned.iter().map(|(_, _, l)| l.clone()).collect::<Vec<_>>().join("\n  ")));
     }
     // The boundary line (AUTH-5.89, pinned) and R4's residual.
-    let boundary = "THE BOUNDARY LINE: accounts the thief DELEGATED remain live under the thief's keys — neither retirable nor removable — surfaced as permanent residue beside what this walk closed, never promised away; accounts of your own the thief SEIZED remain live under the thief's keys with everything you filed there, neither retirable nor re-seedable (I5), surfaced as SEIZED and never as a delegation of the thief's; and a hand enrolling at machine rate can survive R4's rounds — TERMINATION IS NOT GUARANTEED".to_string();
+    // I5.
+    let boundary = "THE BOUNDARY LINE: accounts the thief DELEGATED remain live under the thief's keys — neither retirable nor removable — surfaced as permanent residue beside what this walk closed, never promised away; accounts of your own the thief SEIZED remain live under the thief's keys with everything you filed there, neither retirable nor re-seedable, surfaced as SEIZED and never as a delegation of the thief's; and a hand enrolling at machine rate can survive the retirement's rounds — TERMINATION IS NOT GUARANTEED".to_string();
     say(person, "AUTH-5.89", boundary.clone());
     lines.push(boundary);
     let mut marked: Vec<String> = Vec::new();
     if !returned.is_empty() {
         let answer = person
             .ask(Public(Question {
-                text: "WHICH OF THESE ARE ACTS OF YOUR OWN — a handoff (`skep handoff`), or beneath your agent space a hire? The key is the tell and you are the witness: your custody pile names your ANCHORED hires by address and label; an ANCHORLESS hire leaves no paper; a plant under a label you also use is told apart by the ADDRESS alone — and a plant you mark as your own is the class this read cannot close (AUTH RES-184). Answer the addresses, space-separated, or `none`:\n> ".into(),
+                // AUTH RES-184.
+                text: "WHICH OF THESE ARE ACTS OF YOUR OWN — a handoff (`skep handoff`), or beneath your agent space a hire? The key is the tell and you are the witness: your custody pile names your ANCHORED hires by address and label; an ANCHORLESS hire leaves no paper; a plant under a label you also use is told apart by the ADDRESS alone — and a plant you mark as your own is the class this read cannot close. Answer the addresses, space-separated, or `none`:\n> ".into(),
             }))
             .map_err(|_| abandoned())?;
         for (n, token) in answer.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).enumerate().filter(|(_, t)| *t != "none") {
@@ -453,11 +459,13 @@ fn recovery_read(board: &Board, person: &mut dyn Person, reads: &Reads, stolen: 
     let prefixes: Vec<String> = unmarked.iter().map(|(s, _, _)| s.clone()).collect();
     let cell_line = match &reads.cell {
         A4Cell::Served => format!(
-            "THE REPORT, to THIS BOARD'S OPERATOR, over the prefixes you did not mark ({}): one blocked-prefix entry per prefix the thief seeded, each covering that account and everything beneath it (AUTH-4.70) — the only mechanism on a served board that ends a live account's future writes; an entry over a handoff of your own would refuse its recipient and one over a hire of your own would end your own agent, which is why only the unmarked are reported; nothing is erased and no key is touched. The DISAVOWAL is a content act of your own, which this library does not perform",
+            // AUTH-4.70.
+            "THE REPORT, to THIS BOARD'S OPERATOR, over the prefixes you did not mark ({}): one blocked-prefix entry per prefix the thief seeded, each covering that account and everything beneath it — the only mechanism on a served board that ends a live account's future writes; an entry over a handoff of your own would refuse its recipient and one over a hire of your own would end your own agent, which is why only the unmarked are reported; nothing is erased and no key is touched. The DISAVOWAL is a content act of your own, which this library does not perform",
             if prefixes.is_empty() { "none".to_string() } else { prefixes.join(", ") }
         ),
         A4Cell::LoopbackNotebook => format!(
-            "NO REPORT at a loopback-bound notebook: local forever, host and owner one party — the retirement alone ends the thief's writes under the retired key (AUTH-4.63){}; the DISAVOWAL stands as your own content act",
+            // AUTH-4.63.
+            "NO REPORT at a loopback-bound notebook: local forever, host and owner one party — the retirement alone ends the thief's writes under the retired key{}; the DISAVOWAL stands as your own content act",
             if prefixes.is_empty() { String::new() } else { format!(", SAVE at a SEIZED account ({}), whose set no retirement names: there the act is your own as this board's operator — the blocked-prefix entry, arriving with the takedown record and not before", prefixes.join(", ")) }
         ),
         A4Cell::BindOverrideNotebook => format!(
@@ -465,7 +473,7 @@ fn recovery_read(board: &Board, person: &mut dyn Person, reads: &Reads, stolen: 
             if prefixes.is_empty() { "none".to_string() } else { prefixes.join(", ") }
         ),
         A4Cell::HandoffRecipient { giver } => format!(
-            "THE REPORT, to {giver} as this board's operator (AUTH RES-174): over the prefixes the read returned at your own account less your own acts ({}); the giver's act is the blocked-prefix entry of their own list, arriving with the record and not before, or the withdrawal of their override named with its cost — and what stands until that hand acts is stated, never reported closed",
+            "THE REPORT, to {giver} as this board's operator: over the prefixes the read returned at your own account less your own acts ({}); the giver's act is the blocked-prefix entry of their own list, arriving with the record and not before, or the withdrawal of their override named with its cost — and what stands until that hand acts is stated, never reported closed",
             if prefixes.is_empty() { "none".to_string() } else { prefixes.join(", ") }
         ),
     };
@@ -517,7 +525,7 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
         None => person.yes_no(Public(Question { text: "was the device STOLEN (yes), or LOST (no)? Only the stolen arm walks what the thief holds, and it costs the recovery read".into() })).map_err(|_| abandoned())?,
     };
     if stolen {
-        say(person, "AUTH-5.60 step 1", "STOLEN: what the thief holds — the machine, the loopback board and the key store, so the enrolled device key and sessions as you on the thief's own copy, and every draft ever written at a venue whose only confidentiality is locality; a retirement written here reaches the thief's copy not at all; R4 runs AHEAD of R3 and repeats against a re-read `key_set`");
+        say(person, "AUTH-5.60 step 1", "STOLEN: what the thief holds — the machine, the loopback board and the key store, so the enrolled device key and sessions as you on the thief's own copy, and every draft ever written at a venue whose only confidentiality is locality; a retirement written here reaches the thief's copy not at all; the retirement runs AHEAD of the enrollment and repeats against a re-read `key_set`");
     }
     // R0.
     let reads = r0(board, person, opts.principal, Act::Enrollment, &own)?;
@@ -526,13 +534,14 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
     if !reads.walk.set.has_anchor() {
         return Err(Halt::face(
             format!("no anchor is enrolled at {}: the act is impossible on this account permanently", reads.walk.set_account),
-            "AUTH-5.16's second arm — a paper import needs an enrolled anchor, and none stands",
-            "the acts that exist: AUTH-5.32's hop from a device still signed in (`skep keygen --payload` here, `skep enroll` there, `skep bind` here); where none is, nothing on this account — R46's succession, a fresh board (its residue per mode: draft-only forever in CLAIMED-PERMISSIVE, read-only forever in ENFORCING; everything shared stays shared)",
+            "a paper import needs an enrolled anchor, and none stands",
+            // AUTH-5.32; R46.
+            "the acts that exist: the enroll hop from a device still signed in (`skep keygen --payload` here, `skep enroll` there, `skep bind` here); where none is, nothing on this account — the succession, a fresh board (its residue per mode: draft-only forever in CLAIMED-PERMISSIVE, read-only forever in ENFORCING; everything shared stays shared)",
         ));
     }
     let (device, resumed) = pick_device(devices, &reads.walk.set)?;
     if resumed {
-        say(person, "AUTH-5.56", format!("resumed: the device key {} is already enrolled at {} — R3 stands done, read off `key_set`; the walk continues at R4", device.fingerprint, reads.walk.set_account));
+        say(person, "AUTH-5.56", format!("resumed: the device key {} is already enrolled at {} — the enrollment stands done, read off `key_set`; the walk continues at the retirement", device.fingerprint, reads.walk.set_account));
     }
     // R1: whose account, then the import.
     let whose = whose_account(person, &account, opts.principal)?;
@@ -543,7 +552,7 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
     };
     // R2: the anchor session (full), the seed held for the records.
     let session = handshake(board, Scope::Full, &anchor.signer, opts.principal, Site::Recover)?;
-    say(person, "§4a.3", "the anchor session is open; the seed is held for the records this walk signs with it and dropped at the last of them — inside AUTH-5.54 step 3's mirror; a crash before the close leaves this anchor-grade token standing until the daemon restarts (your act at a notebook; the operator's reach at a hosted board)");
+    say(person, "§4a.3", "the anchor session is open; the seed is held for the records this walk signs with it and dropped at the last of them; a crash before the close leaves this anchor-grade token standing until the daemon restarts (your act at a notebook; the operator's reach at a hosted board)");
     let mut retired: Vec<Fingerprint> = Vec::new();
     let mut warnings = Vec::new();
     let result = (|| -> Result<Recovered, Halt> {
@@ -554,7 +563,8 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
                 person,
                 "AUTH-5.64",
                 format!(
-                    "THE ENROLLMENT IS REFUSED: this is an AGENT's account and enrolling this store's device key ({}) into its set would be a half burn with the wrong key — permanent under I4, with the agent's working key retired and no fresh working pubkey fetched (no fetch channel ships). The ANCHORED ARM's act for this hour, offered from the session this walk holds: RETIRE THE NON-ANCHOR SET AND ENROLL NOTHING — the commit kills that party's sessions (AUTH-4.63) and leaves nothing it can open, the account inert-but-alive under papers the compromise never touched; then remediate or provision, then RETURN AND ENROLL over a host you have remediated. This is not the burn: no working pubkey is fetched, the host is not remediated by it, nothing already written is undone.",
+                    // I4; AUTH-4.63.
+                    "THE ENROLLMENT IS REFUSED: this is an AGENT's account and enrolling this store's device key ({}) into its set would be a half burn with the wrong key — permanent, with the agent's working key retired and no fresh working pubkey fetched (no fetch channel ships). The ANCHORED ARM's act for this hour, offered from the session this walk holds: RETIRE THE NON-ANCHOR SET AND ENROLL NOTHING — the commit kills that party's sessions and leaves nothing it can open, the account inert-but-alive under papers the compromise never touched; then remediate or provision, then RETURN AND ENROLL over a host you have remediated. This is not the burn: no working pubkey is fetched, the host is not remediated by it, nothing already written is undone.",
                     device.fingerprint
                 ),
             );
@@ -663,7 +673,8 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
                 person,
                 "AUTH-5.46 (enrollment)",
                 format!(
-                    "ENROLLMENT PREVIEW — this is the walk's one PERMANENT, uncorrectable credential write:\n  account {} (principal {})\n  under the anchor `{}` ({})\n  enrolling the device key {}\n    {}\n    label: {} (public, permanent, the byline on every write this key makes — AUTH-5.42)",
+                    // AUTH-5.42.
+                    "ENROLLMENT PREVIEW — this is the walk's one PERMANENT, uncorrectable credential write:\n  account {} (principal {})\n  under the anchor `{}` ({})\n  enrolling the device key {}\n    {}\n    label: {} (public, permanent, the byline on every write this key makes)",
                     account,
                     opts.principal,
                     anchor.label.as_deref().map(render_inert).unwrap_or_else(|| "no label".into()),
@@ -687,14 +698,14 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
             let outcome = deposit(board, session.token(), &Deposit { home: &fs_reads.home, subject: &account, kind: DepositKind::Enroll(vec![entry]), hand: Some(&anchor.signer), id: &id });
             match outcome {
                 Ok(DepositOutcome::Deposited { .. }) => say(person, "AUTH-5.59 step 1", format!("the device key {} is enrolled from the anchor's session", device.fingerprint)),
-                Ok(DepositOutcome::Committed { reason }) => say(person, "AUTH-5.17", format!("R3 stands: {reason}")),
+                Ok(DepositOutcome::Committed { reason }) => say(person, "AUTH-5.17", format!("the enrollment stands: {reason}")),
                 Err(DepositHalt::SetFull(_)) => {
                     // The person-class inversion: R4 first, then R3.
-                    say(person, "AUTH-5.13", "the set is full: retire a key you no longer hold first, then this device is enrolled — R4 runs ahead of R3 under this same session");
+                    say(person, "AUTH-5.13", "the set is full: retire a key you no longer hold first, then this device is enrolled — the retirement runs ahead of the enrollment under this same session");
                     r4(person, &mut set, &mut records, picked.clone(), &mut retired)?;
                     let outcome = deposit(board, session.token(), &Deposit { home: &fs_reads.home, subject: &account, kind: DepositKind::Enroll(vec![Enrollment::new(device.public.clone(), false, device.label.clone()).expect("a stored label")]), hand: Some(&anchor.signer), id: &id })?;
                     if let DepositOutcome::Committed { reason } = outcome {
-                        say(person, "AUTH-5.17", format!("R3 stands: {reason}"));
+                        say(person, "AUTH-5.17", format!("the enrollment stands: {reason}"));
                     }
                 }
                 Err(DepositHalt::SessionClosed(_)) => return Err(closed_arm(board, &reads, &session.fingerprint())),
@@ -797,6 +808,6 @@ mod tests {
         let mut retired = set(&[(9, true)]);
         retired.retired.push(crate::board::RetiredKey { fingerprint: fresh.fingerprint, anchor: false });
         let err = pick_device(vec![fresh], &retired).unwrap_err();
-        assert!(err.to_string().contains("I4 (AUTH-2.98)"), "{err}");
+        assert!(err.to_string().contains("a retired fingerprint never re-enters the set"), "{err}");
     }
 }

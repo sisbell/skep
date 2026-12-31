@@ -51,7 +51,7 @@ pub fn fingerprint(c: &CommandLine) -> Result<(), Stop> {
             Ok(k) => vec![k],
             Err(StoreError::Ambiguous { keys }) => {
                 let list: Vec<String> = keys.iter().map(|k| format!("{} {}", k.fingerprint, k.label.as_deref().map(render_inert).unwrap_or_default())).collect();
-                return Err(Halt::face(format!("`{select}` matches more than one key"), format!("neither a fingerprint prefix nor a label is unique by rule (AUTH-5.3):\n  {}", list.join("\n  ")), "give a longer prefix; never a pick").into());
+                return Err(Halt::face(format!("`{select}` matches more than one key"), format!("neither a fingerprint prefix nor a label is unique by rule:\n  {}", list.join("\n  ")), "give a longer prefix; never a pick").into());
             }
             Err(StoreError::NotFound { select }) => return Err(Halt::face(format!("no key in the store matches `{select}`"), "the store's keys are listed by `skep fingerprint --dir`", "check the selector").into()),
             Err(e) => return Err(e.into()),

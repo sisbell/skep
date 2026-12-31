@@ -44,7 +44,7 @@ fn the_pre_check_runs_ahead_of_every_challenge_and_a_failing_arm_spends_no_nonce
     let (rb, log) = recording_board(plain.dialed().clone());
     let err = handshake(&rb, Scope::Content, &stranger, 1, Site::Session).expect_err("neither list");
     let text = err.to_string();
-    assert!(text.contains("records do not list this key") && text.contains("AUTH-5.25 cell (iii)"), "{text}");
+    assert!(text.contains("records do not list this key") && text.contains("holds the key neither enrolled nor retired"), "{text}");
     let lines = log.lock().unwrap().clone();
     assert!(lines.iter().any(|l| l.starts_with("POST /op key_set")), "the set was read: {lines:?}");
     assert!(!lines.iter().any(|l| l.starts_with("GET /challenge")), "NO nonce spent: {lines:?}");
@@ -114,9 +114,9 @@ fn a_retired_key_is_diagnosed_with_its_hand_read_from_the_records() {
     let text = err.to_string();
     assert!(text.contains("is retired at account 1.0.1"), "{text}");
     assert!(text.contains(&format!("retired at position {retired_at} by {fp} (notebook)")), "the hand and the position from the records: {text}");
-    assert!(text.contains("this store's own key — the person did this (AUTH-5.28)"), "{text}");
+    assert!(text.contains("this store's own key — the person did this"), "{text}");
     assert!(text.contains("second device"), "the retired key's label (AUTH-5.69): {text}");
-    assert!(text.contains("I4 (AUTH-2.98)") && text.contains("fresh keypair under a new byline"), "{text}");
+    assert!(text.contains("a retired fingerprint never re-enters the set") && text.contains("fresh keypair under a new byline"), "{text}");
     // The handshake composition halts the same way, and spends no nonce.
     let err = handshake(&board, Scope::Content, &second, 1, Site::Session).expect_err("retired keys never re-enter");
     assert!(err.to_string().contains("is retired"), "{err}");

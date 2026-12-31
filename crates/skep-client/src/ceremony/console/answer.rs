@@ -152,8 +152,9 @@ fn open_thread<'q>(queue: &'q Queue, door: &Door, link: &str) -> Result<&'q Thre
         return Err(Halt::face(
             format!("`{}` names no request at this door", render_inert(link)),
             format!(
+                // REG-4.78.
                 "a request is named by its link's address, as `skep review` prints it: a link typed a request's row whose `to` is this door's account, {}, \
-                 written on a home the door's policy admitted at the request's own position (REG-4.78) — and no such link stands at that address",
+                 written on a home the door's policy admitted at the request's own position — and no such link stands at that address",
                 door.account
             ),
             "run `skep review` and copy the address beside the request; nothing was written",
@@ -168,7 +169,8 @@ fn open_thread<'q>(queue: &'q Queue, door: &Door, link: &str) -> Result<&'q Thre
         };
         return Err(Halt::face(
             format!("the request {link} is already {row}"),
-            format!("the answer {} stands on its thread, and a request is answered once: a correction is a further act of its own (REG-1.43)", answer.link),
+            // REG-1.43.
+            format!("the answer {} stands on its thread, and a request is answered once: a correction is a further act of its own", answer.link),
             "nothing was written; `skep review` lists it where it stands",
         ));
     }
@@ -188,7 +190,8 @@ fn own_session<'b>(console: &Console<'b>, door: &Door, scope: Scope) -> Result<S
         let _ = session.close();
         return Err(Halt::face(
             format!("principal {} acts as {account}, which does not write this board's bindings", console.principal),
-            format!("the door's binding-writing account is the board's claimant, {}, and every answer and binding is written from its own signed session (REG-2.4; REG-4.108)", door.account),
+            // REG-2.4; REG-4.108.
+            format!("the door's binding-writing account is the board's claimant, {}, and every answer and binding is written from its own signed session", door.account),
             "run it with the registrar's own principal (`--principal`), or leave the principal out: it is read off the board; nothing was written",
         ));
     }
@@ -303,8 +306,9 @@ pub(super) fn answer(console: &Console<'_>, person: &mut dyn Person, door: &Door
                 Hand::Officer => "the policy standing opens no approval".to_string(),
             },
             format!(
+                // REG-4.108.
                 "{} names `approval` `{}`: `officer` is an officer's signed session, `auto` the unattended console under open admission, and any other value opens no \
-                 approval at all (REG-4.108)",
+                 approval at all",
                 standing.version.address,
                 render_inert(&standing.policy.approval)
             ),
@@ -448,7 +452,7 @@ fn yielded(person: &mut dyn Person, request: &Request, account: Option<String>, 
     let why = match (&answer, &account) {
         (Some(answer), _) => format!("the answer {answer} stands on its thread: another console of this registrar's answered it while this one ran, and a request is answered once"),
         (None, Some(account)) => format!(
-            "another console of this registrar's keyed {account} for this request first: the first key record by journal order naming a request's node keys is its registration (REG-4.86), and that console answers it"
+            "another console of this registrar's keyed {account} for this request first: the first key record by journal order naming a request's node keys is its registration, and that console answers it"
         ),
         (None, None) => "another console of this registrar's holds this request".to_string(),
     };
@@ -481,7 +485,7 @@ pub fn deny(console: &Console<'_>, person: &mut dyn Person, request: &str, claus
     if console.hand != Hand::Officer {
         return Err(Halt::face(
             "a denial is an officer's alone",
-            "the denied answer is the registrar's judgment under a published clause, written from an officer's signed session at every admission policy; the unattended hand approves and refuses, and never denies (REG-4.99)",
+            "the denied answer is the registrar's judgment under a published clause, written from an officer's signed session at every admission policy; the unattended hand approves and refuses, and never denies",
             "nothing was written",
         ));
     }
@@ -493,7 +497,7 @@ pub fn deny(console: &Console<'_>, person: &mut dyn Person, request: &str, claus
         return Err(Halt::face(
             format!("the policy standing has no clause {clause}"),
             format!(
-                "{} states {} ground{}, cited by position from 1 (REG-4.99): a denial cites a clause the door published, and none stands at {clause}",
+                "{} states {} ground{}, cited by position from 1: a denial cites a clause the door published, and none stands at {clause}",
                 standing.version.address,
                 grounds.len(),
                 if grounds.len() == 1 { "" } else { "s" }
@@ -707,7 +711,7 @@ fn minting_session<'b>(console: &Console<'b>, door: &Door) -> Result<(Session<'b
     let Some(node) = board.principal_prefix(0)? else {
         return Err(Halt::face(
             "this board seats no principal at its own node",
-            "`principal_prefix(0)` answered null: the accounts a registrar admits are minted from that principal's session (REG-4.110)",
+            "`principal_prefix(0)` answered null: the accounts a registrar admits are minted from that principal's session",
             "this is a fault in the board; nothing was written",
         ));
     };
@@ -757,7 +761,7 @@ fn mint_account(console: &Console<'_>, person: &mut dyn Person, door: &Door, run
                     Halt::face(
                         "the console's store could not record the new account's id, and no account is delegated",
                         unappended.to_string(),
-                        "an approval's `new_id` is on disk before its `delegate` is sent, so a stopped run resumes by reading (REG-4.109): make the key store writable and run it again; nothing was written",
+                        "an approval's `new_id` is on disk before its `delegate` is sent, so a stopped run resumes by reading: make the key store writable and run it again; nothing was written",
                     )
                 })?;
                 fresh
@@ -872,7 +876,7 @@ fn run_approval(console: &Console<'_>, person: &mut dyn Person, session: &Sessio
     let Some((prefix, binding)) = bound else {
         return Err(Halt::face(
             format!("{MAX_BINDING_PASSES} bindings in a row did not read back as {account}'s"),
-            "each pass binds the next prefix and reads its resolved holder back (REG-2.16); a console loses a pass only to another's binding of the same prefix",
+            "each pass binds the next prefix and reads its resolved holder back; a console loses a pass only to another's binding of the same prefix",
             resume,
         ));
     };
@@ -941,7 +945,7 @@ fn run_approval(console: &Console<'_>, person: &mut dyn Person, session: &Sessio
 /// that did not answer, naming `resume`.
 fn resolved_holder(console: &Console<'_>, prefix: &Address, resume: &'static str) -> Result<Option<(String, Option<Address>)>, Halt> {
     let (resolution, _) = guest_resolve(console.dialer.clone(), console.board.dialed(), prefix)
-        .map_err(|e| Halt::face(format!("the binding of {prefix} is written and its read-back did not answer: {e}"), "the approval reads the prefix's resolved holder back before it replies (REG-2.16)", resume))?;
+        .map_err(|e| Halt::face(format!("the binding of {prefix} is written and its read-back did not answer: {e}"), "the approval reads the prefix's resolved holder back before it replies", resume))?;
     Ok(resolution.standing().map(|standing| (standing.current.link.to_string(), standing.current.record.account.clone())))
 }
 
@@ -972,7 +976,7 @@ fn retire_binding(console: &Console<'_>, session: &Session<'_>, door: &Door, pre
     }
     Err(Halt::face(
         format!("{prefix} still reads back as {account}'s after {MAX_BINDING_PASSES} retirements"),
-        "each pass names the binding current at the prefix and reads the prefix back (REG-2.16); a retirement is inert only where another record replaced that binding first",
+        "each pass names the binding current at the prefix and reads the prefix back; a retirement is inert only where another record replaced that binding first",
         resume,
     ))
 }

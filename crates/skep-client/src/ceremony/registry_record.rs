@@ -207,7 +207,8 @@ pub fn endpoint_history(board: &Board, token: Option<&Token>, home: &str) -> Res
         if window.next.is_none() || window.next == cur {
             return Err(Halt::face(
                 format!("{home} answered a window of its links that does not move past its cursor"),
-                "`find_links_v_history` answered `exhausted: false` and no later `next` (wire.md §Link discovery reads)",
+                // wire.md §Link discovery reads.
+                "`find_links_v_history` answered `exhausted: false` and no later `next`",
                 "this is a fault in the board, not in your keys; nothing was written",
             ));
         }
@@ -310,14 +311,14 @@ pub fn deposit_endpoint_naming(board: &Board, token: &Token, d: &EndpointDeposit
     let Some(origins) = Origins::new(d.origins.to_vec()) else {
         return Err(Halt::face(
             "the endpoint names no origin",
-            "an endpoint's origins are an ordered list of at least one (REG-1.86: `[]` is a body no reader holds)",
+            "an endpoint's origins are an ordered list of at least one (`[]` is a body no reader holds)",
             "name the board's origin; nothing was written",
         ));
     };
     let replaces = match replaces {
         None => None,
         Some(text) => Some(parse_address(text).ok_or_else(|| {
-            Halt::face(format!("`{text}` is no address"), "an endpoint's `replaces` is the link's address of the deposit it replaces (REG-1.86 (g))", "this is this client's frame; nothing was written")
+            Halt::face(format!("`{text}` is no address"), "an endpoint's `replaces` is the link's address of the deposit it replaces", "this is this client's frame; nothing was written")
         })?),
     };
     deposit_record(board, token, d.home, None, Composed::Record(&Body::Endpoint(Endpoint { origins, replaces })), d.hand, d.id)
@@ -412,7 +413,7 @@ fn compose(term: BoardTerm, home_account: &str, home: &str, to: &[&str], body: C
     if signed.len() > cap {
         return Err(Halt::face(
             format!("the record is {} bytes signed, past the cap of {cap}", signed.len()),
-            "a registry record's body is held to its kind's cap, its `sig` counted (REG-1.86 (h)): past it the board refuses the record and no reader holds it",
+            "a registry record's body is held to its kind's cap, its `sig` counted: past it the board refuses the record and no reader holds it",
             "name fewer or shorter members; nothing was written",
         ));
     }
@@ -448,7 +449,7 @@ fn deposit_record(board: &Board, token: &Token, home: &str, to: Option<&str>, bo
     let atom = verified_atom(board, token, home, &record, &ty, &format!("{id}.insert")).map_err(|halt| match Halt::from(halt) {
         Halt::Refused(r) if r.code == "doc_not_registered" => Halt::face(
             format!("the home {home} is not minted, and nothing was written"),
-            "doc_not_registered: a deposit into a doc 1 that does not exist is refused — no document holds it (REG-1.51)",
+            "doc_not_registered: a deposit into a doc 1 that does not exist is refused — no document holds it",
             "the account's own signed session mints its doc 1 ahead of its first deposit: `skep deposit` mints it, and so does `skep bind`",
         ),
         halt => halt,
@@ -569,7 +570,8 @@ fn link_face(r: &Rejection, v: &Value, home: &str) -> Halt {
     match r.key() {
         "claim_first" => Halt::face(
             "this board is unclaimed, and it takes no registry record",
-            format!("{token}: a registry record is deposited above the claim alone (REG-1.32)"),
+            // REG-1.32.
+            format!("{token}: a registry record is deposited above the claim alone"),
             "the board's claim comes first; the record's atom stands in the home, linked by nothing",
         ),
         "signed_session_required" => Halt::face(
@@ -580,11 +582,13 @@ fn link_face(r: &Rejection, v: &Value, home: &str) -> Halt {
         k if k.starts_with("attestation_invalid") => Halt::face(
             format!("the board judged the record's `sig` and refused it at {home}"),
             format!(
-                "{token}: the `sig` is tried under the set that opens the home's account as of this write (REG-1.86 (e)) — the key that \
+                // REG-1.86.
+                "{token}: the `sig` is tried under the set that opens the home's account as of this write — the key that \
                  signed is not enrolled there, or the board had no head"
             ),
-            "sign with a key enrolled at the account the home belongs to — the board's owner signs its own endpoint, never its host \
-             (REG-4.120); `board_unavailable` is a reorder: retry once the head is written. The record's atom stands in the home, \
+            // REG-4.120.
+            "sign with a key enrolled at the account the home belongs to — the board's owner signs its own endpoint, never its host; \
+             `board_unavailable` is a reorder: retry once the head is written. The record's atom stands in the home, \
              linked by nothing",
         ),
         "attestation_required" | "not_doc_one" | "registry_form" => Halt::face(
@@ -594,7 +598,8 @@ fn link_face(r: &Rejection, v: &Value, home: &str) -> Halt {
         ),
         k if k.starts_with("malformed_record") => Halt::face(
             "the record did not parse at the board",
-            format!("{token}: the bytes this client composed are no record of the link's kind under the canonical rule (REG-1.86 (h))"),
+            // REG-1.86.
+            format!("{token}: the bytes this client composed are no record of the link's kind under the canonical rule"),
             "this is a fault in this client, not in your keys; the record's atom stands in the home, linked by nothing",
         ),
         _ => r.refused(v),
@@ -637,7 +642,8 @@ pub fn deposit_binding(board: &Board, token: &Token, d: &BindingDeposit<'_>) -> 
     let replaces = match d.replaces {
         None => None,
         Some(text) => Some(parse_address(text).ok_or_else(|| {
-            Halt::face(format!("`{text}` is no address"), "a binding's `replaces` is the link's address of the binding it replaces (REG-1.86 (g))", "this is this client's frame; nothing was written")
+            // REG-1.86.
+            Halt::face(format!("`{text}` is no address"), "a binding's `replaces` is the link's address of the binding it replaces", "this is this client's frame; nothing was written")
         })?),
     };
     let body = Body::Binding(Binding { prefix: d.prefix.clone(), replaces });
@@ -807,7 +813,8 @@ pub fn deposit_answer(board: &Board, token: &Token, d: &AnswerDeposit<'_>) -> Re
     if !matches!(d.body.kind(), RegistrationKind::Approved | RegistrationKind::Refused | RegistrationKind::Denied) {
         return Err(Halt::face(
             "the record is no answer",
-            "an answer is the approved, the refused or the denied row's body (REG-1.15); a request and a vouch are written by other hands",
+            // REG-1.15.
+            "an answer is the approved, the refused or the denied row's body; a request and a vouch are written by other hands",
             "this is this client's frame; nothing was written",
         ));
     }
@@ -983,7 +990,8 @@ fn drained(board: &Board, token: Option<&Token>, page: impl Fn(Option<&str>) -> 
         if window.next.is_none() || window.next == cur {
             return Err(Halt::face(
                 "the board answered a window of links that does not move past its cursor",
-                "a windowed link read answered `exhausted: false` and no later `next` (wire.md §Link discovery reads)",
+                // wire.md §Link discovery reads.
+                "a windowed link read answered `exhausted: false` and no later `next`",
                 "this is a fault in the board, not in your keys; nothing was written",
             ));
         }

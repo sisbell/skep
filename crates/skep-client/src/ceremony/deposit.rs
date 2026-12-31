@@ -242,7 +242,8 @@ fn ordinal_at(board: &Board, token: Option<&Token>, doc: &str) -> Result<(u64, u
             let as_of = answers::as_of(&v).ok_or_else(|| {
                 DepositHalt::Other(Halt::face(
                     format!("{doc} answered an extent with no position"),
-                    "`retrieve_doc_v_span_set` answered no `as_of` (wire.md §The response envelope: every read names where it sits), \
+                    // wire.md §The response envelope.
+                    "`retrieve_doc_v_span_set` answered no `as_of` (every read names where it sits), \
                      so the insert cannot name the state it is typed against",
                     "this is a fault in the board, not in your keys; nothing was written",
                 ))
@@ -265,10 +266,12 @@ fn home_extent(v: &Value) -> Result<u64, Halt> {
 pub(crate) fn closed_face(during: &str) -> Halt {
     Halt::face(
         format!("the session ended while {during}"),
-        "the board answered `Skepd-Session: closed` (wire.md §Sessions: a close, a restart, a retirement, a genesis at the \
+        // wire.md §Sessions.
+        "the board answered `Skepd-Session: closed` (a close, a restart, a retirement, a genesis at the \
          account acted as, a block, or the flip into ENFORCING on a bare session)",
-        "re-run: every state of this walk resumes by reading the board (AUTH-5.56); a key still enrolled re-handshakes, \
-         a retired one halts (AUTH-5.66)",
+        // AUTH-5.56; AUTH-5.66.
+        "re-run: every state of this walk resumes by reading the board; a key still enrolled re-handshakes, \
+         a retired one halts",
     )
 }
 
@@ -338,8 +341,10 @@ pub fn deposit(board: &Board, token: &Token, d: &Deposit<'_>) -> Result<DepositO
             let entries = parse_enroll(text.as_bytes()).map_err(|e| {
                 Halt::face(
                     "the payload is not a canonical enrollment record",
-                    format!("`parse_enroll` refused it: {e} (AUTH-2.130 admits the canonical encoding and nothing else)"),
-                    "re-take the payload from the device that generated it; never edit it here (AUTH-5.57 step 3's echo-back)",
+                    // AUTH-2.130.
+                    format!("`parse_enroll` refused it: {e} (it admits the canonical encoding and nothing else)"),
+                    // AUTH-5.57.
+                    "re-take the payload from the device that generated it; never edit it here",
                 )
             })?;
             (Written::Enrollment(Cow::Owned(entries)), text.clone())
@@ -451,7 +456,8 @@ pub(super) fn verified_atom_by(board: &Board, token: &Token, home: &str, record:
     if !read_back(board, Some(token), home, &atom, record)? {
         return Err(DepositHalt::Other(Halt::face(
             "the record read back from its address is not the record written",
-            format!("the atom at {atom} in {home} does not hold the bytes this client inserted (AUTH-5.5)"),
+            // AUTH-5.5.
+            format!("the atom at {atom} in {home} does not hold the bytes this client inserted"),
             "this is this client's frame; the inserted atom is inert prose in the home, and the deposit was not linked",
         )));
     }
@@ -483,7 +489,8 @@ fn insert_face(r: &Rejection, v: &Value) -> Halt {
         "unauthenticated" => Halt::face(
             "the session is not live",
             "`unauthenticated`: the token presented is unknown or dead",
-            "re-run; the walk resumes by reading (AUTH-5.56)",
+            // AUTH-5.56.
+            "re-run; the walk resumes by reading",
         ),
         "not_owner" => Halt::face(
             "this session does not own the home",
@@ -523,7 +530,8 @@ fn reconcile_or_face(board: &Board, d: &Deposit<'_>, r: &Rejection, v: &Value, w
                     if let Some(fp) = record_fps.iter().find(|fp| set.retired(fp).is_some()) {
                         return other(Halt::face(
                             format!("key {fp} is RETIRED at {} and no key was enrolled; the record's text stands in {}, linked by nothing", d.subject, d.home),
-                            "nothing_changed over a retired fingerprint is PERMANENT: I4 (AUTH-2.98) bars its re-entry forever",
+                            // I4; AUTH-2.98.
+                            "nothing_changed over a retired fingerprint is PERMANENT: its re-entry is barred forever",
                             "the one act is a fresh keypair under a new byline (`skep keygen`), enrolled by a key still in the set",
                         ));
                     }
@@ -544,12 +552,13 @@ fn reconcile_or_face(board: &Board, d: &Deposit<'_>, r: &Rejection, v: &Value, w
                 KeySetAnswer::NotAnAccount => return other(r.refused(v)),
             };
             if !record_fps.is_empty() && record_fps.iter().all(|fp| set.enrolled(fp).is_some() || set.retired(fp).is_some()) {
-                return Ok(DepositOutcome::Committed { reason: "not_genesis_registry: the record's keys are contained in enrolled ∪ retired — the genesis committed and this retry is the ack (AUTH-5.18)".into() });
+                return Ok(DepositOutcome::Committed { reason: "not_genesis_registry: the record's keys are contained in enrolled ∪ retired — the genesis committed and this retry is the ack".into() });
             }
             if set.is_empty() {
                 return Err(DepositHalt::NotGenesisRegistry(Halt::face(
                     format!("{} holds no set of its own, and nothing goes here", d.subject),
-                    "not_genesis_registry at an account whose set is EMPTY: this account's keys are its holder's (AUTH-5.18; AUTH-4.30 (i)); or the record's home is not this account's genesis registry",
+                    // AUTH-4.30.
+                    "not_genesis_registry at an account whose set is EMPTY: this account's keys are its holder's; or the record's home is not this account's genesis registry",
                     "no act is needed where the account opens by reference; where this walk meant to seed an account, its home is wrong — this client's frame",
                 )));
             }
@@ -558,11 +567,12 @@ fn reconcile_or_face(board: &Board, d: &Deposit<'_>, r: &Rejection, v: &Value, w
             Err(DepositHalt::NotGenesisRegistry(Halt::face(
                 format!("{} already holds a key set and it is not this record's", d.subject),
                 format!(
-                    "not_genesis_registry with a NON-EMPTY set holding none of this record's keys (AUTH-5.18's neither arm): this \
-                     record's genesis never committed and no retry of it can ever seed the account (AUTH-2.100); the board's \
+                    // AUTH-2.100.
+                    "not_genesis_registry with a NON-EMPTY set holding none of this record's keys: this \
+                     record's genesis never committed and no retry of it can ever seed the account; the board's \
                      claimant is {claimant}"
                 ),
-                "where you hold THAT run's anchor sheets the act is AUTH-5.56 boundary 4's — the resume claim signed by an \
+                "where you hold THAT run's anchor sheets the act is the resume claim signed by an \
                  imported paper anchor — and NO COMMAND IN THIS VERSION PERFORMS IT; otherwise re-genesis the board (stop the \
                  daemon, remove its data directory, start it fresh) and run `skep claim` again — never a fresh `delegate`",
             )))
@@ -579,8 +589,9 @@ fn reconcile_or_face(board: &Board, d: &Deposit<'_>, r: &Rejection, v: &Value, w
                 )),
                 Some(c) => other(Halt::face(
                     format!("another hand claimed this board ({c}) while the ceremony was open"),
-                    "no_holder: the genesis registry moved to the claimant's doc 1 (AUTH-5.56 cell 6) and the claim is irreversible (I6)",
-                    "this account and this board are gone and no act on this board recovers either; what exists is a FRESH board, claimed before it is exposed (AUTH-5.15)",
+                    // I6.
+                    "no_holder: the genesis registry moved to the claimant's doc 1 and the claim is irreversible",
+                    "this account and this board are gone and no act on this board recovers either; what exists is a FRESH board, claimed before it is exposed",
                 )),
                 None => other(r.refused(v)),
             }
@@ -588,11 +599,13 @@ fn reconcile_or_face(board: &Board, d: &Deposit<'_>, r: &Rejection, v: &Value, w
         "too_many_enrolled" => Err(DepositHalt::SetFull(Halt::face(
             format!("the set at {} is full", d.subject),
             "too_many_enrolled: the enrolled-set cap (16) binds this enrollment",
-            "retire a key from this set first — `skep retire --fingerprint <prefix>` from this same signed session — then re-run the act (AUTH-5.13: the act, never the count)",
+            // AUTH-5.13.
+            "retire a key from this set first — `skep retire --fingerprint <prefix>` from this same signed session — then re-run the act (the act, never the count)",
         ))),
         "content_session" => other(Halt::face(
             "this session was opened for content only",
-            "content_session: a content-scoped session cannot deposit, retire or claim a credential (AUTH-3.56 slot (6))",
+            // AUTH-3.56.
+            "content_session: a content-scoped session cannot deposit, retire or claim a credential",
             "open a FULL session from the device that holds the key — the commands that write a credential open their own",
         )),
         "signed_session_required" => other(Halt::face(
@@ -604,17 +617,20 @@ fn reconcile_or_face(board: &Board, d: &Deposit<'_>, r: &Rejection, v: &Value, w
             let has_anchor = matches!(board.key_set(d.subject)?, KeySetAnswer::Set(s) if s.has_anchor());
             other(Halt::face(
                 "this act needs a session an ANCHOR of the account established",
-                "anchor_session_required: an anchor retirement or a post-genesis anchor-flagged enrollment needs an anchor session (AUTH-3.20/3.22)",
+                // AUTH-3.20; AUTH-3.22.
+                "anchor_session_required: an anchor retirement or a post-genesis anchor-flagged enrollment needs an anchor session",
                 if has_anchor {
                     "import a paper anchor of this account and run the walk that takes one — `skep recover` (the loss arm, `--anchor-lost`, where a paper was lost)"
                 } else {
-                    "no anchor is enrolled on this account: the act is impossible on this account permanently (AUTH-5.16's second arm)"
+                    // AUTH-5.16.
+                    "no anchor is enrolled on this account: the act is impossible on this account permanently"
                 },
             ))
         }
         "claim_first" => other(Halt::face(
             "this board is unclaimed and admits only the claim ceremony's own shape",
-            "claim_first (AUTH-3.82)",
+            // AUTH-3.82.
+            "claim_first",
             "run `skep claim` on this board first",
         )),
         "preview_key" => other(Halt::face(
@@ -643,7 +659,8 @@ fn reconcile_or_face(board: &Board, d: &Deposit<'_>, r: &Rejection, v: &Value, w
         HALTED => other(r.refused(v)),
         _ => other(Halt::face(
             format!("the board refused the deposit: {token}"),
-            "a refusal no state of this walk arms — AUTH-5.66's residue is HALT AND SURFACE, never a retry",
+            // AUTH-5.66.
+            "a refusal no state of this walk arms — it is HALT AND SURFACE, never a retry",
             "nothing further was written; the walk resumes by reading the board",
         )),
     }

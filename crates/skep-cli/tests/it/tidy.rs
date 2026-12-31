@@ -75,6 +75,15 @@
 //! off at the next append — so no code line under `src/` opens a file
 //! `append(true)` or `create_new(true)`, a raw append no tail rule governs.
 //!
+//! NO LINE NAMES A RULE. What a person reads names no rule of the design by
+//! its id, no section of a design and no document of the makers: whoever
+//! stands at the line can look none of them up. So no string literal of
+//! product code under `src/`, nor under `skep-client`'s, whose words this
+//! binary prints, holds one ([`cited`]), and no page of the help does; the
+//! code names its rule in a comment. The one literal that may is a statement's rule, an id and
+//! nothing else where a statement takes its rule ([`is_a_statements_rule`]):
+//! it is carried for the code and never said.
+//!
 //! Each scan asserts that it found what it allows — an edge between
 //! modules, a write in each writer, a touch in each reader, an end in each
 //! `main`, the eight variables in `src/args.rs`, the variables read beside
@@ -185,6 +194,95 @@ fn no_stream_is_written_by_a_print_macro() {
         faults.is_empty(),
         "a print macro panics on a write its stream refuses, an exit 101 §2.3 does not have: write DATA through `data` or \
          `data_verbatim` and TALK through `talk`:\n{}",
+        faults.join("\n")
+    );
+}
+
+/// The words that look like a rule's id and are none: each names a standard,
+/// or opens a key of another maker's that the check for secrets looks for.
+const NO_RULE: &[&str] = &["UTF-", "SHA-", "ML-DSA-", "AES-", "AGE-SECRET-KEY-"];
+
+/// The makers' own documents, by the names a text would give them.
+const DOCUMENTS: &[&str] = &["client.md", "wire.md", "search.md", "RUNBOOK", "PATTERNS.md", "ARCHITECTURE.md", "DOCTRINE"];
+
+#[test]
+fn no_text_for_a_person_names_a_rule_a_section_or_a_document_of_the_makers() {
+    let samples = [
+        ("the name is permanent (AUTH-5.42)", Some("AUTH-5.42")),
+        ("an anchor session is needed (AUTH-3.20/3.22)", Some("AUTH-3.20")),
+        ("AUTH-5.67: a mis-pathed file is a halt", Some("AUTH-5.67")),
+        ("outside AUTH-1.24's domain", Some("AUTH-1.24")),
+        ("[PUB-1965] published", Some("PUB-1965")),
+        ("as SOURCE-CLIENT-1213 has it.", Some("SOURCE-CLIENT-1213")),
+        ("the giver's beat (AUTH RES-65)", Some("RES-65")),
+        ("held by B3-S7", Some("B3-S7")),
+        ("the answer is yours (P25):", Some("P25")),
+        ("I3 bars it, and S3 is owed", Some("I3")),
+        ("read at the terminal (§2.4)", Some("§")),
+        ("asked again (client.md)", Some("client.md")),
+        ("(wire.md, the codes)", Some("wire.md")),
+        ("make room (RUNBOOK, step 4)", Some("RUNBOOK")),
+        ("as decision 9 says", Some("decision 9")),
+        ("text is UTF-8, never UTF-16, under SHA-256 and ML-DSA-65", None),
+        ("a decision is yours; board 1.0.1 at H.1, exit 3, --port 8642", None),
+        ("SKEP_BOARD names X-Skep, <U+001B>, 0-9A-Z and README.md", None),
+        ("a key opens with A3-[A-Z0-9]{6} or AGE-SECRET-KEY-1", None),
+    ];
+    for (text, names) in samples {
+        assert_eq!(cited(text).as_deref(), names, "the scan reads the forms it refuses, and those alone: `{text}`");
+    }
+    let sample = "/// A doc (AUTH-1.1).\nfn f(c: char) -> &'static str {\n    // AUTH-1.2: \"quoted\".\n    if c == '\"' { return r#\"raw \"AUTH-1.3\"\"#; }\n    \"split AUTH-\\\n     1.4 \\\" on\"\n}\n\
+                  #[cfg(test)]\nfn t() {\n    g(\"AUTH-1.5\");\n}\nconst A: &str = \"AUTH-1.6\";\nmod tests {\n    \"AUTH-1.7\"\n}\n";
+    let read_there: Vec<(usize, Option<String>)> = literals(sample).into_iter().map(|l| (l.line, cited(&l.text))).collect();
+    assert_eq!(
+        read_there,
+        [(4, Some("AUTH-1.3".to_string())), (5, Some("AUTH-1.4".to_string())), (12, Some("AUTH-1.6".to_string()))],
+        "the scan reads every literal of product code, whole, and no comment and no test"
+    );
+    for (before, text, rule) in [
+        ("person.say(Public(Statement { rule: ", "AUTH-5.42", true),
+        ("say(\n        person,\n        ", "AUTH-5.58 step 2 (disavowal)", true),
+        ("say(person, ", "§4.1 S3", true),
+        ("say(person, ", "AUTH-5.42: the label is permanent", false),
+        ("say(person, \"AUTH-5.42\", ", "AUTH-5.42", false),
+        ("Halt::face(state, ", "AUTH-5.55 step 2", false),
+    ] {
+        assert_eq!(is_a_statements_rule(before, text), rule, "a statement's rule is an id alone, where a statement takes it: `{before}` `{text}`");
+    }
+
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates' directory");
+    let (mut faults, mut rules) = (Vec::new(), 0);
+    for name in ["skep-cli", "skep-client"] {
+        let mut files = Vec::new();
+        rust_files(&crates.join(name).join("src"), &mut files);
+        assert!(!files.is_empty(), "this check read no file under {name}/src");
+        for file in files.iter().filter(|file| !is_test_file(file)) {
+            let text = read(file);
+            let shown = file.strip_prefix(crates).expect("under the crates").display().to_string();
+            for literal in literals(&text) {
+                let Some(id) = cited(&literal.text) else { continue };
+                if is_a_statements_rule(&text[..literal.start], &literal.text) {
+                    rules += 1;
+                } else {
+                    faults.push(format!("{shown}:{}: `{id}` in \"{}\"", literal.line, literal.text.chars().take(120).collect::<String>()));
+                }
+            }
+        }
+    }
+    // The pages of the help, which are texts of their own.
+    let mut pages = 0;
+    for page in std::fs::read_dir(crates.join("skep-cli/src/args/help")).expect("the help's pages") {
+        let page = page.expect("a readable entry").path();
+        let name = page.file_name().expect("a name").to_string_lossy().into_owned();
+        pages += 1;
+        faults.extend(read(&page).lines().enumerate().filter_map(|(n, line)| cited(line).map(|id| format!("skep-cli/src/args/help/{name}:{}: `{id}` in \"{line}\"", n + 1))));
+    }
+    assert!(pages > 30, "this check read {pages} pages of the help: they have moved");
+    assert!(rules > 100, "this check read {rules} rules of statements: the forms it reads have moved");
+    assert!(
+        faults.is_empty(),
+        "a person can look up no rule, no section and no document of the makers: say the thing in plain words, and name the rule in a \
+         comment beside it:\n{}",
         faults.join("\n")
     );
 }
@@ -396,6 +494,165 @@ fn every_variable_the_source_reads_is_a_row_of_the_readmes_settings() {
         .map(|(name, at)| format!("{at}: `{name}` is read and is no row of the README's Settings"))
         .collect();
     assert!(faults.is_empty(), "every variable the programs read is tabled, its default and where it is read beside it:\n{}", faults.join("\n"));
+}
+
+/// One string literal of a file's product code.
+struct Literal {
+    /// The line its opening quote stands in, from 1.
+    line: usize,
+    /// Where the literal begins in the file, its opening quote or its `r`.
+    start: usize,
+    /// Its text: a line the source breaks by a `\\` is one line, and every
+    /// other escape stands as it is written.
+    text: String,
+}
+
+/// The string literals of a file's product code, in order: no comment is
+/// read, no `#[cfg(test)]` item, and nothing from an inline `mod tests {` on.
+fn literals(text: &str) -> Vec<Literal> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(c) = text[i..].chars().next() {
+        let rest = &text[i..];
+        let begins_a_line = text[..i].rsplit('\n').next().is_some_and(|before| before.trim().is_empty());
+        if rest.starts_with("//") {
+            i += rest.find('\n').unwrap_or(rest.len());
+        } else if rest.starts_with("/*") {
+            i += rest.find("*/").map_or(rest.len(), |end| end + 2);
+        } else if begins_a_line && rest.starts_with("mod tests {") {
+            break;
+        } else if begins_a_line && rest.starts_with("#[cfg(test)]") {
+            i += test_item(text, i);
+        } else if let Some((opening, closing)) = raw_quotes(&text[..i], rest) {
+            let body = &rest[opening..];
+            let end = body.find(&closing).expect("a raw string closes");
+            out.push(Literal { line: line_of(text, i), start: i, text: body[..end].to_string() });
+            i += opening + end + closing.len();
+        } else if c == '"' {
+            let mut end = 1;
+            while !rest[end..].starts_with('"') {
+                let step = rest[end..].chars().next().expect("a string closes");
+                end += step.len_utf8();
+                if step == '\\' {
+                    end += rest[end..].chars().next().expect("an escape has its character").len_utf8();
+                }
+            }
+            out.push(Literal { line: line_of(text, i), start: i, text: unbroken(&rest[1..end]) });
+            i += end + 1;
+        } else if c == '\'' {
+            i += char_literal(rest).unwrap_or(1);
+        } else {
+            i += c.len_utf8();
+        }
+    }
+    out
+}
+
+/// The length of a raw string's opening and the text that closes it, where
+/// `rest` opens one that no identifier before it runs into.
+fn raw_quotes(before: &str, rest: &str) -> Option<(usize, String)> {
+    let after = rest.strip_prefix('r')?;
+    let hashes = after.len() - after.trim_start_matches('#').len();
+    let opens = after[hashes..].starts_with('"') && (!before.ends_with(is_ident_char) || before.ends_with('b'));
+    opens.then(|| (hashes + 2, format!("\"{}", "#".repeat(hashes))))
+}
+
+/// The length of the character literal that opens `rest`, or `None` where
+/// its quote opens a lifetime.
+fn char_literal(rest: &str) -> Option<usize> {
+    let inner = &rest[1..];
+    let first = inner.chars().next()?;
+    if first == '\\' {
+        let escaped = 1 + inner[1..].chars().next()?.len_utf8();
+        return inner[escaped..].find('\'').map(|end| 1 + escaped + end + 1);
+    }
+    inner[first.len_utf8()..].starts_with('\'').then(|| 1 + first.len_utf8() + 1)
+}
+
+/// The length of the `#[cfg(test)]` item that begins at `start`: up to its
+/// closing `}` at its own indent, or to the `;` of an item of one line.
+fn test_item(text: &str, start: usize) -> usize {
+    let indent = start - text[..start].rfind('\n').map_or(0, |n| n + 1);
+    let mut length = 0;
+    for (n, line) in text[start..].split_inclusive('\n').enumerate() {
+        length += line.len();
+        let own_indent = line.len() - line.trim_start().len() == if n == 0 { 0 } else { indent };
+        if n > 0 && own_indent && (line.trim_start().starts_with('}') || line.trim_end().ends_with(';')) {
+            break;
+        }
+    }
+    length
+}
+
+/// A literal's text with each line the source breaks by a `\\` joined again.
+fn unbroken(text: &str) -> String {
+    let mut parts = text.split("\\\n");
+    let mut out = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        out.push_str(part.trim_start());
+    }
+    out
+}
+
+/// The line of `text` that the byte `at` stands in, from 1.
+fn line_of(text: &str, at: usize) -> usize {
+    text[..at].matches('\n').count() + 1
+}
+
+/// The first rule's id, section or document of the makers that `text` names:
+/// an id of any family (`AUTH-5.42`, `SOURCE-CLIENT-1213`, `RES-65`,
+/// `B3-S7`), a letter and a number (`P25`, `I3`), a `§`, a `decision 9`, or
+/// one of the [`DOCUMENTS`].
+fn cited(text: &str) -> Option<String> {
+    let words = text.split(|c: char| !(is_ident_char(c) || c == '.' || c == '-')).map(|word| word.trim_end_matches('.'));
+    words
+        .clone()
+        .find(|word| is_a_rules_id(word))
+        .map(str::to_string)
+        .or_else(|| text.contains('§').then(|| "§".to_string()))
+        .or_else(|| DOCUMENTS.iter().find(|document| text.contains(**document)).map(|document| document.to_string()))
+        .or_else(|| words.clone().zip(words.skip(1)).find(|(word, number)| word.eq_ignore_ascii_case("decision") && number.starts_with(|c: char| c.is_ascii_digit())).map(|(word, number)| format!("{word} {number}")))
+}
+
+/// Whether `word` has the form of a rule's id: a capital and one to three
+/// figures, or capitals, then the parts between its dashes, the last a
+/// number, which may have points and a letter at its end.
+fn is_a_rules_id(word: &str) -> bool {
+    if NO_RULE.iter().any(|standard| word.starts_with(standard)) {
+        return false;
+    }
+    let capitals = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_uppercase());
+    let figures = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
+    let letter_and_number = |part: &str| part.len() <= 4 && part.starts_with(|c: char| c.is_ascii_uppercase()) && figures(&part[1..]);
+    let Some((family, number)) = word.rsplit_once('-') else { return letter_and_number(word) };
+    let numbered = number.trim_start_matches(|c: char| c.is_ascii_uppercase()).trim_end_matches(|c: char| c.is_ascii_lowercase());
+    let mut parts = family.split('-');
+    let first = parts.next().unwrap_or("");
+    (first.len() > 1 && (capitals(first) || letter_and_number(first))) && parts.all(capitals) && numbered.split('.').all(figures)
+}
+
+/// Whether the literal `text`, after the code `before` it, is the rule of a
+/// statement: an id and nothing else but its own step or clause, where a
+/// `Statement` takes its `rule` — in the struct, in the client's `say` and
+/// `destroy`, which hand it on, and in its table of the hire's statements.
+fn is_a_statements_rule(before: &str, text: &str) -> bool {
+    let id_alone = (text.starts_with('§') || cited(text.split(' ').next().unwrap_or("")).is_some() || text.starts_with("AUTH RES-"))
+        && text.len() < 48
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || " .,-()§".contains(c));
+    let before = before.trim_end();
+    let call = &before[before.rfind([';', '{', '}']).map_or(0, |n| n + 1)..];
+    let in_the_hires_table = before.rfind("\npub const HIRE_COPY: ").is_some_and(|n| !before[n..].contains("\n];")) && before.ends_with('(');
+    let takes_a_rule = before.ends_with("rule:")
+        || call.rsplit_once("say(").is_some_and(|(_, given)| given.trim() == "person,")
+        || call.rsplit_once("destroy(person,").is_some_and(|(_, given)| given.ends_with(',') && given.matches(',').count() >= 2)
+        || in_the_hires_table;
+    id_alone && takes_a_rule
+}
+
+/// Whether `file` holds tests alone: a module's own `tests.rs`, or a file of
+/// a `tests` directory.
+fn is_test_file(file: &Path) -> bool {
+    file.ends_with("tests.rs") || file.components().any(|part| part.as_os_str() == "tests")
 }
 
 /// Whether `code` names one of std's print macros, each a whole word: an

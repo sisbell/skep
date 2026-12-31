@@ -318,7 +318,7 @@ fn the_four_verbs_answer_a_door_end_to_end() {
     assert_eq!(exit, 0, "{seen}");
     assert_eq!(out.lines().map(|line| line.split(' ').next().unwrap()).collect::<Vec<_>>(), ["approved", "prefix", "account", "principal", "answer"], "{out}");
     assert_eq!((field(&out, "approved"), field(&out, "prefix")), (first.as_str(), "1.2"));
-    assert!(seen.contains("[REG-4.123] APPROVING the request") && seen.contains("type the first 8 hex of that fingerprint") && seen.contains("is APPROVED"), "{seen}");
+    assert!(seen.contains("APPROVING the request") && seen.contains("type the first 8 hex of that fingerprint") && seen.contains("is APPROVED"), "{seen}");
     let queue = rig.queue();
     let thread = queue.thread(&first).unwrap();
     assert_eq!(thread.state, State::ApprovedNotCollected);

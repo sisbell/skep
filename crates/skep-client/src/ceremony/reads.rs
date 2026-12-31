@@ -145,14 +145,15 @@ pub fn r0(board: &Board, person: &mut dyn Person, principal: u64, act: Act, own:
         return Err(Halt::face(
             "no board here recovers: this board is UNCLAIMED",
             "`/health.auth.claimant` is null — a fresh board, on which no account of yours exists; a lost notebook with no volume \
-             copy is a fresh board and nothing carries (AUTH-5.60 step 1; AUTH-5.72's notebook arm)",
+             copy is a fresh board and nothing carries",
             "run `skep claim` on this board",
         ));
     }
     let Some(account) = board.principal_prefix(principal)? else {
         return Err(Halt::face(
             format!("principal {principal} is not a registered account on this board"),
-            "`principal_prefix` answered null (AUTH-5.65's cell; AUTH-5.22: a mistyped principal is faced at import, before any signature)",
+            // AUTH-5.22.
+            "`principal_prefix` answered null (a mistyped principal is faced at import, before any signature)",
             "check the principal number and the board",
         ));
     };
@@ -160,7 +161,8 @@ pub fn r0(board: &Board, person: &mut dyn Person, principal: u64, act: Act, own:
     if walk.terminus_empty() {
         return Err(Halt::face(
             format!("no key set opens {account}: the walk from it reached no set"),
-            "AUTH-5.25 (ii)'s never-keyed state: `key_set` is empty at the account and at every account above it",
+            // AUTH-5.25.
+            "the never-keyed state: `key_set` is empty at the account and at every account above it",
             "no retry clears this; at a board you claimed, the claim's genesis did not land — re-run `skep claim`",
         ));
     }
@@ -174,10 +176,11 @@ pub fn r0(board: &Board, person: &mut dyn Person, principal: u64, act: Act, own:
         return Err(Halt::face(
             format!("{account} opens by reference and holds no keys of its own, so no key is enrolled AT it"),
             format!(
-                "`key_set({account})` is empty and the set that opens it stands at {} (AUTH-4.30 (i); every unseeded account answers empty by law, AUTH-6.19)",
+                // AUTH-4.30; AUTH-6.19.
+                "`key_set({account})` is empty and the set that opens it stands at {} (every unseeded account answers empty by law)",
                 walk.set_account
             ),
-            format!("make the act at {} — principal {set_principal} — where the set that opens it stands (AUTH-6.37)", walk.set_account),
+            format!("make the act at {} — principal {set_principal} — where the set that opens it stands", walk.set_account),
         ));
     }
     let home = doc_1_of(&account);

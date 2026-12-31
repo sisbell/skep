@@ -233,7 +233,16 @@ fn a_hire_typed_at_a_terminal_prints_the_agents_principal_after_the_mint() {
     let lines: Vec<&str> = out.lines().collect();
     let principal = principal_of(&board, "1.0.1.1.1").unwrap().expect("the agent's seat");
     assert_eq!(lines, vec!["account 1.0.1.1.1".to_string(), format!("principal {principal}"), format!("origin {origin}"), format!("key {fingerprint}")], "stdout carries the agent's facts and its key, and nothing else:\n{seen}");
-    for said in ["[AUTH-5.78]", "[AUTH-5.79]", "[AUTH-5.80 (home)]", "[AUTH-5.58 step 2 (disavowal)]", "[AUTH-5.44 (hire)]", "name anchor a", "[AUTH-5.58 step 5]", "[AUTH-5.58 step 6]"] {
+    for said in [
+        "this agent can read every draft of yours under you",
+        "WHICH GUARD reaches which form",
+        "\"this agent's home document is public from birth",
+        "this agent's first key record is written and signed by YOUR key.",
+        "keep both anchor files — they are the only way to open a session as",
+        "name anchor a",
+        " — the agent's home, born published — and the custody anchor's material and its session are dropped",
+        "the agent's principal is ",
+    ] {
         assert!(seen.contains(said), "{said} said on the terminal:\n{seen}");
     }
     assert!(seen.contains("hired: 1.0.1.1.1 beneath your agent space 1.0.1.1"), "{seen}");

@@ -74,7 +74,8 @@ fn facts_of(c: &CommandLine, board: &Board, given: Option<u64>) -> Result<Facts,
                     let n = parse_principal(value).ok_or_else(|| {
                         Halt::face(
                             format!("the reply's principal line `{}` is not a principal", clipped(value)),
-                            format!("a principal is a non-negative integer no greater than {MAX_PRINCIPAL} (AUTH-6.36), as the reply prints it"),
+                            // AUTH-6.36.
+                            format!("a principal is a non-negative integer no greater than {MAX_PRINCIPAL}, as the reply prints it"),
                             format!("re-take the three facts from {REPLY_SENDER}"),
                         )
                     })?;
@@ -222,9 +223,9 @@ enum Landing {
     Pair,
 }
 
-/// The landing question, each answer with its price where it is wrong.
+/// The landing question, each answer with its price where it is wrong (P27).
 const LANDING_QUESTION: &str = "\
-which landing is this? Nothing on the board or in this store tells the three apart, so the answer is yours (P27):
+which landing is this? Nothing on the board or in this store tells the three apart, so the answer is yours:
   hop    another of your devices enrolled this key (`skep enroll`, or `skep rotate --payload`); answered where another
          hand wrote this account's first set, nothing is compared, and a key written beside yours stands unseen
   alone  another hand wrote the first set around this key alone (a handoff whose anchor pair you declined at
@@ -274,7 +275,8 @@ fn agents_account(account: &str, owner: &str, principal: u64) -> Halt {
     Halt::face(
         format!("`skep bind` is not an agent's door: {account} is a hired agent's account"),
         format!(
-            "it is a child of the agent space of {owner}, the nearest keyed account above it (AUTH-5.87; AUTH-5.58): an agent's \
+            // AUTH-5.58.
+            "it is a child of the agent space of {owner}, the nearest keyed account above it: an agent's \
              program takes its board, its principal and its key store as settings, and nothing is landed for it — no first set is \
              compared here, no first signed session runs and no binding line is written; nothing was written"
         ),
@@ -337,7 +339,8 @@ pub fn bind(c: &CommandLine) -> Result<(), Stop> {
     if !store.key_path(&key.fingerprint).is_file() {
         return Err(Halt::face(
             format!("the key file {} is not this store's: {} holds no file for {}", key.path.display(), store.root().display(), key.fingerprint),
-            "a binding line names a key this store holds (client.md §3.5 arm 2); one naming another would answer every later lookup with a missing file",
+            // client.md §3.5 arm 2.
+            "a binding line names a key this store holds; one naming another would answer every later lookup with a missing file",
             "run `skep bind` with `--dir` naming the store that holds this key",
         )
         .into());
@@ -359,7 +362,7 @@ pub fn bind(c: &CommandLine) -> Result<(), Stop> {
             Some(Landing::Pair) => {
                 return Err(Halt::face(
                     "the anchor pair's files were not given: nothing was compared and nothing written",
-                    "where another hand wrote the first set around this key and an anchor pair, the genesis is compared against the pair's files and this device's key (AUTH-4.58's detection)",
+                    "where another hand wrote the first set around this key and an anchor pair, the genesis is compared against the pair's files and this device's key",
                     "re-run with `--anchor <a> --anchor <b>`",
                 )
                 .into())
@@ -398,10 +401,12 @@ pub fn bind(c: &CommandLine) -> Result<(), Stop> {
             talk(w);
         }
         if done.minted_home {
-            talk(format!("the home {} is minted — the empty profile home, born published (AUTH-5.90 (iii); AUTH-5.52)", reads.home));
+            // AUTH-5.90; AUTH-5.52.
+            talk(format!("the home {} is minted — the empty profile home, born published", reads.home));
         }
         if done.setup_stopped_seeded {
-            talk(format!("{} already holds a set of its own: the setup act stops and no agents' home is created (AUTH-5.90 (iii)'s permanent fact)", reads.agent_space));
+            // AUTH-5.90.
+            talk(format!("{} already holds a set of its own: the setup act stops and no agents' home is created (a permanent fact)", reads.agent_space));
         } else if let Some(d) = done.setup_skipped {
             talk(format!("the setup act was not sent: this key stands {d} in the set that opens {}", reads.agent_space));
         } else if done.agent_space_principal.is_some() {

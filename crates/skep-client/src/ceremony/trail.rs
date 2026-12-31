@@ -109,7 +109,8 @@ impl Trail<'_> {
                 return Err(Halt::face(
                     "the session ended while writing the supersession trail",
                     "the board answered `Skepd-Session: closed`",
-                    "re-run: the trail resumes by reading its presence (AUTH-5.59 step 3)",
+                    // AUTH-5.59.
+                    "re-run: the trail resumes by reading its presence",
                 ))
             }
             Answer::Document(v) => v,
@@ -123,8 +124,9 @@ impl Trail<'_> {
         Err(match r.key() {
             "endpoint_not_resident" | "original_not_resident" => Halt::face(
                 "an endpoint of the trail is not a resident link",
-                format!("{}: `old` {old} or `new` {new} is no link this session may read (wire.md §Links (writes))", r.token()),
-                "this is this client's frame — the old enroll link is the admitted read's and the new one T2's ack; re-run, the walk resumes by reading",
+                // wire.md §Links (writes).
+                format!("{}: `old` {old} or `new` {new} is no link this session may read", r.token()),
+                "this is this client's frame — the old enroll link is the admitted read's and the new one the enrollment's ack; re-run, the walk resumes by reading",
             ),
             k if k.starts_with("attestation_") => Halt::face(
                 "the board judged the trail's attest and refused",

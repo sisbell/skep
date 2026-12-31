@@ -168,7 +168,8 @@ pub fn document_present(board: &Board, doc: &str) -> Result<bool, Halt> {
             Some(false) => Err(draft_home(doc, "`doc_metadata` answered `published: false`")),
             None => Err(Halt::face(
                 format!("{doc} answered a shape this client does not know"),
-                format!("`doc_metadata` answered no `published` bit (wire.md §Namespace): {v}"),
+                // wire.md §Namespace.
+                format!("`doc_metadata` answered no `published` bit: {v}"),
                 "this is a fault in this client or the board; nothing was written",
             )),
         },
@@ -188,12 +189,13 @@ fn draft_home(doc: &str, read: &str) -> Halt {
     Halt::face(
         format!("the home {doc} is a DRAFT, and nothing is written into it"),
         format!(
-            "{read}: every account's home is minted published by the board's own act (PUB-8.20, PUB-8.21; REG-1.53), so a draft \
+            // PUB-8.20; PUB-8.21; REG-1.53.
+            "{read}: every account's home is minted published by the board's own act, so a draft \
              home is a state no conforming board produces — and a record deposited into it would commit where no guest and no \
-             mirror reads it (REG-1.52)"
+             mirror reads it"
         ),
         "report it OUT OF BAND at the published contact of the door that admitted this account — the registry's policy document \
-         names it (REG-4.77) — or to the board's operator; no command lands from here, and running this again reads the same draft",
+         names it — or to the board's operator; no command lands from here, and running this again reads the same draft",
     )
 }
 
@@ -218,7 +220,8 @@ impl FirstSessionReads {
             KeySetAnswer::NotAnAccount => {
                 return Err(Halt::face(
                     format!("{account} is not an account on this board"),
-                    "`key_set` answered `not_an_account` (AUTH-6.19)",
+                    // AUTH-6.19.
+                    "`key_set` answered `not_an_account`",
                     "check the account address",
                 ))
             }
@@ -379,7 +382,7 @@ pub fn first_session(
                 Some(r) if matches!(r.key(), "not_owner" | "not_an_account") => {
                     return Err(Halt::face(
                         format!("the home of the agent space {} is not this session's to mint", reads.agent_space),
-                        format!("{}: op (1) did not land as read (AUTH-5.87's own resume)", r.token()),
+                        format!("{}: op (1) did not land as read", r.token()),
                         "re-run: S5a's resume reads the seat again",
                     ))
                 }
@@ -465,7 +468,8 @@ fn closed() -> Halt {
     Halt::face(
         "the session ended during the first signed session's acts",
         "the board answered `Skepd-Session: closed`",
-        "re-run: both states resume by reading (AUTH-5.87; AUTH-2.109)",
+        // AUTH-5.87; AUTH-2.109.
+        "re-run: both states resume by reading",
     )
 }
 
@@ -598,11 +602,12 @@ pub(crate) fn delegate_persisted(
         "duplicate_id" => Err(Halt::face(
             "the client-minted principal id is already registered",
             format!("{}: `new_id` {new_id} collided", r.token()),
-            "re-run: the read-back finds the id registered to another address, and a FRESH id is minted (AUTH-5.20), never a resume onto the colliding one",
+            "re-run: the read-back finds the id registered to another address, and a FRESH id is minted, never a resume onto the colliding one",
         )),
         "claim_first" => Err(Halt::face(
             "the board is unclaimed",
-            format!("claim_first at the delegate of {address}: the board admits the claim ceremony's own shape alone until the claim lands (AUTH-3.82)"),
+            // AUTH-3.82.
+            format!("claim_first at the delegate of {address}: the board admits the claim ceremony's own shape alone until the claim lands"),
             "re-run `skep claim`",
         )),
         _ => Err(r.refused(&v)),
@@ -666,8 +671,8 @@ mod tests {
             let halt = document_present(&fake::board(&draft), HOME).expect_err("a draft home halts");
             let Halt::Halt(face) = &halt else { panic!("a halt's face, never the board's refusal passed through: {halt}") };
             assert_eq!(face.state, format!("the home {HOME} is a DRAFT, and nothing is written into it"));
-            assert!(face.cause.contains(read) && face.cause.contains("REG-1.52"), "{}", face.cause);
-            assert!(face.act.starts_with("report it OUT OF BAND at the published contact of the door that admitted this account") && face.act.contains("REG-4.77"), "the act named: {}", face.act);
+            assert!(face.cause.contains(read) && face.cause.contains("a record deposited into it would commit where no guest and no mirror reads it"), "{}", face.cause);
+            assert!(face.act.starts_with("report it OUT OF BAND at the published contact of the door that admitted this account") && face.act.contains("the registry's policy document names it"), "the act named: {}", face.act);
             assert_eq!(halt.exit_code(), 3);
             let taken = FirstSessionReads::take(&fake::board(&draft), ACCOUNT, &Fingerprint::parse_hex(&"ab".repeat(32)).expect("a fingerprint"), None);
             assert_eq!(taken, Err(halt), "the composition's reads halt on the draft");

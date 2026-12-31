@@ -42,7 +42,7 @@ fn a_server_that_cannot_make_a_quantum_safe_connection_is_told_apart_from_every_
     for takes in [Takes::X25519, Takes::P256, Takes::Tls12] {
         let front = TlsFront::taking(takes, dead_port());
         let run = unreached(&front.origin(), &[]);
-        for said in [quantum, &front.origin(), "nothing was sent", "Caddy to 2.10.0 or later", "RUNBOOK.md §10, step 1", "tell its operator"] {
+        for said in [quantum, &front.origin(), "nothing was sent", "Caddy to 2.10.0 or later", "its Caddyfile names no `curves` and no `protocols`", "tell its operator"] {
             assert!(run.err.contains(said), "{takes:?}: `{said}`: {}", run.err);
         }
         assert!(!run.err.contains("may have taken"), "{takes:?}: {}", run.err);

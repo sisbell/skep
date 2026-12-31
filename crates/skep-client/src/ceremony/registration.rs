@@ -218,7 +218,8 @@ fn device_box() -> Vec<String> {
 fn door_refused(given: &str) -> Halt {
     Halt::face(
         format!("`{}` is not a door identifier", render_inert(given)),
-        "a door identifier is ONE string in ONE spelling (REG-4.74): `realm:<64 lowercase hex> door:<address>`, with \
+        // REG-4.74.
+        "a door identifier is ONE string in ONE spelling: `realm:<64 lowercase hex> door:<address>`, with \
          `fork:<address>` between the two on a forked lineage — one space between terms and none around them, the hex lowercase, each \
          address in dotted decimal. The request is framed and signed over this string, so a string that is not its own spelling is \
          refused before anything is asked, generated or written",
@@ -234,7 +235,8 @@ fn door_refused(given: &str) -> Halt {
 fn record_refused(e: LabelError) -> Halt {
     Halt::face(
         format!("a label is refused by the enrollment record: {e}"),
-        "AUTH-1.25: the record admits a label inside AUTH-1.24's domain alone, and a key's label is fixed in its file",
+        // AUTH-1.25.
+        "the record admits a label inside the label's domain alone, and a key's label is fixed in its file",
         "name the key inside the domain: non-empty, no line break, at most 128 bytes of UTF-8",
     )
 }
@@ -269,7 +271,8 @@ fn held_device_key(store: &FileStore, opts: &RegistrationOptions) -> Result<Opti
         return Err(Halt::face(
             "more than one device key is in this store, and a registration is signed by ONE",
             format!(
-                "the store holds:\n  {}\none device key serves every board you sign in to (REG-4.102), and which of these is yours here is \
+                // REG-4.102.
+                "the store holds:\n  {}\none device key serves every board you sign in to, and which of these is yours here is \
                  never this command's to guess",
                 list.join("\n  ")
             ),
@@ -295,11 +298,13 @@ fn name_held_key(person: &mut dyn Person, key: &KeyFacts, opts: &RegistrationOpt
         return Err(Halt::face(
             format!("`--label` names a device key to generate, and this registration generates none: its device key is `{shown}` ({})", key.fingerprint),
             if opts.board_carries_on {
-                "where the board carries on, the node account's working key is the device key that board's own key set already holds \
-                 (REG-4.102, REG-4.104): it is named at its box and never generated, and a key's label is fixed in its file — the flag \
+                // REG-4.102.
+                "where the board carries on, the node account's working key is the device key that board's own key set already holds: \
+                 it is named at its box and never generated, and a key's label is fixed in its file — the flag \
                  could only be dropped"
             } else {
-                "one device key serves every board you sign in to (REG-4.102): a key the store holds is named at its box and none is \
+                // REG-4.102.
+                "one device key serves every board you sign in to: a key the store holds is named at its box and none is \
                  generated beside it, and a key's label is fixed in its file — the flag could only be dropped"
             },
             "run it again without `--label`; to register under another device key, name its file with `--key <path>` or its store with `--dir`",
@@ -308,7 +313,8 @@ fn name_held_key(person: &mut dyn Person, key: &KeyFacts, opts: &RegistrationOpt
     let Some(label) = key.label.as_deref().and_then(|l| Label::new(l).ok()) else {
         return Err(Halt::face(
             format!("the device key {} carries NO label, and a registration never sends an empty byline", key.fingerprint),
-            "AUTH-5.42; AUTH-5.57 step 2: an empty label is faced at its box and never sent in the request — the request's thread is \
+            // AUTH-5.57.
+            "an empty label is faced at its box and never sent in the request — the request's thread is \
              public forever, and a key's label is fixed in its file",
             "register under a device key that carries a name: `skep keygen --label <name>` makes one and `--key <path>` names it — \
              where the board carries on, it must be a key that board's own set already holds",
@@ -325,8 +331,9 @@ fn name_held_key(person: &mut dyn Person, key: &KeyFacts, opts: &RegistrationOpt
         person,
         "AUTH-5.42",
         format!(
+            // REG-4.102.
             "THE DEVICE KEY IS NAMED HERE, never generated: `{shown}`, fingerprint {} — the one device key across every board you sign in \
-             to (REG-4.102). Its name was fixed when the key was made and cannot be edited: it is the byline beside every write this key \
+             to. Its name was fixed when the key was made and cannot be edited: it is the byline beside every write this key \
              makes, and at this door it rides onto a public thread on the registry's board, approved or DENIED, forever. {standing}",
             key.fingerprint
         ),
@@ -504,9 +511,11 @@ pub fn registration_request(person: &mut dyn Person, store: &FileStore, opts: &R
             return Err(Halt::face(
                 format!("`{flag}` is given {given} times, and this registration makes {anchors} anchors"),
                 if opts.board_carries_on {
-                    "where the board carries on, the request generates the node pair alone (REG-4.104): its sheets a and b, in that order"
+                    // REG-4.104.
+                    "where the board carries on, the request generates the node pair alone: its sheets a and b, in that order"
                 } else {
-                    "a fresh registration generates two pairs (REG-4.104): the org root's sheets a and b, then the node pair's, in that order"
+                    // REG-4.104.
+                    "a fresh registration generates two pairs: the org root's sheets a and b, then the node pair's, in that order"
                 },
                 format!("give `{flag}` at most {anchors} times"),
             ));
@@ -517,7 +526,8 @@ pub fn registration_request(person: &mut dyn Person, store: &FileStore, opts: &R
         .iter()
         .map(|l| Label::new(l))
         .collect::<Result<_, _>>()
-        .map_err(|fault| Halt::face(format!("an anchor label is refused at the box: {fault}"), "AUTH-1.24's domain", "pass labels inside the domain"))?;
+        // AUTH-1.24.
+        .map_err(|fault| Halt::face(format!("an anchor label is refused at the box: {fault}"), "a label's domain", "pass labels inside the domain"))?;
     // 3 — the device key: named where held, its label fixed at the box where
     // one is to be generated.
     let held = held_device_key(store, opts)?;
@@ -525,7 +535,8 @@ pub fn registration_request(person: &mut dyn Person, store: &FileStore, opts: &R
         return Err(Halt::face_at(
             store.root(),
             "the key store holds no device key, and a registration whose board carries on names one and generates none",
-            "the node account's working key is the device key your board's own key set already holds (REG-4.102, REG-4.104): it is \
+            // REG-4.102; REG-4.104.
+            "the node account's working key is the device key your board's own key set already holds: it is \
              named at its box and never made here — a key generated now would be one your board has never seen",
             "run this from the store that holds your board's device key (`--dir <path>`), or name its file with `--key <path>`; an org \
              with no board yet registers without `--existing-board`",
@@ -533,7 +544,8 @@ pub fn registration_request(person: &mut dyn Person, store: &FileStore, opts: &R
     }
     let given_label = match (&held, &opts.label) {
         (None, Some(text)) => Some(Label::new(text).map_err(|fault| {
-            Halt::face(format!("the label is refused at the box: {fault}"), "AUTH-1.24's domain: non-empty, no line break, at most 128 bytes of UTF-8", "pass a label inside the domain")
+            // AUTH-1.24.
+            Halt::face(format!("the label is refused at the box: {fault}"), "a label's domain: non-empty, no line break, at most 128 bytes of UTF-8", "pass a label inside the domain")
         })?),
         _ => None,
     };
@@ -677,7 +689,7 @@ pub fn say_request(person: &mut dyn Person, request: &RegistrationRequest) {
         format!(
             "THE REQUEST is composed, signed once by the device key, and checked: one block to carry to the door whole, its members plain \
              — never edited, never retyped. Its {} keys follow, each beside the name its box fixed: compare them with whoever approves \
-             this request, out of band, before anything depends on it (AUTH-5.57 step 4).",
+             this request, out of band, before anything depends on it.",
             request.keys.len()
         ),
     );
@@ -700,7 +712,7 @@ pub fn say_request(person: &mut dyn Person, request: &RegistrationRequest) {
     let papers = match request.kind {
         RegistrationKind::BoardCarriesOn => {
             "the two NODE sheets this run made, and those alone — your org root's own two sheets are your live board's way back and no \
-             paper of this application: never destroy them for it (REG-4.101)"
+             paper of this application: never destroy them for it"
         }
         _ => "all four, both pairs",
     };
@@ -709,7 +721,7 @@ pub fn say_request(person: &mut dyn Person, request: &RegistrationRequest) {
         "AUTH-5.57 step 4",
         format!(
             "THIS REQUEST IS FOR ONE DOOR, `{}`, and serves that door alone: carried to any other it is refused as framed for this \
-             one (REG-4.74). What it carries — these keys and their names — is public on that door's board forever once the door \
+             one. What it carries — these keys and their names — is public on that door's board forever once the door \
              takes it, approved or not. And these sheets belong to THIS application: where it ends without an account — denied, \
              refused, cancelled or never collected — destroy them, {papers}, and generate fresh ones for any other door; the device key \
              your own client holds is not among them.",

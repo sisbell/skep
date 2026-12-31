@@ -267,7 +267,8 @@ pub fn read_policy(board: &Board, token: Option<&Token>, door: &str) -> Result<P
         let Some(at) = answers::sole_entry(&v).and_then(answers::metadata).and_then(|m| m.at) else {
             return Err(Halt::face(
                 format!("the board dates the policy version {address} at no position"),
-                format!("`doc_metadata` answered no `at` for it (wire.md §The response envelope): {v}"),
+                // wire.md §The response envelope.
+                format!("`doc_metadata` answered no `at` for it: {v}"),
                 "this is a fault in the board: a policy version is read at the position it was published at; nothing was written",
             ));
         };
@@ -296,16 +297,17 @@ pub fn check_policy(text: &[u8]) -> Result<AdmissionPolicy, Halt> {
     if text.len() > MAX_POLICY_BYTES {
         return Err(Halt::face(
             format!("the policy file is {} bytes, past the cap of {MAX_POLICY_BYTES}", text.len()),
-            "a door's policy document is at most 16 KiB: past it every reader refuses the document, and the door would stand with no policy — no request admitted, no approval (REG-4.139)",
+            "a door's policy document is at most 16 KiB: past it every reader refuses the document, and the door would stand with no policy — no request admitted, no approval",
             "shorten the file — the grounds and the contact are its long members; nothing was written",
         ));
     }
     parse_policy(text).map_err(|refusal| {
         Halt::face(
             format!("the file is no admission policy: {}", refusal.token()),
-            "a door's policy document is ONE object in its canonical form (REG-1.86): `type` `admission-policy`, then its members in the document's order, no \
+            // REG-1.86.
+            "a door's policy document is ONE object in its canonical form: `type` `admission-policy`, then its members in the document's order, no \
              whitespace outside strings and no byte after the closing brace — a trailing newline among them. Published as it is, it would stand as no \
-             policy, and the door would be shut (REG-4.139)",
+             policy, and the door would be shut",
             "correct the file — the cause names the member — and run it again; nothing was written",
         )
     })

@@ -21,7 +21,8 @@ pub fn enroll(c: &CommandLine) -> Result<(), Stop> {
         let principal = principal_or_bound(given, &store, &board)?;
         let reply = enroll_walk::reply(&board, principal, prefix)?;
         let fingerprint = reply.fingerprints.first().expect("`enroll::reply` answers the one key its prefix resolved");
-        talk(format!("the reply, offered again (AUTH-5.32): {fingerprint} stands ENROLLED at {}", reply.facts.account));
+        // AUTH-5.32.
+        talk(format!("the reply, offered again: {fingerprint} stands ENROLLED at {}", reply.facts.account));
         print_facts(&reply.facts)?;
         return Ok(());
     }

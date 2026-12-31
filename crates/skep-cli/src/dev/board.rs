@@ -307,7 +307,8 @@ impl<'b> Writer<'b> {
             Halt::face(
                 "this board has no H.1",
                 "the head document's first member — the term every attested write names — is not readable: the board is unclaimed, or its journal is damaged below H.1",
-                "claim the board first (`skep claim`), or restore it (RUNBOOK.md §2)",
+                // RUNBOOK.md §2.
+                "claim the board first (`skep claim`), or restore it",
             )
         })?;
         let session = handshake(board, Scope::Content, &*signer, principal, Site::Session)?;
@@ -883,8 +884,9 @@ impl<'b> Writer<'b> {
             ChainAtAnswer::HistoryReclaimed { floor } => Ok(floor.unwrap_or(0)),
             ChainAtAnswer::Busy => Err(Halt::face(
                 "/chain?at=0 answered 503 history_busy",
-                "the board was busy reading history — every reconstruction permit in use (a retry-class 503, wire.md §HTTP status \
-                 codes) — and took nothing; every write of this seed is recorded",
+                // wire.md §HTTP status codes.
+                "the board was busy reading history — every reconstruction permit in use (a retry-class 503) \
+                 — and took nothing; every write of this seed is recorded",
                 "run again: the manifest holds every write, so the next run writes nothing and reads this again",
             )),
             other => Err(Halt::face(

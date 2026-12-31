@@ -184,9 +184,9 @@ fn a_refusal_names_the_act_and_a_grantee_spells_itself() {
     }
     assert!(!text.contains("shared with") && !text.contains("privashed"), "{text}");
     let text = Refusal::NotADocument(a(ISSUER)).to_string();
-    assert!(text.contains("privashing a whole account is not available") && text.contains("PUB-5.108"), "{text}");
+    assert!(text.contains("privashing a whole account is not available") && text.contains("privashing opens ONE draft to every account on this board"), "{text}");
     let text = Refusal::NotOwner { prefix: a(DOC), owner: Some(a("1.0.2")) }.to_string();
-    assert!(text.contains("not yours to share — it is 1.0.2's") && text.contains("PUB-5.3"), "{text}");
+    assert!(text.contains("not yours to share — it is 1.0.2's") && text.contains("only an owner shares what it owns"), "{text}");
     let text = Refusal::NotYours { grant: at(1), issuer: Some(a(ISSUER)) }.to_string();
     assert!(text.contains("only the issuer revokes a share"), "{text}");
     assert!(Refusal::NotStanding(at(6)).to_string().contains("revoke the grant that stands for its key"));

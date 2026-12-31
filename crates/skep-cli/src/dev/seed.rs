@@ -132,7 +132,7 @@ fn manifest_line(manifest: &Manifest) -> String {
             "manifest: {path} holds {} lines of this seed: the run resumes after them. A write the run before this one had in flight \
              when it stopped — named there by `the run stopped with the write`, and below by `resuming at` — may stand on the board \
              unrecorded; it is made again here, and a mint or a shot then lands twice — an envelope id holds within one session \
-             alone (wire.md §Correlation and idempotency). Where the board's exact shape matters, seed a fresh board instead",
+             alone. Where the board's exact shape matters, seed a fresh board instead",
             manifest.held()
         )
     }
@@ -194,7 +194,8 @@ pub fn seed(c: &DevLine) -> Result<(), Stop> {
     let health = board.health()?;
     let mode = Mode::of(&health);
     talk(format!(
-        "mode {} at {} (claimant {}, local_trust {}) — derived from the pair, no mode field (AUTH-5.86)",
+        // AUTH-5.86.
+        "mode {} at {} (claimant {}, local_trust {}) — derived from the pair, no mode field",
         mode.name(),
         board.dialed(),
         health.claimant().unwrap_or("null"),
@@ -212,8 +213,9 @@ pub fn seed(c: &DevLine) -> Result<(), Stop> {
         return Err(Halt::face(
             "this board has stopped accepting writes",
             "/health answers writes.halted true: the write path's halt, or the kernel's poison — every write answers `poisoned` until a restart",
+            // RUNBOOK.md §1, step 4; RUNBOOK.md §5.
             "read the board's operator stream for the cause; where it names a full volume, make room first — a daemon restarted at a full \
-             volume does not open (RUNBOOK.md §1, step 4) — then restart it (RUNBOOK.md §5) and run again",
+             volume does not open — then restart it and run again",
         )
         .into());
     }
@@ -260,7 +262,8 @@ pub fn seed(c: &DevLine) -> Result<(), Stop> {
         from.as_deref().map(|f| format!(" from `{f}`")).unwrap_or_default()
     ));
     // The manifest, keyed by H.1's chain.
-    let term = board.board_term()?.ok_or_else(|| Halt::face("this board has no H.1", "the head document's first member is not readable on a claimed board: its journal is damaged below H.1", "restore the board (RUNBOOK.md §2)"))?;
+    // RUNBOOK.md §2.
+    let term = board.board_term()?.ok_or_else(|| Halt::face("this board has no H.1", "the head document's first member is not readable on a claimed board: its journal is damaged below H.1", "restore the board"))?;
     let chain: String = term.chain.iter().map(|b| format!("{b:02x}")).collect();
     let header = Header {
         chain: chain.clone(),
@@ -282,8 +285,9 @@ pub fn seed(c: &DevLine) -> Result<(), Stop> {
     // board's record joins this seed's writes to.
     let mut w = Writer::open(&board, signer, store.own_secrets(), principal)?;
     talk(format!(
+        // AUTH-4.48.
         "session: CONTENT scope for principal {principal} at account {account}, opened by key {} — the board testifies each write \
-         of this seed by that fingerprint (AUTH-4.48), and the second account's, from bare sessions, as `bare`",
+         of this seed by that fingerprint, and the second account's, from bare sessions, as `bare`",
         key_named(&key)
     ));
     if manifest.is_new() {

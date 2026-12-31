@@ -966,7 +966,8 @@ impl OnEnd {
 pub(crate) fn session_ended(during: &str, on_end: OnEnd) -> Refusal {
     Refusal::SessionEnded(Halt::face(
         on_end.state(during),
-        "the board answered `Skepd-Session: closed` (wire.md §Sessions)",
+        // wire.md §Sessions.
+        "the board answered `Skepd-Session: closed`",
         on_end.act(),
     ))
 }

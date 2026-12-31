@@ -646,7 +646,7 @@ pub fn plaintext_non_loopback_warning(origin: &Origin) -> Option<String> {
     }
     Some(format!(
         "warning: {origin} is a plaintext non-loopback origin — the session token rides in the clear \
-         unless a tunnel carries it (AUTH-4.53: a plaintext non-loopback bind is signed-session-unsafe \
+         unless a tunnel carries it (a plaintext non-loopback bind is signed-session-unsafe \
          for the dialing client); a captured token is a full session for that principal until it is \
          closed, the key is retired, or the daemon restarts"
     ))

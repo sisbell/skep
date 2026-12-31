@@ -143,7 +143,8 @@ pub fn deposit(c: &CommandLine) -> Result<(), Stop> {
 /// ([`deposit_endpoint`]); a write stdout refuses is a halt.
 fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, reads: &FirstSessionReads, origins: &[String]) -> Result<(), Stop> {
     if mint_home(board, reads, session, signer)? {
-        talk(format!("the home {} is minted, born published — this account's first signed session mints it ahead of its first deposit (REG-1.51, REG-1.52)", reads.home));
+        // REG-1.51; REG-1.52.
+        talk(format!("the home {} is minted, born published — this account's first signed session mints it ahead of its first deposit", reads.home));
     }
     let id = format!("deposit.{}", reads.account);
     let deposited = deposit_endpoint(board, session.token(), &EndpointDeposit { home: &reads.home, origins, hand: signer, id: &id });
@@ -164,7 +165,8 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, reads: &FirstS
         None => "it is this account's first, and names none".to_string(),
     };
     talk(format!(
-        "the endpoint of {} is deposited at position {}, signed by this key: {} — {standing} (REG-1.10); a reader holds it current once it has read the board to that position",
+        // REG-1.10.
+        "the endpoint of {} is deposited at position {}, signed by this key: {} — {standing}; a reader holds it current once it has read the board to that position",
         reads.account,
         done.at,
         origins.join(", then ")

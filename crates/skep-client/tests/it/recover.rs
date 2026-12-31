@@ -116,7 +116,7 @@ fn the_device_recovery_enrolls_the_new_key_retires_the_lost_one_and_resumes_at_r
     wire_enroll(&board2, &token, &anchor, "1.0.1.0.1", "1.0.1", &[entry_of(&key_file(&l2.store, &l2.new_fp), "notebook again")]).expect("R3 by hand");
     let mut person = Scripted::new(vec![Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true), Script::Confirm(true)]);
     let done = recover(&board2, &l2.store, &mut person, &options(Some(kept2), Some(false))).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
-    assert!(person.said("R3 stands done, read off `key_set`"), "{}", person.transcript.join("\n"));
+    assert!(person.said("the enrollment stands done, read off `key_set`"), "{}", person.transcript.join("\n"));
     assert!(!person.said("ENROLLMENT PREVIEW"), "no second enrollment");
     assert_eq!(done.retired, vec![l2.old_fp]);
     let KeySetAnswer::Set(set) = board2.key_set("1.0.1").unwrap() else { panic!() };
@@ -170,7 +170,7 @@ fn the_import_halts_name_their_state_and_spend_no_nonce() {
     std::fs::write(&other_path, other.to_json()).unwrap();
     let mut person = Scripted::new(vec![Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept)]);
     let err = recover(&board, &l.store, &mut person, &options(Some(other_path), Some(false))).expect_err("the facts disagree");
-    assert!(err.to_string().contains("principal 9") && err.to_string().contains("http://127.0.0.1:9") && err.to_string().contains("AUTH-5.22"), "{err}");
+    assert!(err.to_string().contains("principal 9") && err.to_string().contains("http://127.0.0.1:9") && err.to_string().contains("the address/principal read is made off the artifact before any `/challenge`"), "{err}");
     assert!(!log.lock().unwrap().iter().any(|l| l.starts_with("GET /challenge")), "no nonce spent: {:?}", log.lock().unwrap());
     // "I hold neither" — the no-artifact face, DESTROYED: the three acts.
     let before = board.health().unwrap().log_position();
@@ -650,7 +650,7 @@ fn the_stolen_arm_mints_the_recipients_doc_one_ahead_of_its_first_retirement() {
     // RES-174's rider: a party recovering at an account another party gave
     // them reports to the GIVER as this board's operator — never "no report"
     // at the giver's notebook.
-    assert!(done.recovery_read.iter().any(|l| l.starts_with("THE REPORT, to 1.0.1 as this board's operator (AUTH RES-174)")), "{:#?}", done.recovery_read);
+    assert!(done.recovery_read.iter().any(|l| l.starts_with("THE REPORT, to 1.0.1 as this board's operator")), "{:#?}", done.recovery_read);
     assert!(!done.recovery_read.iter().any(|l| l.contains("NO REPORT")), "{:#?}", done.recovery_read);
 }
 
@@ -702,8 +702,8 @@ fn r1_faces_a_retired_paper_and_another_accounts_paper_before_any_challenge() {
     let (board, log) = recording_board(crate::common::origin_of(l.sd.port()));
     let mut person = Scripted::new(vec![Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept)]);
     let text = recover(&board, &l.store, &mut person, &options(Some(a_path), Some(false))).expect_err("a retired paper").to_string();
-    assert!(text.contains("a sheet whose key stands RETIRED opens nothing, ever (AUTH-2.98)"), "{text}");
-    assert!(text.contains("retired at position") && text.contains(&b.fingerprint.to_string()) && text.contains("ANOTHER hand (AUTH-5.77)"), "{text}");
+    assert!(text.contains("a sheet whose key stands RETIRED opens nothing, ever"), "{text}");
+    assert!(text.contains("retired at position") && text.contains(&b.fingerprint.to_string()) && text.contains("ANOTHER hand"), "{text}");
     assert!(text.contains("import your other paper anchor"), "{text}");
     let stranger = KeyFile::new(Seed::fresh(), true, Some(Label::new("stranger").unwrap()), None);
     let stranger_path = l.dir.path().join("stranger.skep-key");

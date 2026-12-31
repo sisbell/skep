@@ -297,7 +297,7 @@ pub fn root_hint(dialer: Arc<dyn Dialer>, board: &Origin, also: &[Origin], fork:
         skep_resolve::Origin::parse(origin.as_str()).ok_or_else(|| {
             Halt::face(
                 format!("the origin {origin} is one this build's resolver does not read as canonical"),
-                "the client's origin grammar and the resolver's both reproduce the daemon's (AUTH-4.2), and here they part",
+                "the client's origin grammar and the resolver's both reproduce the daemon's, and here they part",
                 "this is a fault of this build: report it with the origin",
             )
         })
@@ -325,12 +325,14 @@ fn hint_halt(board: &Origin, e: MirrorError) -> Halt {
     match e {
         MirrorError::NoClaim => Halt::face(
             format!("the board at {board} is unclaimed: it has no realm, so no root hint"),
-            "a realm is the fingerprint of the key set its claimant's genesis record enrolls (REG-3.39), and this board's change feed ends with no claim",
+            // REG-3.39.
+            "a realm is the fingerprint of the key set its claimant's genesis record enrolls, and this board's change feed ends with no claim",
             "claim the board (`skep claim`), then read its hint again",
         ),
         MirrorError::NoGenesis => Halt::face(
             format!("the claim of the board at {board} names no genesis record: no realm can be computed"),
-            "no enroll record naming the claimant stands on the feed before its claim, or the one that stands could not be read whole; the realm is that record's key set and never the set the account holds now (REG-3.39)",
+            // REG-3.39.
+            "no enroll record naming the claimant stands on the feed before its claim, or the one that stands could not be read whole; the realm is that record's key set and never the set the account holds now",
             "check that the origin names a skep board; a claimed board whose claimant's genesis record cannot be read is a board fault",
         ),
         MirrorError::Unreachable { mut tried } if !tried.is_empty() => board_halt(tried.swap_remove(0).1),
@@ -700,7 +702,8 @@ fn mirror_halt(hint: &RootHint, dir: &Path, e: MirrorError) -> Halt {
             dir,
             "the registry the root hint names is of another realm than the hint's",
             format!(
-                "the root's genesis fingerprint is {found}, and the hint's realm names {expected}: a realm is the fingerprint of the key set its registry's claimant enrolled at its genesis (REG-3.39), compared at the claim before a line of the copy is written (REG-3.42)"
+                // REG-3.39; REG-3.42.
+                "the root's genesis fingerprint is {found}, and the hint's realm names {expected}: a realm is the fingerprint of the key set its registry's claimant enrolled at its genesis, compared at the claim before a line of the copy is written"
             ),
             "check the root hint against the registry's own line, which `skep hint` prints for its board: a root of another lineage takes its own hint",
         ),
@@ -708,18 +711,22 @@ fn mirror_halt(hint: &RootHint, dir: &Path, e: MirrorError) -> Halt {
             dir,
             "the registry's root does not answer for the copy held of it",
             format!(
-                "{refusal}: a held copy is resumed only where every position it holds comes back the same from the root, read from genesis (REG-3.18), and a root that cannot answer for what it served is another lineage (REG-3.19), so the copy stands as it was and nothing is resolved from it"
+                // REG-3.18; REG-3.19.
+                "{refusal}: a held copy is resumed only where every position it holds comes back the same from the root, read from genesis, and a root that cannot answer for what it served is another lineage, so the copy stands as it was and nothing is resolved from it"
             ),
-            "where the hint was pointed at this root on purpose — a fork, a registry brought up from a backup — move the directory aside and run this again: the mirror is then read afresh from that root's genesis (REG-3.17); otherwise correct the hint",
+            // REG-3.17.
+            "where the hint was pointed at this root on purpose — a fork, a registry brought up from a backup — move the directory aside and run this again: the mirror is then read afresh from that root's genesis; otherwise correct the hint",
         ),
         MirrorError::NoClaim => Halt::face(
             format!("the board the root hint names ({}) is unclaimed: it is no registry", roots()),
-            "a registry's bindings are its claimant's (REG-2.8), and this board's change feed ends with no claim",
+            // REG-2.8.
+            "a registry's bindings are its claimant's, and this board's change feed ends with no claim",
             "check the root hint: its roots name a claimed registry board",
         ),
         MirrorError::NoGenesis => Halt::face(
             format!("the claim of the board the root hint names ({}) names no genesis record: its realm cannot be compared", roots()),
-            "no enroll record naming the claimant stands on the feed before its claim, or the one that stands could not be read whole; the realm is that record's key set (REG-3.39), and a mirror compares it before it resolves anything (REG-3.42)",
+            // REG-3.39; REG-3.42.
+            "no enroll record naming the claimant stands on the feed before its claim, or the one that stands could not be read whole; the realm is that record's key set, and a mirror compares it before it resolves anything",
             "check that the root hint names a skep registry; a claimed board whose claimant's genesis record cannot be read is a board fault",
         ),
         MirrorError::Copy(words) => Halt::face_at(

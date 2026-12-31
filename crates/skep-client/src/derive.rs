@@ -120,7 +120,8 @@ pub fn walk_to_set(board: &Board, account: &str) -> Result<Walk, Halt> {
             KeySetAnswer::NotAnAccount => {
                 return Err(Halt::face(
                     format!("{at} is not an account on this board"),
-                    "`key_set` answered `not_an_account` (AUTH-6.19): the address names no account",
+                    // AUTH-6.19.
+                    "`key_set` answered `not_an_account`: the address names no account",
                     "check the principal, the account address or the board",
                 ))
             }
@@ -148,7 +149,7 @@ pub(crate) fn too_deep(account: &str) -> Halt {
         format!("the board named an account deeper than any it can delegate: {}…", clipped(account, 64)),
         format!(
             "an account has at most {MAX_PRINCIPAL_COMPONENTS} components — the namespace refuses a deeper principal prefix as \
-             `too_deep` (wire.md §Operations, `delegate`) — and this one has more"
+             `too_deep` (`delegate`) — and this one has more"
         ),
         "this is a fault in the board, not in your keys; nothing was written",
     )
@@ -218,18 +219,20 @@ pub fn origin_arm(signed: &Origin, health: &Health) -> Result<(), Halt> {
     Err(Halt::face(
         format!("this board does not accept signed sessions at this origin: {signed}"),
         format!(
-            "{listed} (/health.auth.signed_origins, AUTH-6.14) — once claimed the signed arm reads the \
-             configured origins alone (AUTH-4.3), so a board claimed with no `--origin`, a port change, \
+            // AUTH-6.14; AUTH-4.3.
+            "{listed} (/health.auth.signed_origins) — once claimed the signed arm reads the \
+             configured origins alone, so a board claimed with no `--origin`, a port change, \
              or a loopback alias dialed against another refuses every signed act until its daemon is \
              started with the origin that it is reached at"
         ),
         format!(
+            // AUTH-5.35.
             "on a board of your own, stop its daemon and type the daemon's line again with `--origin {signed}` \
-             and without `--create` (`skepd --origin`, AUTH-5.35): the board stands as it was, and signed acts \
+             and without `--create` (`skepd --origin`): the board stands as it was, and signed acts \
              go through from then on; on another's, its operator does that{elsewhere}. Where a `skep claim` \
              was cut short by this, type it again afterwards: it finishes what is left, and makes nothing \
              twice. Where this board is your own dual-bound node, set the origin this client signs for it to \
-             the board's configured override origin (AUTH-5.36's third act)"
+             the board's configured override origin"
         ),
     ))
 }
@@ -272,8 +275,9 @@ pub fn precheck(board: &Board, principal: u64, fp: &Fingerprint) -> Result<PreCh
     let Some(account) = board.principal_prefix(principal)? else {
         return Err(Halt::face(
             format!("principal {principal} is not a registered account on this board"),
+            // AUTH-5.65.
             "`principal_prefix` answered null: the delegation that would have minted this principal's \
-             account never committed on this board (AUTH-5.65's cell), or the number is another board's",
+             account never committed on this board, or the number is another board's",
             "check the principal number and the board; a notebook's claimant is principal 1 unless \
              `skep claim --principal` named another",
         ));

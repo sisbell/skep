@@ -138,13 +138,16 @@ pub fn preview(person: &mut dyn Person, p: &Preview<'_>) -> Result<Previewed, Ha
         person,
         "AUTH-5.46 (1)",
         format!(
-            "(1) the commit KILLS that key's live sessions at the commit (AUTH-4.63): the device holding it sees `closed` on its next request{}",
+            // AUTH-4.63.
+            "(1) the commit KILLS that key's live sessions at the commit: the device holding it sees `closed` on its next request{}",
             if own_session { " — this session included: the commit ends it, and no close is sent" } else { "" }
         ),
     );
     say(person, "AUTH-5.46 (2)", "(2) the retirement is a PERMANENT PUBLIC RECORD in this account's doc 1");
-    say(person, "AUTH-5.46 (3)", "(3) I4 bars this fingerprint from ever re-entering this set (AUTH-2.98): no act on this key changes it");
-    say(person, "AUTH-5.46 (4)", "(4) that device returns only as a FRESH keypair under a NEW permanent byline (AUTH-5.42, AUTH-5.69)");
+    // I4; AUTH-2.98.
+    say(person, "AUTH-5.46 (3)", "(3) this fingerprint never re-enters this set: no act on this key changes it");
+    // AUTH-5.42; AUTH-5.69.
+    say(person, "AUTH-5.46 (4)", "(4) that device returns only as a FRESH keypair under a NEW permanent byline");
     // The reach's two halves over the gesture's own enumeration.
     let others: Vec<&crate::ceremony::enumerate::Admitted> = p.closure.accounts.iter().filter(|a| a.account != p.account).collect();
     if others.is_empty() {
@@ -157,7 +160,8 @@ pub fn preview(person: &mut dyn Person, p: &Preview<'_>) -> Result<Previewed, Ha
                     person,
                     "AUTH-5.46 (reach)",
                     format!(
-                        "THE REACH: this gesture will NOT close {} — the key stands in that set too (its genesis in the doc 1 of {}), and sets are per account (AUTH-2.98); the act exists: a key of this store opens it, so retire the key THERE from a session as that account (AUTH-2.69, AUTH-3.20)",
+                        // AUTH-2.98; AUTH-2.69; AUTH-3.20.
+                        "THE REACH: this gesture will NOT close {} — the key stands in that set too (its genesis in the doc 1 of {}), and sets are per account; the act exists: a key of this store opens it, so retire the key THERE from a session as that account",
                         a.account, a.genesis_home
                     ),
                 );
@@ -166,7 +170,8 @@ pub fn preview(person: &mut dyn Person, p: &Preview<'_>) -> Result<Previewed, Ha
                     person,
                     "AUTH-5.46 (reach)",
                     format!(
-                        "THE REACH: this gesture will NOT close {} and this client CANNOT open it — the account is another party's, handed away at a genesis in the doc 1 of {} (AUTH-5.90 clause 1); its succession, recovery and total-loss end are theirs (AUTH-5.62 (ii)) — never a retry, never 'busy'; nothing is reported closed that is not closed",
+                        // AUTH-5.90; AUTH-5.62.
+                        "THE REACH: this gesture will NOT close {} and this client CANNOT open it — the account is another party's, handed away at a genesis in the doc 1 of {}; its succession, recovery and total-loss end are theirs — never a retry, never 'busy'; nothing is reported closed that is not closed",
                         a.account, a.genesis_home
                     ),
                 );
@@ -183,7 +188,8 @@ pub fn preview(person: &mut dyn Person, p: &Preview<'_>) -> Result<Previewed, Ha
         say(
             person,
             "AUTH-5.46 (last anchor)",
-            "this retires your LAST ANCHOR — no anchor can ever be enrolled on this account again (AUTH-3.20/3.22); AND THE DOWNGRADE: every subdivision this account opens by reference — those it holds now and any it delegates later, their drafts with them — becomes takeable at a handoff genesis by any device key of this set alone, an act only an anchor session could perform while an anchor stood (AUTH-3.21; RES-177); no later act restores the grade",
+            // AUTH-3.20; AUTH-3.22; AUTH-3.21.
+            "this retires your LAST ANCHOR — no anchor can ever be enrolled on this account again; AND THE DOWNGRADE: every subdivision this account opens by reference — those it holds now and any it delegates later, their drafts with them — becomes takeable at a handoff genesis by any device key of this set alone, an act only an anchor session could perform while an anchor stood; no later act restores the grade",
         );
     }
     // A rotation's retire-old never leaves the set keyless: T2 enrolls the
@@ -195,7 +201,8 @@ pub fn preview(person: &mut dyn Person, p: &Preview<'_>) -> Result<Previewed, Ha
                 person,
                 "AUTH-5.46 (last device)",
                 format!(
-                    "THE LAST DEVICE KEY: after this write the set at {} is worth {anchors_remaining} anchor(s) and NO device key — you are keyless at this board until a paper import: the act that follows is `skep keygen` then `skep recover` with a kept anchor; where the papers went with the ladder's top rung (AUTH-5.16's DESTROYED arm) the three acts are: enroll a second device NOW while a key still signs (`skep keygen --payload` there, `skep enroll` here, `skep bind` there); copy this board's volume off the machine; succeed while this account can still sign the handoff — no command in this version performs the third",
+                    // AUTH-5.16.
+                    "THE LAST DEVICE KEY: after this write the set at {} is worth {anchors_remaining} anchor(s) and NO device key — you are keyless at this board until a paper import: the act that follows is `skep keygen` then `skep recover` with a kept anchor; where the papers went with the ladder's top rung (both DESTROYED) the three acts are: enroll a second device NOW while a key still signs (`skep keygen --payload` there, `skep enroll` here, `skep bind` there); copy this board's volume off the machine; succeed while this account can still sign the handoff — no command in this version performs the third",
                     p.account
                 ),
             );
@@ -206,7 +213,8 @@ pub fn preview(person: &mut dyn Person, p: &Preview<'_>) -> Result<Previewed, Ha
                 person,
                 "AUTH-5.46 (unwritable)",
                 format!(
-                    "THIS RETIREMENT CANNOT BE WRITTEN AT ALL: the set at {} holds no anchor and this is its only device key, so the board answers `would_empty` and nothing was ever writable. The permanent state is AUTH-5.16's SECOND arm — no anchor stands, so `skep recover` is unavailable on this account forever — and AUTH-5.62 (ii)'s anchorless end. The acts that DO exist while this key still signs: AUTH-5.32's hop from this very session (`skep keygen --payload` on the second device, `skep enroll` here, `skep bind` there){}",
+                    // AUTH-5.16; AUTH-5.62; AUTH-5.32.
+                    "THIS RETIREMENT CANNOT BE WRITTEN AT ALL: the set at {} holds no anchor and this is its only device key, so the board answers `would_empty` and nothing was ever writable. The permanent state is that of an account with no paper — no anchor stands, so `skep recover` is unavailable on this account forever — and the anchorless end. The acts that DO exist while this key still signs: the enroll hop from this very session (`skep keygen --payload` on the second device, `skep enroll` here, `skep bind` there){}",
                     p.account,
                     if p.own_board { "; and the volume copy of this board, which is your own" } else { "" }
                 ),

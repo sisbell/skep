@@ -118,7 +118,8 @@ mod built {
                     Halt::face(
                         e.to_string(),
                         format!("the cell index's walk at open runs past this run's {} s wait", INDEX_WAIT.as_secs()),
-                        "start the board apart (RUNBOOK.md §3) and pass --board, which waits on no walk",
+                        // RUNBOOK.md §3.
+                        "start the board apart and pass --board, which waits on no walk",
                     )
                 }
             })?;

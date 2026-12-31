@@ -240,7 +240,7 @@ fn an_anchored_hire_seats_the_agent_beneath_the_agent_space_under_three_entries(
     assert_eq!(document_of(&genesis.link).as_deref(), Some(doc_1_of(SPACE).as_str()), "the link is homed in the agent space's doc 1");
     assert_eq!(records.label_of(&agent.fp).as_deref(), Some("scribe"), "the label carried");
     assert_eq!(records.records.len(), 1, "one record names the agent, and nothing is written for the roster");
-    assert!(person.said("It is the row a roster reads — nothing more is written for it (AUTH-5.91)"), "{t}");
+    assert!(person.said("It is the row a roster reads — nothing more is written for it"), "{t}");
 }
 
 /// Checks that a hired agent's account holds its mailbox.

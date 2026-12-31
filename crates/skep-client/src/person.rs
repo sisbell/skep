@@ -54,6 +54,9 @@ impl<T> fmt::Debug for Secret<T> {
 pub struct Consent<T>(pub T);
 
 /// A pinned statement, with the rule it renders.
+///
+/// The rule is for the code that hands a statement on, which may class it by its
+/// rule; what a person reads is the text alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Statement {
     /// The rule the statement renders.

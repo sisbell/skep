@@ -301,7 +301,8 @@ pub(in crate::merge) fn fence(reader: &Reader<'_>, doc: &Address) -> Result<(Met
     if meta.arranged_at == ArrangedAt::Unserved {
         return Err(Halt::face(
             format!("the board serves no `arranged_at` for {doc}"),
-            "a merge reads each side that can change at the head and holds it to one state by the position its text last changed at, `doc_metadata`'s `arranged_at`, read before its image and again after it (wire.md §The response envelope), and this board's answer carries no such member — an older board",
+            // wire.md §The response envelope.
+            "a merge reads each side that can change at the head and holds it to one state by the position its text last changed at, `doc_metadata`'s `arranged_at`, read before its image and again after it, and this board's answer carries no such member — an older board",
             "this board cannot hold the merge to one state, so nothing was merged and nothing was written",
         )
         .into());
@@ -313,7 +314,8 @@ pub(in crate::merge) fn fence(reader: &Reader<'_>, doc: &Address) -> Result<(Met
 fn no_as_of(doc: &Address) -> Halt {
     Halt::face(
         "`doc_metadata` answered no `as_of`",
-        format!("the read of {doc} named no position (wire.md §The response envelope: every response names where it sits)"),
+        // wire.md §The response envelope.
+        format!("the read of {doc} named no position (every response names where it sits)"),
         "this board is not speaking the wire this client expects; nothing was written",
     )
 }

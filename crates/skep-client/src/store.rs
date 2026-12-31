@@ -318,7 +318,8 @@ impl From<StoreError> for Halt {
             StoreError::KeyFile { path, error } => Halt::face_at(
                 path,
                 format!("the key file is refused: {error}"),
-                "the file's own contents decide this (client.md §3.2)",
+                // client.md §3.2.
+                "the file's own contents decide this",
                 match error {
                     KeyFileError::AnchorAtSigningCommand => "select a device key; the one walk that imports an anchor is `skep recover`",
                     KeyFileError::Newer { .. } => "upgrade skep, or select a key this version wrote",
@@ -328,8 +329,9 @@ impl From<StoreError> for Halt {
             StoreError::Unlistable { path, error } => Halt::face_at(
                 path,
                 format!("the key store holds a file it cannot read as a key: {error}"),
+                // client.md §3.2.
                 "every lookup that lists the store reads each `*.key` file under `keys/` — the lone device key's, `--select`, a walk's own \
-                 keys — and this file's own contents refuse it (client.md §3.2); a copy or a write that stopped part-way leaves such a \
+                 keys — and this file's own contents refuse it; a copy or a write that stopped part-way leaves such a \
                  file, as does a hand edit",
                 match error {
                     KeyFileError::Newer { .. } => "upgrade skep: a newer skep wrote this key, and every listing of this store reads it",
@@ -342,30 +344,34 @@ impl From<StoreError> for Halt {
             StoreError::Io { path, error } => Halt::face_at(
                 path,
                 format!("the key file is missing, unreadable or mis-pathed: {error}"),
-                "AUTH-5.67: a key file missing, unreadable or mis-pathed is HALT AND SURFACE, never a fallback to a bare bind",
+                // AUTH-5.67.
+                "a key file missing, unreadable or mis-pathed is HALT AND SURFACE, never a fallback to a bare bind",
                 "check the path (`--key`, `SKEP_KEY`, `--dir`)",
             ),
             StoreError::KeysUnreadable { path, error } => Halt::face_at(
                 path,
                 format!("the key store's `keys/` directory cannot be read: {error}"),
+                // client.md §3.5; §3.7.
                 "every lookup that lists the store reads its `keys/` directory — the lone device key's, `--select`, a walk's own keys — \
                  and the directory, or a file under it, stands and refuses the read, so no lookup can say which keys the store holds, \
-                 and none reads it as holding no key (client.md §3.5, §3.7)",
+                 and none reads it as holding no key",
                 "restore the read of the store's `keys/` directory to the user that runs skep — mode 0700, owned by that user — then \
                  run this again",
             ),
             StoreError::BindingsUnreadable { path, error } => Halt::face_at(
                 path,
                 format!("the key store's bindings file cannot be read: {error}"),
+                // client.md §3.5; §3.7.
                 "the file stands and refuses the read, so no lookup can say which key is bound to which board and principal, and none \
-                 reads it as holding no binding (client.md §3.5, §3.7)",
+                 reads it as holding no binding",
                 "restore the read of the bindings file to the user that runs skep — mode 0600, owned by that user — then run this again",
             ),
             StoreError::BindingsNotUtf8 { path, line } => Halt::face_at(
                 path,
                 format!("the bindings file is not valid UTF-8 at line {line}"),
+                // client.md §3.5; §3.7.
                 "the file stands and reads, and one of its lines holds bytes no UTF-8 reader decodes — a hand edit saved in another \
-                 encoding; the lookup refuses rather than guess which bindings to use (client.md §3.5, §3.7)",
+                 encoding; the lookup refuses rather than guess which bindings to use",
                 "re-save the bindings file as UTF-8 — every line it holds is ASCII: an origin, a principal number, an account and 64 \
                  hex — then run this again",
             ),
@@ -419,7 +425,8 @@ pub fn arm4_face(store: &FileStore, keys: &[KeyFacts], mode: Mode) -> Halt {
             Halt::face_at(
                 store.root(),
                 "the key store is keyless for this claimed board",
-                "a wiped profile, a lost store, or a second machine (AUTH-5.32)",
+                // AUTH-5.32.
+                "a wiped profile, a lost store, or a second machine",
                 format!(
                     "either: generate a key here and enroll it from a device you are still signed in on (`skep keygen --payload` here, \
                      `skep enroll` there, `skep bind` back here); or import a paper anchor (`skep keygen` here, then `skep recover`, \

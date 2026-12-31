@@ -94,7 +94,7 @@ fn the_hop_enrolls_another_devices_payload_from_a_full_session_and_appends_no_bi
     full.close().unwrap();
     let mut person = Scripted::new(vec![Script::Confirm(true)]);
     let err = enroll(&board, &store_a, &mut person, &opts(&payload)).expect_err("I4");
-    assert!(err.to_string().contains("RETIRED") && err.to_string().contains("I4 (AUTH-2.98)"), "{err}");
+    assert!(err.to_string().contains("RETIRED") && err.to_string().contains("a retired fingerprint is PERMANENT: its re-entry is barred forever"), "{err}");
     assert_eq!(err.exit_code(), 3);
 
     // The typed answer `no`: nothing written.

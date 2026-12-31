@@ -127,11 +127,13 @@ pub fn set_policy(c: &CommandLine) -> Result<(), Stop> {
             PolicyRefusal::Halt(halt) => halt.into(),
         })?;
         if set.created {
-            talk(format!("the door's policy document {} is created: published, and found by its number (REG-4.131)", set.document));
+            // REG-4.131.
+            talk(format!("the door's policy document {} is created: published, and found by its number", set.document));
         }
         if set.published {
             talk(format!(
-                "the policy is published as {}, the version every act from here cites; an act already taken cites the version it stood on, which stays readable at its own address (REG-4.134)",
+                // REG-4.134.
+                "the policy is published as {}, the version every act from here cites; an act already taken cites the version it stood on, which stays readable at its own address",
                 set.version
             ));
         } else {
@@ -211,7 +213,8 @@ fn statement(policy: &AdmissionPolicy, next: &str, created: bool, let_pass: bool
     };
     let intake: Vec<String> = policy.intake.iter().map(ToString::to_string).collect();
     talk(format!(
-        "[REG-4.131] this publishes the door's policy as {next}{}: `{}` admission; {hand}; requests are read from {}; a registration is collected within {} seconds; \
+        // REG-4.131.
+        "this publishes the door's policy as {next}{}: `{}` admission; {hand}; requests are read from {}; a registration is collected within {} seconds; \
          {} ground{} a denial can cite; out-of-band contact {}. A published version is PERMANENT and PUBLIC: every reader — an applicant, a guest — reads it, \
          and what is published next binds the acts taken after it, never the ones already taken.",
         if created { "" } else { ", creating the door's policy document first" },

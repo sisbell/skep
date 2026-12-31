@@ -149,8 +149,9 @@ pub mod rotate;
 
 /// Says a pinned statement — a public moment.
 ///
-/// The statement renders its rule beside its text: the one way every walk
-/// and composition speaks to the person.
+/// The statement carries its rule beside its text, for the code that hands it
+/// on and never for the person: the one way every walk and composition speaks
+/// to the person.
 fn say(person: &mut dyn Person, rule: &'static str, text: impl Into<String>) {
     person.say(Public(Statement { rule, text: text.into() }));
 }
@@ -217,7 +218,7 @@ pub fn well_known_frame(term: BoardTerm, own: &str, account: &str, slot: u64, si
     if slot == MAILBOX_SLOT || !WELL_KNOWN_SLOTS.contains(&slot) {
         return Err(Halt::face(
             format!("document {slot} of {account} is no published well-known slot"),
-            "a signed well-known creation is the bio's (3), the link page's (4) or the policy document's (5); the mailbox's (2) is private and signs nothing (wire.md §Namespace)",
+            "a signed well-known creation is the bio's (3), the link page's (4) or the policy document's (5); the mailbox's (2) is private and signs nothing",
             "this is this client's frame; nothing was written",
         ));
     }

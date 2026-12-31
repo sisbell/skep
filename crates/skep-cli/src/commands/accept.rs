@@ -34,7 +34,8 @@ fn answered_origin(text: &str) -> Result<Origin, Halt> {
     text.parse::<Origin>().map_err(|e| {
         Halt::face(
             format!("the board answered at the prompt is {e}"),
-            "the beat dials the canonical origin the giver handed over, and generates nothing until it has one (AUTH RES-162)",
+            // AUTH RES-162.
+            "the beat dials the canonical origin the giver handed over, and generates nothing until it has one",
             "re-run with --board <origin>",
         )
     })
@@ -77,7 +78,7 @@ pub fn accept(c: &CommandLine) -> Result<(), Stop> {
             _ => {
                 return Err(Halt::face(
                     "no address was named",
-                    "AUTH RES-162: the beat holds the address before the keys are made, and generates nothing without it",
+                    "the beat holds the address before the keys are made, and generates nothing without it",
                     "ask the giver for the address and re-run with --account",
                 )
                 .into())

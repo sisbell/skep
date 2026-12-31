@@ -43,7 +43,9 @@
 //! and `meta` modules — a tree of files written by hand over raw frames, read
 //! back by address, position and commit, a private one beside it, and the
 //! import of a folder and of a commit, stopped after each write, gone on with
-//! and given up — over a claimed permissive board; `media` drives the `media`
+//! and given up — over a claimed permissive board, and beside them the reader that
+//! tells whether an act was really signed (`tree::signed`), over that board and over
+//! boards that lie; `media` drives the `media`
 //! module — a file sent and fetched back, a line cut under it, a limit that
 //! refuses it as it is written, a board that takes no uploads, and the upload's
 //! whole vector set by the module's own acts — over a claimed permissive board;

@@ -36,12 +36,25 @@
 //! pair and the bounds in; the verdict out. The arithmetic is
 //! `skep_signature::verify`'s; nothing here reads a board. The session
 //! verify is the daemon's, in `skep_core::auth` (AUTH-2.2).
+//!
+//! **Its caller** is the [`reader`]: asked about the address of a version or a link, it
+//! makes those reads, puts the act together as its author signed it, and gives its
+//! [`word`]. That reader's table is built from the records of several accounts, each at
+//! the position that its own link gives (`verify::keys`), and never from the read above.
 
 use skep_address::Address;
 use skep_identity::{BoardTerm, FilteredTable, Fingerprint, SigAlgRow};
 
 use crate::address::parse_address;
 use crate::derive::records::Records;
+
+mod door;
+mod keys;
+mod places;
+mod publication;
+pub mod reader;
+mod state;
+pub mod word;
 
 #[cfg(test)]
 mod tests;
@@ -117,14 +130,16 @@ pub enum Verdict {
     /// The set is the one as of the entry's base.
     Signed(Fingerprint),
     /// Above the claim, no `attest`, or one no member verifies.
+    ///
+    /// Its algorithm is one that this build knows (SIGNED-OPS-1513).
     Unsigned,
     /// At or below the attestation boundary — the claim entry.
     BeforeAttestation,
     /// A missing input — never judged against the served `key_set`.
     ///
     /// It is no boundary derivable, the entry below the floor, the records
-    /// unfetchable, or the set that opens the account undeterminable at the
-    /// entry's base.
+    /// unfetchable, the set that opens the account undeterminable at the
+    /// entry's base, or a signature of an algorithm this build does not know.
     Undeterminable(&'static str),
 }
 
@@ -166,7 +181,7 @@ pub fn verdict(entry: &Entry<'_>, table: &FilteredTable, account: &Address, boun
         return Verdict::Undeterminable("the entry lies below this board's retention floor");
     }
     let Some((alg, blob)) = entry.attest else { return Verdict::Unsigned };
-    let Some(row) = SigAlgRow::of_token(alg) else { return Verdict::Unsigned };
+    let Some(row) = SigAlgRow::of_token(alg) else { return Verdict::Undeterminable("the entry's signature is of an algorithm that this build does not know") };
     let Some(set) = table.opening_at(account, entry.position) else {
         return Verdict::Undeterminable("the set that opens the account as of the entry's base is not determinable here");
     };

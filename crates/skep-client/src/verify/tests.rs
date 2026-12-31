@@ -330,3 +330,16 @@ fn below_the_floor_the_filter_builds_in_record_order() {
     assert_eq!(verdict(&Entry { position: 30, frame: &frame, attest: Some(("mldsa65-ed25519", &device_blob)) }, &table, &account(), bounds), Verdict::Unsigned);
     assert_eq!(verdict(&Entry { position: 30, frame: &frame, attest: Some(("mldsa65-ed25519", &e_blob)) }, &table, &account(), bounds), Verdict::Signed(fp(&e)));
 }
+
+/// A signature of an algorithm that this build does not know is no forgery: the build
+/// lacks the rule to judge it by, and no table is asked (SIGNED-OPS-1513).
+#[test]
+fn a_signature_of_an_unknown_algorithm_is_not_determinable() {
+    let bounds = Bounds { boundary: Some(12), floor: None };
+    let entry = |alg| Entry { position: 28, frame: b"a frame", attest: Some((alg, &[1u8; 64][..])) };
+    let table = FilteredTable::new(None);
+    for alg in ["<unknown tag 9>", "mldsa99-ed448", ""] {
+        assert!(matches!(verdict(&entry(alg), &table, &account(), bounds), Verdict::Undeterminable(_)), "{alg}");
+    }
+    assert_eq!(verdict(&entry("mldsa65-ed25519"), &table, &account(), bounds), Verdict::Unsigned, "of a width that is none of its own");
+}

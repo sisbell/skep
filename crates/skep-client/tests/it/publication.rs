@@ -1717,3 +1717,28 @@ fn a_region_read_in_parts_answers_the_one_reads_links_at_the_daemon() {
     }
     session.close().expect("close");
 }
+
+/// A publication as the editor's shell sends it, with accepted links in the version and in
+/// another document, a link taken back, a kept place and a quoted passage, reads signed by
+/// `skep_client::verify::reader`, and so does each link that went out with it.
+#[test]
+fn a_publication_of_the_shells_reads_signed_with_its_links() {
+    use crate::tree::signed::sweep::sweep;
+    let (dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
+    let seeded = seed(board, &session, &device, &bare_token, &dir.path().join("anchors"));
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
+    let inputs = inputs(&seeded);
+    let en = enumerate(&p, &inputs).expect("enumerated");
+    let panel = panel::panel(&p, &inputs, &en).expect("the panel");
+    let Built::Request(mut request) = build(&p, &inputs, &en, &panel, &confirmed(&seeded)).expect("built") else { panic!("no request") };
+    let ack = acknowledged(&p, &inputs, &mut request);
+    let judged = skep_client::verify::reader::Reader::new(board, None).word_of(&ack.member.to_string()).expect("a word");
+    let skep_client::verify::word::Word::Signed(signed) = &judged.word else { panic!("{judged:?}") };
+    let skep_client::verify::word::Covers::Publication(covered) = &signed.covers else { panic!("{judged:?}") };
+    assert!(covered.links.len() >= 5, "{covered:?}");
+    let claim = skep_client::derive::records::credential_records(board, ACCOUNT, &[]).unwrap().claim_entry.expect("the claim");
+    for class in [None, Some(&token)] {
+        let swept = sweep(board, class, claim);
+        assert!(swept.publications >= 2 && swept.rode >= 5 && swept.links >= 4, "{swept:?}");
+    }
+}

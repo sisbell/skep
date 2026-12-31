@@ -43,6 +43,7 @@ mod export;
 mod import;
 mod judging;
 mod reading;
+pub(crate) mod signed;
 mod updating;
 
 const ACCOUNT: &str = "1.0.1";

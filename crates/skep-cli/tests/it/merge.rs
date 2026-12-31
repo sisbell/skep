@@ -3140,3 +3140,32 @@ fn a_published_journal_is_refused_in_the_commands_words_before_any_write() {
     assert_eq!(position(), before, "nothing taken back, nothing written");
     session.close().expect("close");
 }
+
+/// A merge that publishes writes the version with its claim on the one it took in, and its
+/// record in a private journal: what is public of it reads signed for anybody, by
+/// `skep_client::verify::reader`.
+#[test]
+fn what_a_merge_publishes_reads_signed_for_anybody() {
+    use crate::signed::sweep;
+    use skep_client::verify::reader::Reader;
+    use skep_client::verify::word::{Covers, Word};
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = Rig::new(dir.path());
+    // It waits for a board that is slow to answer on a busy machine.
+    rig.board = Board::new(Origin::parse(&rig.origin).unwrap(), PlainHttp::patient());
+    let session = rig.session();
+    let kind = rig.draft().to_string();
+    let (d, _, _, daughter) = rig.race(&session);
+    let v = report(&rig.merge(&["--doc", &d.to_string(), "--alternative", &daughter.to_string(), "--kind", &kind, "--publish"]));
+    let member = v["landed"]["member"].as_str().expect("the member");
+    let judged = Reader::new(&rig.board, None).word_of(member).unwrap();
+    let Word::Signed(signed) = &judged.word else { panic!("{judged:?}") };
+    let Covers::Publication(covered) = &signed.covers else { panic!("{judged:?}") };
+    assert_eq!(covered.links.iter().map(|link| link.address.as_str()).collect::<Vec<_>>(), [v["landed"]["claims"][0].as_str().unwrap()]);
+    let claim = skep_client::derive::records::credential_records(&rig.board, ACCOUNT, &[]).unwrap().claim_entry.expect("the claim");
+    for class in [None, Some(session.token())] {
+        let swept = sweep::sweep(&rig.board, class, claim);
+        assert!(swept.publications >= 4 && swept.rode >= 1, "{swept:?}");
+    }
+    session.close().unwrap();
+}

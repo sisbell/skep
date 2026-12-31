@@ -882,6 +882,20 @@ pub(crate) fn credential_records_from(board: &Board, account: &str, own: &[(Fing
     Ok(Records { account: account.to_string(), records, head, floor: placed.floor, claim_entry, claimed })
 }
 
+/// Returns the accounts whose key records an account's own rest on, in the order
+/// to read them in.
+///
+/// They are the claimant's, every account above `account`, top-down, and
+/// `account` itself, each once: an agent's first record is signed by a key from
+/// above, and a top-level account's by the claimant's.
+pub fn accounts_read(claimant: &str, account: &str) -> Vec<String> {
+    let mut above: Vec<String> = std::iter::successors(Some(account.to_string()), |a| parent_account(a)).collect();
+    above.retain(|a| a != claimant);
+    above.push(claimant.to_string());
+    above.reverse();
+    above
+}
+
 /// Returns the hand of one record.
 ///
 /// A signed record's comes by the trial, an unsigned one's by

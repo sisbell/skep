@@ -194,10 +194,12 @@ pub enum ShotSegmentPiece<'a> {
 /// document itself for a shot into a document between its mint and its
 /// birth version — and the extent of it the copy took. The request's own
 /// `base` and `base_extent`, which M5's `Shot::base` carries as
-/// `Base { member, extent }`; a verifier holding the minted member derives
-/// the member from that member's address and reads the extent off
-/// `doc_metadata`. `Copy`, as the address it borrows is: a view of the
-/// caller's base, never an owner of it.
+/// `Base { member, extent }`; a verifier holding the minted member reads
+/// both off `doc_metadata`, as the board recorded them (`shot_base` and
+/// `base_extent`), and never works the member out from that member's
+/// address, which does not name it in every case (the module doc). `Copy`,
+/// as the address it borrows is: a view of the caller's base, never an owner
+/// of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShotBase<'a> {
     /// The member (or memberless document) the draft was copied from.

@@ -122,7 +122,11 @@
 //!   key table built over the admitted read under the board's claim, with
 //!   this crate's signature check handed in, and a committed signature
 //!   judged against the set that table opens as of the entry's base
-//!   (AUTH-2.94; D14), a pure function of its caller's reads.
+//!   (AUTH-2.94; D14), a pure function of its caller's reads. Its caller is
+//!   `verify::reader`: given the address of a version or a link, it reads the
+//!   act off a board, puts together what its author signed, and gives its
+//!   word (`verify::word`), with what the signature covers and what it does
+//!   not show.
 //! * [`resolve`] — the registry over this crate's dialer:
 //!   `skep_resolve::Transport` over a `Dialer`, and the dial a registry
 //!   mirror opens through, for an `https` root and an `http` one alike

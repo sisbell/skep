@@ -99,7 +99,8 @@
 //! and after an edit that the change counts or does not; and a move that is stopped at each
 //! of its writes, or that a second program edits into; `ending` breaks the connection at
 //! every request of each command that writes, one after the other, and halts the board at
-//! every write: how the run then ends is held to what the board has; `tidy` reads the crate's own source for the
+//! every write: how the run then ends is held to what the board has; `signed` reads what the
+//! commands wrote by the library's reader of signatures; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
 mod allow;
@@ -133,6 +134,7 @@ mod sealing;
 mod serve;
 mod share;
 mod showing;
+mod signed;
 mod tidy;
 mod trees;
 mod unsealed;

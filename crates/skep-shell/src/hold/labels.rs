@@ -42,9 +42,9 @@
 //! succeeds (SP-11).
 
 use std::collections::HashMap;
-use std::iter;
 
-use skep_client::address::{parent_account, parse_address};
+use skep_client::address::parse_address;
+pub(super) use skep_client::derive::records::accounts_read;
 use skep_client::derive::records::{credential_records, Records};
 use skep_client::sheet::render_inert;
 use skep_client::store::KeyFacts;
@@ -161,18 +161,6 @@ impl Holds {
         let head = reads.iter().map(|read| read.head).min().unwrap_or_else(|| health.log_position());
         Ok(LabelsRead { labels: admitted_labels(reads, account, claimant, term), head })
     }
-}
-
-/// Returns the accounts one read of `account`'s labels takes, in its order.
-///
-/// They are the claimant's, every account above `account`, top-down, and
-/// `account` itself, each once.
-pub(super) fn accounts_read(claimant: &str, account: &str) -> Vec<String> {
-    let mut above: Vec<String> = iter::successors(Some(account.to_string()), |a| parent_account(a)).collect();
-    above.retain(|a| a != claimant);
-    above.push(claimant.to_string());
-    above.reverse();
-    above
 }
 
 /// Returns the labels the signature-filtered table gives `account`'s keys.

@@ -50,9 +50,10 @@
 //! **What is not looked at.** Whether a judgment reads signed ([`Signed`],
 //! CHANGE-SETS-1250), or the record and the seal that it landed from
 //! (CHANGE-SETS-1435); and whether a landing put in place the very record that its seal
-//! held ([`AsSealed`]). What a seal holds has no form yet that could be read, and the
-//! account that lands writes its records itself: so one that owns another's project
-//! could name a seal that the person accepted for something else. Whoever lands by this
+//! held ([`AsSealed`]). The module [`sealed`](super::sealed) reads what a seal holds, but
+//! nothing here asks it, and the account that lands writes its records itself: so one
+//! that owns another's project could name a seal that the person accepted for something
+//! else. Whoever lands by this
 //! answer has to look at each first.
 
 use std::fmt;

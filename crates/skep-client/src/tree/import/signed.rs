@@ -6,7 +6,9 @@
 //! board's first record. What is signed is what this run composed: the words of a
 //! part of the record as it read them of the source, and a page's windows by where
 //! they quote from. Where the draft holds anything else in their place the board
-//! finds the signature untrue, and nothing goes out (TREE-RECORD-1371).
+//! finds the signature untrue, and nothing goes out (TREE-RECORD-1371). How a part is
+//! signed and framed is [`signed`](crate::tree::signed)'s, by which a change is handed in
+//! too.
 //!
 //! **The designation is read again ahead of each** (TREE-RECORD-1434), from the
 //! moment it stands. So a tree that is given up while an import is at work gets no
@@ -19,19 +21,19 @@
 
 use std::num::NonZeroU64;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use skep_address::{Address, Span};
-use skep_identity::{entry_body_empty, entry_body_publication, entry_body_publish, entry_frame, unit_span, ContentFreeOp, DepositHome, DepositKind, DepositRow, DepositSlot, DocTerm, EntryBody, MemberPositions, ShotBase, ShotSegmentPiece, SlotElement};
+use skep_identity::{entry_body_empty, entry_body_publication, entry_body_publish, unit_span, ContentFreeOp, DepositHome, DepositKind, DepositRow, DepositSlot, EntryBody, ShotSegmentPiece, SlotElement};
 
 use super::ask::acknowledged;
 use super::{refusal_of, Run, Stop};
 use crate::address::parse_address;
 use crate::board::frames::{self, PublishFrame, PublishMembers, T_EXECUTABLE, T_PATH, T_TITLE};
-use crate::board::{BoardHead, Rejection};
+use crate::board::Rejection;
 use crate::leak_gate::{look, Judged, Matter, Passage, Thing};
 use crate::meta::Form;
 use crate::publication::{Ispan, Piece, StoredIspan};
-use crate::sign::sig_hex;
+use crate::tree::signed::{self, LeadsFrom, NotSigned, Onto, Publication, Rides};
 
 /// One part of a record, as its publication places it.
 pub(super) struct Part<'p> {
@@ -56,7 +58,18 @@ pub(super) struct Head {
 }
 
 fn address(text: &str) -> Result<Address, Stop> {
-    parse_address(text).ok_or_else(|| Stop::Failed(format!("{text} is no address")))
+    Ok(signed::address(text)?)
+}
+
+impl From<NotSigned> for Stop {
+    fn from(not: NotSigned) -> Stop {
+        match not {
+            NotSigned::Halt(halt) => Stop::halt(halt),
+            NotSigned::NoRecord => Stop::Failed("the board serves no first record of its own, over which each public write is signed".to_string()),
+            NotSigned::NoKey => no_signer(),
+            NotSigned::NoAddress(text) => Stop::Failed(format!("{text} is no address")),
+        }
+    }
 }
 
 impl Run<'_> {
@@ -67,17 +80,8 @@ impl Run<'_> {
     ///
     /// [`Stop::Refused`] where the session came with no key to sign by; what fails
     /// of the read of the board's first record, without which nothing is signed.
-    pub(super) fn attested(&self, mut frame: Value, doc: &str, body: &EntryBody) -> Result<Value, Stop> {
-        let term = match self.board.board_head().map_err(Stop::halt)? {
-            BoardHead::Term(term) => term,
-            BoardHead::Unclaimed => return Ok(frame),
-            BoardHead::Owed { .. } => return Err(Stop::Failed("the board serves no first record of its own, over which each public write is signed".to_string())),
-        };
-        let signer = self.signer.as_ref().ok_or_else(no_signer)?;
-        let alg = signer.public_key().alg();
-        let bytes = entry_frame(alg, term, &address(&self.account)?, DocTerm::One(&address(doc)?), body);
-        frame["attest"] = json!({"alg": alg, "sig": sig_hex(&signer.sign(&bytes))});
-        Ok(frame)
+    pub(super) fn attested(&self, frame: Value, doc: &str, body: &EntryBody) -> Result<Value, Stop> {
+        Ok(signed::attested(self.board, self.signer.as_deref(), &self.account, frame, doc, body)?)
     }
 
     /// Reads that the tree is on its account's list, where it stands there already.
@@ -120,41 +124,14 @@ impl Run<'_> {
         self.still_listed()?;
         let id = self.id();
         let places: Vec<Value> = part.places.iter().map(|at| at.map_or(Value::Null, frames::place)).collect();
-        let values = part.words.iter().flat_map(|thing| -> Box<dyn Iterator<Item = ShotSegmentPiece<'_>>> {
-            match thing {
-                Thing::Text(text) => Box::new(text.chunks(1).map(ShotSegmentPiece::Value)),
-                Thing::Value(value) => Box::new(std::iter::once(ShotSegmentPiece::Value(value))),
-            }
-        });
         let width: u64 = part.words.iter().map(|thing| if let Thing::Text(text) = thing { text.len() as u64 } else { 1 }).sum();
-        let account = self.account.clone();
-        let (frame, doc) = match head {
-            None => {
-                let (home, title) = (address(tree)?, address(T_TITLE)?);
-                let (to, ty) = (unit_span(&home), unit_span(&title));
-                let deposit = DepositRow {
-                    home: DepositHome::Address(&home),
-                    kind: DepositKind::Copy,
-                    ty: DepositSlot::Stored(vec![SlotElement::Span(&ty)]),
-                    from: DepositSlot::MemberPositions(vec![MemberPositions { ordinal: 2, width: label }]),
-                    to: DepositSlot::Stored(vec![SlotElement::Span(&to)]),
-                };
-                let body = entry_body_publication(entry_body_publish(values, None), &[deposit]);
-                let links = [frames::link_entry(tree, frames::member_end(&[(2, label)]), frames::addrs_end(&[tree]), frames::addrs_end(&[T_TITLE]), None)];
-                let members = PublishMembers { account: Some(&account), mint: true, draft: Some(draft), places: &places, links: &links, ..PublishMembers::default() };
-                let frame = frames::publication(&PublishFrame { judged: &part.judged, members, attest: None, id: Some(&id) });
-                (self.attested(frame, &account, &body)?, None)
-            }
-            Some(head) => {
-                let base = address(&head.member)?;
-                let ends = [ShotSegmentPiece::Stretch { start: head.extent + 1, width: 0 }];
-                let body = entry_body_publish(values.chain(ends), Some(ShotBase { member: &base, extent: head.extent }));
-                let stretches = [(head.extent + 1, 0, part.places.len())];
-                let members = PublishMembers { doc: Some(&head.record), base: Some((&head.member, head.extent)), require_head: true, stretches: &stretches, draft: Some(draft), places: &places, ..PublishMembers::default() };
-                let frame = frames::publication(&PublishFrame { judged: &part.judged, members, attest: None, id: Some(&id) });
-                (self.attested(frame, &head.record, &body)?, Some(head.record.clone()))
-            }
+        let onto = match head {
+            None => Onto::New(Rides { home: tree, from: LeadsFrom::Words(2, label), to: tree, ty: T_TITLE }),
+            Some(head) => Onto::Behind { document: &head.record, member: &head.member, extent: head.extent },
         };
+        let publication = Publication { account: &self.account, onto, judged: &part.judged, words: &part.words, draft, also: &[], places: &places, keep_base: false, id: &id };
+        let frame = publication.signed(self.board, self.signer.as_deref())?;
+        let doc = head.map(|head| head.record.clone());
         let answer = match self.ask(&frame)? {
             Ok(answer) => answer,
             Err(rejection) => return Ok(Err(rejection)),

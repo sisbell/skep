@@ -7,21 +7,24 @@ fn a_title() -> StoredIspan {
 
 fn a_document() -> Document {
     let file = |n: u64| File { file: format!("1.0.1.0.{n}"), draft: format!("1.0.1.0.{}", n + 100), position: 400 + n };
-    Document { state: "1.0.1.0.64.0.2.9".to_string(), title: a_title(), files: vec![file(66), file(67)] }
+    Document { state: "1.0.1.0.64.0.2.9".to_string(), title: a_title(), edition: None, files: vec![file(66), file(67)] }
 }
 
 fn values(document: &Document) -> Vec<Option<Vec<u8>>> {
     document.values().into_iter().map(|value| Some(value.into_bytes())).collect()
 }
 
-/// The form is the README's, word for word: each value opens with its kind.
+/// The form is the README's, word for word: each value opens with its kind. One of a
+/// change that was handed in is of the second schema, and names the edition.
 #[test]
 fn a_document_is_spelled_as_the_readme_shows_and_reads_back_the_same() {
     let readme = include_str!("../../README.md");
     let shown = Document { title: StoredIspan { first: 1, ..a_title() }, files: vec![File { file: "1.0.1.0.66".to_string(), draft: "1.0.1.0.72".to_string(), position: 412 }], ..a_document() };
     assert!(readme.contains(&format!("```json\n{}\n```\n", shown.values().join("\n"))), "{:?}", shown.values());
     assert!(readme.contains(&format!("| `schema` | number | `{SCHEMA}` |")));
-    for document in [shown, a_document(), Document { files: Vec::new(), ..a_document() }] {
+    let handed_in = Document { edition: Some("1.0.1.0.75".to_string()), ..shown.clone() };
+    assert!(readme.contains(&format!("```json\n{}\n```\n", handed_in.values()[0])), "{:?}", handed_in.values()[0]);
+    for document in [shown, handed_in, a_document(), Document { files: Vec::new(), ..a_document() }] {
         assert_eq!(Document::of(&values(&document)), Ok(document));
     }
 }
@@ -41,7 +44,9 @@ fn what_is_not_known_in_a_document_is_named() {
         met(&[head, &entry.replacen(from, to, 1)]).unwrap_err()
     };
     assert_eq!(of_head(r#""works-on""#, r#""snapshot""#), (1, Met::Type(Some("snapshot".to_string()))));
-    assert_eq!(of_head(r#""schema":1"#, r#""schema":2,"more":true"#), (1, Met::Schema(Some("2".to_string()))), "another schema says what its members are");
+    assert_eq!(of_head(r#""schema":1"#, r#""schema":3,"more":true"#), (1, Met::Schema(Some("3".to_string()))), "another schema says what its members are");
+    assert_eq!(of_head(r#""schema":1"#, r#""schema":2"#), (1, Met::Lacks("edition")));
+    assert_eq!(of_head(r#""schema":1"#, r#""schema":2,"edition":"1.0.1.0.75.1""#), (1, Met::Value("edition")), "a version is no document");
     assert_eq!(of_head(r#""schema":1"#, r#""schema":"1""#), (1, Met::Schema(Some("\"1\"".to_string()))));
     assert_eq!(of_head(r#""schema":1,"#, ""), (1, Met::Schema(None)));
     assert_eq!(of_head(r#""state":"#, r#""edition":null,"state":"#), (1, Met::Member("edition".to_string())));

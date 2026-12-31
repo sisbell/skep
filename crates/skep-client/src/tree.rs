@@ -40,6 +40,9 @@
 //! - [`import`]: the import itself, of a folder or a commit, as a private tree
 //!   or a published one; the going on with one that stopped, and the giving up.
 //!
+//! Beneath [`import`] stands `signed`, the signed publication of a draft's words, by
+//! which a change is handed in too.
+//!
 //! Beneath [`record`] and [`export`] stands `dir`, a folder held open and what
 //! is done in it by its handle: nothing of a working folder is changed by a path.
 //!
@@ -69,6 +72,7 @@ pub mod names;
 pub mod plan;
 pub mod read;
 pub mod record;
+pub(crate) mod signed;
 pub mod snapshot;
 pub mod source;
 pub mod state;

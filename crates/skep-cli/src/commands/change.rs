@@ -16,7 +16,8 @@
 //! **What its maker is told first** (CHANGE-SETS-1007, CHANGE-SETS-1361,
 //! CODE-ORGANIZATION-1143): the title, the project and its state, the account that the
 //! change will stand under; the changes that are open already, by title and address;
-//! who can read it all the same; and what this build cannot do with it. It is said on
+//! who can read it all the same; and how long hidden holds, which is until its seal and not
+//! until it lands (CHANGE-SETS-1379). It is said on
 //! stderr before anything is written.
 //!
 //! **The yes.** Where an account that is neither above nor beneath the maker's holds a
@@ -222,7 +223,7 @@ fn before(reading: &Reading, found: &Found, plan: &Plan, whose: &Whose<'_>) -> V
     said.extend(reading.beside_a_change(found));
     said.extend(opened(plan));
     said.extend(readers(plan));
-    said.push("What becomes of it: this build can neither seal a change, which would publish it, nor land one, which would put it into the project. Until a later build does, it stays a private draft. Its title becomes public with its seal, for good, and not before.".to_string());
+    said.push("How long hidden holds: until you hand the change in, by `skep seal`, which shows you first what that makes public and waits for your yes. From then on everybody can read it, its title and all that it does, for good, until it lands and also where it never does: so a change that closes a hole is public while the project still has the hole. This build lands no change, so none is put into the project yet.".to_string());
     said
 }
 

@@ -1320,6 +1320,7 @@ impl Shell {
             R::SessionEnded(_) => self.died(session),
             R::Halt(h) | R::OfAProject(h) => Refusal::from(h),
             R::OfAChange(kept) => of_a_change(&kept, R::OfAChange(kept.clone()).to_string()),
+            R::IntoAChange(kept) => of_a_change(&kept, R::IntoAChange(kept.clone()).to_string()),
         }
     }
 
@@ -1572,6 +1573,10 @@ impl Shell {
         let signed = self.signed(&session, Write::call("merge.compose", first_write).over(into.iter().map(ToString::to_string)))?;
         let key = self.family_key(&session);
         let kind = merge_kind(&signed.account).ok_or_else(|| Refusal::shell(Name::NO_ACCOUNT, json!({})))?;
+        // No merge goes into a change, and that is told ahead of whatever else is.
+        if let Some(into) = &into {
+            self.into_no_change(&session, &signed, into)?;
+        }
         // THE MERGED ARM: a daughter a claim of the person's own already
         // names, nothing composed into a draft and nothing landed.
         if let Form::Daughter(daughter) = &form {
@@ -1709,9 +1714,11 @@ impl Shell {
                     )));
                 };
                 self.landing_target(&session, &signed.account, &prior)?;
+                self.into_no_change(&session, &signed, &prior)?;
                 return self.reopened(&session, &signed, key, form, merged, &prior, Some(position));
             } else if let Some(prior) = self.landed_draft(&session, &signed.account, &kind, &merged)?.filter(|record| record.key() != merged.key).as_ref().and_then(draft_landing).map(|(draft, _)| draft.clone()) {
                 let facts = self.landing_target(&session, &signed.account, &prior)?;
+                self.into_no_change(&session, &signed, &prior)?;
                 let mark = self.standing_mark(&session, &prior, facts, MarkRead::Land)?;
                 if let Some(marker) = reopening(&doc, form.side(), &prior, mark.as_ref()) {
                     let head = bounded_address(&marker.head).expect("filtered to a trunk member");
@@ -1781,6 +1788,15 @@ impl Shell {
         let answer = report_json(&merged, &composition.form, "landed", extra);
         self.merges.stand_over(key, composition, over.as_ref());
         Ok(answer)
+    }
+
+    /// Refuses a merge that would go into `draft`, a draft of a change.
+    ///
+    /// # Errors
+    ///
+    /// Returns `of_a_change`; the library's fault where that is not known; `session_died`.
+    fn into_no_change(&self, session: &SessionEntry, signed: &Signed, draft: &Address) -> Result<(), Refusal> {
+        lib::into_no_change(&session.board, signed.merger(&session.token), draft).map_err(|r| self.merge_refusal(session, r))
     }
 
     /// Composes `form`'s merge on `head` (`skep_client::merge::compose`).

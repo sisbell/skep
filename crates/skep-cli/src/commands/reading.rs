@@ -34,6 +34,7 @@
 //! and no answer by 4.
 
 use std::path::{Component, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 use skep_client::address::{account_of, document_of, is_address_text, parse_address};
@@ -42,6 +43,7 @@ use skep_client::ceremony::handshake::Session;
 use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
 use skep_client::halt::Halt;
 use skep_client::sheet::{by_its_bytes, shell_word};
+use skep_client::sign::Signer;
 use skep_client::tree::read::{Found, Notice, Reader, Refusal};
 use skep_client::tree::record::{self, Config};
 use skep_client::tree::source::shown;
@@ -398,10 +400,20 @@ impl Reading {
     /// Where the board would be asked as a guest, which ends 3; and what the
     /// session comes to.
     pub(super) fn signed_in(&self) -> Result<Session<'_>, Unread> {
+        self.signed_in_with_its_key().map(|(session, _)| session)
+    }
+
+    /// Opens one so, and returns the key that opened it beside it, by which each public
+    /// write is signed.
+    ///
+    /// # Errors
+    ///
+    /// [`Reading::signed_in`]'s.
+    pub(super) fn signed_in_with_its_key(&self) -> Result<(Session<'_>, Arc<dyn Signer>), Unread> {
         if let Some(why) = &self.guest {
             return Err(Unread::refused(format!("{}: a draft is given to nobody who does not sign in, and {why}. A key is named by `--dir` or `--key`.", self.undone)));
         }
-        self.asking.session().map_err(|halt| self.no_answer(halt))
+        self.asking.session_with_its_key().map_err(|halt| self.no_answer(halt))
     }
 
     /// Opens another in the place of one that the board has ended.

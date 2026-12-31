@@ -681,7 +681,7 @@ fn the_draft_of_the_new_words_is_shared_with_nobody_by_itself() {
         for answer in shares(&fake) {
             let Err(Refusal::Halt(halt)) = answer else { panic!("{lost}: {answer:?}") };
             let said = halt.to_string();
-            assert!(said.contains(&format!("whether {DOC} holds anything of a change that is not handed in is not known")), "{lost}: {said}");
+            assert!(said.contains(&format!("whether {DOC} belongs to a change, or holds anything of one, is not known")), "{lost}: {said}");
         }
         assert!(links(&fake).is_empty(), "{lost}: nothing written: {:?}", fake.log());
     }

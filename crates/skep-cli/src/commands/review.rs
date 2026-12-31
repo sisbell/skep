@@ -138,7 +138,7 @@ fn standing(thread: &Thread) -> String {
 /// second.
 ///
 /// `millis` is milliseconds since the epoch, as a read's `time` carries it.
-fn utc_time(millis: u64) -> String {
+pub(super) fn utc_time(millis: u64) -> String {
     let secs = millis / 1000;
     let of_day = secs % 86_400;
     format!("{} {:02}:{:02}:{:02}Z", civil_date(secs), of_day / 3600, of_day % 3600 / 60, of_day % 60)

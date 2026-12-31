@@ -50,7 +50,7 @@
 //! (SOURCE-CLIENT-1155), `edit-text`, exact words of a private draft put in the
 //! place of others (SOURCE-CLIENT-1160), `diff`, what a draft changed
 //! (SOURCE-CLIENT-1154), `change`, a change of a project begun
-//! (SOURCE-CLIENT-1139), and `seal`, what the seal of a change would make public
+//! (SOURCE-CLIENT-1139), and `seal`, a change handed in, for good
 //! (SOURCE-CLIENT-1144).
 //!
 //! The modules are declared in dependency order, each naming only those

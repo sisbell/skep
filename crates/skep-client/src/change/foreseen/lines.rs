@@ -15,8 +15,9 @@
 //! first, and where more lines than that changed in the rest, all of the rest counts as
 //! gone and as new, and the figures say so ([`Lines::is_exact`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
+use crate::change::sealed::says::Moved;
 use crate::text::MIN_KEPT_BETWEEN;
 
 /// The most lines that may have gone and come, together, for the least number of them
@@ -36,8 +37,9 @@ pub struct Lines {
     pub is_exact: bool,
 }
 
-/// Counts the lines that make `before` into `now`.
-pub(super) fn counted(before: &[u8], now: &[u8]) -> Lines {
+/// Counts the lines that make `before` into `now`, and says which of them moved: the
+/// first of its like that goes is the first that comes.
+pub(super) fn counted(before: &[u8], now: &[u8]) -> (Lines, Vec<Moved>) {
     let (old, new) = (lines_of(before), lines_of(now));
     let lead = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
     let tail = old[lead..].iter().rev().zip(new[lead..].iter().rev()).take_while(|(a, b)| a == b).count();
@@ -47,18 +49,33 @@ pub(super) fn counted(before: &[u8], now: &[u8]) -> Lines {
     let (kept_a, kept_b) = kept.unwrap_or_else(|| (vec![false; a.len()], vec![false; b.len()]));
 
     let left = |kept: &[bool]| kept.iter().filter(|kept| !**kept).count() as u64;
-    let mut gone: HashMap<&[u8], u64> = HashMap::new();
-    for (line, _) in a.iter().zip(&kept_a).filter(|(line, kept)| !**kept && says_something(line)) {
-        *gone.entry(line).or_default() += 1;
+    let mut gone: HashMap<&[u8], VecDeque<usize>> = HashMap::new();
+    for (at, (line, _)) in a.iter().zip(&kept_a).enumerate().filter(|(_, (line, kept))| !**kept && says_something(line)) {
+        gone.entry(line).or_default().push_back(at);
     }
-    let mut moved = 0;
-    for (line, _) in b.iter().zip(&kept_b).filter(|(_, kept)| !**kept) {
-        if let Some(left) = gone.get_mut(line).filter(|left| **left > 0) {
-            *left -= 1;
-            moved += 1;
+    let (mut moved, mut moves) = (0, Vec::<Moved>::new());
+    for (to, (line, _)) in b.iter().zip(&kept_b).enumerate().filter(|(_, (_, kept))| !**kept) {
+        let Some(from) = gone.get_mut(line).and_then(VecDeque::pop_front) else { continue };
+        moved += 1;
+        let (from, to) = ((lead + from) as u64 + 1, (lead + to) as u64 + 1);
+        match moves.last_mut() {
+            Some(last) if (last.from + last.count, last.to + last.count) == (from, to) => last.count += 1,
+            _ => moves.push(Moved { from, to, count: 1 }),
         }
     }
-    Lines { come: left(&kept_b), go: left(&kept_a), moved, is_exact }
+    (Lines { come: left(&kept_b), go: left(&kept_a), moved, is_exact }, moves)
+}
+
+/// Returns the lines of `now` that `before` does not have there, by their numbers from 1,
+/// and how many of `before` are gone.
+pub(in crate::change) fn others(before: &[u8], now: &[u8]) -> (Vec<u64>, u64) {
+    let (old, new) = (lines_of(before), lines_of(now));
+    let lead = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old[lead..].iter().rev().zip(new[lead..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let (a, b) = (&old[lead..old.len() - tail], &new[lead..new.len() - tail]);
+    let (kept_a, kept_b) = kept(a, b).unwrap_or_else(|| (vec![false; a.len()], vec![false; b.len()]));
+    let come = kept_b.iter().enumerate().filter(|(_, kept)| !**kept).map(|(at, _)| (lead + at) as u64 + 1).collect();
+    (come, kept_a.iter().filter(|kept| !**kept).count() as u64)
 }
 
 fn lines_of(text: &[u8]) -> Vec<&[u8]> {
@@ -138,7 +155,8 @@ mod tests {
     use super::*;
 
     fn of(before: &str, now: &str) -> (u64, u64, u64, bool) {
-        let Lines { come, go, moved, is_exact } = counted(before.as_bytes(), now.as_bytes());
+        let (Lines { come, go, moved, is_exact }, moves) = counted(before.as_bytes(), now.as_bytes());
+        assert_eq!(moves.iter().map(|moves| moves.count).sum::<u64>(), moved);
         (come, go, moved, is_exact)
     }
 
@@ -153,6 +171,17 @@ mod tests {
         assert_eq!(of("}\none red door\ntwo grey walls\n", "one red door\ntwo grey walls\n}\n"), (1, 1, 0, true), "a brace moves nowhere");
         assert_eq!(of("one red door\n", "one red door"), (1, 1, 0, true), "a line end is a part of its line");
         assert_eq!(of("a line of words\nx\n", "x\na line of words\na line of words\n"), (2, 1, 1, true), "a line that goes once moves once");
+    }
+
+    /// Which lines moved is told by their numbers in both texts, those side by side at
+    /// once; and which lines are others than before, for whoever edited on.
+    #[test]
+    fn a_moved_line_is_named_in_both_texts() {
+        let before = "same\nthe first of them\nthe second of them\nstays here\n}\n";
+        let (lines, moves) = counted(b"same\nthe first of them\nthe second of them\none that stays\ntwo that stay\nthree that stay\n", b"same\none that stays\ntwo that stay\nthree that stay\nthe first of them\nthe second of them\n");
+        assert_eq!((lines.moved, moves), (2, vec![Moved { from: 2, to: 5, count: 2 }]));
+        assert_eq!(others(before.as_bytes(), b"same\nthe first of them\nanother\n}\nand more\n"), (vec![3, 5], 2));
+        assert_eq!(others(b"a\n", b"a\n"), (vec![], 0));
     }
 
     /// As few lines as can be, whatever the texts: held to the table of every two ends.

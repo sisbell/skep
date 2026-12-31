@@ -100,7 +100,7 @@ fn a_change_is_begun_and_found_again_and_the_folder_is_left() {
     let first = skep_in(&folder, &["change", "new", "--hidden", "-m", "  Mend the red door ", "--dir", s(&stand.store)], &[], None);
     let one = begun(&first);
     assert_eq!(seen(), was);
-    for words in ["title:    Mend the red door\n", &format!("over its current state, {state}"), "account:  1.0.1, principal 1, whose name the change bears: the record of this folder says so", "no account stands above it", "whoever runs this board.", "can neither seal a change", &format!("To edit a file of the project in it: `skep edit-text <path> --change {one} --old <words> --new <words>"), "This folder is not in the change"] {
+    for words in ["title:    Mend the red door\n", &format!("over its current state, {state}"), "account:  1.0.1, principal 1, whose name the change bears: the record of this folder says so", "no account stands above it", "whoever runs this board.", "How long hidden holds: until you hand the change in, by `skep seal`", "public while the project still has the hole", &format!("To edit a file of the project in it: `skep edit-text <path> --change {one} --old <words> --new <words>"), "This folder is not in the change"] {
         assert!(first.err.contains(words), "`{words}`: {}", first.err);
     }
     assert!(!first.err.contains("open on this project already") && !first.err.contains("shows an older state"), "{}", first.err);
@@ -549,7 +549,7 @@ fn a_document_in_a_strangers_form_is_named_and_not_written() {
         asked(&board, Some(&token), &frames::edit(&change, &[frames::minted_atoms(at, 1, &[value.to_string()])], now, None));
     };
     for (at, own, other, met) in [
-        (1, &head_of, head_of.replace("\"schema\":1", "\"schema\":2"), Met::Schema(Some("2".to_string()))),
+        (1, &head_of, head_of.replace("\"schema\":1", "\"schema\":3"), Met::Schema(Some("3".to_string()))),
         (1, &head_of, head_of.replace("\"title\"", "\"given_up\":true,\"title\""), Met::Member("given_up".to_string())),
         (1, &head_of, head_of.replace(&format!("\"{}\"", two.document().state), "7"), Met::Value("state")),
         (2, &entry, entry.replace("\"position\":9", "\"position\":\"9\""), Met::Value("position")),
@@ -729,7 +729,7 @@ fn an_export_leads_into_a_change_by_lines_that_work() {
     let (stand, _, project) = project();
     let folder = stand.dir.path().join("out");
     let first = stand.export(&[&project, s(&folder)]);
-    assert!(first.code == 0 && !first.err.contains("none of which stands yet") && !first.err.contains("can change nothing of it"), "{first:?}");
+    assert!(first.code == 0 && !first.err.contains("none of which stands yet") && !first.err.contains("can change nothing of it") && first.err.contains("`skep seal -m <summary> --change <change>"), "{first:?}");
     // A line with its places filled in, typed in the folder.
     let fills = |said: &str, opens: &str, places: &[(&str, &str)]| {
         let line = said.split('`').find(|line| line.starts_with(opens) && line.contains(" --")).unwrap_or_else(|| panic!("`{opens}`: {said}"));

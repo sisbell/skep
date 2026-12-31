@@ -577,7 +577,7 @@ type Judge = Box<dyn FnMut(&str, &[u8]) -> Passing + Send>;
 /// A board that a key has claimed, behind a door, and the store of that key.
 pub struct Stand {
     pub dir: tempfile::TempDir,
-    _daemon: Skepd,
+    pub _daemon: Skepd,
     pub at: String,
     pub store: PathBuf,
     judge: Arc<Mutex<Judge>>,

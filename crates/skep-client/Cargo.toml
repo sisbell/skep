@@ -94,7 +94,8 @@ merge = ["acting", "dep:sha2"]
 # wrote in its way, and writes nothing on a board.
 # And A CHANGE OF A PROJECT, BEGUN, the `change` module: its private document, its
 # links to the project, and what its maker is told before; and, where `merge` is on
-# beside it, whose text module plans them, the edits of its files; it publishes nothing.
+# beside it, whose text module plans them, the edits of its files, and the change handed in, which is the one act of it that publishes;
+# and what anybody reads of a change that was handed in.
 # And A FILE THAT IS NOT TEXT, the `media` module: it sends one by the board's
 # media upload, hashed from the bytes this client holds, finds what was sent
 # and not placed, and fetches one back held to its cell. It stands here for

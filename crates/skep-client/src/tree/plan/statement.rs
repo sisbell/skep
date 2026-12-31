@@ -162,7 +162,7 @@ pub(super) fn first_import(facts: &Facts<'_>) -> String {
 /// Returns the name of this build, as a record gives it: the crate, its version
 /// and the commit it was built from, or that no commit holds what was built
 /// (TREE-RECORD-1726).
-pub(in crate::tree) fn by(commit: Option<&str>) -> String {
+pub(crate) fn by(commit: Option<&str>) -> String {
     let commit = commit.map_or_else(|| "of no commit".to_string(), |id| format!("commit {id}"));
     format!("{} {} ({commit})", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
 }

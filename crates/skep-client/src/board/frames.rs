@@ -239,6 +239,13 @@ pub const T_ASKED: &str = "1.1.0.1.0.1.0.3.63.8.3";
 /// sealed, by that version's own address.
 pub const T_SEALED_FOR: &str = "1.1.0.1.0.1.0.3.67.1";
 
+/// The type of the public link from a change of a file tree to that tree (the
+/// registry's vocabulary, `3.66.1`), by which anybody finds the change.
+///
+/// `from` the change's edition and `to` the tree, each by its document's own address
+/// (CHANGE-SETS-1377).
+pub const T_FOR_TREE: &str = "1.1.0.1.0.1.0.3.66.1";
+
 /// The registry document the commons types are defined in (wire.md §Link
 /// discovery reads, "The name of a type").
 ///

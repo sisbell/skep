@@ -1675,7 +1675,7 @@ fn ask_tree_records(door: &Door<'_>, inputs: &Inputs, windows: &mut [Window]) ->
     inputs.doc.as_ref().map_or(Ok(()), |doc| no_file_of_a_project(door, doc))
 }
 
-/// Refuses the publication where it takes anything of a change that is not handed in:
+/// Refuses the publication where it takes anything of a change:
 /// a draft that it names is one of a change's, or a passage that it carries was written
 /// in one (CHANGE-SETS-1363). It is asked before any answer is, so whichever answer a
 /// passage would have been given lets nothing by.
@@ -1704,7 +1704,7 @@ fn nothing_of_a_change(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, plac
             passages.extend(pieces.into_iter().map(|(piece, at)| Passage { origin: piece.origin, first: piece.i_start, at, width: piece.width }));
         }
     }
-    refuse(door, p.account, p.own, Goes { into: &inputs.draft, drafts: &drafts, passages: &passages, links: &[] })
+    refuse(door, p.account, p.own, Goes { into: &inputs.draft, onto: inputs.doc.as_ref(), drafts: &drafts, passages: &passages, links: &[] })
 }
 
 /// Reads the windows through `door`, over the held ispans as `placed` places
@@ -1877,7 +1877,7 @@ fn ispan_spans(ispans: &[Ispan]) -> Vec<Value> {
 /// [`Fault::TreeRecord`] where a draft named, or the document the request adds
 /// a version to, is a file tree's record; then [`Fault::FileOfAProject`]; then
 /// [`Fault::OfAChange`] where a draft named, or a passage's own, belongs to a
-/// change that is not handed in, and [`Fault::ChangeNotKnown`] where that was
+/// change, and [`Fault::ChangeNotKnown`] where that was
 /// not read; then the other reads' faults. A
 /// read's faults are `withheld` and `doc_not_registered` on the draft or on
 /// a draft `also` names (each is imaged for its own kept places), the death

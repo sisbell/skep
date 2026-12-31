@@ -203,7 +203,11 @@ fn a_seal_takes_a_summary_and_its_change_by_a_flag() {
     assert_eq!((c.command, c.command.verb(), c.operand(), c.value("-m"), c.value("--change"), c.switch("--dry-run")), (Command::Seal, "seal", None, Some("Mend the door"), Some("1.0.1.0.72"), true));
     assert_eq!(refusal(&["seal", "1.0.1.0.72", "--dry-run", "-m", "x"]), "unknown argument `1.0.1.0.72`");
     assert!(refusal(&["seal", "--dry-run", "-m", "x", "--at", "9"]).contains("over the state that it was begun over"));
-    for flag in ["--yes=ab", "--part", "--for=1"] {
+    let Parsed::CommandLine(c) = parse(argv(&["seal", "-m", "x", "--yes=ab"])).unwrap() else { panic!() };
+    assert_eq!((c.value("--yes"), c.switch("--dry-run")), (Some("ab"), false));
+    assert!(refusal(&["seal", "-m", "x", "--yes", "ab"]).contains("needs its value joined to it"));
+    assert!(refusal(&["seal", "--dry-run", "-m", "x", "--yes=ab"]).contains("--dry-run"));
+    for flag in ["--part", "--for=1"] {
         let said = refusal(&["seal", "--dry-run", "-m", "x", flag]);
         assert!(said.contains("is not a flag of `seal`") || said.contains("unknown argument"), "{said}");
     }

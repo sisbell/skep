@@ -52,7 +52,7 @@
 //! cell publishes into a document is staged through `stage`, the one frame
 //! that copies its source and records its base.
 
-use skep_client::address::{account_of, doc_1_of, first_child};
+use skep_client::address::{account_of, doc_1_of, document_of, first_child};
 use skep_client::board::{frames, Health, Opened, SessionBody};
 use skep_client::store::{FileStore, KeyId, KeyStore};
 
@@ -1424,6 +1424,74 @@ fn no_link_shares_the_draft_of_the_new_words_by_itself() {
     assert_eq!(g.position(), before, "nothing was written");
     share(json!({"addrs": [other]}), json!({"addrs": []}), grants()).unwrap_or_else(|r| panic!("another draft: {r}"));
     share(json!({"addrs": [stood["addr"]]}), json!({"addrs": []}), grants()).unwrap_or_else(|r| panic!("taken back: {r}"));
+}
+
+/// Checks that no act by hand adds to a page on which a change was handed in, nor shows a
+/// private document of a change before that (CHANGE-SETS-1362, CHANGE-SETS-1011).
+///
+/// The board's own `version` of such a page is refused, with nothing written, and so is a
+/// publication into it; of another page of the account's it goes through. A link homed in a
+/// published document that names the draft of the new words, or the change's document, by
+/// its address, by an address in it, or by a place in a page that quotes it, is refused in
+/// each op that writes one; homed in private it is let by, and a share of another draft is
+/// no such link.
+#[test]
+fn no_act_by_hand_adds_to_a_change_that_was_handed_in_or_shows_one_before() {
+    let g = over_daemon(ground);
+    // A title that went out, as the seal of a change publishes it: from the draft that is
+    // marked as the one of the new words later.
+    let sealed_words = g.draft("a title");
+    g.call("publication.open", json!({"session": g.session, "draft": sealed_words, "mint": "1.0.1", "readable_drafts": [sealed_words], "published": []})).unwrap_or_else(|r| panic!("{r}"));
+    let edition = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    let edition = document_of(edition["member"].as_str().unwrap_or_else(|| panic!("the version: {edition}"))).unwrap();
+    let (words, page) = (g.draft("a title and more"), g.draft("It says: "));
+    let tree = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let begins = |words: &str| {
+        let change = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": false}));
+        let head = format!(r#"{{"type":"works-on","schema":1,"state":"{tree}.0.2.1","title":{{"address":"{words}.0.1.1","width":7}}}}"#);
+        let at = g.op(frames::doc_metadata(&[&change]))["as_of"].as_u64().unwrap();
+        g.op(frames::insert_plain_atom(&change, 1, &head, at, None));
+        g.addr(frames::make_link(words, &[words], &[&tree], frames::T_STAGES_FOR, None));
+        g.addr(frames::make_link(words, &[&change], &[&tree], frames::T_WORKS_ON, None));
+        change
+    };
+    let (change, handed_in) = (begins(&words), begins(&sealed_words));
+    let at = g.op(frames::doc_metadata(&[&page]))["as_of"].clone();
+    g.op(json!({"op": "copy", "doc": page, "at": {"subspace": "1", "ordinal": "10"}, "specs": [{"source": words, "span": {"start": "1.1", "width": "0.7"}}], "as_of": at}));
+    let sends = |frame: Value| g.call("op", json!({"session": g.session, "frame": frame}));
+    let link = |home: &str, to: Value| json!({"op": "make_link", "home": home, "from": {"addrs": [tree]}, "to": to, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}});
+    let place = |source: &str| json!([{"source": source, "span": {"start": "1.10", "width": "0.7"}}]);
+
+    let before = g.position();
+    let refused = |frame: Value, is: &str, doc: &str| {
+        let v = sends(frame.clone()).expect_err("of a change").to_value();
+        assert_eq!((v["name"].as_str(), v["is"].as_str(), v["doc"].as_str(), v["op"].as_str()), (Some("of_a_change"), Some(is), Some(doc), frame["op"].as_str()), "{frame}: {v}");
+        v["why"].as_str().unwrap().to_string()
+    };
+    for (doc, is) in [(&words, "staging"), (&change, "change")] {
+        for to in [json!({"addrs": [doc]}), json!({"addrs": [format!("{doc}.0.1.1")]}), json!({"spans": [{"start": format!("{doc}.0.1.1"), "width": "1"}]}), json!([{"source": doc, "span": {"start": "1.1", "width": "0.1"}}])] {
+            let why = refused(link("1.0.1.0.1", to), is, doc);
+            assert!(why.starts_with("No link was written: ") && why.contains("skep seal"), "{why}");
+        }
+    }
+    refused(link("1.0.1.0.1", place(&page)), "staging", &words);
+    let mut emits = link("1.0.1.0.1", json!({"addrs": [change]}));
+    emits["op"] = json!("emit");
+    refused(emits, "change", &change);
+    assert_eq!(g.position(), before, "nothing was written");
+    sends(link(&page, json!({"addrs": [change]}))).unwrap_or_else(|r| panic!("homed in private: {r}"));
+    let other = g.draft("a plain draft");
+    sends(link("1.0.1.0.1", json!({"addrs": [other]}))).unwrap_or_else(|r| panic!("a draft of no change: {r}"));
+    sends(link("1.0.1.0.1", place(&other))).unwrap_or_else(|r| panic!("a place in it: {r}"));
+
+    let before = g.position();
+    let why = refused(json!({"op": "version", "d_src": edition}), "edition", &edition);
+    assert!(why.starts_with("No version was made by this") && why.contains(&format!("`skep seal -m <summary> --change {handed_in}`")), "{why}");
+    let into = g.call("publication.open", json!({"session": g.session, "draft": other, "doc": edition, "readable_drafts": [other], "published": [edition]})).expect_err("into the page").to_value();
+    assert_eq!((into["name"].as_str(), into["is"].as_str(), into["doc"].as_str()), (Some("of_a_change"), Some("edition"), Some(edition.as_str())), "{into}");
+    assert_eq!(g.position(), before, "nothing was written");
+    sends(link("1.0.1.0.1", json!({"addrs": [handed_in]}))).unwrap_or_else(|r| panic!("it is known by now: {r}"));
+    refused(link("1.0.1.0.1", json!({"addrs": [sealed_words]})), "staging", &sealed_words);
 }
 
 /// Checks the refused answers that name a draft, as `confirm` composes

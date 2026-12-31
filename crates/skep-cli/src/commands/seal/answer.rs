@@ -1,0 +1,171 @@
+//! What is said once a change is handed in, or where its seal stood already: what is public
+//! now, what is in no seal, and what comes next.
+
+use serde_json::{json, Value};
+use skep_client::address::document_of;
+use skep_client::change::foreseen::Foreseen;
+use skep_client::change::sealed::{self, Sealed};
+use skep_client::change::sealing::{edited_since, HandedIn, Since};
+use skep_client::tree::read::Reader;
+
+use super::super::in_change::In;
+use super::super::reading::{document_text, joined, named, prints, Unread};
+use super::super::talk;
+use super::statement::{behind, folder_of, of_the_folder, waits, STILL};
+use super::Run;
+
+/// How many lines of a file are named by their numbers.
+const LINES: usize = 12;
+
+/// What was edited since a seal, in words and for a document.
+fn since(run: &Run<'_>, sealed: Result<&Sealed, String>) -> (Vec<String>, Value) {
+    let typed = |path: &str| named(run.reading.typed(path).as_bytes());
+    let mut reader = Reader::new(run.reading.board(), Some(run.token));
+    let since = sealed.and_then(|sealed| edited_since(&run.by(), &mut reader, run.change, sealed));
+    let since = match since {
+        Ok(since) if since.is_empty() => return (Vec::new(), json!([])),
+        Ok(since) => since,
+        Err(why) => return (vec![format!("Whether anything was edited in the change since it was read for this seal is not known: {why}. What was is in no seal.")], Value::Null),
+    };
+    let one = |Since { path, lines, gone, is_whole }: &Since| {
+        let mut of = Vec::new();
+        if !lines.is_empty() {
+            let numbers = lines.iter().take(LINES).map(u64::to_string).collect::<Vec<_>>().join(", ");
+            of.push(format!("{} {numbers}{}", if lines.len() == 1 { "line" } else { "lines" }, if lines.len() > LINES { format!(" and {} more", lines.len() - LINES) } else { String::new() }));
+        }
+        if *gone > 0 {
+            of.push(format!("{gone} taken out or written over"));
+        }
+        if !is_whole {
+            of.push("the change does not count it yet: an edit that was stopped is finished by its own line, typed again".to_string());
+        }
+        format!("{} ({})", typed(path), of.join("; "))
+    };
+    let mut said = vec![format!("Edited in the change after it was read for this seal, so in no seal, and private: {}. It goes out by a further seal alone.", since.iter().map(one).collect::<Vec<_>>().join(", "))];
+    if since.iter().any(|since| !since.is_whole) {
+        said.push(format!("The change is not whole now, and no further seal takes it so. What is in doubt, and how it is settled, is shown by `skep change mend --change {}{}`", run.change, run.reading.settings.words()));
+    }
+    let facts = since.iter().map(|since| json!({"path": since.path, "lines": since.lines, "gone": since.gone, "whole": since.is_whole})).collect();
+    (said, Value::Array(facts))
+}
+
+/// Prints an answer: `first` and the seal on stdout, `said` on stderr; or one document.
+fn gives(run: &Run<'_>, first: &str, seal: &str, said: &[String], facts: Value) -> Result<(), Unread> {
+    let text = if run.c.switch("--json") {
+        let all: Vec<&String> = run.reading.said.iter().chain(said).collect();
+        document_text(&joined(facts, json!({"change": run.change, "seal": seal, "edition": document_of(seal), "said": all, "ending": "done"})))
+    } else {
+        format!("{first} {seal}\n")
+    };
+    prints(&text).map_err(|_| Unread::in_part(format!("the seal {seal} of the change {} stands, but whoever reads this output took no more of it.", run.change)))?;
+    said.iter().for_each(talk);
+    Ok(())
+}
+
+/// The line by which the change is handed in again.
+fn further(run: &Run<'_>) -> String {
+    format!("To hand in what is edited later: `skep seal -m <summary> --change {}{}`", run.change, run.reading.settings.words())
+}
+
+/// What is said of a change's document that does not name the edition.
+fn not_named(why: &str) -> String {
+    format!("The change's own private document could not be brought to name its public page ({why}). Nothing is lost by it: the page is found all the same, and the same line typed again writes it.")
+}
+
+/// Tells a change that was handed in by this line.
+///
+/// # Errors
+///
+/// Where whoever reads the output takes no more of it: the seal stands all the same, and
+/// that is said.
+pub(super) fn handed_in(run: &Run<'_>, within: &In, foreseen: &Foreseen, handed_in: &HandedIn) -> Result<(), Unread> {
+    let HandedIn { seal, edition, at, links, was_found, not_named: unnamed } = handed_in;
+    let mut reader = Reader::new(run.reading.board(), Some(run.token));
+    let mut said = vec![format!("The change {} is handed in. Its seal is {seal}, a version of the public page {edition}{}.", run.change, at.map(|at| format!(", published at position {at}")).unwrap_or_default())];
+    if *was_found {
+        said.push("No answer came to the publication. It was looked for, and stands, once.".to_string());
+    }
+    let files = foreseen.files.len();
+    said.push(format!(
+        "All that was shown before the yes is public now, for good: your account, the title, the summary, what the change does to {}, and what the seal says beside these for programs. Everybody can read it, link to it and quote it, and nothing takes it back.",
+        if files == 1 { "1 file".to_string() } else { format!("{files} files") }
+    ));
+    if foreseen.prior.is_none() {
+        said.push(match links {
+            Some(links) => format!("Everybody finds it from the project {}, by one link. That stands in {links}, a public document with no words that was made to keep your links for this project; later seals use it.", foreseen.tree),
+            None => format!("Everybody finds it from the project {}, by one link in your document of links{}.", foreseen.tree, foreseen.links.as_ref().map(|links| format!(", {links}")).unwrap_or_default()),
+        });
+    }
+    if let Some(prior) = &foreseen.prior {
+        said.push(format!("The seal before it, {}, can no longer land. It stays public.", prior.version));
+    }
+    said.push("The drafts that you edit the change in are private still, and stand as they stood: the change can be edited on, and what is edited stays private until a further seal.".to_string());
+
+    let sealed = match sealed::read(&reader, seal) {
+        Ok(Ok(sealed)) => Ok(sealed),
+        Ok(Err(no)) => Err(format!("the seal did not read ({no:?})")),
+        Err(refusal) => Err(refusal.to_string()),
+    };
+    let (edited, in_no_seal) = since(run, sealed.as_ref().map_err(Clone::clone));
+    said.extend(edited);
+    // What has come between the statement and now, or stood before it already.
+    let current = reader.current(within.tree()).ok();
+    let state = current.as_ref().filter(|current| current.acted.snapshot != within.state()).map(|current| (current.acted.snapshot.as_str(), current.state.at().zip(within.found.state.at()).is_none_or(|(now, own)| now > own)));
+    said.extend(behind(within, state, true));
+    if current.is_none() {
+        said.push("Whether the project has a later state by now was not read. Where it has, the change cannot land as it is sealed.".to_string());
+    }
+    if run.reading.inside.is_some() {
+        said.extend(of_the_folder(run.reading, within, &folder_of(run.reading, foreseen)));
+    }
+    said.push(waits(&foreseen.tree, run.account));
+    said.push("This build lands no change. Any other change of the project that lands first leaves this one to be moved to the new state and sealed again.".to_string());
+    said.push(STILL.to_string());
+    said.push("Nothing was run over it, and the seal says so. This build did not look whether anything of it is signed.".to_string());
+    said.push(further(run));
+    said.extend(unnamed.as_deref().map(not_named));
+    let facts = json!({
+        "outcome": "sealed",
+        "position": at,
+        "tree": foreseen.tree,
+        "state": within.state(),
+        "document_of_links": links.as_ref().or(foreseen.links.as_ref()),
+        "document_of_links_made": links.is_some(),
+        "was_found": was_found,
+        "ended_the_seal": foreseen.prior.as_ref().map(|prior| &prior.version),
+        "in_no_seal": in_no_seal,
+        "current_state": current.as_ref().map(|current| &current.acted.snapshot),
+        "can_land_over_the_current_state": current.as_ref().map(|current| current.acted.snapshot == within.state()),
+        "digest": foreseen.digest,
+        "was_run": false,
+        "signed": "not_looked_at",
+    });
+    gives(run, "sealed", seal, &said, facts)
+}
+
+/// Tells a seal that stood already: nothing was asked, and nothing was published. `by_a_yes`
+/// says that it was found by the yes of this line.
+///
+/// # Errors
+///
+/// Where whoever reads the output takes no more of it.
+pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: bool) -> Result<(), Unread> {
+    let Sealed { version, edition, .. } = sealed;
+    let mut said = vec![if by_a_yes {
+        format!("The change {} was handed in by this very yes already. Its seal is {version}, a version of the public page {edition}, and it stands. Nothing was published now, and no second yes is asked for.", run.change)
+    } else {
+        format!("The seal {version} of the change {} stands, and says all that a new one would: no file was edited since, and the summary is the same. So nothing was published, and nothing is to be.", run.change)
+    }];
+    if !is_newest {
+        said.push(format!("A newer seal has taken its place since, so it can no longer land. The newest version of {edition} is the one that counts."));
+    }
+    said.push("What it says is public for good.".to_string());
+    let (edited, in_no_seal) = since(run, Ok(sealed));
+    said.extend(edited);
+    let unnamed = if run.c.switch("--dry-run") { None } else { run.names(edition) };
+    said.push(waits(sealed.project().unwrap_or_default(), run.account).replacen("Once it is handed in, the", "The", 1));
+    said.push(further(run));
+    said.extend(unnamed.as_deref().map(not_named));
+    let facts = json!({"outcome": "stands", "is_newest": is_newest, "in_no_seal": in_no_seal, "tree": sealed.project(), "state": sealed.says.state, "signed": "not_looked_at"});
+    gives(run, "stands", version, &said, facts)
+}

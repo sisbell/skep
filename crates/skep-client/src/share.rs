@@ -104,7 +104,7 @@ use crate::board::answers::{SlotAlone, SlotStarts};
 use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, ListFault, Rejection, Token};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, Signer};
-use crate::unsealed::{self, no_staging_draft, NoShare, NotShared};
+use crate::unsealed::{self, no_share_of_a_change, NoShare, NotShared};
 
 pub use crate::board::frames::{T_GRANT, T_REPLACES};
 
@@ -311,7 +311,8 @@ pub enum Refusal {
     /// There is nothing to revoke there.
     NotStanding(Address),
     /// The document is the draft that the account types the new words of its changes
-    /// into, which is shared with nobody by itself (CHANGE-SETS-1363).
+    /// into, which is shared with nobody by itself (CHANGE-SETS-1418), or that of a change
+    /// that was not handed in, which is shown to nobody before (CHANGE-SETS-1380).
     OfAChange(Box<NotShared>),
     /// `signed_session_required`: the session is bare.
     NeedsSignedSession,
@@ -830,8 +831,8 @@ pub fn privashed(board: &Board, token: Option<&Token>) -> Result<Vec<Privashed>,
 // ── the writes ───────────────────────────────────────────────────────────
 
 /// Refuses a share of `document` by itself where that is the draft that its account
-/// types the new words of its changes into (CHANGE-SETS-1363): with one account as with
-/// every one.
+/// types the new words of its changes into (CHANGE-SETS-1418), or the document of a change
+/// that was not handed in yet (CHANGE-SETS-1380): with one account as with every one.
 ///
 /// [`share`] and [`privash`] ask it of themselves. A caller that says anything, or asks
 /// anything, before it calls either asks it first. A share of the whole account is not
@@ -842,8 +843,8 @@ pub fn privashed(board: &Board, token: Option<&Token>) -> Result<Vec<Privashed>,
 /// [`Refusal::OfAChange`]; [`Refusal::Halt`] where it is not known, and at the death
 /// signal under `token`.
 pub fn may_be_shared(board: &Board, token: &Token, document: &Address) -> Result<(), Refusal> {
-    no_staging_draft(board, token, document).map_err(|refused| match refused {
-        NoShare::Staging(refused) => Refusal::OfAChange(refused),
+    no_share_of_a_change(board, token, document).map_err(|refused| match refused {
+        NoShare::Refused(refused) => Refusal::OfAChange(refused),
         NoShare::NotKnown { document, why } => Refusal::Halt(Halt::face(unsealed::said_not_known(&document, &why, "nothing was shared by this"), "the board did not say it", "run this again")),
         NoShare::SessionEnded => Refusal::Halt(closed("sharing")),
     })

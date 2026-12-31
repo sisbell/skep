@@ -27,8 +27,8 @@
 //! thirty-second, exact words of a draft put in the place of others
 //! (SOURCE-CLIENT-1160), `diff`, the thirty-third, what a draft changed
 //! (SOURCE-CLIENT-1154), `change`, the thirty-fourth, a change of a project
-//! begun (SOURCE-CLIENT-1139), or made whole (`mend`, SOURCE-CLIENT-1588), and `seal`, the thirty-fifth, what the seal of a
-//! change would make public (SOURCE-CLIENT-1144) — each a `pub fn` that
+//! begun (SOURCE-CLIENT-1139), or made whole (`mend`, SOURCE-CLIENT-1588), and `seal`,
+//! the thirty-fifth, a change handed in, for good (SOURCE-CLIENT-1144) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person
@@ -723,7 +723,7 @@ fn refused(r: Refusal, step: Step) -> Stop {
         Refusal::AlreadyPublished { .. } => "already_published",
         Refusal::HeadHolds { .. } => "head_holds",
         // The client's own refusals, the board having refused nothing: they end 3.
-        Refusal::UnsettledGaps { .. } | Refusal::GapsUnknown(_) | Refusal::OfAChange(_) => return Stop::Ended { said: r.to_string(), code: 3 },
+        Refusal::UnsettledGaps { .. } | Refusal::GapsUnknown(_) | Refusal::OfAChange(_) | Refusal::IntoAChange(_) => return Stop::Ended { said: r.to_string(), code: 3 },
         Refusal::LandingBegun { .. } => "landing_begun",
         Refusal::WindowPartsOwed { .. } => "window_parts_owed",
     };

@@ -559,9 +559,12 @@ usage: skep <command> [flags]
                the line for a first edit. In the project's folder it gives the
                line of skep export too that writes the change into that folder,
                to be built and tested there
-               What it cannot do yet: this build seals no change and lands none.
-               Until a later build does, it stays private: no publication, no merge
-               and no share by itself lets out its title or its new words
+               It stays private until you hand it in, by skep seal: no
+               publication, no merge, no public link and no share by itself lets
+               out its title or its new words. From its seal on everybody can
+               read it, until it lands and also where it never does: so a change
+               that closes a hole is public while the project still has the
+               hole. This build lands no change yet
                It is refused in a private look, where the project follows a git
                branch, and where its import has not ended
                What it prints is begun and the address of the change, by which
@@ -602,43 +605,56 @@ usage: skep <command> [flags]
                file is settled or was counted already; 3 where the file has
                changed since, and where skep refuses; 4 where no answer came
                It publishes nothing; no person door
-  seal         show what handing in a change would make public, before anything
-               is: skep seal --dry-run -m <summary>, in the folder of the
-               change, or with --change <change>. The summary says to everybody
-               what the change does, in one line or several
-               Without --dry-run it is refused: a seal, which publishes a change
-               whole and for good, is not built yet
-               It shows the account, the title, the summary, the project and the
-               state beneath as they would stand, and each file with how many
-               lines come in, go out and move, as git counts them; that
-               everybody could read all of it, for good, and in how many
-               publications; what the check for secrets found, in each new word,
-               the title and the summary, by its kind and its place and never by
-               its words; and the digest of all that would go public, which
-               moves with nothing else
-               Last stands what speaks against a seal now: a later state of the
-               project; that this build lands no change; that no test was run
-               over it; and in the project's folder each file that was edited
-               there by hand and not in the change, and each whose words in the
-               change are not in the folder, since they were edited after its
-               last export: what was tested there is then not what goes out, and
-               the line that brings the folder level is given. Files that are
-               new in the folder are not looked for
-               It is refused where a seal would be: where the change is not
-               whole, has nothing in it, is another account's, needs more than
-               one publication or holds something this build does not know, and
-               where the project follows a git branch
+  seal         hand in a change: publish it, whole and for good, for somebody
+               else to read and judge: skep seal -m <summary>, in the folder of
+               the change, or with --change <change>. The summary says to
+               everybody what the change does, in one line or several
+               It says first all that would be public: the account, the title,
+               the summary, the project and the state beneath, each file with
+               how many lines come in, go out and move, as git counts them, the
+               link by which everybody finds the change from its project, and the
+               page for your links that is made where you have none; that nobody
+               can take it back; what the check for secrets found, by its kind
+               and its place and never by its words; and last what speaks
+               against it now. That is, where there was a seal before, that this
+               one ends it; a later state of the project; that this build lands
+               no change; that no test was run over it; and in the project's
+               folder each file whose words are others than the change has, with
+               the line that brings the folder level. Files that are new in the
+               folder are not looked for
+               Then it waits for your yes to exactly that: the word seal, typed
+               at a terminal, or --yes=<digest>, the digest that it gives. Where
+               anything that would be public is another by then, or a newer seal
+               stands, nothing goes out, and it is said anew
+               --dry-run says it and asks nothing, and nothing is written
+               What is handed in is a version of a public page of the change's
+               own, whose address it prints: sealed and that address. Your drafts
+               stay private and as they were. What is edited later is in no seal
+               until you seal again; a newer seal takes the older one's place,
+               and the older one stays public and can never land. Where nothing
+               was edited and the summary is the same it prints stands and the
+               address of the seal, and writes nothing
+               The same line typed again after a stop, with the same yes, finds
+               its seal where that went out, and else hands the change in: never
+               twice
+               It is refused where the change is not whole, which skep change
+               mend settles, has nothing in it, is another account's, needs more
+               than one publication, has a merge in it or holds something this
+               build does not know, and where the project follows a git branch
                What it reads: six requests to open and close a session, some
-               twenty of the project and the change, and some eight for each
-               file; and in the folder each file that skep wrote there. A
-               board that is busy, which it says by a 503 of any name but
-               index_failed, is asked again at every request, three times, after
-               200, 500 and 1000 milliseconds
-               It ends 0 where a seal would take the change; 1 where the board
-               refuses; 2 where the line is wrong; 3 where a seal would refuse,
-               for a secret too, whose statement is printed all the same, and
-               where whoever reads the output goes away; 4 where no answer came
-               It writes nothing, on the board or in the folder; no person door
+               thirty of the project and the change, and some eight for each
+               file; and in the folder each file that skep wrote there. It writes
+               four times, the first time in a project six. A board that is
+               busy, which it says by a 503 of any name but index_failed, is
+               asked again at every request, three times, after 200, 500 and 1000
+               milliseconds
+               It ends 0 where the change is handed in, or its seal stands; with
+               --dry-run, where a seal would take it; 1 where the board refuses;
+               2 where the line is wrong; 3 where skep refuses, for a secret too,
+               where it waits for a yes, and where the statement is another by
+               now; 4 where no answer came, or the board has halted: it says
+               whether the change is not handed in, or that this is not known
+               It publishes, for good, once you have said yes; no person door
   allow        let ONE exact value past the check for secrets, where it is
                no secret or is a dead one (a person door): skep allow
                <draft>, or a file's or a folder's path; you never type the
@@ -766,7 +782,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
             [--window <E.j>]... windows words a record names as
             published in <E.j>, [--leave-out <E.j or origin>]... leaves
             words out, [--keep-private <origin>]... keeps words behind a
-            placeholder. A passage of a change that is not handed in is
+            placeholder. A passage of a change of a project is
             published by no answer: --leave-out leaves it out (without it
             the merge ends 3, publishing nothing); or --undo <S>  --kind
             <address>  [--journal <J>] without them (the draft back as it
@@ -899,7 +915,8 @@ flags (a flag beats its env variable; a variable set empty is unset):
             which you were shown it)]
             [--board <origin>] (in a project's folder the board its record
             names)  [--principal <n>]  [--key <path>]
-  seal:     --dry-run  -m <summary> (one line or several)  [--change <change>]
+  seal:     -m <summary> (one line or several)  [--dry-run | --yes=<digest>]
+            [--change <change>]
             (its address, as change new gave it; else the one that the folder's
             record names)  [--tree <project>] (the change says its own)
             [--board <origin>] (in a project's folder the board its record

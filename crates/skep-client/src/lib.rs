@@ -188,10 +188,11 @@
 //!   past that check, read off their first document: whose lines count for an
 //!   account, which one counts for a value, and what a thing they point to holds
 //!   for them to pick from. `ceremony::allow_line` writes one and takes it back.
-//! * [`unsealed`] — what belongs to a change of a project that is not handed in,
-//!   of which nothing goes out by hand (CHANGE-SETS-1363): which documents
-//!   those are, told by the links in their own account's private documents;
-//!   the refusals that `publication`, `merge` and `share` come to, with what
+//! * [`unsealed`] — what belongs to a change of a project, of which nothing goes
+//!   out by hand and to which nothing is added by hand (CHANGE-SETS-1362,
+//!   CHANGE-SETS-1363): which documents those are, told by the links and the
+//!   records in their own account's private documents;
+//!   the refusals that `publication`, `merge`, `share` and the shell come to, with what
 //!   gets on; and `unsealed::document`, the form of a change's document.
 //!
 //! Behind the default-off `search` feature — the shell's half of search
@@ -268,10 +269,12 @@
 //!   way. The `skep` command's `import`, `trees` and `export` run them.
 //! * `change` — a change of a project, begun in private: its own document, whose form
 //!   `change::document` spells; its two links to the project; the changes that an
-//!   account has open there; and what its maker is told before one is begun. The
-//!   `skep` command's `change new` runs it. And what keeps one from being whole,
-//!   `change::doubt`, with its maker's word that settles it, `change::mend`, which
-//!   `change mend` runs.
+//!   account has open there; and what its maker is told before one is begun. And
+//!   what keeps one from being whole, `change::doubt`, with its maker's word that
+//!   settles it, `change::mend`. And what anybody reads of one that was handed in,
+//!   `change::sealed`; with `merge` on beside it, the edits of its files, and the
+//!   one act that publishes it, `change::sealing`. The `skep` command's `change
+//!   new`, `change mend`, `edit-text` and `seal` run it.
 //!   And whose word lets one in: `change::judges`, the form of the record in which a
 //!   project names its judges; `change::whose`, of an account and a change whether
 //!   its yes counts, and why not; and `change::judged`, which of an account's

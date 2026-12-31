@@ -623,7 +623,7 @@ impl Asking {
     /// # Errors
     ///
     /// [`Asking::session`]'s.
-    fn session_with_its_key(&self) -> Result<(Session<'_>, Arc<dyn Signer>), Halt> {
+    pub(super) fn session_with_its_key(&self) -> Result<(Session<'_>, Arc<dyn Signer>), Halt> {
         let Asking { board, store, .. } = self;
         let principal = principal_or_bound(self.principal, store, board)?;
         let key = select_key(self.key_file.as_deref().map(Path::new), store, board, principal, Purpose::Sign)?;

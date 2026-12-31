@@ -166,6 +166,8 @@ pub enum Passing {
     Answered(u16, String),
     /// It goes on whole, and its answer never comes back.
     AnswerLost,
+    /// It goes on whole, and the door gives this answer in the place of its own.
+    AnsweredAfter(u16, String),
     /// It goes nowhere: the connection ends.
     Lost,
     /// It goes on with this body, of the same length, in the place of its own.
@@ -217,7 +219,7 @@ pub fn spawn_behind_a_door(dir: &Path, judge: impl Fn(&str, &[u8]) -> Passing + 
                     Passing::Answered(status, body) => {
                         let _ = write!(client, "HTTP/1.1 {status} answered\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                     }
-                    Passing::On | Passing::With(_) | Passing::AnswerLost => {
+                    Passing::On | Passing::With(_) | Passing::AnswerLost | Passing::AnsweredAfter(..) => {
                         if let Ok(mut server) = TcpStream::connect(("127.0.0.1", upstream)) {
                             let mut answer = Vec::new();
                             if let (true, Ok(mut from), Ok(mut to)) = (waits, client.try_clone(), server.try_clone()) {
@@ -228,13 +230,16 @@ pub fn spawn_behind_a_door(dir: &Path, judge: impl Fn(&str, &[u8]) -> Passing + 
                                     let _ = to.shutdown(Shutdown::Write);
                                 });
                             }
-                            if server.write_all(&request).is_ok() && !matches!(passing, Passing::AnswerLost) {
+                            if server.write_all(&request).is_ok() && !matches!(passing, Passing::AnswerLost | Passing::AnsweredAfter(..)) {
                                 let _ = std::io::copy(&mut server, &mut client);
                             } else {
                                 // It is read to its end, so that what was asked
                                 // has been done before the client is told
                                 // nothing.
                                 let _ = server.read_to_end(&mut answer);
+                                if let Passing::AnsweredAfter(status, body) = &passing {
+                                    let _ = write!(client, "HTTP/1.1 {status} answered\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                                }
                             }
                         }
                     }

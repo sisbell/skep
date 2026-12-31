@@ -927,14 +927,7 @@ impl<'a> Matter<'a> {
     /// stands at a stretch of the positions.
     #[cfg(feature = "tree")]
     pub(crate) fn of_a_record<'t>(place: &'a dyn Fn(Range<u64>) -> Place, things: impl IntoIterator<Item = (u64, Thing<'t>, bool)>, own: &'a OwnSecrets) -> Matter<'a> {
-        let passages = things.into_iter().map(|(at, thing, new)| {
-            let values = Values(vec![match thing {
-                Thing::Text(text) => Stretch::Text(text.to_vec()),
-                Thing::Value(value) => Stretch::Composite(value.to_vec()),
-            }]);
-            Passage { ispan: None, at: Some(at), words: if new { Words::New(values) } else { Words::Beside(values) } }
-        });
-        Matter { of: Of::Record(place), passages: passages.collect(), files: &[], own, token: None }
+        Matter { of: Of::Record(place), passages: passages_of(things), files: &[], own, token: None }
     }
 
     /// Adds the session the act is made under, whose token is looked for too.
@@ -948,6 +941,19 @@ impl<'a> Matter<'a> {
         self.files = files;
         self
     }
+}
+
+/// Returns each of `things` as a passage, where it stands and whether it is new.
+#[cfg(feature = "tree")]
+fn passages_of<'t>(things: impl IntoIterator<Item = (u64, Thing<'t>, bool)>) -> Vec<Passage> {
+    let passage = |(at, thing, new): (u64, Thing<'t>, bool)| {
+        let values = Values(vec![match thing {
+            Thing::Text(text) => Stretch::Text(text.to_vec()),
+            Thing::Value(value) => Stretch::Composite(value.to_vec()),
+        }]);
+        Passage { ispan: None, at: Some(at), words: if new { Words::New(values) } else { Words::Beside(values) } }
+    };
+    things.into_iter().map(passage).collect()
 }
 
 /// What searches one text: the list, or in a test one that fails.
@@ -1782,6 +1788,20 @@ impl Answer {
             }
         }
         Ok(Judged { ispans })
+    }
+
+    /// Returns `ispans` as what this answer judged, where that is `things`, all of them,
+    /// each where it stood and new or not as it was: those that were handed to
+    /// [`Matter::of_a_record`], of which some may be public already.
+    ///
+    /// # Errors
+    ///
+    /// [`Unanswered`] where they are any others.
+    #[cfg(all(feature = "tree", feature = "merge"))]
+    pub(crate) fn over_all<'t>(&self, things: impl IntoIterator<Item = (u64, Thing<'t>, bool)>, ispans: Vec<Value>) -> Result<Judged, Unanswered> {
+        let asked = passages_of(things);
+        let has_files = asked.iter().all(|passage| if let Words::New(values) = &passage.words { self.has_files(values) } else { true });
+        (self.passages == asked && has_files).then_some(Judged { ispans }).ok_or(Unanswered)
     }
 
     /// Returns `ispans` as what this answer judged, for a text of a value a

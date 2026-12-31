@@ -1312,7 +1312,7 @@ pub(crate) fn build_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
     })
 }
 
-/// Refuses `request` where it takes anything of a change that is not handed in, as the
+/// Refuses `request` where it takes anything of a change, as the
 /// enumeration does ([`refuse`]): asked of the version as it would stand, each ispan at
 /// its place in the draft, `at`. Here the links that are switched on are known, and a link
 /// that leads to such a document goes out no more than a passage of it does.
@@ -1329,7 +1329,7 @@ fn nothing_of_a_change(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &
     };
     let leads = |entry: &Entry| Leads { link: e.candidates[entry.candidate].link.clone(), documents: [&entry.from, &entry.to].into_iter().flat_map(led_to).filter(|document| inputs.doc.as_ref() != Some(document)).collect() };
     let links: Vec<Leads> = request.entries.iter().map(leads).collect();
-    refuse(door, p.account, p.own, Goes { into: &inputs.draft, drafts: &drafts, passages: &passages, links: &links })
+    refuse(door, p.account, p.own, Goes { into: &inputs.draft, onto: inputs.doc.as_ref(), drafts: &drafts, passages: &passages, links: &links })
 }
 
 /// Asks the check for secrets of the version `request` would leave standing,

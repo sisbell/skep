@@ -78,10 +78,13 @@
 //! — a change that a stop left half made, shown and settled each way by the printed
 //! lines alone, a word that holds for what its giver saw, a board that keeps little of
 //! its past, and what each command says of such a change; `sealing` drives the thirty-fifth,
-//! `skep seal --dry-run` — what would go out held to git, a secret in each place that one
+//! `skep seal`, as far as `--dry-run` — what would go out held to git, a secret in each place that one
 //! can stand in, what the folder holds otherwise, each refusal, and what moves the digest;
+//! `handing_in` drives the act — what goes out read back by somebody with no account, no
+//! yes and one to another statement, each write stopped and the same line typed again, two
+//! programs at one moment, and what a change that was handed in can still do;
 //! `unsealed` drives the lines that would
-//! let out something of a change that is not handed in — a share of the draft of its new
+//! let out something of a change by hand — a share of the draft of its new
 //! words, a merge that would publish a passage of it — and types the lines that are
 //! given in their place; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
@@ -97,6 +100,7 @@ mod deposit;
 mod dev;
 mod editing;
 mod export;
+mod handing_in;
 mod hint;
 mod hire;
 mod hostile;

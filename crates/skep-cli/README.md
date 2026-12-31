@@ -10,7 +10,7 @@ document, `--publish` lands it as the next version with its record, every
 window part of the merged text answered by name first (`--window`,
 `--leave-out`, `--keep-private` — it answers none for you, and refuses,
 exit 1, naming every part where one is owed, publishing nothing), a passage
-of a change that is not handed in published by no answer (exit 3 before
+of a change published by no answer (exit 3 before
 anything is asked, naming the `--leave-out` that lets the rest go out), the
 draft side's words looked through first for secrets, on this machine: at a
 match, or where something could not be judged, a damaged file among the keys
@@ -61,8 +61,8 @@ revoked); a share revoked (`--revoke`, the reader keeping what it
 fetched); a share made again after a revoke, naming the revocation it
 follows; and `--list`, what you shared, what is shared with you and what
 is privashed on the board. The draft that holds the titles and the new words of
-one's changes of a project, those not handed in, is shared with nobody by itself
-(CHANGE-SETS-1363): the command says why ahead of any statement and any question, prints
+one's changes of a project is shared with nobody by itself (CHANGE-SETS-1418), nor is the
+document of a change that is not handed in (CHANGE-SETS-1380): the command says why ahead of any statement and any question, prints
 this same share for each file's own draft, whose reader finds the new words withheld, and
 ends with exit 3, nothing written. The share gesture's statement is said on stderr
 before the act — what the grant reaches, its history, that skep has not
@@ -739,8 +739,8 @@ typed in one, it gives the line that writes the change there, `skep export --cha
 Before it writes it says the title, the project and the account whose name the change
 bears; the changes that this account has open there; who can read it all the same,
 which is the accounts above and beneath, whoever runs the board, and each account that
-a share of the whole account reaches; and that this build can neither seal nor land
-one. Where there is such a share it waits for a yes, the word `begin` typed at a
+a share of the whole account reaches; and how long hidden holds, which is until its seal
+and not until it lands (CHANGE-SETS-1379). Where there is such a share it waits for a yes, the word `begin` typed at a
 terminal or `--yes=<digest>` (CHANGE-SETS-1361). It is refused in a private look, on a
 project that follows a git branch by the record of its current state, and on one whose
 import has not ended. Once it is begun it gives the line for a first edit.
@@ -752,42 +752,72 @@ no answer comes to a write it goes out once more under the same `id`, and the la
 is then looked for; a start that is stopped leaves private words that nothing lists,
 and the same line begins one.
 
-`seal --dry-run` shows what handing in a change would make public, before anything is
-(SOURCE-CLIENT-1144, SOURCE-CLIENT-1235). `skep seal --dry-run -m <summary>` is typed in
-the folder of the change, or with `--change <change>`; the summary has one line or
-several. Without `--dry-run` it is refused as not built yet. It writes nothing, neither
-on the board nor in the folder.
+`seal` hands a change in: it publishes the change, whole and for good, for somebody else
+to read and judge (SOURCE-CLIENT-1144). `skep seal -m <summary>` is typed in the folder
+of the change, or with `--change <change>`; the summary has one line or several.
 
-Stdout is one statement. First stands what would go out as it would stand: the account,
-the title, the summary, the project, the state beneath, and each file with how many
-lines come in, go out and move (CHANGE-SETS-1019). The figures are git's: what comes in
-is what git shows by a `+`, what goes out by a `-`, and a line that moves is one of
-each, told by its words alone. A file that was edited and reads as the state has it is named, and nothing of it
-goes out. Then it says that everybody could read all of it for good, and in how many
-publications (CHANGE-SETS-1027); what comes after a seal (CHANGE-SETS-1047); what the
-check for secrets found, in each new word with the line that it stands on, in the title
-and in the summary; and the digest of all that would go public, which moves with
-nothing else (CHANGE-SETS-1364).
+It says first all that would be public, in one statement. What would go out stands first,
+as it would stand: the account, the title, the summary, the project, the state beneath,
+and each file with how many lines come in, go out and move, and which moved
+(CHANGE-SETS-1019). The figures are git's: what comes in is what git shows by a `+`, what
+goes out by a `-`, and a line that moves is one of each, told by its words alone. A file
+that was edited and reads as the state has it is named, and nothing of it goes out. The
+link by which everybody finds the change from its project is named, with the public page
+that keeps this account's links for the project, which is made where there is none
+(CHANGE-SETS-1281). Then it says that everybody could read all of it for good, and in how
+many publications (CHANGE-SETS-1027); before the first seal, that the change is public from
+then on while the project still has what it mends, and when the project's lander last put
+anything in (CHANGE-SETS-1381); what comes after a seal (CHANGE-SETS-1047,
+CHANGE-SETS-1365); what the check for secrets found, in each new word with the line that
+it stands on, in the title and in the summary; and the digest of all that would go public,
+which moves with nothing else (CHANGE-SETS-1364).
 
-Last stands all that speaks against a seal now (CHANGE-SETS-1369): a later state of the
-project; that this build lands no change; that nothing was run over it; and, in the
-project's folder, two things that are told apart (CHANGE-SETS-1021): each file that was
-edited there by hand and is not so in the change, and each whose words in the change are
-not in the folder, since they were edited after its last `export`. What was tested there
-is then not what goes out, and the line that brings the folder level is given. Neither
-refuses anything (CHANGE-SETS-1022). Files that are new in the folder are not looked
-for, which is said.
+Last stands all that speaks against a seal now (CHANGE-SETS-1369): that it ends the seal
+before it, which can then never land (CHANGE-SETS-1368); a later state of the project;
+that this build lands no change; that nothing was run over it; and, in the project's
+folder, two things that are told apart (CHANGE-SETS-1021): each file that was edited there
+by hand and is not so in the change, and each whose words in the change are not in the
+folder, since they were edited, or put back, after its last `export`. What was tested
+there is then not what goes out, and the line that brings the folder level is given.
+Neither refuses anything (CHANGE-SETS-1022). Files that are new in the folder are not
+looked for, which is said.
+
+**The yes** is given to that very statement: the word `seal`, typed at a terminal, or
+`--yes=<digest>`. Off a terminal with neither the statement is printed on stdout and the
+line ends 3. Where anything that would be public is another by the yes, or a newer seal
+stands, nothing goes out and the statement is said anew. `--dry-run` says it, asks
+nothing and writes nothing.
+
+**What it prints** once the change is handed in is `sealed` and the address of the seal,
+one version of a public page of the change's own (SOURCE-CLIENT-1722). Stderr says what is
+public now, by what link it is found, what was edited meanwhile and is in no seal
+(CHANGE-SETS-1028), whether the change can still land as it is sealed, and what can be
+done. The drafts stay private and as they were. Sealed again, the change gets a newer
+version, in which nothing stands that it has no longer; with nothing edited and the same
+summary the line prints `stands` and the seal's address, and writes nothing
+(CHANGE-SETS-1195).
+
+**A stop leaves the whole seal or none.** The same line with the same yes finds the seal
+where it went out, asks for no second yes and names what was edited since; and else hands
+the change in. Where no answer came, or the board has halted, it says that this is not
+known and ends 4. An empty public page that a stop left behind is named where the line
+knows of it.
 
 What a seal would refuse is refused with exit 3 and its cause: a change that is not
-whole, that has nothing in it, that needs more than one publication, that holds
-something this build does not know or words of a document that is not public, that is
-another account's, and one on a project that follows a git branch. A secret is told by
-its kind and its place, never by its words, with what can be done: the statement is
-printed all the same, a title or a summary that holds one is not spelled, no digest is
-given, and it ends 3. With `--json` it is one document, whose `outcome` is `foreseen`,
-`secret` or `refused`, with `is`, the cause of a refusal; `files`, each with its
-`lines`; `checked`; `digest`; `folder`, with `edited_by_hand`, `behind_the_change` and
-`level`; and `against`.
+whole, with the lines that settle it, that has nothing in it, that needs more than one publication, that has a merge in
+it, that holds something this build does not know or words of a document that is not
+public, that is another account's, and one on a project that follows a git branch. A
+secret is told by its kind and its place, never by its words, with what can be done: the
+statement is printed all the same, a title or a summary that holds one is not spelled, no
+digest is given, and it ends 3.
+
+With `--json` it is one document, whose `outcome` is `sealed`; `stands`; `foreseen`, at
+`--dry-run`; `waits_for_a_yes`; `restated`; `secret`; `refused`, with `is`, the cause; or
+`not_known`. A statement has `files`, each with its `lines`; `checked`; `digest`;
+`ends_the_seal`, the seal before it; `folder`, with `edited_by_hand`, `behind_the_change`
+and `level`; and `against`. An answer has `seal`, `edition`, `document_of_links`,
+`in_no_seal`, each file that was edited since with its `lines`, and
+`can_land_over_the_current_state`.
 
 `allow` lets one exact value past the check for secrets, where it is no secret
 or is a dead one (SOURCE-CLIENT-1687). `skep allow <draft>`, by the draft's

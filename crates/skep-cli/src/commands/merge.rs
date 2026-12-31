@@ -272,7 +272,7 @@ use skep_client::merge::gate::{self, Came, Open};
 use skep_client::merge::settle::{is_the_head, Reading, Recorded, State};
 use skep_client::merge::told::{self, Told};
 use skep_client::merge::{
-    baseless_landing, compose, head_of, journal, land, landed_draft, publishes_no_change, put_aside, record_published,
+    baseless_landing, compose, head_of, into_no_change, journal, land, landed_draft, publishes_no_change, put_aside, record_published,
     replaced, side_of_no_change, standing_landing, undo, unwithdraw, withdraw, Answers, Choice, Family, Flag, Gap, GapId, GapKind, Inputs, Landed,
     Landing, Merged, Merger, Misfit, NoUndo, Options, Placement, Record, RecordLanding, Refusal,
     Replaced, Resolution, ResolvedBy, Side, SideIx, SideState, SupersedeCause, Undone, Unwithdrawn,
@@ -468,10 +468,14 @@ fn run(
         side_named(side, base.as_ref()),
         board.dialed()
     ));
-    // Nothing of a change that is not handed in goes out by a merge, and that is told
+    // Nothing of a change goes out by a merge, and that is told
     // before anything is composed or asked (CHANGE-SETS-1363).
     if let Some(Land::Publish(_)) = landing {
         side_of_no_change(board, merger, doc, side).map_err(|r| refused(r, Step::Publish))?;
+    }
+    // Nor does a merge go into a change, which is told before it too.
+    if let Some(Land::Into(into)) = landing {
+        into_no_change(board, merger, into).map_err(|r| refused(r, Step::Draft))?;
     }
     let inputs = Inputs {
         doc: doc.clone(),
@@ -571,6 +575,10 @@ fn run(
         Some(Land::New) => earlier.clone(),
         Some(Land::Publish(_)) | None => None,
     };
+    // An earlier landing of this merge can stand in a draft of a change.
+    if let (Some(Land::New), Some(into)) = (landing, &into) {
+        into_no_change(board, merger, into).map_err(|r| refused(r, Step::Draft))?;
+    }
     let mut kept = None;
     if let Some(into) = &into {
         if let Some(mark) = carried(board, token, into, &composed)? {

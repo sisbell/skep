@@ -634,13 +634,17 @@ pub enum Refusal {
     /// a project's words are gathered in, which no hand does by itself
     /// (CHANGE-SETS-1218). It is met before the merge sends anything, so nothing of it
     /// can have landed. Where it is not known whether the merge would publish anything of
-    /// a change that is not handed in, it is said here too.
+    /// a change, it is said here too.
     OfAProject(Halt),
-    /// The merge would publish something of a change that is not handed in, of which
+    /// The merge would publish something of a change, of which
     /// nothing goes out by hand (CHANGE-SETS-1363): one of its sides is a document of
     /// the change, or a passage of the merged text was written in one. It is met before
     /// the merge sends anything.
     OfAChange(Box<KeptIn>),
+    /// The merge would go into a draft of a change, which is not built yet: it would take
+    /// the edits of the change out, and a place that it leaves open would be handed in
+    /// with it. It is met before anything of the merge is written.
+    IntoAChange(Box<KeptIn>),
 }
 
 /// Why an undo has nothing to take back ([`Refusal::NothingToUndo`]).
@@ -845,6 +849,7 @@ impl fmt::Display for Refusal {
             }
             Refusal::SessionEnded(h) | Refusal::Halt(h) | Refusal::OfAProject(h) => h.fmt(f),
             Refusal::OfAChange(kept) => f.write_str(&kept.said_of_a_merge()),
+            Refusal::IntoAChange(kept) => f.write_str(&kept.said_of_a_merge_into_it()),
         }
     }
 }

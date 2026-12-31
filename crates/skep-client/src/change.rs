@@ -2,9 +2,11 @@
 //!
 //! A change is one piece of work on a project's files, its maker's alone until it is
 //! sealed (`one-change.md`). In this build one is begun, hidden, its files are edited by
-//! exact words (the module `edit`), and what its seal would make public is told (the
-//! module `foreseen`); nothing here publishes a word, and what is asked for by hand lets
-//! none of it out ([`unsealed`](crate::unsealed)).
+//! exact words (the module `edit`), what its seal would make public is told (the module
+//! `foreseen`), and it is handed in (the module `sealing`), which alone publishes
+//! anything of it: what is asked for by hand lets none of it out
+//! ([`unsealed`](crate::unsealed)). What a seal says anybody reads (the module
+//! [`sealed`]).
 //!
 //! **What a change stands in.** Three things, each a private one of its maker's:
 //!
@@ -95,6 +97,9 @@ pub mod foreseen;
 pub mod judged;
 pub mod judges;
 pub mod mend;
+pub mod sealed;
+#[cfg(feature = "merge")]
+pub mod sealing;
 pub mod whole;
 pub mod whose;
 
@@ -322,6 +327,26 @@ impl Kept {
     }
 }
 
+impl Kept {
+    /// Writes into the change's document that `edition` is its edition, against the
+    /// position at which the document was read (CODE-ORGANIZATION-1124). No entry of a file
+    /// is written.
+    ///
+    /// # Errors
+    ///
+    /// As [`Kept::enter`]'s.
+    #[cfg(feature = "merge")]
+    pub(crate) fn names_edition(&self, board: &Board, token: &Token, edition: &str) -> Result<(), NotEntered> {
+        let head = Document { edition: Some(edition.to_string()), files: Vec::new(), ..self.document.clone() };
+        Document::of(&[Some(head.head().into_bytes())]).map_err(NotEntered::Fault)?;
+        let change = frames::minted_atoms(1, 1, &[head.head()]);
+        write(board, token, &frames::edit(&self.address, &[change], self.as_of, Some(&id()))).map(drop).map_err(|unwritten| match unwritten {
+            Unwritten::Refused(rejection, _) if rejection.code() == "arrangement_moved" => NotEntered::Moved,
+            unwritten => NotEntered::Unwritten(unwritten),
+        })
+    }
+}
+
 /// Why nothing was entered in a change, or it is not known whether anything was.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NotEntered {
@@ -358,8 +383,8 @@ pub enum NoTitle {
 /// Finds the changes that `account` has open on the project `tree`, in the order that
 /// they were begun (CODE-ORGANIZATION-1142).
 ///
-/// In this build a change that was begun stays open: nothing seals one, lands one or
-/// gives one up.
+/// In this build a change that was begun stays open, one that was handed in too: nothing
+/// lands one or gives one up.
 ///
 /// **Cost.** One query; for each change two reads, more only at more files than one
 /// answer holds, and one for its title.
@@ -607,7 +632,7 @@ pub struct Stopped {
 pub fn begin(board: &Board, token: &Token, reader: &Reader<'_>, plan: &Plan) -> Result<Begun, Stopped> {
     let mut left = false;
     let staged = staged_title(board, token, reader, plan, &mut left).and_then(|title| {
-        let document = Document { state: plan.state.clone(), title, files: Vec::new() };
+        let document = Document { state: plan.state.clone(), title, edition: None, files: Vec::new() };
         let (address, at) = mint(board, token, &plan.account, &mut left)?;
         let values = document.values();
         let head: Vec<Content<'_>> = values.iter().map(|value| Content::Atom(value)).collect();
@@ -645,10 +670,16 @@ fn staged_title(board: &Board, token: &Token, reader: &Reader<'_>, plan: &Plan, 
 
 /// Puts `words` behind what stands in the staging draft `draft`, and returns where they
 /// stand (CODE-ORGANIZATION-1129).
-///
-/// The write is made again where another run of the account wrote there first.
 fn types(board: &Board, token: &Token, reader: &Reader<'_>, draft: &str, words: &[u8], left: &mut bool) -> Result<StoredIspan, Unwritten> {
     let words_are = std::str::from_utf8(words).map_or(Content::Bytes(words), Content::Text);
+    types_all(board, token, reader, draft, &[words_are], words.len() as u64, left)
+}
+
+/// Puts `contents`, which have `width` positions, behind what stands in the staging draft
+/// `draft`, by one write, and returns where they stand.
+///
+/// The write is made again where another run of the account wrote there first.
+fn types_all(board: &Board, token: &Token, reader: &Reader<'_>, draft: &str, contents: &[Content<'_>], width: u64, left: &mut bool) -> Result<StoredIspan, Unwritten> {
     let mut tries = 0;
     loop {
         let (count, as_of) = stands(reader, draft).map_err(|refusal| match refusal {
@@ -657,12 +688,12 @@ fn types(board: &Board, token: &Token, reader: &Reader<'_>, draft: &str, words: 
             refusal => Unwritten::Failed(Halt::face("the draft for new words was not read", refusal.to_string(), "type the same line again")),
         })?;
         tries += 1;
-        match write(board, token, &frames::insert_values(draft, count + 1, std::slice::from_ref(&words_are), as_of, Some(&id()))) {
+        match write(board, token, &frames::insert_values(draft, count + 1, contents, as_of, Some(&id()))) {
             Ok(answer) => {
                 *left = true;
                 let first = acked_addr(&answer).and_then(|address| address.rsplit_once('.')).and_then(|(chain, first)| Some((chain.to_string(), first.parse().ok()?)));
                 let (chain, first) = first.ok_or_else(|| Unwritten::Unknown("its answer names no address".to_string()))?;
-                return Ok(StoredIspan { chain, first, width: words.len() as u64 });
+                return Ok(StoredIspan { chain, first, width });
             }
             // Another run of this account wrote there between the read and the write.
             Err(Unwritten::Refused(rejection, _)) if rejection.code() == "arrangement_moved" && tries < TRIES => {}

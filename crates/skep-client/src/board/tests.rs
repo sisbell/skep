@@ -422,6 +422,7 @@ fn every_type_constant_is_the_tables_row_of_its_name() {
         ("T_DECLINED", frames::T_DECLINED, "declined"),
         ("T_ASKED", frames::T_ASKED, "asked"),
         ("T_SEALED_FOR", frames::T_SEALED_FOR, "sealed-for"),
+        ("T_FOR_TREE", frames::T_FOR_TREE, "for-tree"),
     ];
     let declared: Vec<&str> = include_str!("frames.rs")
         .lines()

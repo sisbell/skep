@@ -192,7 +192,8 @@ use skep_client::halt::Halt;
 use skep_client::search::{QueryTooLong, SearchOpts, QUERY_BOUND};
 use skep_client::sheet::render_inert;
 use skep_client::store::{FileStore, KeyFacts};
-use skep_client::unsealed::{no_staging_draft, said_not_known, KeptIn, NoShare, Of, Unknown};
+use skep_client::publication::Fault;
+use skep_client::unsealed::{no_link_to, no_share_of_a_change, no_version_by_hand, said_not_known, KeptIn, LinkEnds, NoShare, Of, Unknown};
 use skep_client::Origin;
 
 use crate::dev_arm::DevArm;
@@ -2129,8 +2130,11 @@ impl Shell {
     /// A link that would open a whole account to every account is refused too
     /// ([`whole_account_opened`]), as `skep share` refuses it, and so is one that would
     /// open the draft that holds the new words of one's changes
-    /// ([`Shell::no_staging_draft_opened`]). Only for a link that would share a document
-    /// is anything read.
+    /// ([`Shell::nothing_of_a_change_opened`]), or the document of a change that was not
+    /// handed in. So are the board's own `version` of a page on which the caller handed a
+    /// change in ([`Shell::no_version_of_a_change`]), and a public link that leads from or to
+    /// a private document of a change ([`Shell::no_link_to_a_change`]). Only for these is
+    /// anything read.
     ///
     /// # Errors
     ///
@@ -2159,25 +2163,71 @@ impl Shell {
             return Err(Refusal::shell(Name::WHOLE_ACCOUNT_TO_EVERYONE, json!({"op": op, "account": account})));
         }
         for document in documents_opened(frame) {
-            self.no_staging_draft_opened(session, op, &document)?;
+            self.nothing_of_a_change_opened(session, op, &document)?;
         }
-        Ok(())
+        self.no_version_of_a_change(session, frame)?;
+        self.no_link_to_a_change(session, frame)
+    }
+
+    /// Refuses the board's own `version` where it would add one to a page on which the
+    /// caller handed a change in: each version there is a seal (CHANGE-SETS-1362). A copy of
+    /// another account's page is a new document, and is let by.
+    ///
+    /// # Errors
+    ///
+    /// Returns `of_a_change`, `change_not_known`, `unreachable`, and `session_died`.
+    fn no_version_of_a_change(&self, session: &SessionEntry, frame: &Value) -> Result<(), Refusal> {
+        let Some(source) = frame["d_src"].as_str().filter(|_| frame["op"] == "version").and_then(parse_address) else { return Ok(()) };
+        let account = session.facts.account.as_deref().unwrap_or("");
+        no_version_by_hand(&session.board, &session.token, account, &source).map_err(|fault| self.of_a_change_by_hand(session, "version", fault, |kept| kept.said().replacen("Nothing was published by this", "No version was made by this", 1), "no version was made by this"))
+    }
+
+    /// Refuses a link that would be public and leads from or to a private document of a
+    /// change (CHANGE-SETS-1011), in whichever form its ends are given.
+    ///
+    /// # Errors
+    ///
+    /// Returns `of_a_change`, `change_not_known`, `unreachable`, and `session_died`.
+    fn no_link_to_a_change(&self, session: &SessionEntry, frame: &Value) -> Result<(), Refusal> {
+        let op = frame["op"].as_str().unwrap_or("");
+        let Some(named) = led_to(frame) else { return Ok(()) };
+        let account = session.facts.account.as_deref().unwrap_or("");
+        no_link_to(&session.board, &session.token, account, &named).map_err(|fault| self.of_a_change_by_hand(session, op, fault, KeptIn::said_of_a_link, "no link was written"))
+    }
+
+    /// Returns the refusal of a frame that would do by hand what no hand does with a
+    /// change, `said` its words and `undone` what is not done where that is not known. A
+    /// board that gave no answer is told as `unreachable`, as at every other read.
+    fn of_a_change_by_hand(&self, session: &SessionEntry, op: &str, fault: Fault, said: impl Fn(&KeptIn) -> String, undone: &str) -> Refusal {
+        match fault {
+            Fault::OfAChange(kept) => {
+                let mut refusal = of_a_change(&kept, said(&kept));
+                if let Refusal::Shell { detail, .. } = &mut refusal {
+                    detail["op"] = json!(op);
+                }
+                refusal
+            }
+            Fault::ChangeNotKnown { unreachable: Some(dial), .. } => Refusal::Unreachable(*dial),
+            Fault::ChangeNotKnown { document, why, .. } => Refusal::shell(Name::CHANGE_NOT_KNOWN, json!({"op": op, "doc": document.to_string(), "why": said_not_known(&document, &why, undone)})),
+            _ => self.died(session),
+        }
     }
 
     /// Refuses a link that would share `document` by itself where that is the draft into
-    /// which its account types the new words of its changes (CHANGE-SETS-1363), as
-    /// `skep share` refuses it.
+    /// which its account types the new words of its changes (CHANGE-SETS-1418), or the
+    /// document of a change that was not handed in (CHANGE-SETS-1380), as `skep share`
+    /// refuses it.
     ///
     /// # Errors
     ///
     /// Returns `of_a_change`, `change_not_known`, and `session_died` where the read met
     /// the death signal.
-    fn no_staging_draft_opened(&self, session: &SessionEntry, op: &str, document: &Address) -> Result<(), Refusal> {
-        no_staging_draft(&session.board, &session.token, document).map_err(|refused| match refused {
-            NoShare::Staging(refused) => {
+    fn nothing_of_a_change_opened(&self, session: &SessionEntry, op: &str, document: &Address) -> Result<(), Refusal> {
+        no_share_of_a_change(&session.board, &session.token, document).map_err(|refused| match refused {
+            NoShare::Refused(refused) => {
                 let drafts = refused.drafts.as_ref().map(|drafts| drafts.iter().map(|one| json!({"change": one.change, "file": one.file, "path": one.path, "draft": one.draft})).collect::<Vec<_>>());
                 let why = refused.said(&|draft| format!("the same {op} with {draft} in its `from`"));
-                Refusal::shell(Name::OF_A_CHANGE, json!({"op": op, "doc": document.to_string(), "is": "staging", "drafts": drafts, "unknown": unknown_json(&refused.unknown), "why": why}))
+                Refusal::shell(Name::OF_A_CHANGE, json!({"op": op, "doc": document.to_string(), "is": if refused.is_a_change { "change" } else { "staging" }, "drafts": drafts, "unknown": unknown_json(&refused.unknown), "why": why}))
             }
             NoShare::NotKnown { document, why } => Refusal::shell(Name::CHANGE_NOT_KNOWN, json!({"op": op, "doc": document.to_string(), "why": said_not_known(&document, &why, "nothing was shared by this")})),
             NoShare::SessionEnded => self.died(session),
@@ -2872,6 +2922,39 @@ fn documents_opened(frame: &Value) -> Vec<Address> {
     out
 }
 
+/// Returns what a write of a link names, whatever form its ends are given in; `None` for a
+/// write that makes none.
+///
+/// It is homed where the frame says, an `edit_link` in the homes of its two links. An end in
+/// the form of a place, `{source, span}`, is told with its place, since the board stores the
+/// words that stand there.
+///
+/// A grant is a share, and its own refusal answers for it ([`documents_opened`]): a file's
+/// draft of a change can be shared.
+fn led_to(frame: &Value) -> Option<LinkEnds> {
+    let (link, homes, links) = match frame["op"].as_str() {
+        Some("make_link" | "emit") => (frame, vec![&frame["home"]], Vec::new()),
+        Some("edit_link") => (&frame["successor"], vec![&frame["d_s"], &frame["d_a"]], vec![&frame["original"]]),
+        Some("assert_sup") => (&Value::Null, vec![&frame["home"]], vec![&frame["old"], &frame["new"]]),
+        _ => return None,
+    };
+    let types = named_in(&link["ty"]);
+    if !types.is_empty() && types.iter().all(|ty| ty.to_string() == T_GRANT) {
+        return None;
+    }
+    let addresses = |values: Vec<&Value>| values.into_iter().filter_map(Value::as_str).filter_map(parse_address).collect::<Vec<Address>>();
+    let mut named = LinkEnds { homes: addresses(homes), documents: addresses(links), places: Vec::new() };
+    for end in [&link["from"], &link["to"], &link["ty"]] {
+        named.documents.extend(named_in(end));
+        for place in [end, &end["resolve"]].into_iter().filter_map(Value::as_array).flatten() {
+            let Some(source) = place["source"].as_str().and_then(parse_address) else { continue };
+            let ordinal = |member: &str| place["span"][member].as_str().and_then(|text| text.rsplit('.').next()?.parse::<u64>().ok());
+            named.places.push((source, ordinal("start").zip(ordinal("width"))));
+        }
+    }
+    Some(named)
+}
+
 /// Returns the addresses that an end of a link names, in each form an end is given in: a
 /// list of addresses, a list of spans by their starts, under its name or bare, or one
 /// address alone.
@@ -2880,18 +2963,19 @@ fn named_in(end: &Value) -> Vec<Address> {
     lists.chain(std::iter::once(end)).filter_map(|one| one.as_str().or_else(|| one["start"].as_str())).filter_map(parse_address).collect()
 }
 
-/// Returns the refusal of what would go out of a change that is not handed in, `why` the
-/// words that say it.
+/// Returns the refusal of what would be done by hand with a change, `why` the words that say
+/// it.
 pub(super) fn of_a_change(kept: &KeptIn, why: String) -> Refusal {
     let is = match kept.of {
         Of::Staging { .. } => "staging",
         Of::Change { .. } => "change",
         Of::File { .. } => "file",
         Of::NotKnown { .. } => "not_known",
+        Of::Edition { .. } => "edition",
     };
     let passages: Vec<Value> = kept.quoted.iter().flat_map(|quoted| &quoted.places).map(|(ordinal, width)| json!({"ordinal": ordinal, "width": width})).collect();
     let draft = kept.quoted.as_ref().map(|quoted| quoted.draft.to_string());
-    Refusal::shell(Name::OF_A_CHANGE, json!({"doc": kept.document.to_string(), "is": is, "owner": kept.owner, "draft": draft, "passages": passages, "link": kept.link.as_ref().map(ToString::to_string), "unknown": unknown_json(&kept.unknown), "why": why}))
+    Refusal::shell(Name::OF_A_CHANGE, json!({"doc": kept.document.to_string(), "is": is, "owner": kept.owner, "draft": draft, "passages": passages, "link": kept.link.as_ref().map(ToString::to_string), "published_in": kept.published_in, "unknown": unknown_json(&kept.unknown), "why": why}))
 }
 
 /// Returns the changes that are not known whole as an answer names them.

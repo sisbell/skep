@@ -13,9 +13,15 @@
 //! | member | JSON type | what it says |
 //! |---|---|---|
 //! | `type` | string | `works-on`, the kind of the link that leads from the document to the project ([`TYPE`]) |
-//! | `schema` | number | the form of this document, `1` ([`SCHEMA`]) |
+//! | `schema` | number | the form of this document, `1` ([`SCHEMA`]), or `2` once the change was handed in ([`HANDED_IN`]) |
 //! | `state` | string | the state of the project that the change is over, by its snapshot's address (CODE-ORGANIZATION-1119) |
 //! | `title` | object | where the change's title stands in its maker's staging draft (CODE-ORGANIZATION-1129): `address`, a string, its first position, and `width`, a number, how many positions it has |
+//! | `edition` | string | at schema `2` alone: the change's edition, the public document whose versions are its seals (CODE-ORGANIZATION-1124) |
+//!
+//! A change that was never handed in has no edition, and its document stands at schema `1`,
+//! which every build reads. The head is written anew once its first seal stands, and is
+//! `2` from then on: a build that knows `1` alone then names what it met, and writes
+//! nothing in the change.
 //!
 //! **An entry of a file** says which file is edited, and where:
 //!
@@ -48,8 +54,11 @@ use crate::sheet::shown;
 /// The `type` of the head: the kind of the link that leads from the document.
 pub const TYPE: &str = "works-on";
 
-/// The number of the one schema that this build writes and reads.
+/// The number of the schema of a change that was not handed in.
 pub const SCHEMA: u64 = 1;
+
+/// The number of the schema of one that was: its head names the edition.
+pub const HANDED_IN: u64 = 2;
 
 /// The `type` of an entry of a file.
 pub const ENTRY: &str = "file";
@@ -61,6 +70,8 @@ pub struct Document {
     pub state: String,
     /// Where its title stands in the maker's staging draft.
     pub title: StoredIspan,
+    /// The change's edition, once it was handed in and that is written here.
+    pub edition: Option<String>,
     /// The files that it edits, each once.
     pub files: Vec<File>,
 }
@@ -121,7 +132,7 @@ impl fmt::Display for Fault {
             Met::NoObject => f.write_str("it holds a value that is no JSON object")?,
             Met::Type(Some(ty)) => write!(f, "it holds a record of the type `{}`", said(ty))?,
             Met::Type(None) => f.write_str("it holds a record that names no `type`")?,
-            Met::Schema(Some(schema)) => write!(f, "its schema is `{}`, and this build knows {SCHEMA} alone", said(schema))?,
+            Met::Schema(Some(schema)) => write!(f, "its schema is `{}`, and this build knows {SCHEMA} and {HANDED_IN} alone", said(schema))?,
             Met::Schema(None) => f.write_str("it names no `schema`")?,
             Met::Member(name) => write!(f, "it has a member `{}`", said(name))?,
             Met::Lacks(name) => write!(f, "it lacks the member `{name}`")?,
@@ -139,9 +150,10 @@ impl Document {
         std::iter::once(self.head()).chain(self.files.iter().map(File::value)).collect()
     }
 
-    fn head(&self) -> String {
+    pub(crate) fn head(&self) -> String {
         let title = format!(r#"{{"address":{},"width":{}}}"#, json!(format!("{}.{}", self.title.chain, self.title.first)), self.title.width);
-        format!(r#"{{"type":{},"schema":{SCHEMA},"state":{},"title":{title}}}"#, json!(TYPE), json!(self.state))
+        let (schema, edition) = self.edition.as_ref().map_or_else(|| (SCHEMA, String::new()), |edition| (HANDED_IN, format!(r#","edition":{}"#, json!(edition))));
+        format!(r#"{{"type":{},"schema":{schema},"state":{},"title":{title}{edition}}}"#, json!(TYPE), json!(self.state))
     }
 
     /// Reads the document that holds `values`, `None` in the place of a position
@@ -154,7 +166,7 @@ impl Document {
     /// they are.
     pub fn of(values: &[Option<Vec<u8>>]) -> Result<Document, Fault> {
         let Some((head, entries)) = values.split_first() else { return Err(Fault { position: 1, met: Met::Nothing }) };
-        let Document { state, title, .. } = head_of(head.as_deref()).map_err(|met| Fault { position: 1, met })?;
+        let Document { state, title, edition, .. } = head_of(head.as_deref()).map_err(|met| Fault { position: 1, met })?;
         let (mut files, mut met) = (Vec::with_capacity(entries.len()), BTreeSet::new());
         for (k, entry) in entries.iter().enumerate() {
             let fault = |met| Fault { position: k as u64 + 2, met };
@@ -166,7 +178,7 @@ impl Document {
             }
             files.push(file);
         }
-        Ok(Document { state, title, files })
+        Ok(Document { state, title, edition, files })
     }
 }
 
@@ -174,15 +186,21 @@ impl Document {
 fn head_of(value: Option<&[u8]>) -> Result<Document, Met> {
     let bytes = value.ok_or(Met::NoValue)?;
     let head = object_of(bytes, TYPE)?;
-    match &head["schema"] {
+    let schema = match &head["schema"] {
         Value::Null => return Err(Met::Schema(None)),
-        schema if schema.as_u64() == Some(SCHEMA) => {}
-        schema => return Err(Met::Schema(Some(schema.to_string()))),
-    }
-    let [state, title] = members(&head, ["state", "title"], &["type", "schema"])?;
+        schema => schema.as_u64().filter(|schema| [SCHEMA, HANDED_IN].contains(schema)).ok_or_else(|| Met::Schema(Some(schema.to_string())))?,
+    };
+    let (state, title, edition) = if schema == HANDED_IN {
+        let [state, title, edition] = members(&head, ["state", "title", "edition"], &["type", "schema"])?;
+        (state, title, Some(edition))
+    } else {
+        let [state, title] = members(&head, ["state", "title"], &["type", "schema"])?;
+        (state, title, None)
+    };
     let state = state.as_str().filter(|state| is_a_link(state)).ok_or(Met::Value("state"))?.to_string();
     let title = title_of(title).ok_or(Met::Value("title"))?;
-    let document = Document { state, title, files: Vec::new() };
+    let edition = edition.map(|edition| edition.as_str().filter(|text| own_document(text).as_deref() == Some(*text)).map(str::to_string).ok_or(Met::Value("edition"))).transpose()?;
+    let document = Document { state, title, edition, files: Vec::new() };
     if document.head().as_bytes() == bytes { Ok(document) } else { Err(Met::Spelling) }
 }
 

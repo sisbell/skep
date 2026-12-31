@@ -501,7 +501,8 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// and `--since`, `--tree` and `--change`; and `change`'s is its
 /// operand, what is done, `new` or `mend`, and `-m`, the title, `--tree`, `--for`,
 /// `--yes` and `--hidden` of the one, and `--change`, `--keep` or `--anew`, and `--as-of`
-/// of the other. An operand is the one argument
+/// of the other; and `seal`'s is `-m`, the summary, `--tree`, `--change`, and `--yes`
+/// apart from `--dry-run`. An operand is the one argument
 /// a command takes with no flag before it: the thing its verb acts on, read
 /// where a row names one and refused a second. That a side and `--doc` are
 /// required at `merge`, a reader at `share`, the draft and `--at` at `restore`, the board
@@ -776,14 +777,19 @@ const GRAMMAR: [Row<Command>; 35] = [
             Form::Instead("--label", NO_LABEL),
         ],
     },
-    // Without `--dry-run` it is refused as not built, so there is no `--yes` yet.
     Row {
         command: Command::Seal,
         operands: &[],
-        once: &["-m", "--tree", "--change"],
+        once: &["-m", "--tree", "--change", "--yes"],
         repeated: &[],
         switches: &["--dry-run"],
-        forms: &[Form::Instead("--at", "a change is sealed over the state that it was begun over"), Form::Instead("--label", NO_LABEL)],
+        forms: &[
+            Form::Joined("--yes", "it names the statement that it answers, as `--yes=<digest>`, by the digest that is given with it"),
+            // It hands nothing in, and asks for no yes.
+            Form::Apart("--yes", "--dry-run"),
+            Form::Instead("--at", "a change is sealed over the state that it was begun over"),
+            Form::Instead("--label", NO_LABEL),
+        ],
     },
     // No `--yes`: it would be a word an agent gives itself (SOURCE-CLIENT-1689).
     Row {

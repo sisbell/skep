@@ -1,12 +1,22 @@
-//! What belongs to a change that is not handed in, and is let out by no act by hand.
+//! What belongs to a change, and what no act by hand does with it.
 //!
-//! A change of a project is its maker's alone until it is sealed: no word of it is
-//! public before, nor which files it touches (CHANGE-SETS-1006), and nothing public
-//! says that a hidden one stands (CHANGE-SETS-1011). So a publication asked for by hand
-//! takes nothing from it, and the draft that its new words are typed into is shared
-//! with nobody by itself (CHANGE-SETS-1363). This module says which documents those
-//! are, and what whoever is stopped is told; the publication, the merge that publishes
-//! and the share each ask it, ahead of whatever they say and ask.
+//! A change of a project is its maker's alone until it is handed in, by `skep seal`: no
+//! word of it is public before, nor which files it touches (CHANGE-SETS-1006), and nothing
+//! public says that a hidden one stands (CHANGE-SETS-1011). So by hand
+//!
+//! - no publication takes anything from it, before its seal or after: what was edited
+//!   since is in no seal yet, and other changes stand in the same draft of new words
+//!   (CHANGE-SETS-1363);
+//! - no version is added to the public page on which it was handed in, by a publication, a
+//!   merge or the board's own `version` ([`Of::Edition`], CHANGE-SETS-1362);
+//! - the draft of new words is shared with nobody by itself (CHANGE-SETS-1418), and neither
+//!   is the change's document before its first seal (CHANGE-SETS-1380);
+//! - no public link leads to one of its private documents before its first seal, nor to the
+//!   draft of new words at any time ([`no_link_to`]);
+//! - no merge goes into one of its drafts ([`into_no_change`]).
+//!
+//! This module says which documents those are, and what whoever is stopped is told; each
+//! of those acts asks it, ahead of whatever it says and asks.
 //!
 //! **What marks a document** ([`Of`]):
 //!
@@ -20,6 +30,12 @@
 //!   it from one that somebody staged by hand from the same file. A copy that was staged
 //!   from it is marked too, by what the board says it was made from: it shows the file as
 //!   the change has it. Words that are typed into the copy are nothing of the change's.
+//!
+//! - *the page on which a change was handed in*, its edition: the change's title was
+//!   published there from its owner's staging draft. The board writes a record of that into
+//!   the draft, and nothing else publishes from one. So neither a link of anybody's nor a page that reads
+//!   like a seal makes another page one, and one that a stopped run could not name yet is
+//!   one all the same.
 //!
 //! **Only the owner's own private documents mark one.** Each link counts only where it
 //! is homed in a private document of the account that the document belongs to. One that
@@ -37,7 +53,8 @@
 //! **What it costs.** One search for the links that lead from the account's own
 //! documents. Where that finds none, as with whoever has begun no change, that is all.
 //! Else one read of what the board says of the drafts, and, for a draft that was staged
-//! from a version, two reads for each change of the account.
+//! from a version, two reads for each change of the account; and for a page that gets a
+//! next version, one search more.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -47,7 +64,7 @@ use skep_address::Address;
 
 use crate::address::{account_of, own_document, parse_address};
 use crate::board::answers::{self, LinkSpan, ListFault};
-use crate::board::frames::{self, Slot, T_PATH, T_STAGES_FOR, T_WORKS_ON};
+use crate::board::frames::{self, Slot, T_CORRESPONDENCE, T_PATH, T_STAGES_FOR, T_WORKS_ON};
 use crate::board::parts::{cut, positions, read_parts};
 use crate::board::{Board, Token};
 use crate::halt::Halt;
@@ -72,9 +89,14 @@ const SHOWN: usize = 60;
 /// How many positions of it are looked through for secrets before any is shown.
 const LOOKED_AT: u64 = 4096;
 
-/// What a document is to a change that is not handed in.
+/// What a document is to a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Of {
+    /// The public page on which a change was handed in: each of its versions is a seal.
+    Edition {
+        /// The change, by its document.
+        change: Option<String>,
+    },
     /// The draft into which its account types the titles and the new words of its
     /// changes to these projects.
     Staging {
@@ -142,6 +164,9 @@ pub struct KeptIn {
     pub quoted: Option<Quoted>,
     /// The link that leads to it and was to go out with the draft; `None` else.
     pub link: Option<Address>,
+    /// The public page that holds the quoted words by now, where a seal has published
+    /// them.
+    pub published_in: Option<String>,
     /// The changes met on the way that this build does not know whole.
     pub unknown: Vec<Unknown>,
 }
@@ -159,15 +184,18 @@ pub struct FileDraft {
     pub draft: String,
 }
 
-/// A share of a staging draft, which is refused.
+/// A share of a staging draft, or of the document of a change that was not handed in,
+/// which is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotShared {
-    /// The draft.
+    /// The document.
     pub document: Address,
-    /// The projects that it stages words for.
+    /// Whether it is the document of a change, and no staging draft.
+    pub is_a_change: bool,
+    /// The projects that it is for.
     pub projects: Vec<String>,
-    /// The files' drafts of the changes that keep to it; `None` where they were not
-    /// read.
+    /// The files' drafts of the changes that keep to it, or of that change; `None` where
+    /// they were not read.
     pub drafts: Option<Vec<FileDraft>>,
     /// The changes among them that this build does not know whole.
     pub unknown: Vec<Unknown>,
@@ -202,6 +230,8 @@ pub(crate) struct Leads {
 pub(crate) struct Goes<'g> {
     /// The draft that is published, or the document that a merge makes a version of.
     pub(crate) into: &'g Address,
+    /// The public document that gets a next version, where it is no new one.
+    pub(crate) onto: Option<&'g Address>,
     /// The drafts whose own words go out.
     pub(crate) drafts: &'g [Address],
     /// The passages of other documents.
@@ -210,10 +240,11 @@ pub(crate) struct Goes<'g> {
     pub(crate) links: &'g [Leads],
 }
 
-/// Refuses a publication by `account` that takes anything of a change that is not handed
-/// in: where one of the drafts of what `goes` belongs to one, where one of the passages
-/// was written in a document that does, or where one of the links leads to one, which tells of it where it stands, as a quotation does (CHANGE-SETS-1363,
-/// CHANGE-SETS-1006, CHANGE-SETS-1011).
+/// Refuses a publication by `account` that would add a version to the page on which a
+/// change was handed in (CHANGE-SETS-1362), or that takes anything of a change: where one
+/// of the drafts of what `goes` belongs to one, where one of the passages was written in a
+/// document that does, or where one of the links leads to one, which tells of it where it
+/// stands, as a quotation does (CHANGE-SETS-1363, CHANGE-SETS-1006, CHANGE-SETS-1011).
 ///
 /// A passage written in a document that `account` may not read, or in a public one, is
 /// passed over: of the first nothing is said, and the second is public.
@@ -228,14 +259,21 @@ pub(crate) fn refuse(door: &Door<'_>, account: &str, own: &OwnSecrets, goes: Goe
     kept.map_or(Ok(()), |kept| Err(Fault::OfAChange(Box::new(kept))))
 }
 
-/// Finds the first document of a change among the drafts, then among those that the
+/// Finds whether a next version is one of a change's page, and then the first document of a
+/// change among the drafts, then among those that the
 /// passages were written in, and then among those that the links lead to.
 fn kept_in(door: &Door<'_>, account: &str, own: &OwnSecrets, goes: Goes<'_>) -> Result<Option<KeptIn>, Fault> {
-    let Goes { into, drafts, passages, links } = goes;
+    let Goes { into, onto, drafts, passages, links } = goes;
+    let onto = onto.and_then(|onto| trunk_of(&onto.to_string())).filter(|onto| account_of(onto).as_deref() == Some(account));
     // Each once, in their order: a long draft can quote one document at each second place.
     let mut met = BTreeSet::new();
     let asked: Vec<String> = drafts.iter().chain(passages.iter().map(|passage| &passage.origin)).chain(links.iter().flat_map(|link| &link.documents)).filter_map(|document| trunk_of(&document.to_string())).filter(|document| met.insert(document.clone())).collect();
-    let mut looked = Looked::over(door, account, &asked)?;
+    let mut looked = Looked::over(door, account, &asked.iter().chain(&onto).cloned().collect::<Vec<_>>())?;
+    if let Some(onto) = &onto {
+        if let (Some(of), Some(document)) = (looked.edition(onto)?, parse_address(onto)) {
+            return Ok(Some(KeptIn { document, owner: None, of, quoted: None, link: None, published_in: None, unknown: Vec::new() }));
+        }
+    }
     for document in &asked {
         let itself = drafts.iter().any(|draft| trunk_of(&draft.to_string()).as_ref() == Some(document));
         let Some(of) = looked.of(document, itself)? else { continue };
@@ -250,13 +288,50 @@ fn kept_in(door: &Door<'_>, account: &str, own: &OwnSecrets, goes: Goes<'_>) -> 
         });
         let unknown = looked.unknown_of(document, &of);
         let owner = account_of(document).filter(|owner| owner != account);
-        return Ok(Some(KeptIn { document: address, owner, of, quoted, link, unknown }));
+        let quotes: Vec<&Passage> = passages.iter().filter(|passage| from_there(&passage.origin)).collect();
+        let published_in = if is_quoted { published_in(door, document, &quotes) } else { None };
+        return Ok(Some(KeptIn { document: address, owner, of, quoted, link, published_in, unknown }));
     }
     Ok(None)
 }
 
+/// Returns the span of the words of a passage, as a search asks for it.
+fn span_of(passage: &Passage) -> Value {
+    frames::i_span(&format!("{}.0.1.{}", passage.origin, passage.first), passage.width)
+}
+
+/// Reads the public page that holds all the words of `passages`, written in the staging
+/// draft `draft`, by the records that a publication left there; `None` where a word of them
+/// is in none, or that does not read.
+fn published_in(door: &Door<'_>, draft: &str, passages: &[&Passage]) -> Option<String> {
+    let mut page = None;
+    for passage in passages {
+        let query = frames::find_links_four(Slot::Spans(&[one(draft)]), Slot::Spans(&[span_of(passage)]), Slot::Any, Slot::Spans(&[one(T_CORRESPONDENCE)]));
+        let found = door.addrs(draft, &query).ok()?;
+        let (mut covered, mut spans) = (passage.first, Vec::new());
+        for value in door.link_values(&found).ok()?.into_iter().flatten().filter(|value| value.typed_exactly(T_CORRESPONDENCE)) {
+            spans.push((StoredIspan::of(value.from.first()?)?, StoredIspan::of(value.to.first()?)?.document()?));
+        }
+        spans.sort_by_key(|(from, _)| from.first);
+        for (from, to) in spans {
+            if from.first <= covered && covered < from.reach() {
+                covered = from.reach();
+                page = Some(to);
+            }
+        }
+        if covered < passage.first + passage.width {
+            return None;
+        }
+    }
+    page
+}
+
 /// Returns the refusal of a look that `fault` ended.
 fn not_known(document: &Address, fault: Fault) -> Fault {
+    let unreachable = match &fault {
+        Fault::Halt(Halt::Dial(dial)) => Some(Box::new(dial.clone())),
+        _ => None,
+    };
     let why = match fault {
         Fault::SessionEnded => return Fault::SessionEnded,
         Fault::Busy => "the board was busy, as often as it was asked".to_string(),
@@ -264,7 +339,7 @@ fn not_known(document: &Address, fault: Fault) -> Fault {
         Fault::Shape { op, .. } => format!("the board's answer to `{op}` does not read"),
         fault => fault.to_string(),
     };
-    Fault::ChangeNotKnown { document: document.clone(), why }
+    Fault::ChangeNotKnown { document: document.clone(), why, unreachable }
 }
 
 /// Reads the first words of `passage`; `None` where they do not read, and where the
@@ -284,36 +359,44 @@ fn first_words(door: &Door<'_>, own: &OwnSecrets, passage: &Passage) -> Option<S
 }
 
 /// Refuses a share of `document`, a document of the account that would share it, where
-/// that is a staging draft (CHANGE-SETS-1363). Only a link that is homed in the draft
-/// marks it, and it is asked for by that home.
+/// that is a staging draft (CHANGE-SETS-1418), or the document of a change that was not
+/// handed in yet (CHANGE-SETS-1380). Only a link that is homed in a private document of
+/// that account marks either.
 ///
-/// **Cost.** One search; where the draft is one, the reads of what its changes hold.
+/// **Cost.** Two searches, each for links that nobody else can write; and where the
+/// document is one of the two, the reads of what its changes hold.
 ///
 /// # Errors
 ///
 /// [`NoShare`].
-pub fn no_staging_draft(board: &Board, token: &Token, document: &Address) -> Result<(), NoShare> {
+pub fn no_share_of_a_change(board: &Board, token: &Token, document: &Address) -> Result<(), NoShare> {
     let door = Door::new(board, token);
     let look = || -> Result<Option<NotShared>, Fault> {
         let Some(own) = trunk_of(&document.to_string()) else { return Ok(None) };
-        let links = Links::homed_in(&door, &own)?;
-        if !links.stages(&own) || door.metadata(&own)?.published {
+        let Some(account) = account_of(&own) else { return Ok(None) };
+        let mut links = Links::found(&door, &own, frames::find_links_four(Slot::Spans(&[one(&own)]), Slot::Any, Slot::Any, Slot::Spans(&marks())))?;
+        if !links.stages(&own) {
+            // The link of a change stands in the staging draft, another document of the
+            // same account's.
+            links = Links::found(&door, &own, frames::find_links_four(Slot::Spans(&[own_documents(&account)]), Slot::Spans(&[one(&own)]), Slot::Any, Slot::Spans(&[one(T_WORKS_ON)])))?;
+        }
+        let is_a_change = !links.stages(&own) && links.works.iter().any(|work| work.change == own);
+        if !(links.stages(&own) || is_a_change) || door.metadata(&own)?.published || (is_a_change && is_handed_in(&door, &own)?) {
             return Ok(None);
         }
-        let mut projects = links.projects_of(&own);
+        let mut projects = if is_a_change { links.works.iter().filter(|work| work.change == own).filter_map(|work| work.project.clone()).collect() } else { links.projects_of(&own) };
         projects.sort();
         projects.dedup();
-        let (drafts, unknown) = drafts_of(&door, &links, &own).map_or((None, Vec::new()), |(drafts, unknown)| (Some(drafts), unknown));
-        Ok(Some(NotShared { document: document.clone(), projects, drafts, unknown }))
+        let (drafts, unknown) = drafts_of(&door, &links, |work| if is_a_change { work.change == own } else { work.home == own }).map_or((None, Vec::new()), |(drafts, unknown)| (Some(drafts), unknown));
+        Ok(Some(NotShared { document: document.clone(), is_a_change, projects, drafts, unknown }))
     };
     match look() {
         Ok(None) => Ok(()),
-        Ok(Some(refused)) => Err(NoShare::Staging(Box::new(refused))),
-        Err(Fault::SessionEnded) => Err(NoShare::SessionEnded),
-        Err(fault) => match not_known(document, fault) {
-            Fault::ChangeNotKnown { document, why } => Err(NoShare::NotKnown { document, why }),
-            _ => Err(NoShare::SessionEnded),
-        },
+        Ok(Some(refused)) => Err(NoShare::Refused(Box::new(refused))),
+        Err(fault) => Err(match not_known(document, fault) {
+            Fault::ChangeNotKnown { document, why, .. } => NoShare::NotKnown { document, why },
+            _ => NoShare::SessionEnded,
+        }),
     }
 }
 
@@ -347,11 +430,145 @@ pub fn file_of_a_change(board: &Board, token: &Token, account: &str, draft: &Add
     }
 }
 
+/// Reads whether the change whose document is at `change` was handed in: its document
+/// says so or, where a stop left that unwritten, its title is public. One whose document
+/// this build does not know whole is taken for one that was not.
+fn is_handed_in(door: &Door<'_>, change: &str) -> Result<bool, Fault> {
+    let Ok(document) = Read::of(door, change)?.document else { return Ok(false) };
+    if document.edition.is_some() {
+        return Ok(true);
+    }
+    let Some(staging) = document.title.document() else { return Ok(false) };
+    let title = frames::i_span(&format!("{}.{}", document.title.chain, document.title.first), document.title.width);
+    let query = frames::find_links_four(Slot::Spans(&[one(&staging)]), Slot::Spans(&[title]), Slot::Any, Slot::Spans(&[one(T_CORRESPONDENCE)]));
+    Ok(!door.addrs(&staging, &query)?.is_empty())
+}
+
+/// Refuses that `account` adds a version to `document` by the board's own `version`, where
+/// that is a page on which a change of its own was handed in (CHANGE-SETS-1362). A copy that
+/// another account makes of the page is that account's, and adds nothing to it.
+///
+/// **Cost.** One search, and one more where the account has begun a change.
+///
+/// # Errors
+///
+/// [`Fault::OfAChange`]; [`Fault::ChangeNotKnown`]; [`Fault::SessionEnded`].
+pub fn no_version_by_hand(board: &Board, token: &Token, account: &str, document: &Address) -> Result<(), Fault> {
+    if account_of(&document.to_string()).as_deref() != Some(account) {
+        return Ok(());
+    }
+    let door = Door::new(board, token);
+    refuse(&door, account, &OwnSecrets::none(), Goes { into: document, onto: Some(document), drafts: &[], passages: &[], links: &[] })
+}
+
+/// What a link that is about to be written names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkEnds {
+    /// The documents that it is homed in.
+    pub homes: Vec<Address>,
+    /// The documents that an end of it names, or names words of by their addresses.
+    pub documents: Vec<Address>,
+    /// The passages that an end of it names by their places: a document with the first
+    /// position and how many, where that is told.
+    pub places: Vec<(Address, Option<(u64, u64)>)>,
+}
+
+/// Refuses a public link by `account` that leads from or to a private document of a change:
+/// the document of one that was not handed in yet or a file's draft in it, and the draft of
+/// the new words at any time. Whoever reads the link would learn that the change stands
+/// (CHANGE-SETS-1011), whoever wrote it. A link that is homed in private says nothing to
+/// anybody, and is let by.
+///
+/// **Cost.** One `doc_metadata`; and where an end names a private document that the caller
+/// may read, a search for the links of its account, with the reads of the changes met.
+///
+/// # Errors
+///
+/// [`Fault::OfAChange`], its [`KeptIn::link`] and [`KeptIn::quoted`] `None`;
+/// [`Fault::ChangeNotKnown`]; [`Fault::SessionEnded`].
+pub fn no_link_to(board: &Board, token: &Token, account: &str, named: &LinkEnds) -> Result<(), Fault> {
+    let door = Door::new(board, token);
+    let Some(about) = named.homes.first() else { return Ok(()) };
+    let kept = || -> Result<Option<KeptIn>, Fault> {
+        let trunks = |documents: &mut dyn Iterator<Item = &Address>| documents.filter_map(|document| trunk_of(&document.to_string())).collect::<BTreeSet<String>>();
+        let homes = trunks(&mut named.homes.iter());
+        let mut ends = trunks(&mut named.documents.iter().chain(named.places.iter().map(|(document, _)| document)));
+        door.prefetch_metadata(homes.iter().chain(&ends))?;
+        let mut is_public = false;
+        for home in &homes {
+            is_public |= matches!(door.metadata(home), Ok(metadata) if metadata.published);
+        }
+        if !is_public {
+            return Ok(None);
+        }
+        // A place in a private page is stored as the words that stand there: they can be
+        // those of a draft that the page quotes.
+        for (document, place) in &named.places {
+            let Some(document) = trunk_of(&document.to_string()) else { continue };
+            if !is_private(&door, &document)? {
+                continue;
+            }
+            let (from, width) = place.unwrap_or((1, u64::from(u32::MAX)));
+            let image = door.image(&document, from, width)?;
+            ends.extend(image.iter().filter_map(|ispan| StoredIspan { chain: ispan.prefix.clone(), first: ispan.first, width: ispan.width }.document()));
+        }
+        let mut private = Vec::new();
+        for document in ends {
+            if is_private(&door, &document)? {
+                private.push(document);
+            }
+        }
+        if private.is_empty() {
+            return Ok(None);
+        }
+        let mut looked = Looked::over(&door, account, &private)?;
+        for document in &private {
+            let Some(of) = looked.of(document, true)? else { continue };
+            let change = match &of {
+                Of::Change { .. } => Some(document),
+                Of::File { change, .. } => Some(change),
+                Of::Staging { .. } | Of::NotKnown { .. } | Of::Edition { .. } => None,
+            };
+            if change.map(|change| is_handed_in(&door, change)).transpose()?.unwrap_or(false) {
+                continue;
+            }
+            let Some(address) = parse_address(document) else { continue };
+            let unknown = looked.unknown_of(document, &of);
+            return Ok(Some(KeptIn { document: address, owner: account_of(document).filter(|owner| owner != account), of, quoted: None, link: None, published_in: None, unknown }));
+        }
+        Ok(None)
+    };
+    kept().map_err(|fault| not_known(about, fault))?.map_or(Ok(()), |kept| Err(Fault::OfAChange(Box::new(kept))))
+}
+
+/// Refuses a merge into `draft`, a draft of `account`, where that belongs to a change of its
+/// own. A merge sets the whole text of the draft that it goes into, so an edit that was made
+/// there would be gone, and a place that the merge leaves open would be handed in as if
+/// somebody had settled it.
+///
+/// **Cost.** [`refuse`]'s of one draft.
+///
+/// # Errors
+///
+/// [`Fault::OfAChange`]; [`Fault::ChangeNotKnown`]; [`Fault::SessionEnded`].
+#[cfg(feature = "merge")]
+pub(crate) fn into_no_change(door: &Door<'_>, account: &str, draft: &Address) -> Result<(), Fault> {
+    let look = || -> Result<Option<KeptIn>, Fault> {
+        // In another account's draft the board lets nobody but its owner write.
+        let Some(own) = trunk_of(&draft.to_string()).filter(|own| account_of(own).as_deref() == Some(account)) else { return Ok(None) };
+        let mut looked = Looked::over(door, account, std::slice::from_ref(&own))?;
+        let Some(of) = looked.of(&own, false)? else { return Ok(None) };
+        let unknown = looked.unknown_of(&own, &of);
+        Ok(Some(KeptIn { document: draft.clone(), owner: None, of, quoted: None, link: None, published_in: None, unknown }))
+    };
+    look().map_err(|fault| not_known(draft, fault))?.map_or(Ok(()), |kept| Err(Fault::OfAChange(Box::new(kept))))
+}
+
 /// Why a document is not shared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoShare {
-    /// It is a staging draft.
-    Staging(Box<NotShared>),
+    /// It is a staging draft, or the document of a change that was not handed in.
+    Refused(Box<NotShared>),
     /// Whether it is one is not known: why.
     NotKnown {
         /// The document.
@@ -363,11 +580,11 @@ pub enum NoShare {
     SessionEnded,
 }
 
-/// Reads the drafts of the files of each change that keeps to the staging draft
-/// `staging`, and the changes among them that are not known whole.
-fn drafts_of(door: &Door<'_>, links: &Links, staging: &str) -> Result<(Vec<FileDraft>, Vec<Unknown>), Fault> {
+/// Reads the drafts of the files of each change that `is` tells, and the changes among them
+/// that are not known whole.
+fn drafts_of(door: &Door<'_>, links: &Links, is: impl Fn(&Work) -> bool) -> Result<(Vec<FileDraft>, Vec<Unknown>), Fault> {
     let (mut drafts, mut unknown, mut met) = (Vec::new(), Vec::new(), BTreeSet::new());
-    for work in links.works.iter().filter(|work| work.home == staging) {
+    for work in links.works.iter().filter(|work| is(work)) {
         if !met.insert(&work.change) {
             continue;
         }
@@ -467,11 +684,11 @@ impl Links {
         Links::read(door, found.into_iter().filter(own).collect())
     }
 
-    /// Reads the links that `document` holds and that mark it.
+    /// Reads the links that the search `query` finds, `about` the document it is for.
     ///
-    /// **Cost.** One search, and one read of the links where there are any.
-    fn homed_in(door: &Door<'_>, document: &str) -> Result<Links, Fault> {
-        let found = door.addrs(document, &frames::find_links_four(Slot::Spans(&[one(document)]), Slot::Any, Slot::Any, Slot::Spans(&marks())))?;
+    /// **Cost.** The search, and one read of the links where there are any.
+    fn found(door: &Door<'_>, about: &str, query: Value) -> Result<Links, Fault> {
+        let found = door.addrs(about, &query)?;
         Links::read(door, found)
     }
 
@@ -666,6 +883,35 @@ impl<'d> Looked<'d> {
         Ok(None)
     }
 
+    /// Returns whether `document`, a public one, is a page on which a change of its own
+    /// account was handed in: whether words of one of the account's staging drafts were
+    /// published there, a change's title among them or one that says so itself. A change
+    /// that this build does not know whole may be the one.
+    fn edition(&mut self, document: &str) -> Result<Option<Of>, Fault> {
+        let owner = account_of(document);
+        let staging: BTreeSet<&String> = self.links.staging.iter().map(|(home, _)| home).chain(self.links.works.iter().map(|work| &work.home)).filter(|home| account_of(home) == owner).collect();
+        let homes: Vec<Value> = staging.iter().map(|home| one(home)).collect();
+        if homes.is_empty() || self.door.addrs(document, &frames::find_links_four(Slot::Spans(&homes), Slot::Any, Slot::Spans(&[one(document)]), Slot::Spans(&[one(T_CORRESPONDENCE)])))?.is_empty() {
+            return Ok(None);
+        }
+        // Words that are no change's may have been published by hand before. It is a
+        // change's page where a change says so, or where its title went out there.
+        let works: Vec<Work> = self.links.works.iter().filter(|work| account_of(&work.home) == owner).cloned().collect();
+        for work in works {
+            let of_it = || Ok(Some(Of::Edition { change: Some(work.change.clone()) }));
+            let Ok(change) = &self.reads(&work.change)?.document else { return of_it() };
+            if change.edition.as_deref() == Some(document) {
+                return of_it();
+            }
+            let title = frames::i_span(&format!("{}.{}", change.title.chain, change.title.first), change.title.width);
+            let query = frames::find_links_four(Slot::Spans(&[one(&work.home)]), Slot::Spans(&[title]), Slot::Spans(&[one(document)]), Slot::Spans(&[one(T_CORRESPONDENCE)]));
+            if !self.door.addrs(document, &query)?.is_empty() {
+                return of_it();
+            }
+        }
+        Ok(None)
+    }
+
     /// Returns `document` and each private draft that it was staged from, the nearest
     /// first, as the board says what a draft was made from.
     fn made_from(&self, document: &str) -> Result<Vec<String>, Fault> {
@@ -710,6 +956,7 @@ impl<'d> Looked<'d> {
             Of::Staging { .. } => self.links.works.iter().filter(|work| work.home == document).map(|work| work.change.clone()).collect(),
             Of::Change { .. } => vec![document.to_string()],
             Of::File { change, .. } | Of::NotKnown { change, .. } => vec![change.clone()],
+            Of::Edition { .. } => Vec::new(),
         };
         let changes: BTreeSet<String> = changes.into_iter().collect();
         let met = |change: String| {
@@ -752,20 +999,62 @@ impl KeptIn {
         self.told(true)
     }
 
+    /// Says that no public link leads there.
+    pub fn said_of_a_link(&self) -> String {
+        let is_known = !matches!(self.of, Of::NotKnown { .. });
+        let sort = if is_known { "a private document of a change" } else { "what may be a private document of a change: that is not known" };
+        let when = if matches!(self.of, Of::Staging { .. }) { "Changes that are not handed in may stand in it at any time" } else { "The change is not handed in" };
+        format!(
+            "No link was written: it would be public, and it names {}, {}. That is {sort}. {when}, and whoever read the link would learn that one stands. {} A link that is homed in a private document of yours is let by{}",
+            self.document,
+            self.what(),
+            self.way_on(),
+            unknown_said(&self.unknown)
+        )
+    }
+
+    /// Says that no merge goes into it.
+    pub fn said_of_a_merge_into_it(&self) -> String {
+        let is_known = !matches!(self.of, Of::NotKnown { .. });
+        format!(
+            "Nothing was merged and nothing was written: {} {}. It is {}. A merge into a change is not built yet. It would set the whole text of the draft, so the edits that were made in the change would be taken out of it, and a place that the merge leaves open would be handed in with it. The change stands as it stood. A merge into a draft that is none of a change's goes as before: `--new` makes one{}",
+            self.document,
+            if is_known { "belongs to a change" } else { "may belong to a change, which is not known" },
+            self.what(),
+            unknown_said(&self.unknown)
+        )
+    }
+
+    /// Says who hands the change in, and how, as a sentence.
+    fn way_on(&self) -> String {
+        match (&self.owner, &self.of) {
+            (Some(owner), _) => format!("It goes out only when its maker, the account {owner}, hands the change in, and nobody else can."),
+            (None, Of::Change { .. }) => format!("It goes out when you hand the change in, by `skep seal -m <summary> --change {}`.", self.document),
+            (None, Of::File { change, .. }) => format!("It goes out when you hand the change in, by `skep seal -m <summary> --change {change}`."),
+            (None, _) => "What is in a change goes out when you hand that one in, by `skep seal -m <summary> --change <change>`.".to_string(),
+        }
+    }
+
     fn told(&self, merges: bool) -> String {
         let document = &self.document;
         let what = self.what();
         let is_known = !matches!(self.of, Of::NotKnown { .. });
         let mut out = "Nothing was published by this: ".to_string();
+        if let Of::Edition { change } = &self.of {
+            let line = change.as_deref().unwrap_or("<change>");
+            out.push_str(&format!("{document} is the public page on which you handed in a change, and each version of it is a seal of that change. A version made by hand would stand in the place of the newest seal, which could then never land. What puts a newer one there is `skep seal -m <summary> --change {line}`, once the change was edited. Words of another kind go into a page of their own"));
+            return out;
+        }
         if let Some(link) = &self.link {
-            let sort = if is_known { "to what belongs to a change that is not handed in" } else { "to what may belong to a change that is not handed in: that is not known" };
+            let sort = if is_known { "to what belongs to a change" } else { "to what may belong to a change: that is not known" };
             out.push_str(&format!("the link {link}, which would go out with it, leads {sort}. It leads to {document}, {what}. "));
             out.push_str("No part of a change goes out by hand, and a reader of the link would see which draft it leads to. Leave the link out, or take it back, and publish again: the rest goes out as it would have");
             return out + &unknown_said(&self.unknown);
         }
         let Some(Quoted { draft, places, words }) = &self.quoted else {
-            out.push_str(&if is_known { format!("{document} belongs to a change that is not handed in. It is {what}. ") } else { format!("whether {document} belongs to a change that is not handed in is not known. It is {what}. ") });
-            out.push_str("No part of a change goes out by hand. It goes out when the change is handed in, which this build of skep cannot do yet, so there is nothing to do for it but to wait");
+            out.push_str(&if is_known { format!("{document} belongs to a change. It is {what}. ") } else { format!("whether {document} belongs to a change is not known. It is {what}. ") });
+            out.push_str("No part of a change goes out by hand. ");
+            out.push_str(self.way_on().trim_end_matches('.'));
             if let Of::File { file, copied_from: Some(_), .. } = &self.of {
                 out.push_str(&format!(". A draft that is staged from {file} itself is no part of the change, and goes out as a page of its own"));
             }
@@ -775,10 +1064,17 @@ impl KeptIn {
         let places = places.iter().map(place).collect::<Vec<_>>().join(" and ");
         let words = words.as_ref().map(|words| format!(" (“{words}”)")).unwrap_or_default();
         let whose = if merges { "the merged text" } else { "it" };
+        if let Some(page) = &self.published_in {
+            out.push_str(&if merges { "the merge would bring in a passage ".to_string() } else { format!("{draft} quotes a passage ") });
+            out.push_str(&format!("from a private draft. It stands at {places} of {whose}{words}. Its words are public by now: they went out in {page}, when a change was handed in. But it is quoted from {document}, {what}, and a reader of the page would see that draft's address and none of the words. Quote the passage from {page} instead, and publish again"));
+            return out + &unknown_said(&self.unknown);
+        }
         out.push_str(&if merges { "the merge would bring in a passage that ".to_string() } else { format!("{draft} quotes a passage that ") });
-        out.push_str(if is_known { "belongs to a change that is not handed in. " } else { "may belong to a change that is not handed in: that is not known. " });
+        out.push_str(if is_known { "belongs to a change. " } else { "may belong to a change: that is not known. " });
         out.push_str(&format!("It stands at {places} of {whose}{words}, and was written in {document}, {what}. "));
         out.push_str("No part of a change goes out by hand, and a reader of the page would see from which draft the passage comes, even where its words are withheld. ");
+        out.push_str(&self.way_on());
+        out.push(' ');
         out.push_str(&if merges { "Leave the passage out, and the rest of the merge goes out".to_string() } else { format!("Take the passage out of {draft} and publish it again: the rest goes out as it would have") });
         out + &unknown_said(&self.unknown)
     }
@@ -796,6 +1092,7 @@ impl KeptIn {
                 let copy = copied_from.as_ref().map(|draft| format!("a copy of {draft}, ")).unwrap_or_default();
                 format!("{copy}the private draft in which {keep} the file {file} as {whose} change {change} of the project {project} has it")
             }
+            Of::Edition { .. } => "the public page on which a change was handed in".to_string(),
             Of::NotKnown { change, project } => format!("a private draft that was made from a file of the project {project}, of which {whose} change {change} is one"),
         }
     }
@@ -816,18 +1113,26 @@ impl NotShared {
     /// Says it whole. `line` spells the act that shares one file's draft in the refused
     /// one's place.
     pub fn said(&self, line: &dyn Fn(&str) -> String) -> String {
-        let NotShared { document, projects, drafts, unknown } = self;
-        let mut out = format!(
-            "Nothing was shared by this: {document} is the private draft in which you keep the titles and the new words of your changes of {} that are not handed in yet; a hidden one may be among them. Whoever reads the draft reads the words of all of them, so it is shared with nobody by itself. ",
-            named(projects)
-        );
+        let NotShared { document, is_a_change, projects, drafts, unknown } = self;
+        let mut out = if *is_a_change {
+            format!(
+                "Nothing was shared by this: {document} is the private document that says which files one of your changes of {} edits, and that change is not handed in. Who shares with whom, and when, everybody can see, so the share itself would say that a change is coming. Nobody is shown one before: once you hand it in, by `skep seal -m <summary> --change {document}`, everybody can read it. ",
+                named(projects)
+            )
+        } else {
+            format!(
+                "Nothing was shared by this: {document} is the private draft in which you keep the titles and the new words of your changes of {}, of those that are not handed in too; a hidden one may be among them. Whoever reads the draft reads the words of all of them, so it is shared with nobody by itself. ",
+                named(projects)
+            )
+        };
+        let these = if *is_a_change { "This change has" } else { "None of these changes has" };
         match drafts.as_deref() {
             None => out.push_str("What can be shared by itself is the draft of one file, as a change has it. Which those are was not read now: try again in a moment"),
-            Some([]) if unknown.is_empty() => out.push_str("None of these changes has edited a file yet, so there is nothing of them to share by itself"),
+            Some([]) if unknown.is_empty() => out.push_str(&format!("{these} edited {} file yet, so there is no draft of one to share by itself", if *is_a_change { "no" } else { "a" })),
             Some([]) => out.push_str("What can be shared by itself is the draft of one file, as a change has it, and this build finds none"),
             Some(drafts) => {
                 out.push_str("What can be shared by itself is the draft of one file. Its reader sees the file as the change has it, but not the new words: each shows as withheld words of ");
-                out.push_str(&format!("{document}. No share shows a reader the new words of one file alone. "));
+                out.push_str(&format!("{}. No share shows a reader the new words of one file alone. ", if *is_a_change { "another draft of yours".to_string() } else { document.to_string() }));
                 out.push_str(if drafts.len() == 1 { "The one there is:" } else { "Those there are:" });
                 for FileDraft { change, file, path, draft } in drafts.iter().take(NAMED) {
                     let called = path.as_ref().map_or_else(|| format!("the file {file}"), |path| format!("{path} (the file {file})"));
@@ -851,5 +1156,5 @@ impl fmt::Display for NotShared {
 /// Says that it is not known whether `document` holds anything of a change, and in `act`
 /// what was not done.
 pub fn said_not_known(document: &Address, why: &str, act: &str) -> String {
-    format!("whether {document} holds anything of a change that is not handed in is not known: {why}. So {act}; try again in a moment")
+    format!("whether {document} belongs to a change, or holds anything of one, is not known: {why}. So {act}; try again in a moment")
 }

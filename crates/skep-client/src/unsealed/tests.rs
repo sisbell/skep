@@ -130,7 +130,7 @@ fn asked(world: World, who: &str, draft: &str, origin: Option<&str>) -> (Result<
     let (board, token) = (fake::board(&fake), Token::parse(&"9f".repeat(16)).unwrap());
     let door = Door::new(&board, &token);
     let passages: Vec<Passage> = origin.iter().map(|origin| Passage { origin: a(origin), first: 1, at: 6, width: 4 }).collect();
-    let answer = refuse(&door, who, &OwnSecrets::none(), Goes { into: &a(draft), drafts: &[a(draft)], passages: &passages, links: &[] });
+    let answer = refuse(&door, who, &OwnSecrets::none(), Goes { into: &a(draft), onto: None, drafts: &[a(draft)], passages: &passages, links: &[] });
     let took = fake.sent.lock().unwrap().len();
     (answer, took)
 }
@@ -152,7 +152,7 @@ fn each_document_of_a_change_is_known_for_what_it_is() {
         let itself = kept(World::new(), HERS, document, None);
         assert_eq!((itself.document.to_string(), &itself.of, &itself.quoted, &itself.owner), (document.to_string(), &of, &None, &None));
         let said = itself.to_string();
-        assert!(said.starts_with(&format!("Nothing was published by this: {document} belongs to a change that is not handed in.")) && said.contains("cannot do yet"), "{said}");
+        assert!(said.starts_with(&format!("Nothing was published by this: {document} belongs to a change. It is ")) && said.contains("by `skep seal -m <summary> --change "), "{said}");
         let quoted = kept(World::new(), HERS, PAGE, Some(document));
         assert_eq!((quoted.document.to_string(), &quoted.of), (document.to_string(), &of));
         assert_eq!(quoted.quoted, Some(Quoted { draft: a(PAGE), places: vec![(6, 4)], words: Some("hole".to_string()) }));
@@ -245,7 +245,7 @@ fn a_passage_of_anothers_staging_draft_is_kept_in_where_it_can_be_read() {
     world.link(AGENTS, AGENTS, TREE, T_STAGES_FOR);
     let refused = kept(world.clone(), HERS, PAGE, Some(AGENTS));
     assert_eq!((refused.owner.as_deref(), &refused.of), (Some("1.0.1.1.1"), &Of::Staging { projects: vec![TREE.to_string()] }));
-    assert!(refused.to_string().contains("the account 1.0.1.1.1 keeps"), "{refused}");
+    assert!(refused.to_string().contains("the account 1.0.1.1.1 keeps") && refused.to_string().contains("only when its maker, the account 1.0.1.1.1, hands the change in, and nobody else can") && !refused.to_string().contains("skep seal"), "{refused}");
     // The agent's page that quotes hers.
     world.docs.insert("1.0.1.1.1.0.66".to_string(), Doc::default());
     assert_eq!(kept(world.clone(), "1.0.1.1.1", "1.0.1.1.1.0.66", Some(STAGING)).owner.as_deref(), Some(HERS));
@@ -263,7 +263,7 @@ fn a_look_that_fails_is_no_answer() {
             match asked(world, HERS, draft, None).0 {
                 Err(fault @ Fault::ChangeNotKnown { .. }) => {
                     let said = fault.to_string();
-                    assert!(said.contains(&format!("whether {draft} holds anything of a change that is not handed in is not known")) && said.contains("nothing was published by this"), "{said}");
+                    assert!(said.contains(&format!("whether {draft} belongs to a change, or holds anything of one, is not known")) && said.contains("nothing was published by this"), "{said}");
                 }
                 // What a change's document says is asked of a draft of a file alone.
                 Err(Fault::OfAChange(_)) => assert!(lost == "retrieve_v" && draft == STAGING, "{lost}, {draft}"),
@@ -283,7 +283,7 @@ fn a_look_that_fails_is_no_answer() {
             fake::json(200, world.answer(&fake::frame(req)))
         });
         let (board, token) = (fake::board(&fake), Token::parse(&"9f".repeat(16)).unwrap());
-        let answer = refuse(&Door::new(&board, &token), HERS, &OwnSecrets::none(), Goes { into: &a(STAGING), drafts: &[a(STAGING)], passages: &[], links: &[] });
+        let answer = refuse(&Door::new(&board, &token), HERS, &OwnSecrets::none(), Goes { into: &a(STAGING), onto: None, drafts: &[a(STAGING)], passages: &[], links: &[] });
         assert!(matches!(&answer, Err(Fault::OfAChange(_))) == known && matches!(&answer, Err(Fault::ChangeNotKnown { .. })) != known, "{times}: {answer:?}");
     }
 }
@@ -307,7 +307,7 @@ fn a_change_that_is_not_known_keeps_in_what_may_be_its_own_and_is_named() {
         assert_eq!((&kept.of, &kept.unknown[..]), (&of.unwrap_or(not_known), &unknown[..]), "{document}");
         assert!(kept.to_string().contains(&format!("The change {CHANGE} holds something that this build of skep does not know")), "{kept}");
     }
-    assert!(kept(world.clone(), HERS, DRAFT, None).to_string().contains(&format!("whether {DRAFT} belongs to a change that is not handed in is not known")));
+    assert!(kept(world.clone(), HERS, DRAFT, None).to_string().contains(&format!("whether {DRAFT} belongs to a change is not known")));
     for page in [PAGE, "1.0.1.0.76"] {
         assert_eq!(asked(world.clone(), HERS, page, None).0, Ok(()), "{page}");
     }
@@ -339,7 +339,7 @@ fn a_document_that_is_quoted_at_many_places_is_asked_about_once() {
     let took = |places: u64| {
         fake.sent.lock().unwrap().clear();
         let passages: Vec<Passage> = (0..places).map(|k| Passage { origin: a("1.0.2.0.64"), first: 1 + 2 * k, at: 1 + 2 * k, width: 1 }).collect();
-        let answer = refuse(&Door::new(&board, &token), HERS, &own, Goes { into: &a(PAGE), drafts: &[a(PAGE)], passages: &passages, links: &[] });
+        let answer = refuse(&Door::new(&board, &token), HERS, &own, Goes { into: &a(PAGE), onto: None, drafts: &[a(PAGE)], passages: &passages, links: &[] });
         assert_eq!(answer, Ok(()));
         fake.sent.lock().unwrap().len()
     };
@@ -352,15 +352,137 @@ fn a_document_that_is_quoted_at_many_places_is_asked_about_once() {
 fn a_share_that_is_refused_names_each_files_own_draft() {
     let shared = |world: World| {
         let fake = world.board();
-        no_staging_draft(&fake::board(&fake), &Token::parse(&"9f".repeat(16)).unwrap(), &a(STAGING))
+        no_share_of_a_change(&fake::board(&fake), &Token::parse(&"9f".repeat(16)).unwrap(), &a(STAGING))
     };
-    let Err(NoShare::Staging(refused)) = shared(World::new()) else { panic!("a staging draft") };
+    let Err(NoShare::Refused(refused)) = shared(World::new()) else { panic!("a staging draft") };
     let Some([one]) = refused.drafts.as_deref() else { panic!("{refused:?}") };
     assert_eq!((one.change.as_str(), one.file.as_str(), one.draft.as_str()), (CHANGE, FILE, DRAFT));
     let said = refused.said(&|draft| format!("share --doc {draft}"));
     assert!(said.contains(&format!("in the change {CHANGE}: share --doc {DRAFT}")) && said.contains("but not the new words"), "{said}");
-    let Err(NoShare::Staging(refused)) = shared(World { lost: Some("retrieve_v"), ..World::new() }) else { panic!("known all the same") };
+    let Err(NoShare::Refused(refused)) = shared(World { lost: Some("retrieve_v"), ..World::new() }) else { panic!("known all the same") };
     assert_eq!(refused.drafts, None);
     assert!(refused.to_string().contains("was not read now") && !refused.to_string().contains("None of these"), "{refused}");
     assert!(matches!(shared(World { lost: Some("find_links_ftt"), ..World::new() }), Err(NoShare::NotKnown { .. })));
+}
+
+/// Her world once the change was handed in on the page `EDITION`: the title's record, in
+/// the draft that it was typed in. `named` says whether the change's document names it.
+fn handed_in(named: bool) -> World {
+    let mut world = World::new();
+    world.docs.insert(EDITION.to_string(), Doc { published: true, ..Doc::default() });
+    world.link(STAGING, &format!("{STAGING}.0.1.1"), &format!("{EDITION}.0.1.2"), T_CORRESPONDENCE);
+    if named {
+        let values = &mut world.docs.get_mut(CHANGE).unwrap().values;
+        values[0] = values[0].replacen(r#""schema":1"#, r#""schema":2"#, 1).replacen("}}", &format!(r#"}},"edition":"{EDITION}"}}"#), 1);
+    }
+    world
+}
+
+const EDITION: &str = "1.0.1.0.79";
+const OWN_PAGE: &str = "1.0.1.0.78";
+
+/// No version is added by hand to a page on which a change was handed in
+/// (CHANGE-SETS-1362), whether the change's document could name it or not. Nobody else's
+/// link makes another page one, nor words that were once published by hand; and a copy by
+/// another account is that account's.
+#[test]
+fn a_page_on_which_a_change_was_handed_in_gets_no_version_by_hand() {
+    let asked = |world: World, who: &str, onto: &str| {
+        let fake = world.board();
+        let answer = no_version_by_hand(&fake::board(&fake), &Token::parse(&"9f".repeat(16)).unwrap(), who, &a(onto));
+        let took = fake.sent.lock().unwrap().len();
+        (answer, took)
+    };
+    for named in [true, false] {
+        for onto in [EDITION.to_string(), format!("{EDITION}.1")] {
+            let (answer, _) = asked(handed_in(named), HERS, &onto);
+            let Err(Fault::OfAChange(kept)) = answer else { panic!("{named}, {onto}: {answer:?}") };
+            assert_eq!(kept.of, Of::Edition { change: Some(CHANGE.to_string()) });
+            assert!(kept.to_string().contains(&format!("`skep seal -m <summary> --change {CHANGE}`")), "{kept}");
+        }
+        assert_eq!(asked(handed_in(named), "1.0.2", EDITION), (Ok(()), 0), "a copy into another account");
+        assert_eq!(asked(handed_in(named), HERS, OWN_PAGE), (Ok(()), 3), "another page of hers: the links, what they say, and the records");
+    }
+    let mut world = World::new();
+    world.docs.insert(OWN_PAGE.to_string(), Doc { published: true, ..Doc::default() });
+    world.link("1.0.2.0.64", OWN_PAGE, TREE, frames::T_FOR_TREE);
+    world.link("1.0.2.0.64", &format!("{STAGING}.0.1.1"), &format!("{OWN_PAGE}.0.1.2"), T_CORRESPONDENCE);
+    assert_eq!(asked(world.clone(), HERS, OWN_PAGE).0, Ok(()), "a stranger's links");
+    world.link(STAGING, &format!("{STAGING}.0.1.90"), &format!("{OWN_PAGE}.0.1.2"), T_CORRESPONDENCE);
+    assert_eq!(asked(world, HERS, OWN_PAGE).0, Ok(()), "no change's title");
+    for lost in ["find_links_ftt", "read_link", "retrieve_v"] {
+        let (answer, _) = asked(World { lost: Some(lost), ..handed_in(true) }, HERS, EDITION);
+        assert!(matches!(answer, Err(Fault::ChangeNotKnown { .. })), "{lost}: {answer:?}");
+    }
+    let nothing_begun = World { links: Vec::new(), ..World::new() };
+    assert_eq!(asked(nothing_begun, HERS, OWN_PAGE), (Ok(()), 1));
+}
+
+/// The document of a change is shared with nobody before the change is handed in
+/// (CHANGE-SETS-1380), and like any draft after it; a file's own draft goes as before.
+#[test]
+fn the_document_of_a_change_is_shared_with_nobody_before_its_seal() {
+    let shared = |world: World, document: &str| {
+        let fake = world.board();
+        no_share_of_a_change(&fake::board(&fake), &Token::parse(&"9f".repeat(16)).unwrap(), &a(document))
+    };
+    let Err(NoShare::Refused(refused)) = shared(World::new(), CHANGE) else { panic!("the document of a change") };
+    let said = refused.said(&|draft| format!("share --doc {draft}"));
+    assert!(refused.is_a_change && said.contains(&format!("by `skep seal -m <summary> --change {CHANGE}`")) && said.contains(&format!("share --doc {DRAFT}")), "{said}");
+    assert_eq!(shared(World::new(), DRAFT), Ok(()));
+    for named in [true, false] {
+        assert_eq!(shared(handed_in(named), CHANGE), Ok(()), "{named}");
+        assert!(matches!(shared(handed_in(named), STAGING), Err(NoShare::Refused(_))), "the words of other changes stand there");
+    }
+    assert!(matches!(shared(World { lost: Some("find_links_ftt"), ..World::new() }, CHANGE), Err(NoShare::NotKnown { .. })));
+}
+
+/// No public link leads to a private document of a change before its seal
+/// (CHANGE-SETS-1011), by whoever can read it; one that is homed in private is let by, and
+/// so is every link between other documents, for one request.
+#[test]
+fn no_public_link_leads_to_a_private_document_of_a_change() {
+    let public = "1.0.1.0.1";
+    let linked = |mut world: World, who: &str, home: &str, to: &[&str]| {
+        world.docs.insert(public.to_string(), Doc { published: true, ..Doc::default() });
+        world.docs.insert("1.0.1.1.1.0.1".to_string(), Doc { published: true, ..Doc::default() });
+        let fake = world.board();
+        let ends = LinkEnds { homes: vec![a(home)], documents: to.iter().map(|to| a(to)).collect(), places: Vec::new() };
+        let answer = no_link_to(&fake::board(&fake), &Token::parse(&"9f".repeat(16)).unwrap(), who, &ends);
+        let took = fake.sent.lock().unwrap().len();
+        (answer, took)
+    };
+    for document in [STAGING, CHANGE, DRAFT] {
+        for to in [document.to_string(), format!("{document}.0.1.1")] {
+            for (who, home) in [(HERS, public), ("1.0.1.1.1", "1.0.1.1.1.0.1")] {
+                let (answer, _) = linked(World::new(), who, home, &[public, &to]);
+                let Err(Fault::OfAChange(kept)) = answer else { panic!("{who}, {to}: {answer:?}") };
+                assert_eq!((kept.document.to_string().as_str(), kept.owner.is_some()), (document, who != HERS));
+                assert!(kept.said_of_a_link().starts_with("No link was written: ") && kept.said_of_a_link().contains("skep seal") == (who == HERS), "{}", kept.said_of_a_link());
+            }
+        }
+        assert_eq!(linked(World::new(), HERS, PAGE, &[document]), (Ok(()), 1), "homed in private");
+        let after = linked(handed_in(false), HERS, public, &[document]).0;
+        assert_eq!(after.is_err(), document == STAGING, "{document} after the seal: {after:?}");
+    }
+    assert_eq!(linked(World::new(), HERS, public, &[public, public]), (Ok(()), 1));
+    assert_eq!(linked(World::new(), HERS, public, &[PAGE]).0, Ok(()), "a draft of no change");
+    assert!(matches!(linked(World { lost: Some("doc_metadata"), ..World::new() }, HERS, public, &[CHANGE]).0, Err(Fault::ChangeNotKnown { .. })));
+}
+
+/// A passage that a seal has published is not called private where it is quoted from the
+/// draft that it was typed in: the page that holds it is named.
+#[test]
+fn a_quoted_passage_that_a_seal_has_published_is_told_so() {
+    let mut world = World::new();
+    world.docs.insert(AGENTS.to_string(), Doc::default());
+    world.link(AGENTS, AGENTS, TREE, T_STAGES_FOR);
+    for k in 1..=3 {
+        world.link(AGENTS, &format!("{AGENTS}.0.1.{k}"), &format!("1.0.1.1.1.0.70.0.1.{}", k + 5), T_CORRESPONDENCE);
+    }
+    assert_eq!(kept(world.clone(), HERS, PAGE, Some(AGENTS)).published_in, None, "the fourth word is in no record");
+    world.link(AGENTS, &format!("{AGENTS}.0.1.4"), "1.0.1.1.1.0.70.0.1.9", T_CORRESPONDENCE);
+    let kept = kept(world, HERS, PAGE, Some(AGENTS));
+    assert_eq!(kept.published_in.as_deref(), Some("1.0.1.1.1.0.70"));
+    assert!(kept.to_string().contains("Its words are public by now") && kept.to_string().contains("Quote the passage from 1.0.1.1.1.0.70 instead"), "{kept}");
 }

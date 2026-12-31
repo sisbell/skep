@@ -138,6 +138,42 @@ fn a_share_of_it_asks_nothing_and_goes_nowhere_where_the_board_does_not_say() {
     }
 }
 
+/// No merge goes into a draft of a change (CHANGE-SETS-1432 waits to be built), whether the
+/// line names the draft or an earlier landing of the same merge stands in it: it is told
+/// ahead of everything, and the change stands as it stood, the maker's own edit in it. Into
+/// another private draft it goes as before.
+#[test]
+fn no_merge_goes_into_a_draft_of_a_change() {
+    let made = Made::new();
+    let rig = &made.rig;
+    let kept = || read(&Reader::new(&rig.board, Some(&rig.bare)), &made.change).unwrap();
+    let file = kept().document().files[0].file.clone();
+    let acked = |frame: &Value| Rig::acked(rig.board.op(Some(&rig.bare), frame));
+    let staged = |text: &str| {
+        let draft = asked(&rig.board, Some(&rig.bare), &frames::stage(&format!("{file}.1"), None))["addr"].as_str().unwrap().to_string();
+        if !text.is_empty() {
+            acked(&frames::insert_text(&draft, 1, text, made.head(), None));
+        }
+        draft
+    };
+    let side = staged("by hand\n");
+    let holds = |draft: &str| asked(&rig.board, Some(&rig.bare), &frames::retrieve_v(draft, 1, 40))["items"].to_string();
+    let (stood, before) = (holds(&made.draft), made.head());
+    let kind = rig.draft().to_string();
+    let merge = |more: &[&str]| made.run(&[&["merge", "--doc", &file, "--draft", &side, "--kind", &kind], more].concat());
+    let before = before.max(made.head());
+    for draft in [&made.draft, &made.words] {
+        let refused = merge(&["--into", draft]);
+        assert!(refused.code == 3 && refused.out.is_empty() && refused.err.contains(&format!("Nothing was merged and nothing was written: {draft} belongs to a change.")) && refused.err.contains("A merge into a change is not built yet"), "{refused:?}");
+    }
+    assert_eq!((made.head(), holds(&made.draft)), (before, stood.clone()));
+    assert!(stood.contains("vermilion"), "the maker's own edit: {stood}");
+    let other = staged("");
+    let landed = merge(&["--into", &other]);
+    assert_eq!(landed.code, 0, "{landed:?}");
+    assert!(holds(&other).contains("by hand"));
+}
+
 /// A merge that would publish is told of a passage of the change's words before it is
 /// asked for a gap that is open, whatever is answered for the passage; and of a draft
 /// that belongs to the change before it is composed. With the passage left out it goes
@@ -178,7 +214,7 @@ fn a_merge_is_told_of_a_passage_of_a_change_before_it_is_asked_for_a_gap() {
     }
     for draft in [&made.words, &made.draft, &made.change] {
         let refused = merge(draft, &[]);
-        assert!(refused.code == 3 && refused.err.contains(&format!("{draft} belongs to a change that is not handed in")), "{refused:?}");
+        assert!(refused.code == 3 && refused.err.contains(&format!("{draft} belongs to a change. It is ")), "{refused:?}");
     }
     let out = report(&merge(&plain, &["--leave-out", &made.words]));
     let member = out["landed"]["member"].as_str().unwrap_or_else(|| panic!("{out}"));

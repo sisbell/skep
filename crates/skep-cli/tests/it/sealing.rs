@@ -1,5 +1,5 @@
-//! THE THIRTY-FIFTH COMMAND through the binary (`skep seal --dry-run`,
-//! SOURCE-CLIENT-1144, SOURCE-CLIENT-1235): WHAT WOULD GO OUT, held to git's own
+//! WHAT IS SAID BEFORE A CHANGE IS HANDED IN, by the thirty-fifth command (`skep seal
+//! --dry-run`, SOURCE-CLIENT-1144, SOURCE-CLIENT-1235; the act itself is `handing_in`'s): WHAT WOULD GO OUT, held to git's own
 //! comparison, with the board and the folder as they were; A SECRET in a new word, in
 //! the title and in the summary, named and never spelled; WHAT SPEAKS AGAINST A SEAL,
 //! each case and none of them; WHAT A SEAL WOULD REFUSE, each by its cause; and THE
@@ -22,20 +22,20 @@ use crate::change::{asked, begun, head, later_state, lines_of, new, publishes};
 use crate::common::{s, skep, skep_in, skep_stdout_closed, Passing, Run};
 use crate::import::{a_token, committed, document_of, op_of, typed, Stand};
 
-const A: &str = "one red door\ntwo grey walls\nthree green trees\nfour black cats\nfive white clouds\n";
-const B: &str = "alpha\nbeta\ngamma\n";
+pub const A: &str = "one red door\ntwo grey walls\nthree green trees\nfour black cats\nfive white clouds\n";
+pub const B: &str = "alpha\nbeta\ngamma\n";
 const FILES: [(&str, &[u8]); 4] = [("a.txt", A.as_bytes()), ("src/b.txt", B.as_bytes()), ("src/c.txt", b"first\nsecond\nthird\n"), ("logo.png", b"\x89PNG\0\0")];
 
 /// A project of [`FILES`], its folder in a change of it, and the change.
-struct Made {
-    stand: Stand,
-    folder: PathBuf,
-    project: String,
-    change: String,
+pub struct Made {
+    pub stand: Stand,
+    pub folder: PathBuf,
+    pub project: String,
+    pub change: String,
 }
 
 impl Made {
-    fn new() -> Made {
+    pub fn new() -> Made {
         let stand = Stand::new();
         let folder = stand.folder("project", &FILES);
         let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
@@ -45,17 +45,17 @@ impl Made {
         made
     }
 
-    fn here(&self, args: &[&str]) -> Run {
+    pub fn here(&self, args: &[&str]) -> Run {
         skep_in(&self.folder, &[args, &["--dir", s(&self.stand.store)]].concat(), &[], None)
     }
 
     /// Runs a line outside of any folder, on `change`.
-    fn on(&self, change: &str, args: &[&str]) -> Run {
+    pub fn on(&self, change: &str, args: &[&str]) -> Run {
         skep(&[args, &["--change", change, "--board", &self.stand.at, "--dir", s(&self.stand.store)]].concat(), &[], None)
     }
 
     #[track_caller]
-    fn edit(&self, path: &str, old: &str, new: &str) {
+    pub fn edit(&self, path: &str, old: &str, new: &str) {
         let run = self.on(&self.change, &["edit-text", path, "--old", old, "--new", new]);
         assert_eq!(run.code, 0, "{run:?}");
     }
@@ -142,7 +142,7 @@ fn what_would_go_out_is_shown_as_git_has_it_and_nothing_is_written() {
     ] {
         assert!(lines.contains(&line.as_str()), "`{line}`: {}", run.out);
     }
-    for words in ["readable by everybody who can reach this board, with an account or with none, for good, in one publication", "none of the kinds of secret that skep looks for was found", "for no issue", &format!("a link on the old does not lead there: `skep diff --change {} ", made.change)] {
+    for words in ["readable by everybody who can reach this board, with an account or with none, for good, in one publication", "none of the kinds of secret that skep looks for was found", "for no issue", "a link on the old does not lead there", &format!("What each of them changes, line by line: `skep diff --change {} ", made.change)] {
         assert!(run.out.contains(words), "`{words}`: {}", run.out);
     }
     // No act that this build lacks is named by a line.
@@ -159,28 +159,26 @@ fn what_would_go_out_is_shown_as_git_has_it_and_nothing_is_written() {
     assert!(run.out.contains(&format!("The digest of this statement: {}.", one["digest"].as_str().unwrap())) && again.out.contains(one["digest"].as_str().unwrap()), "by the folder's change and by its name");
     // With nothing beside it in the folder, two things alone speak against it.
     let said = against(&run);
-    assert!(said.len() == 2 && said[0].starts_with("This build lands no change, so nobody can let this one in yet. And any other change of the project that lands first") && said[1].starts_with("Nothing was run over it"), "{said:?}");
+    assert!(said.len() == 2 && said[0].starts_with("This build lands no change, so nobody can let this one in with it yet. And any other change of the project that lands first") && said[1].starts_with("Nothing was run over it"), "{said:?}");
     assert!(against(&again).last().unwrap().starts_with("No folder was looked at"), "{again:?}");
     // A statement that nobody reads whole is none.
     let closed = skep_stdout_closed(&["seal", "--dry-run", "-m", "x", "--change", &made.change, "--board", &stand.at, "--dir", s(&stand.store)], b"");
     assert_eq!(closed.code, 3, "{closed:?}");
 }
 
-/// The act itself is refused before a board is asked, with the line that looks; and a
-/// line that is wrong is told so.
+/// A line that is wrong is told so before a board is asked, and hands nothing in.
 #[test]
-fn a_seal_without_dry_run_is_not_built_yet_and_a_wrong_line_is_told_so() {
+fn a_wrong_line_is_told_so_and_nothing_is_written() {
     let made = Made::new();
     let stood = head(&made.stand);
-    let token = a_token();
-    let run = made.here(&["seal", "-m", &token, "--change", &made.change]);
-    assert!(run.code == 3 && run.out.is_empty() && run.err.contains("is not built yet. Nothing was written.") && run.err.contains(&format!("`skep seal --dry-run -m <summary> --change {} --dir ", made.change)) && !run.err.contains(&token), "{run:?}");
     for (args, words) in [
         (&["seal", "--dry-run"][..], "a summary is required, by `-m`"),
         (&["seal", "--dry-run", "-m", " \n"], "the summary is empty"),
         (&["seal", "--dry-run", "-m", "a\u{1b}[2J"], "holds a control"),
         (&["seal", "--dry-run", "-m", &"x".repeat(16 * 1024 + 1)], "longer than 16384 bytes"),
         (&["seal", "--dry-run", "-m", "x", "--change", "door"], "is no change's address"),
+        (&["seal", "-m", "x", "--yes"], "it names the statement that it answers, as `--yes=<digest>`"),
+        (&["seal", "--dry-run", "-m", "x", "--yes=ab"], "--dry-run"),
     ] {
         let run = made.here(args);
         assert!(run.code == 2 && run.out.is_empty() && run.err.contains(words), "`{words}`: {run:?}");
@@ -323,7 +321,7 @@ fn the_digest_moves_with_what_would_go_public_and_with_nothing_else() {
     let (_, later) = made.stand.asked(|board, token| later_state(&made.stand.store, board, token, &made.project, None));
     let run = made.seal();
     let said = against(&run);
-    assert!(run.code == 0 && said[0].starts_with(&format!("The project has a later state by now, {later}.")) && said[0].contains("cannot land"), "{said:?}");
+    assert!(run.code == 0 && said[0].starts_with(&format!("The project has a later state by now, {later}.")) && said[0].contains("sealed as it is, could not land"), "{said:?}");
     assert_eq!(made.digest(), second);
 }
 
@@ -368,8 +366,8 @@ fn what_a_seal_would_refuse_is_refused_and_named() {
     let head_of = kept(change).document().values().remove(0);
 
     // Something of a later build's.
-    put(change, &head_of.replace("\"schema\":1", "\"schema\":2"));
-    refused(change, &["is not one that this build of skep knows whole", "its schema is `2`"]);
+    put(change, &head_of.replace("\"schema\":1", "\"schema\":3"));
+    refused(change, &["is not one that this build of skep knows whole", "its schema is `3`"]);
     put(change, &head_of);
 
     // Words of a private draft that is none of the change's.
@@ -422,5 +420,31 @@ fn a_change_that_needs_more_than_one_publication_is_refused() {
         if n == 4 {
             assert!(run.err.contains("needs more than one publication, and a seal in several is not built yet") && run.err.contains("one publication takes 1048576"), "{}", run.err);
         }
+    }
+    // What the statement says will fit does fit: the largest that does is handed in. The
+    // words that are public by then count no more, so what was too much goes by a further
+    // seal.
+    let edit = |old: String, new: String| {
+        fs::write(&list, json!([{"old": old, "new": new}]).to_string()).unwrap();
+        let run = made.on(&made.change, &["edit-text", "src/b.txt", "--edits", s(&list)]);
+        assert_eq!(run.code, 0, "{}", &run.err[..run.err.len().min(600)]);
+    };
+    let last = format!("{}{}", &words[..words.len() - 64], mark(5));
+    edit(last.clone(), mark(4));
+    for back in [false, true] {
+        if back {
+            edit(mark(4), last.clone());
+        }
+        // A megabyte can take the board longer than the line waits: then it says that this
+        // is not known, and the same line goes on, and never makes a second seal.
+        let yes = format!("--yes={}", made.digest());
+        let line = || made.here(&["seal", "-m", "It stuck in winter.", &yes]);
+        let mut handed_in = line();
+        for _ in 0..5 {
+            if handed_in.code == 4 {
+                handed_in = line();
+            }
+        }
+        assert!(handed_in.code == 0 && handed_in.out.trim_end().ends_with(if back { ".2" } else { ".1" }), "{handed_in:?}");
     }
 }

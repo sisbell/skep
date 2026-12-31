@@ -51,7 +51,7 @@ pub mod since;
 pub mod uploads;
 
 pub(crate) mod digest;
-mod statement;
+pub(crate) mod statement;
 mod stopped;
 pub(in crate::tree) mod whole;
 pub(in crate::tree) use statement::{arm_word, by};

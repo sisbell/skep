@@ -504,9 +504,11 @@ fn next_refusal(refusal: Option<&Library>) -> Option<Library> {
             of: skep_client::unsealed::Of::Staging { projects: vec!["1.0.1.0.64".to_string()] },
             quoted: Some(skep_client::unsealed::Quoted { draft: fork, places: vec![(1, 5)], words: Some("a word".to_string()) }),
             link: None,
+            published_in: None,
             unknown: vec![skep_client::unsealed::Unknown { change: "1.0.1.0.70".to_string(), met: "it is empty".to_string() }],
         })),
-        Some(R::OfAChange(_)) => R::SessionEnded(face()),
+        Some(R::OfAChange(kept)) => R::IntoAChange(kept.clone()),
+        Some(R::IntoAChange(_)) => R::SessionEnded(face()),
         Some(R::SessionEnded(_)) => return None,
     })
 }

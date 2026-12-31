@@ -138,6 +138,7 @@ pub(super) fn walk(
                     if shoot {
                         // A file tree's record is written by an import alone.
                         windows::no_tree_record(&writer, [into])?;
+                        windows::goes_into_no_change(&writer, into)?;
                         check_journal()?;
                     }
                     let text = format!("{}:{into}@{}{}", merged.key.text(), merged.as_of, choices_text(&merged.record.gaps));
@@ -154,6 +155,10 @@ pub(super) fn walk(
                     // a past state the board reclaimed is answered by its
                     // record, never landed into again.
                     if let Some(standing) = writer.found_standing(merged, &records.key)? {
+                        // Before a merge into a change was refused one could land in it.
+                        if let (true, Landed::Draft { into, .. }) = (shoot, &standing) {
+                            windows::goes_into_no_change(&writer, into)?;
+                        }
                         return Ok(Some(standing));
                     }
                     // A landing of the merge begun in a draft of the

@@ -17,11 +17,11 @@ fn a_summary_has_lines_and_no_other_control() {
 
 fn read_of(path: &str, words: &str, new: Range<usize>) -> Read {
     let lines = Lines { come: 0, go: 0, moved: 0, is_exact: true };
-    let stands = |at: Range<usize>, stands: Option<(String, u64)>| Stretch { at, stands };
-    let public = |first: usize| Some(("1.0.1.0.66.0.1".to_string(), first as u64 + 1));
-    let stretches = [stands(0..new.start, public(0)), stands(new.clone(), None), stands(new.end..words.len(), public(new.end))].into_iter().filter(|stretch| !stretch.at.is_empty()).collect();
+    let stretch = |at: Range<usize>, stands: Stands| Stretch { at, stands };
+    let public = |first: usize| Stands::Kept(first as u64 + 1);
+    let stretches = [stretch(0..new.start, public(0)), stretch(new.clone(), Stands::New("1.0.1.0.69.0.1".to_string(), 1)), stretch(new.end..words.len(), public(new.end))].into_iter().filter(|stretch| !stretch.at.is_empty()).collect();
     let touched = Touched { path: path.to_string(), document: "1.0.1.0.66".to_string(), version: "1.0.1.0.66.1".to_string(), draft: "1.0.1.0.72".to_string(), lines, hash: Hash::of(words.as_bytes()), executable: false };
-    Read { touched, words: words.as_bytes().to_vec(), stretches }
+    Read { touched, before: words.as_bytes().to_vec(), words: words.as_bytes().to_vec(), stretches, moves: Vec::new() }
 }
 
 /// A secret is met wherever a new word is a part of it, and told by the file and the line.

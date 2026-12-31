@@ -144,6 +144,7 @@ use crate::address::{account_of, document_of, parse_address};
 use crate::board::frames::{Slot, T_PATH, T_PIECE, T_SNAPSHOT, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::answers::{self, ImageIspan, LinkValue, ListAnswer, ListFault, Metadata};
 use crate::board::{frames, Answer, AtAnswer, Board, Rejection, Token};
+use crate::dial::DialError;
 use crate::halt::Halt;
 use crate::leak_gate::{self, OwnSecrets, Stopped, Unanswered};
 use crate::sign::Signer;
@@ -554,17 +555,20 @@ pub enum Fault {
         /// The branch that the project follows, where it follows one.
         follows: Option<String>,
     },
-    /// What was to go out is, or quotes, a document of a change that is not handed in,
+    /// What was to go out is, or quotes, a document of a change,
     /// of which nothing goes out by hand: nothing was sent (CHANGE-SETS-1363,
     /// CHANGE-SETS-1006, CHANGE-SETS-1011). `unsealed` says how one is told.
     OfAChange(Box<KeptIn>),
-    /// Whether it holds anything of a change that is not handed in is not known, since
+    /// Whether it holds anything of a change is not known, since
     /// the board did not say: nothing was sent (SP-14).
     ChangeNotKnown {
         /// The rendering draft, or the document a merge makes a version of.
         document: Address,
         /// Why.
         why: String,
+        /// The failed dial, where the board gave no answer: an act that says so of every
+        /// other read of its says it of this one.
+        unreachable: Option<Box<DialError>>,
     },
     /// The board answered a document this client cannot read as the frame's
     /// answer; `op` the frame, `body` the answer, clipped, or what of it does
@@ -609,11 +613,11 @@ impl fmt::Display for Fault {
                 write!(f, "{document} is a file of your published project {project}, and no file of a project is published by itself: the project's state would not have it, and whoever reads the file alone would. ")?;
                 match follows {
                     Some(branch) => write!(f, "The project follows {branch}, so make the change there by a commit, and bring that in by `skep sync {project}`; or end the following first, and make it in skep. Neither act stands in this build yet, and there is nothing to do for either but to wait; nothing was published"),
-                    None => f.write_str("It goes out as a change of the project, which is begun, sealed and landed. This build begins one (`skep change new`) and edits the project's files in it (`skep edit-text`), but cannot hand one in yet, and there is nothing to do for that but to wait; nothing was published"),
+                    None => f.write_str("It goes out as a change of the project, which is begun, sealed and landed. This build begins one (`skep change new`), edits the project's files in it (`skep edit-text`) and hands it in (`skep seal`), but cannot land one yet, and there is nothing to do for that but to wait; nothing was published"),
                 }
             }
             Fault::OfAChange(kept) => kept.fmt(f),
-            Fault::ChangeNotKnown { document, why } => f.write_str(&said_not_known(document, why, "nothing was published by this")),
+            Fault::ChangeNotKnown { document, why, .. } => f.write_str(&said_not_known(document, why, "nothing was published by this")),
             Fault::Shape { op, body } => write!(f, "`{op}` answered a document this client cannot read: {body}"),
             Fault::Unanswered(unanswered) => write!(f, "{unanswered}; nothing was published"),
             Fault::Halt(h) => h.fmt(f),
@@ -769,15 +773,16 @@ pub(crate) fn no_file_of_a_project(door: &Door<'_>, document: &Address) -> Resul
     Err(Fault::FileOfAProject { document: parsed(&trunk)?, project: parsed(&project)?, follows })
 }
 
-/// Refuses `draft` where it is a document of a change that is not handed in, whatever
-/// else would keep it from being published: a caller that finds first that the board
-/// records no base for it asks this, so that its maker is told the reason that stands.
+/// Refuses `draft` where it is a document of a change, and `doc` where that is the page on
+/// which one was handed in, whatever else would keep the draft from being published there:
+/// a caller that finds first that the board records no base for it asks this, so that its
+/// maker is told the reason that stands.
 ///
 /// # Errors
 ///
 /// [`Fault::OfAChange`], [`Fault::ChangeNotKnown`], [`Fault::SessionEnded`].
-pub fn no_draft_of_a_change(p: &Publisher<'_>, draft: &Address) -> Result<(), Fault> {
-    crate::unsealed::refuse(&Door::new(p.board, p.token), p.account, p.own, Goes { into: draft, drafts: std::slice::from_ref(draft), passages: &[], links: &[] })
+pub fn no_draft_of_a_change(p: &Publisher<'_>, draft: &Address, doc: &Address) -> Result<(), Fault> {
+    crate::unsealed::refuse(&Door::new(p.board, p.token), p.account, p.own, Goes { into: draft, onto: Some(doc), drafts: std::slice::from_ref(draft), passages: &[], links: &[] })
 }
 
 /// Returns the published project of the same account that `document` is a file of,

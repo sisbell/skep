@@ -1146,16 +1146,16 @@ impl Shell {
     }
 
     /// Returns [`Shell::typed_base`]'s for a publication that is opened. A draft of a
-    /// change's that is not handed in is told as that, and not as one with no base, which
-    /// would send its maker to stage it anew.
+    /// change's is told as that, and so is a `doc` on which a change was handed in, and
+    /// neither as a draft with no base, which would send its maker to stage it anew.
     ///
     /// # Errors
     ///
     /// [`Shell::typed_base`]'s; in the place of `base_unrecorded` `of_a_change` where the
-    /// draft is one of a change's, and `change_not_known` where that was not read.
+    /// draft or `doc` is one of a change's, and `change_not_known` where that was not read.
     fn typed_base_to_publish(&self, session: &SessionEntry, p: &Publisher<'_>, call: &str, doc: &Address, draft: &Address) -> Result<((Address, u64), Standing), Refusal> {
         self.typed_base(session, p, call, doc, draft).map_err(|refusal| match &refusal {
-            Refusal::Shell { name, .. } if *name == Name::BASE_UNRECORDED => lib::no_draft_of_a_change(p, draft).map_or_else(|fault| self.fault(session, call, fault), |()| refusal),
+            Refusal::Shell { name, .. } if *name == Name::BASE_UNRECORDED => lib::no_draft_of_a_change(p, draft, doc).map_or_else(|fault| self.fault(session, call, fault), |()| refusal),
             _ => refusal,
         })
     }

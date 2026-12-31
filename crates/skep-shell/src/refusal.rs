@@ -267,29 +267,32 @@ impl Name {
     /// branch it `follows`, `null` where it follows none, and in `why` the words that
     /// say what comes first.
     pub const PROJECT_FILE: Name = Name("project_file");
-    /// What was to go out, or to be shared, is a document of a change of a project that
-    /// is not handed in, or quotes one: nothing of it goes out by hand
-    /// (CHANGE-SETS-1363).
+    /// What was asked for by hand would let out something of a change of a project, or
+    /// add to one that was handed in (CHANGE-SETS-1362, CHANGE-SETS-1363).
     ///
     /// Of a publication it is the library's `Fault::OfAChange`, at the open, at each read
     /// again and at the confirm, and the merge library's `Refusal::OfAChange`, nothing
     /// sent. The detail names the `doc` that belongs to the change; `is`, one of
     /// `staging`, the draft of the new words, `change`, the change's own document,
     /// `file`, the draft of one file or a copy of that, and `not_known`, where the change holds something
-    /// that this build does not know; its `owner`, `null` where that is the publisher;
+    /// that this build does not know, and `edition`, the public page on which a change was
+    /// handed in, to which nobody adds a version by hand; its `owner`, `null` where that is the publisher;
     /// the `draft` with the `passages` that quote it, by `ordinal` and `width`, `null` and
     /// none where the document itself was to go out; the `link` that leads to it and was to
-    /// go out with the draft, `null` where none was; `unknown`, each `change` met that
+    /// go out with the draft, `null` where none was; `published_in`, the public page that holds
+    /// the quoted words by now, `null` where none does; `unknown`, each `change` met that
     /// this build does not know whole, with what was `met`; and in `why` the words that
     /// say all of it with what gets on.
     ///
     /// Of a share, which the `op` row refuses without sending it, it names the `op`, the
     /// `doc`, the same `is` and `unknown`, `drafts`, each file's draft that can be shared
     /// in its place, by `change`, `file`, `path` and `draft`, `null` where they were not
-    /// read, and `why`.
+    /// read, and `why`. Of the board's `version` of such a page, and of a public link that
+    /// leads from or to a private document of a change, it names the `op` beside what a
+    /// publication's has. A merge that would go into a draft of a change has it too.
     pub const OF_A_CHANGE: Name = Name("of_a_change");
-    /// Whether what was to go out, or to be shared, holds anything of a change that is
-    /// not handed in was not read: nothing was sent (SP-14).
+    /// Whether what was asked for by hand touches a change was not read: nothing was sent
+    /// (SP-14).
     ///
     /// The detail names the `doc`, and in `why` what was met.
     pub const CHANGE_NOT_KNOWN: Name = Name("change_not_known");

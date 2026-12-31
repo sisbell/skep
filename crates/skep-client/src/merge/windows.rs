@@ -454,8 +454,8 @@ pub(super) fn re_minted(ispans: &[AnsweredIspan]) -> Vec<(u64, Option<usize>, &I
 /// The reads' refusals, each as itself: a window origin of the person's own
 /// that answers `withheld`, [`Refusal::Unreadable`]; the death signal under
 /// the merger's token, [`Refusal::SessionEnded`]; a dial fault. Then
-/// [`Refusal::OfAChange`] where the shot would let out anything of a change that is
-/// not handed in ([`nothing_of_a_change`]). Then
+/// [`Refusal::OfAChange`] where the shot would let out anything of a change
+/// ([`nothing_of_a_change`]). Then
 /// [`Refusal::WindowPartsOwed`] where a part stands unanswered or an answer
 /// fits nothing, nothing sent. Then the draft's records' read's
 /// ([`twins_of`]).
@@ -464,7 +464,7 @@ pub(super) fn step(writer: &Writer<'_>, merged: &Merged, answers: &Answers, draf
     let (windows, withheld) = read_windows(&door, writer.merger.account, merged, draft).map_err(|f| refused(f, writer))?;
     let versions = versions_of(&door, &publisher(writer), &windows).map_err(|f| refused(f, writer))?;
     let (answered, misfits) = bound(&windows, &versions, answers);
-    nothing_of_a_change(writer, &door, merged, draft, &windows, &answered)?;
+    nothing_of_a_change(writer, &door, merged, None, draft, &windows, &answered)?;
     let mut owed = Vec::new();
     let mut recorded = Vec::new();
     for window in &windows {
@@ -580,7 +580,7 @@ pub(super) fn recheck(writer: &Writer<'_>, merged: &Merged, shot: &ShotParts, dr
     let door = Door::new(writer.board, writer.merger.token);
     let (now, withheld) = read_windows(&door, writer.merger.account, merged, draft).map_err(|f| refused(f, writer))?;
     let carried = answers_onto(&shot.windows, &shot.answered, &now);
-    nothing_of_a_change(writer, &door, merged, draft, &now, &carried)?;
+    nothing_of_a_change(writer, &door, merged, Some(&merged.inputs.doc), draft, &now, &carried)?;
     let moved = renamed(&shot.windows, &now);
     if moved.is_empty() {
         return Ok(());
@@ -805,19 +805,21 @@ pub(super) fn no_file_of_a_project(writer: &Writer<'_>, document: &Address) -> R
     publication::no_file_of_a_project(&door, document).map_err(|fault| refused(fault, writer))
 }
 
-/// Refuses a merge that would publish anything of a change that is not handed in: where
+/// Refuses a merge that would publish anything of a change: where
 /// one of its private sides, or the draft that it names, belongs to one, or where a
 /// passage of the merged text was written in such a document and `answered` does not
 /// leave it out (CHANGE-SETS-1363).
 ///
 /// A part that a record names as published is passed over, as at a publication: it goes
-/// out with the published words, or not at all.
+/// out with the published words, or not at all. `onto` is the document that gets the version,
+/// where it is asked whether that is one on which a change was handed in: once a merge, just
+/// before the send.
 ///
 /// # Errors
 ///
 /// [`Refusal::OfAChange`]; [`Refusal::OfAProject`] where that is not known; the death
 /// signal.
-fn nothing_of_a_change(writer: &Writer<'_>, door: &Door<'_>, merged: &Merged, draft: Option<&Address>, windows: &[Window], answered: &BTreeMap<PartKey, Answer>) -> Result<(), Refusal> {
+fn nothing_of_a_change(writer: &Writer<'_>, door: &Door<'_>, merged: &Merged, onto: Option<&Address>, draft: Option<&Address>, windows: &[Window], answered: &BTreeMap<PartKey, Answer>) -> Result<(), Refusal> {
     let drafts: Vec<Address> = private_sides(&merged.inputs.sides).chain(draft).cloned().collect();
     let goes_out = |(window, k): &(&Window, usize)| !window.parts[*k].named() && answered.get(&window.key(*k)) != Some(&Answer::Drop);
     let passages: Vec<Passage> = every_part(windows)
@@ -827,7 +829,7 @@ fn nothing_of_a_change(writer: &Writer<'_>, door: &Door<'_>, merged: &Merged, dr
             Passage { origin: window.origin.clone(), first: part.span.first, at: part.ordinal, width: part.span.width }
         })
         .collect();
-    unsealed::refuse(door, writer.merger.account, writer.merger.own, Goes { into: &merged.inputs.doc, drafts: &drafts, passages: &passages, links: &[] }).map_err(|fault| refused(fault, writer))
+    unsealed::refuse(door, writer.merger.account, writer.merger.own, Goes { into: &merged.inputs.doc, onto, drafts: &drafts, passages: &passages, links: &[] }).map_err(|fault| refused(fault, writer))
 }
 
 /// Returns the drafts among `sides`.
@@ -851,11 +853,12 @@ pub fn publishes_no_change(board: &crate::board::Board, merged: &Merged, merger:
     let door = Door::new(board, merger.token);
     let (windows, _) = read_windows(&door, merger.account, merged, None).map_err(|f| refused(f, &writer))?;
     let versions = versions_of(&door, &publisher(&writer), &windows).map_err(|f| refused(f, &writer))?;
-    nothing_of_a_change(&writer, &door, merged, None, &windows, &bound(&windows, &versions, answers).0)
+    nothing_of_a_change(&writer, &door, merged, None, None, &windows, &bound(&windows, &versions, answers).0)
 }
 
-/// Refuses a side of a merge that is to be published where it is itself a document of a
-/// change that is not handed in, before anything is composed.
+/// Refuses a merge that is to be published where its side is itself a document of a change,
+/// or where `doc` is the page on which a change was handed in (CHANGE-SETS-1362), before
+/// anything is composed.
 ///
 /// # Errors
 ///
@@ -865,10 +868,34 @@ pub fn side_of_no_change(board: &crate::board::Board, merger: Merger<'_>, doc: &
     let writer = Writer::new(board, merger, super::reads::OnEnd::Rerun);
     let door = Door::new(board, merger.token);
     let drafts: Vec<Address> = private_sides(std::slice::from_ref(side)).cloned().collect();
-    if drafts.is_empty() {
-        return Ok(());
-    }
-    unsealed::refuse(&door, merger.account, merger.own, Goes { into: doc, drafts: &drafts, passages: &[], links: &[] }).map_err(|fault| refused(fault, &writer))
+    unsealed::refuse(&door, merger.account, merger.own, Goes { into: doc, onto: Some(doc), drafts: &drafts, passages: &[], links: &[] }).map_err(|fault| refused(fault, &writer))
+}
+
+/// Refuses a merge into `draft` where that is a draft of a change, before anything of it is
+/// written: whoever named the draft, and also where nobody did and an earlier landing of
+/// the same merge stands in it.
+///
+/// # Errors
+///
+/// [`Refusal::IntoAChange`]; [`Refusal::OfAProject`] where that is not known; the death
+/// signal.
+pub fn into_no_change(board: &crate::board::Board, merger: Merger<'_>, draft: &Address) -> Result<(), Refusal> {
+    goes_into_no_change(&Writer::new(board, merger, super::reads::OnEnd::Rerun), draft)
+}
+
+/// [`into_no_change`], asked by a landing under way.
+///
+/// # Errors
+///
+/// As its.
+pub(super) fn goes_into_no_change(writer: &Writer<'_>, draft: &Address) -> Result<(), Refusal> {
+    let door = Door::new(writer.board, writer.merger.token);
+    unsealed::into_no_change(&door, writer.merger.account, draft).map_err(|fault| match fault {
+        Fault::OfAChange(kept) => Refusal::IntoAChange(kept),
+        Fault::ChangeNotKnown { unreachable: Some(dial), .. } => Refusal::Halt(Halt::Dial(*dial)),
+        Fault::ChangeNotKnown { document, why, .. } => Refusal::OfAProject(Halt::face(unsealed::said_not_known(&document, &why, "nothing was merged by this"), "the board did not say it", "run this again")),
+        fault => refused(fault, writer),
+    })
 }
 
 /// Reads the correspondence records homed in `origin` whose `from` covers
@@ -1301,7 +1328,7 @@ fn refused(fault: Fault, writer: &Writer<'_>) -> Refusal {
         Fault::TreeRecord { .. } => Refusal::OfAProject(Halt::face(fault.to_string(), "a merge writes into no file tree's record: its words are the import's, and stand as they were read", "import the project again")),
         Fault::FileOfAProject { .. } => Refusal::OfAProject(Halt::face(fault.to_string(), "a merge into such a file goes into a change of the project, and never out by itself", "nothing was written")),
         Fault::OfAChange(kept) => Refusal::OfAChange(kept),
-        Fault::ChangeNotKnown { document, why } => Refusal::OfAProject(Halt::face(unsealed::said_not_known(&document, &why, "nothing was published by this"), "the board did not say it", "run this again")),
+        Fault::ChangeNotKnown { document, why, .. } => Refusal::OfAProject(Halt::face(unsealed::said_not_known(&document, &why, "nothing was published by this"), "the board did not say it", "run this again")),
         Fault::Shape { op, body } => Refusal::Halt(Halt::face(format!("`{op}` answered a document this client cannot read"), body, "this board is not speaking the wire this client expects")),
         other => own_fault_face("a window read met a fault it does not expect", format!("{other}")),
     }

@@ -371,6 +371,11 @@ impl Typed {
         format!("skep edit-text {path}{change} --old <words> --new <words>{}", self.settings.words())
     }
 
+    /// Returns the line that hands the change `change` in, its summary to be filled in.
+    pub fn hands_in(&self, change: &str) -> String {
+        format!("skep seal -m <summary> --change {change}{}", self.settings.words())
+    }
+
     /// Returns the line that exports `tree` into the folder at `into`, at the
     /// snapshot `at` where one is named.
     pub fn exports(&self, tree: &str, into: &Path, at: Option<&str>) -> String {

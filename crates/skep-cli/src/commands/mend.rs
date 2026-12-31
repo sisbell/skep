@@ -431,7 +431,7 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, wo
         Ok(within) => {
             let not_whole = within.not_whole(reading);
             if not_whole.is_empty() {
-                said.push(format!("The change {change} is whole. `{}` writes it out, to build and to test it, and `{}` shows all that it did.", exports(reading, within), within.line(reading, "diff", "", "")));
+                said.push(format!("The change {change} is whole. `{}` writes it out, to build and to test it, `{}` shows all that it did, and `{}` hands it in, once you have said yes to what that makes public.", exports(reading, within), within.line(reading, "diff", "", ""), within.line(reading, "seal", "", " -m <summary>")));
             }
             said.extend(not_whole);
             (json!(within.looks.is_empty()), within.facts(reading, None))

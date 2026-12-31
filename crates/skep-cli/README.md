@@ -1,6 +1,6 @@
 # skep-cli — the `skep` command, and the dev binary `skep-dev`
 
-The command over `skep-client` (`client.md` §1.2, §2), thirty-four commands:
+The command over `skep-client` (`client.md` §1.2, §2), thirty-five commands:
 `keygen`, `claim`, `session`, `fingerprint`, `verify`, `health`, `bind`,
 the ceremonies `enroll`, `recover`, `retire`, `rotate`, `handoff`,
 `accept`, `merge` — the editor's act on a daughter over the library's
@@ -713,6 +713,43 @@ no answer comes to a write it goes out once more under the same `id`, and the la
 is then looked for; a start that is stopped leaves private words that nothing lists,
 and the same line begins one.
 
+`seal --dry-run` shows what handing in a change would make public, before anything is
+(SOURCE-CLIENT-1144, SOURCE-CLIENT-1235). `skep seal --dry-run -m <summary>` is typed in
+the folder of the change, or with `--change <change>`; the summary has one line or
+several. Without `--dry-run` it is refused as not built yet. It writes nothing, neither
+on the board nor in the folder.
+
+Stdout is one statement. First stands what would go out as it would stand: the account,
+the title, the summary, the project, the state beneath, and each file with how many
+lines come in, go out and move (CHANGE-SETS-1019). The figures are git's: what comes in
+is what git shows by a `+`, what goes out by a `-`, and a line that moves is one of
+each, told by its words alone. A file that was edited and reads as the state has it is named, and nothing of it
+goes out. Then it says that everybody could read all of it for good, and in how many
+publications (CHANGE-SETS-1027); what comes after a seal (CHANGE-SETS-1047); what the
+check for secrets found, in each new word with the line that it stands on, in the title
+and in the summary; and the digest of all that would go public, which moves with
+nothing else (CHANGE-SETS-1364).
+
+Last stands all that speaks against a seal now (CHANGE-SETS-1369): a later state of the
+project; that this build lands no change; that nothing was run over it; and, in the
+project's folder, two things that are told apart (CHANGE-SETS-1021): each file that was
+edited there by hand and is not so in the change, and each whose words in the change are
+not in the folder, since they were edited after its last `export`. What was tested there
+is then not what goes out, and the line that brings the folder level is given. Neither
+refuses anything (CHANGE-SETS-1022). Files that are new in the folder are not looked
+for, which is said.
+
+What a seal would refuse is refused with exit 3 and its cause: a change that is not
+whole, that has nothing in it, that needs more than one publication, that holds
+something this build does not know or words of a document that is not public, that is
+another account's, and one on a project that follows a git branch. A secret is told by
+its kind and its place, never by its words, with what can be done: the statement is
+printed all the same, a title or a summary that holds one is not spelled, no digest is
+given, and it ends 3. With `--json` it is one document, whose `outcome` is `foreseen`,
+`secret` or `refused`, with `is`, the cause of a refusal; `files`, each with its
+`lines`; `checked`; `digest`; `folder`, with `edited_by_hand`, `behind_the_change` and
+`level`; and `against`.
+
 `allow` lets one exact value past the check for secrets, where it is no secret
 or is a dead one (SOURCE-CLIENT-1687). `skep allow <draft>`, by the draft's
 address, or `skep allow <path>`, a file or a folder here, or with `--git
@@ -877,7 +914,7 @@ each kind is met, with the route it was met at, since a browser shows the
 page an origin refusal only as a CORS failure, and every one is counted
 to the stop.
 
-The thirty-four commands stand: the dev binary is no command of `skep`, and
+The thirty-five commands stand: the dev binary is no command of `skep`, and
 the sidecar image, built `--no-default-features --bin skep`, holds none of
 it and no `skepd` (the default build neither: `dev-hooks` alone links the
 daemon, which `scripts/gate-full.sh`'s isolation line and
@@ -898,15 +935,15 @@ variable the source reads to a row here.
 
 | setting | variable | default | checked | read at | what it sets |
 |---|---|---|---|---|---|
-| `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change` and `export` typed in one, it is the one that the folder's `.skep-folder/` names, ahead of the variable | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
+| `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal` and `export` typed in one, it is the one that the folder's `.skep-folder/` names, ahead of the variable | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
 | `--dir` | `SKEP_KEYSTORE` | `~/.skep`, under `HOME`, else `USERPROFILE` | the home an absolute path, else refused | every command but `health`, `hint`, `review`, `claim --hosted` and `session --close`; at a plan of `import` beside a board alone | the key store: `keys/` (each file 0600, the directory 0700), `bindings` and `lock`; `resolve`'s registry mirror in `registry/<genesis>/` under it (the directories 0700, `feed.jsonl`, `fetched.jsonl` and `lock` 0600), which no reader of the store's keys or bindings opens; `skep-dev seed`'s manifest in `<store>-seed/` beside it |
-| `--key` | `SKEP_KEY` | none | the file, as the command reads it; an anchor's file refused where the key signs | `session`, `verify`, `bind`, `fingerprint`, `merge`, `share`, `restore`, `deposit`, `register`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `export`, `allow`, `accept --reprint`; refused at `enroll`, `retire` and `hire` | one key file, bypassing the store's lookup; at `fingerprint`, the one key listed; at `register`, the device key the request is signed by, where the store holds several; at `approve --auto`, the registrar's labeled device key the unattended hand signs with |
-| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change` and `export` typed in one, the one that the folder's `.skep-folder/` names, ahead of the variable; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
-| `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `export`; at `merge`, `share`, `restore` and `allow` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
+| `--key` | `SKEP_KEY` | none | the file, as the command reads it; an anchor's file refused where the key signs | `session`, `verify`, `bind`, `fingerprint`, `merge`, `share`, `restore`, `deposit`, `register`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal`, `export`, `allow`, `accept --reprint`; refused at `enroll`, `retire` and `hire` | one key file, bypassing the store's lookup; at `fingerprint`, the one key listed; at `register`, the device key the request is signed by, where the store holds several; at `approve --auto`, the registrar's labeled device key the unattended hand signs with |
+| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal` and `export` typed in one, the one that the folder's `.skep-folder/` names, ahead of the variable; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
+| `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal`, `export`; at `merge`, `share`, `restore` and `allow` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
 | `--root-hint` | `SKEP_ROOT_HINT` | none: required at `resolve` (the hint a build ships with is decided at launch, REG-3.72) | one root-hint line as the resolver reads it — one or more canonical origins, `realm:<64 hex>`, and on a forked lineage `fork:<address>` — before any socket opens and before the mirror's directory is made | `resolve` | the registry an address is resolved through: its roots in the order they are tried, and its realm (REG-3.2); the line `skep hint` prints |
 | `--kind` | `SKEP_MERGE_KIND` | none: required at `merge` | an address, as the command reads it, before any socket opens | `merge` | the merge record kind's type address — the kind's commons row is interim and unpinned (the merge record's decision 9), so the caller names it |
-| — | `SKEP_TREE` | none | a tree's address | `export`, `list-tree`, `change`, and `read-lines`, `edit-text` and `diff` at a path, where neither the line nor a working folder names a tree | the tree that is written out, read, or changed |
-| — | `SKEP_SESSION` | none | a session token, 32 lowercase hex | `session --close -` alone; never at `merge`, `share`, `restore`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `export` or `allow`, whose sessions are their own — a token cannot sign the shot or the grant, nor name the account the restore's reads judge by | the token to end; stdin is then not read |
+| — | `SKEP_TREE` | none | a tree's address | `export`, `list-tree`, `change`, `seal`, and `read-lines`, `edit-text` and `diff` at a path, where neither the line nor a working folder names a tree | the tree that is written out, read, or changed |
+| — | `SKEP_SESSION` | none | a session token, 32 lowercase hex | `session --close -` alone; never at `merge`, `share`, `restore`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal`, `export` or `allow`, whose sessions are their own — a token cannot sign the shot or the grant, nor name the account the restore's reads judge by | the token to end; stdin is then not read |
 | — | `HOME`, else `USERPROFILE` | — | an absolute path | where `--dir` and `SKEP_KEYSTORE` are absent | where the default store lives |
 | — | `COMPUTERNAME`, `HOSTNAME` | `this-machine` | — | at an anchor's name box | the box's default name, beside today's date: the first that answers of the two, `/etc/hostname` and `hostname` on `PATH`, cut at its first dot and lowercased |
 

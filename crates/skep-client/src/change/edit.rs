@@ -412,10 +412,10 @@ fn ended() -> Halt {
 }
 
 /// The reads of a text, as it stands or as it stood at one position.
-struct Asks<'a> {
-    board: &'a Board,
-    token: &'a Token,
-    at: Option<u64>,
+pub(super) struct Asks<'a> {
+    pub(super) board: &'a Board,
+    pub(super) token: &'a Token,
+    pub(super) at: Option<u64>,
 }
 
 impl Calls for Asks<'_> {

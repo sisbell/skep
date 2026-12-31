@@ -92,6 +92,10 @@ pub(in crate::tree) const LOOKS_ON: &str = "import --private --continue";
 /// it at once.
 pub(crate) const BEGINS_A_CHANGE: &str = "change new --hidden";
 
+/// The act of the seal of a change.
+#[cfg(feature = "merge")]
+pub(crate) const SEALS: &str = "seal";
+
 /// The act of the giving up of one.
 pub(in crate::tree) const GIVES_UP: &str = "import --abandon";
 

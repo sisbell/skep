@@ -1,6 +1,7 @@
 //! A file of a project in a change of it: what `edit-text`, `diff` and
 //! `read-lines` do where a path is typed and a change is named, over
-//! `skep_client::change` (CODE-ORGANIZATION-1117 to CODE-ORGANIZATION-1120).
+//! `skep_client::change` (CODE-ORGANIZATION-1117 to CODE-ORGANIZATION-1120). `seal`
+//! finds its change by the same rules.
 //!
 //! **Which change.** The one that `--change` names, by the address that `skep change
 //! new` gave; else the one that the record of the project's folder names. With
@@ -82,17 +83,17 @@ pub(super) fn of_the_folder(reading: &Reading) -> Option<String> {
 
 /// Returns the refusal of a path with no change named: what is `done` in one alone, and
 /// the line that begins one.
-fn none(reading: &Reading, done: &str) -> Usage {
+pub(super) fn none(reading: &Reading, done: &str) -> Usage {
     let tree = if reading.inside.is_some() { String::new() } else { format!(" --tree {}", reading.tree_named().unwrap_or("<project>")) };
     Usage(format!("no change is named, and {done}. One is named by `--change <change>`, and begun by `skep change new --hidden -m <title>{tree}{}`, which gives its address", reading.settings.words()))
 }
 
 /// A change as a line found it, with the state that it is over.
-struct In {
-    kept: Kept,
-    found: Found,
+pub(super) struct In {
+    pub(super) kept: Kept,
+    pub(super) found: Found,
     /// The project's current state, where that is another.
-    later: Option<Found>,
+    pub(super) later: Option<Found>,
     doubts: Vec<Doubt>,
 }
 
@@ -105,7 +106,7 @@ struct In {
 /// is not there or may not be read, what is no change, and one that this build does not
 /// know whole; one of another project than the line is on; one whose start was cut off,
 /// where it is to be written in; and what fails of a read.
-fn find(reading: &Reading, reader: &mut Reader<'_>, account: &str, change: &str, writes: bool) -> Result<In, Unread> {
+pub(super) fn find(reading: &Reading, reader: &mut Reader<'_>, account: &str, change: &str, writes: bool) -> Result<In, Unread> {
     let whose = account_of(change).unwrap_or_default();
     if writes && whose != account {
         return Err(Unread::refused(format!("{change} is no change of yours: it stands under the account {whose}, and this line is typed as {account}. A change is edited by its maker alone.")));
@@ -139,15 +140,15 @@ fn unknown(change: &str, fault: &Fault) -> Unread {
 }
 
 impl In {
-    fn change(&self) -> &str {
+    pub(super) fn change(&self) -> &str {
         self.kept.address()
     }
 
-    fn state(&self) -> &str {
+    pub(super) fn state(&self) -> &str {
         &self.found.acted.snapshot
     }
 
-    fn tree(&self) -> &str {
+    pub(super) fn tree(&self) -> &str {
         &self.found.acted.tree.address
     }
 
@@ -157,7 +158,7 @@ impl In {
     }
 
     /// Returns the line `skep <verb>` in this change, `path` as it is typed here.
-    fn line(&self, reading: &Reading, verb: &str, path: &str, more: &str) -> String {
+    pub(super) fn line(&self, reading: &Reading, verb: &str, path: &str, more: &str) -> String {
         let tree = if reading.inside.is_some() { String::new() } else { format!(" --tree {}", self.tree()) };
         let path = if path.is_empty() { String::new() } else { format!(" {path}") };
         format!("skep {verb}{path} --change {}{tree}{more}{}", self.change(), reading.settings.words())
@@ -165,7 +166,7 @@ impl In {
 
     /// Returns what is said where the change is not whole: each file, and what
     /// finishes it.
-    fn not_whole(&self, reading: &Reading) -> Vec<String> {
+    pub(super) fn not_whole(&self, reading: &Reading) -> Vec<String> {
         said_of(self.change(), &self.doubts, |document| self.path_of(reading, document))
     }
 
@@ -198,7 +199,7 @@ impl In {
     }
 
     /// Returns the members of a document that say which change it is of.
-    fn facts(&self, reading: &Reading, position: Option<u64>) -> Value {
+    pub(super) fn facts(&self, reading: &Reading, position: Option<u64>) -> Value {
         let not_whole: Vec<Value> = self.doubts.iter().map(|doubt| doubtful(doubt, self.found.state.names().of(&doubt.file.file))).collect();
         joined(joined(facts(&self.found, position), reading.of_the_folder()), json!({"change": self.change(), "whole": not_whole.is_empty(), "not_whole": not_whole}))
     }

@@ -888,7 +888,7 @@ fn a_folder_that_holds_more_than_its_commit_is_published_by_a_line_that_says_so(
 }
 
 /// A token of a service's, put together as the test runs.
-fn a_token() -> String {
+pub fn a_token() -> String {
     ["gh", "p_", &"a1B2c3".repeat(6)].concat()
 }
 

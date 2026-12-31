@@ -1,5 +1,5 @@
 //! THE SIX COMMANDS through the binary (`client.md` §2; the build brief §3):
-//! the help lists thirty-four and `--yes` at a retirement is exit 2; each
+//! the help lists thirty-five and `--yes` at a retirement is exit 2; each
 //! person door refuses without a controlling terminal, and opens under a
 //! pseudo-terminal only where stdin and stderr are both one, while
 //! `accept --reprint`, `enroll --reply`, `handoff` without `--payload`, `merge`
@@ -32,7 +32,7 @@ use skep_identity::{entry_body_make_link, entry_frame, parse_enroll, unit_span, 
 
 use crate::common::{origin, s, skep, skep_os, spawn, spawn_keeping_no_past, tree, Run};
 
-const COMMANDS: [&str; 34] = [
+const COMMANDS: [&str; 35] = [
     "keygen",
     "claim",
     "session",
@@ -67,6 +67,7 @@ const COMMANDS: [&str; 34] = [
     "edit-text",
     "diff",
     "change",
+    "seal",
 ];
 
 /// A claimed board through the LIBRARY (the notebook arm is a person door

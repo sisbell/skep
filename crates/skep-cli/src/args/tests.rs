@@ -53,7 +53,7 @@ fn deposit_takes_its_account_once_and_its_origins_in_the_order_given() {
     assert_eq!(refusal(&["deposit", "--account", "1.0.2", "--account", "1.0.3"]), "`--account` is given at most once at `deposit`");
     assert_eq!(refusal(&["deposit", "--also", "https://acme.example"]), "`--also` is not a flag of `deposit`");
     assert_eq!(refusal(&["hint", "--origin", "https://acme.example"]), "`--origin` is not a flag of `hint`");
-    assert_eq!(GRAMMAR.len(), 34, "the thirty-four commands, one row each");
+    assert_eq!(GRAMMAR.len(), 35, "the thirty-five commands, one row each");
 }
 
 /// THE REGISTRAR's FOUR (REG-4.107; REG-4.131) and THE OPERAND: `review`
@@ -195,13 +195,27 @@ fn a_change_takes_what_is_done_a_title_and_a_joined_yes() {
     assert!(refusal(&["edit-text", "1.0.1.0.64", "--old", "--hidden"]).ends_with("`--old=--hidden`"));
 }
 
+/// The row of `seal` (SOURCE-CLIENT-1144, SOURCE-CLIENT-1235): a summary by `-m`, the
+/// change by its flag, and nothing with no flag before it.
+#[test]
+fn a_seal_takes_a_summary_and_its_change_by_a_flag() {
+    let Parsed::CommandLine(c) = parse(argv(&["seal", "--dry-run", "-m", "Mend the door", "--change", "1.0.1.0.72", "--tree", "1.0.1.0.64"])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.command.verb(), c.operand(), c.value("-m"), c.value("--change"), c.switch("--dry-run")), (Command::Seal, "seal", None, Some("Mend the door"), Some("1.0.1.0.72"), true));
+    assert_eq!(refusal(&["seal", "1.0.1.0.72", "--dry-run", "-m", "x"]), "unknown argument `1.0.1.0.72`");
+    assert!(refusal(&["seal", "--dry-run", "-m", "x", "--at", "9"]).contains("over the state that it was begun over"));
+    for flag in ["--yes=ab", "--part", "--for=1"] {
+        let said = refusal(&["seal", "--dry-run", "-m", "x", flag]);
+        assert!(said.contains("is not a flag of `seal`") || said.contains("unknown argument"), "{said}");
+    }
+}
+
 /// The help of the two reads says what is asked again by the figure that the
 /// library goes by.
 #[test]
 fn the_help_of_a_read_says_what_is_asked_again_by_the_figure_it_goes_by() {
     use skep_client::board::PAUSES;
     let says = format!("is asked again at every request, three times, after {}, {} and {} milliseconds", PAUSES[0].as_millis(), PAUSES[1].as_millis(), PAUSES[2].as_millis());
-    for command in [Command::ListTree, Command::ReadLines, Command::EditText, Command::Diff, Command::Change] {
+    for command in [Command::ListTree, Command::ReadLines, Command::EditText, Command::Diff, Command::Change, Command::Seal] {
         let help = help_of(command).split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(PAUSES.len() == 3 && help.contains(&says), "{help}");
     }

@@ -4,7 +4,7 @@
 //! far more often than the parser does. Every other module names it as
 //! `args::HELP`, and the unit tests of `args` hold it to the grammar.
 
-/// The help text: the thirty-four commands and the flags each takes.
+/// The help text: the thirty-five commands and the flags each takes.
 ///
 /// Each command is as the design writes it, and the text is the grammar
 /// in `args.rs`, documented beside it.
@@ -574,6 +574,43 @@ usage: skep <command> [flags]
                refuses, and where it waits for a yes; 4 where no answer came: it
                says that no change was begun, or that this is not known
                It publishes nothing; no person door
+  seal         show what handing in a change would make public, before anything
+               is: skep seal --dry-run -m <summary>, in the folder of the
+               change, or with --change <change>. The summary says to everybody
+               what the change does, in one line or several
+               Without --dry-run it is refused: a seal, which publishes a change
+               whole and for good, is not built yet
+               It shows the account, the title, the summary, the project and the
+               state beneath as they would stand, and each file with how many
+               lines come in, go out and move, as git counts them; that
+               everybody could read all of it, for good, and in how many
+               publications; what the check for secrets found, in each new word,
+               the title and the summary, by its kind and its place and never by
+               its words; and the digest of all that would go public, which
+               moves with nothing else
+               Last stands what speaks against a seal now: a later state of the
+               project; that this build lands no change; that no test was run
+               over it; and in the project's folder each file that was edited
+               there by hand and not in the change, and each whose words in the
+               change are not in the folder, since they were edited after its
+               last export: what was tested there is then not what goes out, and
+               the line that brings the folder level is given. Files that are
+               new in the folder are not looked for
+               It is refused where a seal would be: where the change is not
+               whole, has nothing in it, is another account's, needs more than
+               one publication or holds something this build does not know, and
+               where the project follows a git branch
+               What it reads: six requests to open and close a session, some
+               twenty of the project and the change, and some eight for each
+               file; and in the folder each file that skep wrote there. A
+               board that is busy, which it says by a 503 of any name but
+               index_failed, is asked again at every request, three times, after
+               200, 500 and 1000 milliseconds
+               It ends 0 where a seal would take the change; 1 where the board
+               refuses; 2 where the line is wrong; 3 where a seal would refuse,
+               for a secret too, whose statement is printed all the same, and
+               where whoever reads the output goes away; 4 where no answer came
+               It writes nothing, on the board or in the folder; no person door
   allow        let ONE exact value past the check for secrets, where it is
                no secret or is a dead one (a person door): skep allow
                <draft>, or a file's or a folder's path; you never type the
@@ -601,7 +638,8 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         fingerprint, merge, share, restore, deposit,
                         register, approve, deny, set-policy, import,
                         trees, list-tree, read-lines, edit-text, diff,
-                        change, export, allow and accept --reprint, an anchor file
+                        change, seal, export, allow and accept --reprint, an
+                        anchor file
                         refused where the key signs; at register it names
                         the device key, where the store holds several; at
                         approve --auto it names the registrar's labeled
@@ -612,9 +650,9 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         session, verify, enroll, recover, retire, rotate,
                         handoff, hire, merge, share, restore, import,
                         trees, list-tree, read-lines, edit-text, diff,
-                        change, allow and export (at an
+                        change, seal, allow and export (at an
                         import's plan beside a board alone; at export,
-                        list-tree, read-lines, edit-text, diff and change in a
+                        list-tree, read-lines, edit-text, diff, change and seal in a
                         working folder, the one its record names where omitted) — where omitted, the store's one binding at the
                         board (a store that has hired holds its agents'
                         lines too, and then names its own); at bind, the
@@ -630,10 +668,11 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         names the tree, and refused at export, whose folder
                         is typed; refused at list-tree,
                         refused at read-lines, refused at edit-text,
-                        refused at diff and refused at change, which name nothing)
+                        refused at diff, refused at change and refused at
+                        seal, which name nothing)
   --json                one JSON document on stdout (verify, health,
                         fingerprint, resolve, import, trees, list-tree,
-                        read-lines, edit-text, diff, change, export; merge, share, restore and allow print one always, so the flag
+                        read-lines, edit-text, diff, change, seal, export; merge, share, restore and allow print one always, so the flag
                         changes nothing there)
   --version             this program's version and the commit it was
                         built from, the one that a record it writes names;
@@ -825,6 +864,11 @@ flags (a flag beats its env variable; a variable set empty is unset):
             SKEP_TREE)  [--yes=<digest>] (the yes to what is said, where another
             account would read the change at once)  [--for <issue>] (not built
             yet)  [--board <origin>] (in a project's folder the board its record
+            names)  [--principal <n>]  [--key <path>]
+  seal:     --dry-run  -m <summary> (one line or several)  [--change <change>]
+            (its address, as change new gave it; else the one that the folder's
+            record names)  [--tree <project>] (the change says its own)
+            [--board <origin>] (in a project's folder the board its record
             names)  [--principal <n>]  [--key <path>]
   allow:    <draft> (its address), or <path> (a file or a folder here), or
             <path> --git <revision> (as that commit stores it, from the

@@ -74,7 +74,10 @@
 //! project's file in a change — what the edits left of the project's own words, who
 //! else sees them, each refusal with the board as it was, a state that came later, an
 //! edit cut off at each of its writes and finished by its own line, two programs at
-//! one moment, and a change in a stranger's form; `unsealed` drives the lines that would
+//! one moment, and a change in a stranger's form; `sealing` drives the thirty-fifth,
+//! `skep seal --dry-run` — what would go out held to git, a secret in each place that one
+//! can stand in, what the folder holds otherwise, each refusal, and what moves the digest;
+//! `unsealed` drives the lines that would
 //! let out something of a change that is not handed in — a share of the draft of its new
 //! words, a merge that would publish a passage of it — and types the lines that are
 //! given in their place; `tidy` reads the crate's own source for the
@@ -103,6 +106,7 @@ mod reading;
 mod register;
 mod resolve;
 mod restore;
+mod sealing;
 mod serve;
 mod share;
 mod tidy;

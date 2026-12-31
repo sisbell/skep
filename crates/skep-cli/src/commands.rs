@@ -1,4 +1,4 @@
-//! The thirty-four commands, one file each beneath this one, and what they
+//! The thirty-five commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -26,8 +26,9 @@
 //! thirty-first, the lines of one file (SOURCE-CLIENT-1155), `edit-text`, the
 //! thirty-second, exact words of a draft put in the place of others
 //! (SOURCE-CLIENT-1160), `diff`, the thirty-third, what a draft changed
-//! (SOURCE-CLIENT-1154), and `change`, the thirty-fourth, a change of a project
-//! begun (SOURCE-CLIENT-1139) — each a `pub fn` that
+//! (SOURCE-CLIENT-1154), `change`, the thirty-fourth, a change of a project
+//! begun (SOURCE-CLIENT-1139), and `seal`, the thirty-fifth, what the seal of a
+//! change would make public (SOURCE-CLIENT-1144) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person
@@ -85,6 +86,7 @@ mod restore;
 mod retire;
 mod review;
 mod rotate;
+mod seal;
 mod session;
 mod settled;
 mod set_policy;
@@ -122,6 +124,7 @@ pub use restore::restore;
 pub use retire::retire;
 pub use review::review;
 pub use rotate::rotate;
+pub use seal::seal;
 pub use session::session;
 pub use set_policy::set_policy;
 pub use share::share;

@@ -1,9 +1,10 @@
 //! A change of a project: begun in private, and found again from the project.
 //!
 //! A change is one piece of work on a project's files, its maker's alone until it is
-//! sealed (`one-change.md`). In this build one is begun, hidden, and its files are
-//! edited by exact words (the module `edit`); nothing here publishes a word, and what
-//! is asked for by hand lets none of it out ([`unsealed`](crate::unsealed)).
+//! sealed (`one-change.md`). In this build one is begun, hidden, its files are edited by
+//! exact words (the module `edit`), and what its seal would make public is told (the
+//! module `foreseen`); nothing here publishes a word, and what is asked for by hand lets
+//! none of it out ([`unsealed`](crate::unsealed)).
 //!
 //! **What a change stands in.** Three things, each a private one of its maker's:
 //!
@@ -82,6 +83,8 @@ pub use crate::unsealed::document;
 
 #[cfg(feature = "merge")]
 pub mod edit;
+#[cfg(feature = "merge")]
+pub mod foreseen;
 pub mod whole;
 
 use document::{Document, Fault, File};

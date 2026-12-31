@@ -111,7 +111,8 @@ pub use plan::{
     PositionImage, PublishDeposits, PublishTarget,
 };
 pub use sizes::{
-    price_staged_bytes, stored_span_bytes, stored_tumbler_bytes, CLAIM_BYTES, COPY_BYTES,
+    price_document_bytes, price_link_bytes, price_staged_bytes, stored_span_bytes,
+    stored_tumbler_bytes, stored_unit_span_bytes, CLAIM_BYTES, COPY_BYTES,
     COPY_FIXED_BYTES, CORRESPONDENCE_RECORD_BYTES, EDITION_CLAIM_BYTES, EDITION_MINT_BYTES,
     KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, READ_WITH_BYTES, REINSERTED_UNIT_BYTES,
     REQUEST_BODY_BYTES, RETRACTION_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES, STRETCH_BYTES,

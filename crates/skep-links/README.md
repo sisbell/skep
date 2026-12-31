@@ -19,6 +19,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   and `assert_sup` admit only registered types, check each type's
   shape, and answer a duplicate with the earliest incumbent the caller
   can read, saying so (`Deposited`): such an answer commits nothing.
+  `stage_makelink` and `stage_makelink_replacing` are `makelink`'s two
+  forms for a write that stages them beside others in one transaction,
+  `price_link_bytes`, `price_document_bytes` and
+  `stored_unit_span_bytes` what such a write's
+  journal bytes come to at the most.
 - **Retraction and supersession** — `nullify` deposits a retraction
   link: its target leaves every active view and stays in the audit
   view and in `readlink`. `assert_sup` and `editlink` record what

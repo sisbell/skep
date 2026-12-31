@@ -30,7 +30,7 @@ use crate::config::{
 };
 use crate::error::{at_file, CheckpointError, LandedStep, OpenError, TxnError, JOURNAL_DIR};
 use crate::journal::{
-    self, Attestation, CommitFail, FirstSyncWord, Journal, JournalWriter, ScanFail, UnwindRepair,
+    self, encode_judged, Attestation, CommitFail, FirstSyncWord, Journal, JournalWriter, ScanFail, UnwindRepair,
 };
 use crate::replay::{self, SkippedBase};
 #[cfg(feature = "test-hooks")]
@@ -340,6 +340,15 @@ impl<W: WorldState> Staging<W> {
     /// address m times and collide (§3/§4, W2).
     pub fn working(&self) -> &W {
         &self.working
+    }
+
+    /// Returns the records staged so far, in the order they were pushed.
+    ///
+    /// A closure that says what its transaction makes reads it here, off the
+    /// records themselves, so what it says leaves nothing out that a step
+    /// staged.
+    pub fn records(&self) -> &[W::Record] {
+        &self.records
     }
 
     /// Folds `record` into `working` and appends it to the txn's records.
@@ -1973,6 +1982,54 @@ impl<W: WorldState> Kernel<W> {
                     }
                 }
                 Ok((value, Seq(last))) // commit-before-acknowledge (A7, MIC-3)
+            }
+        }
+    }
+
+    /// Runs a transaction's closure over `at` and commits nothing.
+    ///
+    /// It is how a caller learns what a [`Kernel::transact`] of the same `f`
+    /// would make, by `f`'s own steps (CHANGE-SETS-1341): `f` gets a
+    /// [`Staging`] over the committed state that `at` pins, and what it staged
+    /// is held to the journal's limits as a commit's is, and then dropped. No
+    /// lock is taken and no position is drawn, so a writer never waits for it
+    /// and it never waits for one (CHANGE-SETS-1342).
+    ///
+    /// Where nothing is committed between the two, a `transact` of the same
+    /// `f` gives the same value: the closure sees the same base and the same
+    /// first position, but where a burned range or an accepted cut has left
+    /// the order above the head. Only a position that `f` reads back of its
+    /// own records can differ then, never an address. The staged world is not
+    /// sealed: `f` has ended by the time that a commit would seal it.
+    ///
+    /// # Errors
+    ///
+    /// [`Kernel::transact`]'s, as far as they turn on the kernel's state and
+    /// the records, in its order: [`TxnError::Poisoned`] ahead of `f`, then
+    /// [`TxnError::Rejected`], [`TxnError::Unencodable`] and
+    /// [`TxnError::OverBudget`]. Never [`TxnError::Durability`]: no file is
+    /// touched.
+    ///
+    /// # Panics
+    ///
+    /// Only where `f` or a record's own serializer does. Nothing is held, so
+    /// nothing needs repair.
+    pub fn foretell<T, E>(
+        &self,
+        at: &Snapshot<W>,
+        f: impl FnOnce(&mut Staging<W>) -> Result<T, E>,
+    ) -> Result<T, TxnError<E>> {
+        if self.poisoned.load(Ordering::Acquire) {
+            return Err(TxnError::Poisoned);
+        }
+        let mut stg = Staging::new(Arc::clone(&at.0), at.seq().0.saturating_add(1));
+        let value = f(&mut stg).map_err(TxnError::Rejected)?;
+        match encode_judged(stg.records) {
+            Ok(_) => Ok(value),
+            Err(CommitFail::Unencodable(e)) => Err(TxnError::Unencodable(e)),
+            Err(CommitFail::OverBudget { bytes }) => Err(TxnError::OverBudget { bytes }),
+            Err(CommitFail::Clean(_) | CommitFail::Unrepaired { .. }) => {
+                unreachable!("encoding records touches no file")
             }
         }
     }

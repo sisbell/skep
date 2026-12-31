@@ -1,0 +1,652 @@
+//! A landing's own steps in the daemon: who may ask, what it costs, and the
+//! order of all that can refuse it.
+//!
+//! A landing is judged in one order, whether the board is asked what it would
+//! make or is to write it:
+//!
+//! 1. [`landing_admission`] — the board is claimed; every document that the
+//!    landing writes into is the caller's own; the session was opened with a
+//!    key; the caller may read what was sealed (CHANGE-SETS-1348). Whoever is
+//!    refused here has learnt nothing of what stands in the tree, what has
+//!    moved there or how much the landing costs.
+//! 2. [`landing_price`] — each figure of the landing beside its limit, worked
+//!    out before any of it is made (CHANGE-SETS-1353).
+//! 3. [`landing_steps`] — the landing held to what it was made over, then
+//!    each part checked, then all of it staged in the transaction that the
+//!    caller opened.
+//!
+//! No step here asks for a signature or judges one. The read that says what a
+//! landing would make takes none (CHANGE-SETS-1341), and the write is to
+//! check its own behind step 1.
+//!
+//! **The price counts nothing that the caller may not read** (PUB-1715). It
+//! is arithmetic on the request, but for four reads: the units and the bytes
+//! of the record's words in the staging draft, which is the caller's own by
+//! step 1; the words of another document that the record quotes, read only
+//! where the caller may read that document; and at each changed stretch the
+//! two positions beside it in the version that the file is made over.
+
+use std::collections::BTreeSet;
+
+use skep_address::{ordinal, parent, shift, validate, Address, Nat, Span, Tumbler};
+use skep_arrangement::{
+    ordinal_vspan, trunk_of, Caller, HasM5, Ispan, Shot, VPos, MAX_PLACED_ISPANS, MAX_REINSERTED_VALUES,
+};
+use skep_content::{HasContent, Piece};
+use skep_engine::landing::{is_version_of, End, Foretold, Landing, LandingError, Named, NewLink, Part};
+use skep_engine::World;
+use skep_febe::{lower_txn, Op, OpKind, RejectCode, Response, SlotArg};
+use skep_identity::{Fingerprint, HasIdentity, SIG_ALGS};
+use skep_kernel::{Staging, TxnError, MAX_TXN_BYTES};
+use skep_links::{
+    price_document_bytes, price_link_bytes, price_staged_bytes, replaces_type, stored_span_bytes,
+    stored_unit_span_bytes, PublicationError, PublishDeposits, PublishTarget, MAX_PUBLICATION_READS, MAX_SLOT_SPANS,
+};
+use skep_media::door::MediaRefusal;
+use skep_namespace::{HasM3, PrincipalId};
+
+use super::registry::registry_deposit_kind;
+use super::{addr_spans, record_deposit_kind, CredentialRefusal};
+use crate::codec::land::{
+    answer_bytes, landing_moved_reply, landing_part_refused_reply, landing_refused_reply, Measured,
+};
+use crate::limits::MAX_REQUEST_BODY;
+
+/// The bytes that a landing's signature adds to its request, at the most.
+///
+/// The question carries no signature and the write will, so a landing that
+/// fits only without one is refused when it is asked about and not first when
+/// it is sent (CHANGE-SETS-1354). It is the `attest` member as the wire spells
+/// it, with the longest signature that a key of this build makes.
+pub const LANDING_SIGNATURE_BYTES: usize = {
+    let mut most = 0;
+    let mut at = 0;
+    while at < SIG_ALGS.len() {
+        let row = &SIG_ALGS[at];
+        // The blob as hex, and `,"attest":{"alg":"…","sig":"…"}` around both.
+        let bytes = 2 * row.sig_len() + row.token.len() + 30;
+        if bytes > most {
+            most = bytes;
+        }
+        at += 1;
+    }
+    most
+};
+
+/// Why a landing is not let in, ahead of what it costs.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LandingBar {
+    /// The board's state or the session, in the words that every write gets.
+    Session(CredentialRefusal),
+    /// A document that the landing names, by the code that a write into it
+    /// gets: with its part, where it is not the tree.
+    Document {
+        /// The code.
+        code: RejectCode,
+        /// The part that names it.
+        part: Option<usize>,
+        /// The document.
+        doc: Address,
+    },
+}
+
+/// Finds whether `principal` may ask what `landing` would make, or make it.
+///
+/// `signer` is the key that opened the session, or `None` for one opened
+/// without.
+///
+/// # Errors
+///
+/// In this order (CHANGE-SETS-1348): `claim_first` on a board that nobody has
+/// claimed; for the tree and then for each part in order, a document that is
+/// none, by the code for its place, or that is another's, `not_owner`;
+/// `signed_session_required`; and `withheld` where the caller may not read
+/// what was sealed.
+pub fn landing_admission(
+    world: &World,
+    landing: &Landing,
+    principal: PrincipalId,
+    signer: Option<&Fingerprint>,
+) -> Result<(), LandingBar> {
+    if world.identity().claimant().is_none() {
+        return Err(LandingBar::Session(CredentialRefusal::ClaimFirst));
+    }
+    let caller = Caller::Principal(principal);
+    let m3 = world.m3();
+    let mut owned: BTreeSet<&Address> = BTreeSet::new();
+    let mut own = |part: Option<usize>, doc, absent| {
+        if owned.contains(doc) {
+            return Ok(());
+        }
+        let bar = |code| Err(LandingBar::Document { code, part, doc: Address::clone(doc) });
+        if !m3.is_registered_document(doc) {
+            return bar(absent);
+        }
+        if !caller.is_owner(m3, doc) {
+            return bar(RejectCode::NotOwner);
+        }
+        owned.insert(doc);
+        Ok(())
+    };
+    own(None, &landing.tree, RejectCode::DocNotRegistered)?;
+    for (at, part) in landing.parts.iter().enumerate() {
+        match part {
+            Part::Record(shot) => {
+                if let Some(draft) = &shot.draft {
+                    own(Some(at), draft, RejectCode::SourceNotRegistered)?;
+                }
+            }
+            Part::Version { doc, .. } => own(Some(at), doc, RejectCode::DocNotRegistered)?,
+            Part::Link(NewLink { home: Named::Address(home), .. }) => {
+                own(Some(at), home, RejectCode::HomeNotRegistered)?;
+            }
+            Part::Link(_) | Part::LinksDocument | Part::NewFile => {}
+        }
+    }
+    if signer.is_none() {
+        return Err(LandingBar::Session(CredentialRefusal::SignedSessionRequired));
+    }
+    // A request that names no one seal is refused by the steps, for that.
+    if let Ok((part, sealed)) = landing.sealed() {
+        if !world.readable(Some(principal), sealed) {
+            return Err(LandingBar::Document { code: RejectCode::Withheld, part: Some(part), doc: sealed.clone() });
+        }
+    }
+    Ok(())
+}
+
+/// Why a landing that was let in is not made.
+#[derive(Debug)]
+pub enum LandingStop {
+    /// Its own steps refuse it.
+    Landing(LandingError),
+    /// The media door refuses a value of its record, whose part this is.
+    Media {
+        /// The place of the record.
+        part: usize,
+        /// The door's refusal.
+        refusal: MediaRefusal,
+    },
+}
+
+impl From<LandingError> for LandingStop {
+    fn from(e: LandingError) -> LandingStop {
+        LandingStop::Landing(e)
+    }
+}
+
+/// Takes a landing's steps in the transaction that `stg` is, and says what it
+/// makes.
+///
+/// It is the one body for the word beforehand and for the write: the first
+/// runs it where nothing is committed ([`skep_kernel::Kernel::foretell`]),
+/// the second inside its commit. `media_door` answers the media door's own
+/// question of a publication, which the record is one of.
+///
+/// # Errors
+///
+/// What has moved and what is wrong with a part, as
+/// [`Landing::check`](skep_engine::landing::Landing::check) orders them; the
+/// media door's refusal; then what a store refuses.
+///
+/// **Precondition.** [`landing_admission`] has passed `landing` for
+/// `principal`.
+pub fn landing_steps(
+    stg: &mut Staging<World>,
+    landing: &Landing,
+    principal: PrincipalId,
+    media_door: impl FnOnce(&World, &Op) -> Option<MediaRefusal>,
+) -> Result<Foretold, LandingStop> {
+    let checked = landing.check(stg.base(), Caller::Principal(principal), has_a_gate)?;
+    let record = landing.parts.iter().enumerate().find_map(|(at, part)| match part {
+        Part::Record(shot) => Some((at, shot)),
+        _ => None,
+    });
+    if let Some((part, shot)) = record {
+        let publication = Op::Publish {
+            target: record_target(landing),
+            shot: shot.clone(),
+            places: Vec::new(),
+            also_places: Vec::new(),
+            deposits: PublishDeposits::default(),
+        };
+        if let Some(refusal) = media_door(stg.base(), &publication) {
+            return Err(LandingStop::Media { part, refusal });
+        }
+    }
+    Ok(checked.stage(stg)?)
+}
+
+/// Renders why a landing is not made, as the answer that says so.
+///
+/// A store's own refusal of a part keeps the code that the write of that part
+/// alone would be answered with, and the part stands beside it.
+///
+/// # Errors
+///
+/// The media door's refusal, whose answer is the daemon's to build.
+pub fn landing_stopped(stop: TxnError<LandingStop>) -> Result<Vec<u8>, MediaRefusal> {
+    const KIND: OpKind = OpKind::LandPreview;
+    // The kernel's own words are the same whatever was staged.
+    let kernel = |e: TxnError<PublicationError>| landing_part_refused_reply(None, &lower_txn(KIND, e));
+    let stop = match stop {
+        TxnError::Rejected(LandingStop::Media { refusal, .. }) => return Err(refusal),
+        TxnError::Rejected(LandingStop::Landing(stop)) => stop,
+        TxnError::Durability(e) => return Ok(kernel(TxnError::Durability(e))),
+        TxnError::Unencodable(e) => return Ok(kernel(TxnError::Unencodable(e))),
+        TxnError::OverBudget { bytes } => return Ok(kernel(TxnError::OverBudget { bytes })),
+        TxnError::Poisoned => return Ok(kernel(TxnError::Poisoned)),
+    };
+    let store = |part, rejection| landing_part_refused_reply(Some(part), &rejection);
+    Ok(match stop {
+        LandingError::Refused { part, fault } => landing_refused_reply(part, fault.token()),
+        LandingError::Moved(moved) => landing_moved_reply(&moved),
+        LandingError::Version { part, error } => store(part, lower_txn(KIND, TxnError::Rejected(error))),
+        LandingError::Link { part, error } => store(part, lower_txn(KIND, TxnError::Rejected(error))),
+        LandingError::Document { part, error } => store(part, lower_txn(KIND, TxnError::Rejected(error))),
+    })
+}
+
+/// Returns whether a link typed `ty` is judged by a sequence of its own: a
+/// key's record, or a registry's (CHANGE-SETS-1383).
+fn has_a_gate(ty: &Address) -> bool {
+    let slot = addr_spans(std::slice::from_ref(ty));
+    record_deposit_kind(&slot).is_some() || registry_deposit_kind(&slot).is_some()
+}
+
+/// Returns where the record is published: a new document beside the tree.
+fn record_target(landing: &Landing) -> PublishTarget {
+    let account = parent(&trunk_of(&landing.tree)).unwrap_or_else(|| landing.tree.clone());
+    PublishTarget::Mint { account }
+}
+
+/// Works out each figure of `landing` beside its limit.
+///
+/// `request` is the length of the body that asked. A figure that is reckoned
+/// is never too little: every number that the board would give out is taken at
+/// the widest that a number under 2^32 is written, and no address is worked
+/// out. The figures of the whole come first, and then those of a part alone
+/// that passes its limit.
+///
+/// **Cost.** A step for each element of the request, two reads for each
+/// changed stretch, and the record's words.
+pub fn landing_price(world: &World, landing: &Landing, principal: PrincipalId, request: usize) -> Vec<Measured> {
+    let mut sum = Sum::of(world, landing, principal);
+    sum.add_parts();
+    let Sum { signed, answer, journal, reads, pieces, positions, mut alone, .. } = sum;
+    let whole = |figure, value, limit, reckoned| Measured { figure, part: None, value, limit, reckoned };
+    let mut figures = vec![
+        whole("request_bytes", request as u64 + LANDING_SIGNATURE_BYTES as u64, MAX_REQUEST_BODY as u64, false),
+        whole("signed_bytes", signed, MAX_REQUEST_BODY as u64, true),
+        whole("answer_bytes", answer, Response::MAX_ANSWER_BYTES as u64, true),
+        whole("reads", reads, MAX_PUBLICATION_READS as u64, false),
+        whole("pieces", pieces, MAX_PLACED_ISPANS as u64, false),
+        whole("record_positions", positions, MAX_REINSERTED_VALUES as u64, false),
+        whole("journal_bytes", journal, MAX_TXN_BYTES, true),
+    ];
+    figures.append(&mut alone);
+    figures
+}
+
+/// The commit marker's own bytes in the journal, with room to spare.
+const MARKER_BYTES: u64 = 256;
+
+/// The figures as they are summed, part by part.
+struct Sum<'a> {
+    world: &'a World,
+    landing: &'a Landing,
+    principal: PrincipalId,
+    /// For each part, an address as wide as the one that it can get.
+    widest: Vec<Address>,
+    /// An address as wide as any document's that the landing makes.
+    made: Address,
+    signed: u64,
+    answer: u64,
+    journal: u64,
+    reads: u64,
+    pieces: u64,
+    positions: u64,
+    /// What bounds one part alone, where it is passed.
+    alone: Vec<Measured>,
+    /// The record's ispans, for the words that a link names.
+    record: Option<RecordWords>,
+}
+
+/// How the record's words lie, as far as the request says.
+struct RecordWords {
+    /// The position behind each ispan.
+    reaches: Vec<Nat>,
+    /// A run of its words as wide as any.
+    widest: Span,
+    /// Whether two of its ispans name the same words, so that one of them may
+    /// be cut into more runs than one.
+    overlaps: bool,
+}
+
+impl<'a> Sum<'a> {
+    fn of(world: &'a World, landing: &'a Landing, principal: PrincipalId) -> Sum<'a> {
+        let tree = trunk_of(&landing.tree);
+        let made = below(&parent(&tree).unwrap_or(tree), &[0, u32::MAX]);
+        let mut widest: Vec<Address> = Vec::with_capacity(landing.parts.len());
+        for part in &landing.parts {
+            widest.push(match part {
+                Part::Record(_) => below(&made, &[u32::MAX]),
+                Part::Version { doc, .. } => below(&trunk_of(doc), &[u32::MAX]),
+                Part::Link(link) => {
+                    let home = match &link.home {
+                        Named::Address(home) => home,
+                        Named::Part(place) => widest.get(*place).unwrap_or(&made),
+                    };
+                    below(home, &[0, 2, u32::MAX])
+                }
+                Part::LinksDocument | Part::NewFile => made.clone(),
+            });
+        }
+        Sum {
+            world,
+            landing,
+            principal,
+            widest,
+            made,
+            signed: 24,
+            answer: 0,
+            journal: MARKER_BYTES,
+            reads: 0,
+            pieces: 0,
+            positions: 0,
+            alone: Vec::new(),
+            record: None,
+        }
+    }
+
+    fn add_parts(&mut self) {
+        let mut longest = text(&self.made).max(text(&self.landing.tree));
+        for (at, part) in self.landing.parts.iter().enumerate() {
+            match part {
+                Part::Record(shot) => {
+                    longest = longest.max(shot.draft.as_ref().map_or(0, text));
+                    self.add_record(at, shot);
+                }
+                Part::Version { doc, shot } => self.add_version(at, doc, shot),
+                Part::Link(link) => self.add_link(at, link),
+                Part::LinksDocument | Part::NewFile => {
+                    self.sign(9 + text(&self.made));
+                    self.answer = self.answer.saturating_add(answer_bytes::document(text(&self.made)));
+                    self.journal = self.journal.saturating_add(price_document_bytes(&self.made)).saturating_add(64);
+                }
+            }
+        }
+        self.answer = self.answer.saturating_add(answer_bytes::frame(longest + 11));
+    }
+
+    fn sign(&mut self, bytes: u64) {
+        self.signed = self.signed.saturating_add(bytes);
+    }
+
+    /// Adds what a version of either kind stages, places and has signed.
+    fn add_shot(&mut self, at: usize, target: &PublishTarget, doc: &Address, shot: &Shot) {
+        let readable = World::visible_to(Caller::Principal(self.principal));
+        let staged = price_staged_bytes(self.world, &readable, target, shot, &[], &[], &PublishDeposits::default());
+        self.journal = self.journal.saturating_add(staged).saturating_add(64);
+        self.pieces = self.pieces.saturating_add(shot.ispans.len() as u64);
+        self.reads = self.reads.saturating_add(shot.ispans.len() as u64).saturating_add(2 * shot.stretches.len() as u64);
+        let base = shot.base.as_ref().map_or(0, |base| text(&base.member));
+        let quoted: u64 = shot.ispans.iter().map(|entry| 13 + 9 + ispan_text(&entry.ispan)).sum();
+        self.sign(80 + text(doc) + base + quoted + 33 * shot.stretches.len() as u64);
+        self.hold(at, "stretches", shot.stretches.len() as u64, false);
+    }
+
+    fn add_record(&mut self, at: usize, shot: &Shot) {
+        self.add_shot(at, &record_target(self.landing), &self.made.clone(), shot);
+        let positions = shot.reinserted_values();
+        self.positions = self.positions.saturating_add(u64::try_from(&positions).unwrap_or(u64::MAX));
+        let native = |entry: &&skep_arrangement::ShotIspan| shot.is_draft_native(&trunk_of(&origin(&entry.ispan)));
+        let all: Nat = shot.ispans.iter().filter(native).map(|entry| entry.ispan.width().clone()).sum();
+        let overlaps = all != positions;
+        // The words of the draft, which is the caller's own, and of what else
+        // the caller may read.
+        let tally = shot.reinserted_units(self.world, &mut |_| {}).tally();
+        let (mut units, mut bytes) = (tally.units, tally.bytes);
+        let reader = self.world.reader_class(Some(self.principal));
+        // Far past the limit it is refused whatever the rest comes to.
+        let enough = 16 * Response::MAX_ANSWER_BYTES as u64;
+        for entry in shot.ispans.iter().filter(|entry| overlaps || !native(entry)) {
+            if bytes > enough || !reader.readable(&origin(&entry.ispan)) {
+                continue;
+            }
+            for piece in self.world.content().pieces(entry.ispan.i_start().tumbler(), entry.ispan.width()) {
+                units += 1;
+                bytes = bytes.saturating_add(match piece {
+                    Piece::Bytes(bytes) => bytes.len() as u64,
+                    Piece::Value(value) => value.len() as u64,
+                });
+            }
+        }
+        // A word by its value is five bytes a byte in what is signed.
+        self.sign(9 * units + 5 * bytes);
+        // A run of the record's words, wherever it was first written.
+        let fresh = below(&self.made, &[0, 1, u32::MAX]);
+        let longest = shot.ispans.iter().map(|entry| ispan_text(&entry.ispan)).max().unwrap_or(0).max(text(&fresh) + 10);
+        let runs = shot.ispans.len() as u64 + if overlaps { units.saturating_add(bytes) } else { 0 };
+        self.answer = self
+            .answer
+            .saturating_add(answer_bytes::document(text(&self.made)))
+            .saturating_add(runs.saturating_mul(answer_bytes::change(longest)))
+            .saturating_add(answer_bytes::words(units.saturating_add(runs), bytes));
+        let mut reach = Nat::default();
+        let reaches = shot.ispans.iter().map(|entry| {
+            reach += entry.ispan.width();
+            reach.clone()
+        });
+        let reaches = reaches.collect();
+        let widest = shot
+            .ispans
+            .iter()
+            .map(|entry| widest_run(&entry.ispan))
+            .chain([widest_run(&Ispan::new(fresh, Nat::from(u32::MAX)).expect("a content position"))])
+            .max_by_key(span_text)
+            .expect("one at the least");
+        self.record.get_or_insert(RecordWords { reaches, widest, overlaps });
+    }
+
+    fn add_version(&mut self, at: usize, doc: &Address, shot: &Shot) {
+        self.add_shot(at, &PublishTarget::Document(doc.clone()), doc, shot);
+        let quoted = shot.ispans.iter().map(|entry| ispan_text(&entry.ispan)).max().unwrap_or(0);
+        let longest = quoted.max(self.longest_beside(doc, shot));
+        let addresses = text(&self.widest[at]).max(shot.base.as_ref().map_or(0, |base| text(&base.member)));
+        let stretches = shot.stretches.len() as u64;
+        // Each stretch gives what it places and one position on either side.
+        let runs = (shot.ispans.len() as u64).saturating_add(2 * stretches);
+        self.answer = self
+            .answer
+            .saturating_add(answer_bytes::version(addresses))
+            .saturating_add(stretches * answer_bytes::change(0))
+            .saturating_add(runs.saturating_mul(answer_bytes::ispan(longest)));
+    }
+
+    /// Returns the longest text of an address that stands beside a changed
+    /// stretch in the version that `doc`'s next is made over.
+    ///
+    /// Read only where that is a version of the file, which is the caller's
+    /// own: of any other the length would tell what it holds.
+    fn longest_beside(&self, doc: &Address, shot: &Shot) -> u64 {
+        let Some(base) = shot.base.as_ref().filter(|base| is_version_of(&base.member, &trunk_of(doc))) else {
+            return 0;
+        };
+        let one = Nat::from(1u32);
+        let at = |position: Nat| {
+            let span = ordinal_vspan(VPos::content(position), one.clone())?;
+            let ispan = self.world.m5().iter_resolve(&base.member, &span).next()?;
+            // A run that begins here may reach on; its start does not grow.
+            Some(ispan_text(&ispan))
+        };
+        let beside = |stretch: &skep_arrangement::ShotStretch| {
+            let before = (stretch.start > one).then(|| &stretch.start - &one).and_then(at);
+            before.into_iter().chain(at(&stretch.start + &stretch.width)).max()
+        };
+        shot.stretches.iter().filter_map(beside).max().unwrap_or(0)
+    }
+
+    fn add_link(&mut self, at: usize, link: &NewLink) {
+        let home = self.standing_for(&link.home).clone();
+        self.add_stored_link(&home);
+        for end in [&link.from, &link.to] {
+            let count = match end {
+                End::Named(named) => {
+                    for named in named {
+                        let address = self.standing_for(named).clone();
+                        self.add_named(&address);
+                    }
+                    named.len() as u64
+                }
+                End::Spans(spans) => self.add_spans(spans),
+                End::Words { spans, .. } => self.add_words(spans),
+            };
+            self.hold(at, "end_spans", count, matches!(end, End::Words { .. }));
+        }
+        let count = match &link.ty {
+            SlotArg::Addrs(types) => {
+                types.iter().for_each(|ty| self.add_named(ty));
+                types.len() as u64
+            }
+            SlotArg::Spans(spans) => self.add_spans(spans),
+            SlotArg::Resolve(_) => 0,
+        };
+        self.hold(at, "end_spans", count, false);
+        if let Some(replaces) = &link.replaces {
+            // The companion link, and in what is signed the state's address.
+            self.sign(20 + text(replaces));
+            self.add_stored_link(&home);
+            let state = self.widest[at].clone();
+            for address in [&state, replaces, replaces_type()] {
+                self.add_named(address);
+            }
+        }
+    }
+
+    /// Returns an address as wide as what `named` is, or can come to be.
+    fn standing_for<'n>(&'n self, named: &'n Named) -> &'n Address {
+        match named {
+            Named::Address(address) => address,
+            Named::Part(place) => self.widest.get(*place).unwrap_or(&self.made),
+        }
+    }
+
+    /// Adds one link that the board would store in `home`, with nothing in its
+    /// ends.
+    fn add_stored_link(&mut self, home: &Address) {
+        self.journal = self.journal.saturating_add(price_link_bytes(home, []));
+        self.answer = self.answer.saturating_add(answer_bytes::link(text(home) + 5 + 10));
+        self.sign(50 + text(home));
+    }
+
+    /// Adds `times` spans of a link's end, each at the lengths of its start's
+    /// text and its width's and at the bytes that it stores.
+    fn add_span(&mut self, times: u64, start: u64, width: u64, stored: u64) {
+        self.reads = self.reads.saturating_add(times);
+        self.answer = self.answer.saturating_add(times.saturating_mul(answer_bytes::span(start, width)));
+        self.sign(times.saturating_mul(9 + start + width));
+        self.journal = self.journal.saturating_add(times.saturating_mul(stored));
+    }
+
+    /// Adds the unit span of an address that an end names.
+    fn add_named(&mut self, address: &Address) {
+        // Its width is a digit a component and the dots between.
+        let width = 2 * address.tumbler().len() as u64 - 1;
+        self.add_span(1, text(address), width, stored_unit_span_bytes(address.tumbler()));
+    }
+
+    fn add_spans(&mut self, spans: &[Span]) -> u64 {
+        for span in spans {
+            self.add_span(1, tumbler_text(span.start()), tumbler_text(span.width()), stored_span_bytes(span));
+        }
+        spans.len() as u64
+    }
+
+    /// Adds the record's words that an end names, and returns in how many
+    /// runs they can lie: each run at the widest that one of them can be.
+    fn add_words(&mut self, spans: &[(u64, u64)]) -> u64 {
+        let Some(record) = &self.record else { return 0 };
+        let runs = spans.iter().map(|&(first, width)| record.runs(first, width)).fold(0, u64::saturating_add);
+        let (start, width) = (tumbler_text(record.widest.start()), tumbler_text(record.widest.width()));
+        // A shorter text can take more room in the journal than the longest.
+        let stored = stored_span_bytes(&record.widest) + 5;
+        self.add_span(runs, start, width, stored);
+        runs
+    }
+
+    /// Notes a figure that bounds one part alone, where it passes the most
+    /// that one list may hold.
+    fn hold(&mut self, part: usize, figure: &'static str, value: u64, reckoned: bool) {
+        let limit = MAX_SLOT_SPANS as u64;
+        if value > limit {
+            self.alone.push(Measured { figure, part: Some(part), value, limit, reckoned });
+        }
+    }
+}
+
+impl RecordWords {
+    /// Returns the most runs that `width` positions from `first` on lie in.
+    fn runs(&self, first: u64, width: u64) -> u64 {
+        if self.overlaps || width == 0 {
+            return width;
+        }
+        // The ispans that reach to the first position or past it, up to the
+        // one that holds the last.
+        let last = Nat::from(first) + Nat::from(width - 1);
+        let from = self.reaches.partition_point(|reach| *reach < Nat::from(first));
+        let to = self.reaches.partition_point(|reach| *reach < last);
+        ((to - from) as u64 + 1).min(width)
+    }
+}
+
+/// Returns the address `more` components beneath `address`.
+fn below(address: &Address, more: &[u32]) -> Address {
+    let components = address.tumbler().iter().cloned().chain(more.iter().map(|n| Nat::from(*n)));
+    Tumbler::new(components).ok().and_then(|t| validate(t).ok()).unwrap_or_else(|| address.clone())
+}
+
+/// Returns the document that an ispan's words were first written in.
+fn origin(ispan: &Ispan) -> Address {
+    skep_address::document_of(ispan.i_start()).unwrap_or_else(|| ispan.i_start().clone())
+}
+
+fn text(address: &Address) -> u64 {
+    tumbler_text(address.tumbler())
+}
+
+/// Returns the length of a tumbler's text, and writes none: its components in
+/// decimal with a dot between.
+fn tumbler_text(tumbler: &Tumbler) -> u64 {
+    tumbler.iter().map(|component| digits(component) + 1).sum::<u64>() - 1
+}
+
+fn digits(n: &Nat) -> u64 {
+    match u64::try_from(n) {
+        Ok(n) => u64::from(n.checked_ilog10().unwrap_or(0)) + 1,
+        Err(_) => n.to_string().len() as u64,
+    }
+}
+
+/// Returns the longest text that any piece of `ispan` has: its start and its
+/// width, the start's last number as far as the ispan reaches.
+fn ispan_text(ispan: &Ispan) -> u64 {
+    let start = ispan.i_start().tumbler();
+    let first = ordinal(start);
+    tumbler_text(start) - digits(first) + digits(&(first + ispan.width())) + digits(ispan.width())
+}
+
+fn span_text(span: &Span) -> u64 {
+    tumbler_text(span.start()) + tumbler_text(span.width())
+}
+
+/// Returns a span as wide as any piece of `ispan` is written: from its last
+/// position on, at its whole width.
+fn widest_run(ispan: &Ispan) -> Span {
+    let last = shift(ispan.i_start().tumbler(), &(ispan.width() - Nat::from(1u32)));
+    let last = validate(last).expect("a position of an ispan is an address");
+    Ispan::new(last, ispan.width().clone()).expect("a position of an ispan begins one").iextent()
+}
+
+#[cfg(test)]
+mod tests;

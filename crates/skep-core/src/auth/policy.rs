@@ -27,6 +27,9 @@
 //!   sequence's publish-class gate on a claimed board, whose admitted
 //!   attestation is what the write's commit marker carries, and which asks
 //!   M5's own admission of the shot what a shot it could not read is owed;
+//! - `landing` — a landing's: who may ask what one would make, what it costs,
+//!   and its steps in the order that both that question and the write take
+//!   them in (CHANGE-SETS-1341, CHANGE-SETS-1348);
 //! - `upload` — the upload family's admission at the session layer (D12;
 //!   PUB-6.35's I10; M-I6 (b)): no write sequence, the family committing
 //!   nothing to the journal, but the session layer's gate on who may take
@@ -39,11 +42,15 @@
 
 mod attestation;
 mod credential;
+mod landing;
 mod plain;
 mod registry;
 mod upload;
 
 pub use credential::{op_shape_refusal, precheck, DepositSpans, RecordSig};
+pub use landing::{
+    landing_admission, landing_price, landing_steps, landing_stopped, LandingBar, LandingStop, LANDING_SIGNATURE_BYTES,
+};
 pub use plain::{
     keeps_in_public, plain_admission, publication_base, publication_read_refusal,
     retract_class_refusal, PublicationReadRefusal, RetractClassRefusal, RetractList,

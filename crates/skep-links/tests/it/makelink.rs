@@ -667,7 +667,7 @@ fn the_stores_spans_path_names_no_world_accessor() {
 /// frontier, (iii) a document no one registered or (iv) the home's own —
 /// four kernels built alike, one write each, after a warm-up that pays
 /// every process-wide lazy once. A registration or occupancy check of the
-/// spans' document anywhere on the write's path — the store's `stage_record`
+/// spans' document anywhere on the write's path — the store's `stage_makelink`
 /// included — would read a different structure in (i) than in (iii) and
 /// allocate for the address it derives, and the four figures would part.
 #[test]

@@ -648,6 +648,7 @@ fn daemon_list(name: &str) -> Option<Vec<u8>> {
         Some(FaultSite { addr: Some(a(&[1, 0, 1, 0, 64])), ..FaultSite::default() }),
     );
     let (code, members) = match name {
+        "land_preview" => return Some(landing_word()),
         "doc_metadata_busy" => {
             ("history_busy", vec![("detail", Value::String("all reconstruction permits are in use; retry shortly".into()))])
         }
@@ -657,9 +658,9 @@ fn daemon_list(name: &str) -> Option<Vec<u8>> {
     Some(doc_metadata_reply(Seq(9), &[EntryReply::Rejected(&withheld), EntryReply::Refused { code, members }]))
 }
 
-/// The 34 response shapes every client must decode; each must appear as a
+/// The 35 response shapes every client must decode; each must appear as a
 /// doc marker (variant markers like `follow_invalid` are extra coverage).
-const REQUIRED_SHAPES: [&str; 34] = [
+const REQUIRED_SHAPES: [&str; 35] = [
     "ack",
     "ack_addr",
     "ack_edit",
@@ -693,8 +694,53 @@ const REQUIRED_SHAPES: [&str; 34] = [
     "edition_claims",
     "universal_grants",
     "publish_cost",
+    "land_preview",
     "rejected",
 ];
+
+/// The documented word on a landing: one entry of each kind, so that each
+/// form is seen once.
+fn landing_word() -> Vec<u8> {
+    use skep_core::codec::land::landing_reply;
+    use skep_engine::landing::{Foretold, ForetoldLink, ForetoldRecord, ForetoldVersion, Quoted, Words};
+    let unit = |address: &[u64]| Endset::from_spans([sp(address, &[vec![0; address.len() - 1], vec![1]].concat())]);
+    let from = |start: &[u64], width: u64| Ispan::new(a(start), n(width)).expect("an ispan");
+    landing_reply(
+        Seq(40),
+        &Foretold {
+            documents: vec![(0, a(&[1, 0, 1, 0, 70])), (1, a(&[1, 0, 1, 0, 71]))],
+            versions: vec![ForetoldVersion {
+                part: 3,
+                doc: a(&[1, 0, 1, 0, 65]),
+                version: a(&[1, 0, 1, 0, 65, 4]),
+                base: a(&[1, 0, 1, 0, 65, 3]),
+                extent: n(12),
+                changes: vec![Quoted {
+                    at: n(3),
+                    ispans: vec![from(&[1, 0, 1, 0, 65, 0, 1, 3], 1), from(&[1, 0, 1, 0, 68, 0, 1, 1], 2), from(&[1, 0, 1, 0, 65, 0, 1, 6], 1)],
+                }],
+            }],
+            record: ForetoldRecord {
+                part: 0,
+                doc: a(&[1, 0, 1, 0, 70]),
+                version: a(&[1, 0, 1, 0, 70, 1]),
+                words: vec![(from(&[1, 0, 1, 0, 70, 0, 1, 1], 6), vec![Words::Bytes(b"landed"[..].into())])],
+            },
+            links: vec![ForetoldLink {
+                part: 5,
+                address: a(&[1, 0, 1, 0, 64, 0, 2, 5]),
+                link: Link::new([
+                    unit(&[1, 0, 1, 0, 64, 0, 2, 4]),
+                    unit(&[1, 0, 1, 0, 64, 0, 2, 2]),
+                    unit(&[1, 1, 0, 1, 0, 1, 0, 3, 12]),
+                ])
+                .expect("three ends"),
+            }],
+            draft: a(&[1, 0, 1, 0, 69]),
+            draft_links: 1,
+        },
+    )
+}
 
 /// The prose between `from` and the first of `until` after it, with every
 /// whitespace ispan collapsed — so a re-wrap of a paragraph moves no pin.
@@ -1774,6 +1820,44 @@ fn doc_states_the_write_permit_pool_and_its_token() {
     );
 }
 
+/// Checks that §Landings names every fault, every figure with its limit, the
+/// bytes counted for the signature and the pool's one place, and that its
+/// request is one the daemon parses.
+#[test]
+fn doc_states_the_word_on_a_landing_its_refusals_and_its_limits() {
+    use skep_core::auth::policy::{landing_price, LANDING_SIGNATURE_BYTES};
+    use skep_core::codec::DaemonOp;
+    let text = prose("\n### Landings", &["\n## Reading history"]);
+    for fault in skep_engine::landing::Fault::ALL {
+        assert!(text.contains(&format!("`{}`", fault.token())), "§Landings names {fault:?}");
+    }
+    assert!(text.contains(&format!("and {LANDING_SIGNATURE_BYTES} for the signature")), "{LANDING_SIGNATURE_BYTES}");
+    let request = text.split("```json ").nth(1).and_then(|rest| rest.split(" ```").next()).expect("an example");
+    let Ok(DaemonOp::LandPreview { landing }) = JsonCodec.parse_daemon(request.as_bytes()) else {
+        panic!("§Landings' request does not parse: {request}")
+    };
+    // Every figure of the whole, at the limit that the daemon holds it to.
+    let engine = skep_engine::Engine::open(skep_engine::KernelConfig {
+        durability: skep_engine::Durability::InMemory,
+        checkpoint: skep_engine::CheckpointPolicy::Manual,
+        salt: skep_engine::SaltSource::Seeded(1),
+    })
+    .expect("a board in memory");
+    let world = engine.kernel().snapshot();
+    let price = landing_price(world.world(), &landing, PrincipalId(1), request.len());
+    assert_eq!(price.len(), 7, "nothing of a part alone is passed: {price:?}");
+    for figure in price {
+        let counted = if figure.reckoned { "reckoned: " } else { "" };
+        assert!(text.contains(&format!("| `{}` | {} | {counted}", figure.figure, figure.limit)), "{figure:?}");
+    }
+    let most = 4096;
+    for figure in ["stretches", "end_spans"] {
+        assert!(text.contains(&format!("| `{figure}` | {most} |")), "{figure}");
+    }
+    let model = prose("\n## The model", &["\n### Endpoints"]);
+    assert_eq!(figure_after(&model, "`MAX_CONCURRENT_LANDING_PREVIEWS` ("), 1);
+}
+
 /// Checks the figures §Transport states for the largest answer.
 ///
 /// §Transport gives the largest answer a client must accept by route —
@@ -1982,12 +2066,13 @@ fn doc_states_a_paged_past_read_is_one_reconstruction_and_when_it_is_let_go() {
 /// is stated; and the endpoint table carries the `GET /` row. The width
 /// is `history.rs`'s crate-private constant, pinned as its literal and
 /// held by arithmetic the test CAN reach: `MIN_WORKERS` is one more than
-/// the six pools' slots together. So
+/// the seven pools' slots together. So
 /// the figures this document spells must sum to it: the reconstruction
 /// pool's width; the class-scan pool's width and the per-document pool's
 /// ceiling and waiting slots, `MAX_CONCURRENT_CLASS_SCANS`,
 /// `MAX_CONCURRENT_REGION_READS` and `MAX_REGION_READ_WAITERS`, read off
-/// §Link discovery reads; and the write pool's figure (§The model), with
+/// §Link discovery reads; and the write and the landing pool's figures (§The
+/// model), with
 /// the two media pools' constants. A pool whose constant moved without its
 /// sentence fails here.
 #[test]
@@ -2000,17 +2085,19 @@ fn doc_states_the_pools_widths_and_the_root_routes_row() {
     let region_reads = figure_after(&scans, "**`MAX_CONCURRENT_REGION_READS` = ");
     let waiters = figure_after(&scans, "**`MAX_REGION_READ_WAITERS` = ");
     let writes = figure_after(&model, "`MAX_CONCURRENT_WRITES` (");
+    let landings = figure_after(&model, "`MAX_CONCURRENT_LANDING_PREVIEWS` (");
     assert_eq!(
         reconstructions
             + class_scans
             + region_reads
             + waiters
             + writes
+            + landings
             + skep_media::limits::MAX_CONCURRENT_FETCHES
             + skep_media::limits::MAX_CONCURRENT_UPLOADS
             + 1,
         skepd::MIN_WORKERS,
-        "the six pools' widths as the document spells them — the per-document pool's by its ceiling and its waiting slots — plus one, are `MIN_WORKERS`"
+        "the seven pools' widths as the document spells them — the per-document pool's by its ceiling and its waiting slots — plus one, are `MIN_WORKERS`"
     );
     let endpoints = prose("\n### Endpoints", &["\n### Transport"]);
     assert!(endpoints.contains("| `GET /` |"), "the endpoint table carries the root route's row");

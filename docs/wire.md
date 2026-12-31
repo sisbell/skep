@@ -34,6 +34,10 @@ The write permit pool lets at most `MAX_CONCURRENT_WRITES` (4) writes on
 `503 write_busy`, retry-class, and nothing is committed (§HTTP status
 codes).
 
+The question what a landing would make is answered one at a time, by a
+pool of its own, `MAX_CONCURRENT_LANDING_PREVIEWS` (1). A second is
+refused `503 landing_busy`, retry-class (§Landings).
+
 ### Endpoints
 
 | Method & path    | Purpose                                                    |
@@ -699,6 +703,7 @@ own rejection document (§Media, THE FETCH):
 | 403    | `prefix_blocked`            | a signed `POST /session` names a principal whose own account sits at or under a blocked prefix. It carries `record`, the takedown record's version address, and no `detail`. The nonce is spent. Permanent until a lift (§Sessions) |
 | 400    | `malformed_op_at`           | `POST /op-at` body isn't `{"at": n, "frame": {…}}` |
 | 400    | `write_at_history`          | the `/op-at` frame is a write operation |
+| 400    | `head_only`                 | the `/op-at` frame is `land_preview`, which speaks of the board as it is now (§Landings) |
 | 400    | `beyond_head`               | the position exceeds the committed head (carries `head`) |
 | 400    | `not_a_position`            | the number is not a committed position (carries `nearest`) |
 | 400    | `malformed_at`              | the `/dump` or `/chain` query isn't `at=<position>` (`/chain` requires it) |
@@ -731,6 +736,7 @@ own rejection document (§Media, THE FETCH):
 | 503    | `history_busy`              | all historical-reconstruction permits (`/op-at`, `/dump?at`, `/chain?at`) are in use; retry shortly. Never for an `/op-at` `doc_metadata` list, whose entries carry the code instead (§Reading history) |
 | 503    | `scan_busy`                 | the class-scan bound refused the read (§Link discovery reads). A `find_links_ftt`/`count_ftt`/`window_ftt` on `/op` whose four-set is a class scan found every class-scan permit in use. A class scan is `ty` alone, all-`"any"`, or a `home` span that does not lie inside one document. Or a `find_links_v`/`count_v`/`window_v`/`count_v_by_home`/`find_links_v_history`/`retrieve_endsets`/`delete_orphans` found its document still holding its two region reads after a bounded wait (2 ms at most). Or it found its board holding its six. `detail` names the bound that refused (the class pool, the document's width or the ceiling) in one fixed sentence each. It carries `op`; retry shortly. <!-- design: asked DAEMON read-ops D4 --> |
 | 503    | `write_busy`                | all write permits are in use: a write on `/op` past the write permit pool, before it takes any lock, nothing committed (§The model). It carries `op`; retry shortly |
+| 503    | `landing_busy`              | another `land_preview` is being answered (§Landings). Nothing was worked out. It carries `op`; retry shortly |
 | 500    | `internal_panic`            | a handler failed; the daemon stays up. On `POST /op` the write may or may not have committed (§The change feed, §Correlation and idempotency) |
 | 500    | `history_io` / `history_corrupt` | reading the journal for a historical position failed (`history_io`) or found at-rest corruption (`history_corrupt`). A history read's `history_io` carries one fixed `detail` that names nothing on the daemon's host. Undecided: today a `/changes` page that cannot read the feed's files answers with the system's own words in its `detail`. This may change. <!-- design: asked PUB feed B18 --> |
 | 500    | `no_journal`                | the daemon runs without a journal (in-memory mode); history is unavailable |
@@ -1747,6 +1753,15 @@ or `too_many_values`.
 <!-- wire: response publish_cost -->
 ```json
 {"as_of":9,"by_reference":2554,"byte_budget":67108864,"entries":4,"entry_budget":65536,"fence":1613,"homes":3,"position_budget":1048576,"read_budget":708608,"resp":"publish_cost","rewindow":150261,"staged_bytes":2471033,"unit_budget":131072,"units":1613}
+```
+
+**`land_preview`** — land_preview (§Landings): what a landing would
+make, with every address that it would get. The addresses hold for the
+position `as_of` alone:
+
+<!-- wire: response land_preview -->
+```json
+{"as_of":40,"documents":[{"doc":"1.0.1.0.70","part":0},{"doc":"1.0.1.0.71","part":1}],"draft":{"doc":"1.0.1.0.69","links":1},"links":[{"a":"1.0.1.0.64.0.2.5","from":[{"start":"1.0.1.0.64.0.2.4","width":"0.0.0.0.0.0.0.1"}],"home":"1.0.1.0.64","part":5,"to":[{"start":"1.0.1.0.64.0.2.2","width":"0.0.0.0.0.0.0.1"}],"ty":[{"start":"1.1.0.1.0.1.0.3.12","width":"0.0.0.0.0.0.0.0.1"}]}],"record":{"doc":"1.0.1.0.70","part":0,"version":"1.0.1.0.70.1","words":[{"i_start":"1.0.1.0.70.0.1.1","items":[{"content":"landed"}],"width":"6"}]},"resp":"land_preview","versions":[{"base":"1.0.1.0.65.3","changes":[{"at":"3","ispans":[{"i_start":"1.0.1.0.65.0.1.3","width":"1"},{"i_start":"1.0.1.0.68.0.1.1","width":"2"},{"i_start":"1.0.1.0.65.0.1.6","width":"1"}]}],"doc":"1.0.1.0.65","extent":"12","part":3,"version":"1.0.1.0.65.4"}]}
 ```
 
 **`key_set`** — key_set: an account's credential table (§Identity
@@ -4634,10 +4649,10 @@ requester died, or whose gate now withholds, ends by a reset short of
 - the upload answers' members, and the family's refusal names with their
   statuses above;
 - the upload pool: 4 creations and resumes at once;
-- the worker minimum, `MIN_WORKERS`, 23: one more than the slots of the
-  daemon's six permit pools. They include the upload pool and the
+- the worker minimum, `MIN_WORKERS`, 24: one more than the slots of the
+  daemon's seven permit pools. They include the upload pool and the
   per-document pool's waiting slots (§The model; §Link discovery reads);
-- the default worker count, `DEFAULT_WORKERS`, 24;
+- the default worker count, `DEFAULT_WORKERS`, 25;
 - the per-file cap: 64 MiB, the route's own. A limits record may set a
   lower one;
 - the chunk: 64 KiB;
@@ -6056,6 +6071,216 @@ positions at `p` in `d` orphan? Nothing is written. → `orphans`.
 {"op":"universal_grants"}
 ```
 
+### Landings
+
+A landing is the one write that makes a finished change the next state of
+its project. It gives each file that the change alters its next version,
+writes the links of the project's new state, publishes a record of what
+was done, and leads from that record to what was sealed. All of it goes
+in by one commit, or none of it.
+
+**No frame writes a landing yet.** This board answers what one would
+make. The write is to be the same frame under the name `land`, with an
+`attest`. Today `land` is an unknown op.
+
+**`land_preview`** — WHAT A LANDING WOULD MAKE, asked before the act.
+→ `land_preview` (§The response envelope).
+
+It carries two members, and an `id`, accepted and ignored:
+
+- `tree`: the project's own document;
+- `parts`: what the landing makes, a list in the order in which it is
+  made. A part is known by its PLACE in the list, counted from 0.
+
+An `attest` is an unknown field here. The answer says nothing of a
+signature: whether one would be taken is not foretold.
+
+**The parts.** Each says by `make` what it is.
+
+- `{"make": "record", "draft": …, "ispans": […]}`: the landing's record,
+  a new document with its first version. `ispans` are its words, spelled
+  as a `publish` spells them. They stand in `draft`, your private staging
+  draft, when you ask. Where they stand in it now does not matter. There
+  is exactly one record.
+- `{"make": "links_document"}`: your document of links for this project,
+  made empty and published. Send it only where you have none. One link of
+  the landing then says how it is found: homed in it, typed
+  `1.1.0.1.0.1.0.3.71`, from `tree` to it.
+- `{"make": "version", "doc": …, "base": …, "base_extent": …,
+  "stretches": […], "ispans": […]}`: the next version of the file `doc`,
+  as its change alone. The members are a `publish`'s (§Arrangement).
+  `base` is the version that you built on, and has to be the newest.
+  `ispans` is empty where words only go out.
+- `{"make": "link", "home": …, "from": …, "to": …, "ty": …,
+  "replaces": …}`: a link. One of them is the project's new state: typed
+  `1.1.0.1.0.1.0.3.31.1` and nothing else, homed in `tree`, with
+  `replaces`, the state that you planned over. No other link carries
+  `replaces`. One of them leads to what was sealed: typed
+  `1.1.0.1.0.1.0.3.67.1` and nothing else, from the record, to the sealed
+  version's own address.
+- `{"make": "file"}`: a new file. This board does not take one yet, and
+  refuses the landing.
+
+A removed file has no part. Leave its name out of the new pieces.
+
+**What a link names.** `home` is an address, or `{"part": n}` for the
+document of links. `from` and `to` are each one of:
+
+- `{"addrs": [...]}`: each an address, or `{"part": n}` for what an
+  earlier part makes. That is the file's version, the record's version,
+  the document of links, or the link;
+- `{"spans": [{"start": …, "width": …}]}`: words that stand already, as
+  in `make_link`;
+- `{"words": {"part": n, "spans": [{"ordinal": …, "width": …}]}}`: words
+  of the record, part `n`, by their positions in it, counted from 1.
+
+`ty` is `{"addrs": […]}` or `{"spans": […]}`, and names no part.
+
+A part names only parts ahead of it. What the landing itself makes is
+never given by an address. The links of one home are made in the order of
+the request.
+
+This asks what a landing of one changed file would make. The project has
+no document of links of yours yet:
+
+```json
+{"op":"land_preview","parts":[{"draft":"1.0.1.0.69","ispans":[{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"6"}],"make":"record"},{"make":"links_document"},{"from":{"addrs":["1.0.1.0.64"]},"home":{"part":1},"make":"link","to":{"addrs":[{"part":1}]},"ty":{"addrs":["1.1.0.1.0.1.0.3.71"]}},{"base":"1.0.1.0.65.3","base_extent":"12","doc":"1.0.1.0.65","ispans":[{"i_start":"1.0.1.0.68.0.1.1","origin":"1.0.1.0.68","width":"2"}],"make":"version","stretches":[{"count":"1","start":"4","width":"2"}]},{"from":{"addrs":[]},"home":"1.0.1.0.64","make":"link","to":{"addrs":[{"part":3}]},"ty":{"addrs":["1.1.0.1.0.1.0.3.31.2"]}},{"from":{"words":{"part":0,"spans":[{"ordinal":"1","width":"6"}]}},"home":"1.0.1.0.64","make":"link","replaces":"1.0.1.0.64.0.2.2","to":{"addrs":[{"part":4}]},"ty":{"addrs":["1.1.0.1.0.1.0.3.31.1"]}},{"from":{"words":{"part":0,"spans":[{"ordinal":"1","width":"1"}]}},"home":{"part":1},"make":"link","to":{"addrs":["1.0.1.0.68.1"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.67.1"]}}],"tree":"1.0.1.0.64"}
+```
+
+**The answer.** Every entry carries `part`, the place of the part that it
+comes of.
+
+- `documents`: each document that the landing would make.
+- `versions`: each file's next version, as `doc`, `version`, `base` and
+  `extent`, how many positions it has. `changes` holds one entry for each
+  of your stretches, in their order. Its `ispans` say where the words are
+  quoted from, from position `at` on: the position ahead of the stretch,
+  what the stretch puts in, and the position behind it, as far as there
+  are such. A word quoted from the wrong place shows by its true address,
+  though its letters are the same.
+- THE WORDS OF A FILE ARE NOT IN THE ANSWER. What stands at an address
+  never changes, so read them there with `retrieve_i`.
+- `record`: the record whole. Each entry of `words` is a run of
+  addresses, with what would stand there under `items`, spelled as a
+  `delivery` spells it.
+- `links`: every public link that would be written, as the board would
+  store it: its address `a`, its `home`, and its three ends as spans. The
+  link that says what the new state replaces is among them, behind the
+  state, with the state's `part`.
+- `draft`: your staging draft, and under `links` how many links the
+  landing would write into it, one for each piece of the record's words.
+  They stay private.
+- `as_of`: the position that all of it holds for. Once you have made
+  anything else, the addresses can be others.
+
+The board makes the answer by the landing's own steps over its present
+state, and gives up what they made. It writes nothing. It takes no lock
+and no write permit.
+
+**Who may ask, and in what order it is refused.** Each step answers alone:
+
+1. A frame of the wrong form: `malformed`, with `site.index` the part.
+2. No session: `unauthenticated`. A board that nobody has claimed:
+   `credential_refused`, `claim_first`.
+3. You own the project, and every document that the landing writes into:
+   each file, each link's home, and the staging draft. Else `not_owner`,
+   or `doc_not_registered`, `home_not_registered` or
+   `source_not_registered` for a document that is none. `site.addr` is the
+   document. An account above or beneath the owner's is refused too.
+4. The session was opened with a key: else `credential_refused`,
+   `signed_session_required`.
+5. You may read what was sealed: else `withheld`.
+6. No other such question is being answered: else `503 landing_busy`.
+   Ask again shortly.
+7. The landing passes no limit: else `landing_over_budget`.
+8. The board takes writes: else `poisoned`.
+9. What the landing is held to can be read, else `landing_refused`; and
+   none of it has moved, else `landing_moved`.
+10. Each part is sound: else `landing_refused`.
+11. Each part's own write would be taken. Else the answer is the one that
+    a `publish` or a `make_link` of it gets (§Rejection codes). A
+    picture's cell among the record's words meets the media door first
+    (§Media).
+
+A refusal from step 3 on carries `part`, the place of the part at fault,
+where there is one. Each is permanent for the same request but where its
+own row says otherwise. At `/op-at` the question is refused `head_only`.
+
+**`landing_moved`.** `moved` names all that has moved, and nothing that
+has not:
+
+- `state`: the project's newest state, by the rule that every reader goes
+  by. `null` where it has none that counts. Plan the landing again over
+  it;
+- `files`: each file with a newer version than your `base`, as `part`,
+  `doc` and `newest`. A file can move though the project did not: a run
+  stopped half-way leaves a version that no state names;
+- `sealed`: the newest version of what was sealed. Its maker no longer
+  stands behind the one that you named, so land that one no more.
+
+```json
+{"code":"landing_moved","disposition":"permanent","moved":{"files":[{"doc":"1.0.1.0.65","newest":"1.0.1.0.65.4","part":3}],"state":"1.0.1.0.64.0.2.8"},"op":"land_preview","resp":"rejected"}
+```
+
+**`landing_refused`.** `detail` is a token on which a client dispatches:
+
+| `detail` | What is wrong, and what to do |
+|----------|-------------------------------|
+| `tree_not_a_document` | `tree` is a version's address. Give the document's own |
+| `no_state`, `second_state` | none of the links is the new state, or two are. Send exactly one |
+| `state_elsewhere` | the new state is homed outside `tree`. A landing is of one project |
+| `state_replaces_nothing` | the new state carries no `replaces`. Name the state that you planned over |
+| `state_type_not_alone` | a link's type names a state's beside another, or twice. No reader would count it. Type it alone |
+| `replaces_without_state` | another link carries `replaces`. Leave it out |
+| `no_seal`, `second_seal` | no link leads to what was sealed, or two do. Send exactly one |
+| `seal_not_a_version` | that link leads to anything but one version's own address |
+| `seal_not_from_record` | that link leads from elsewhere than the record |
+| `no_record`, `second_record` | no part is the record, or two are |
+| `second_links_document` | two parts make the document of links |
+| `links_document_stands` | you have a document of links for this project. Home the links in it by its address |
+| `links_document_not_found` | no link says how the new document of links is found. Send it |
+| `file_not_a_document` | `doc` is no document's own address |
+| `base_not_a_version` | `base` is missing, or is no version of `doc` |
+| `second_version` | two parts give one file a version. Send one |
+| `version_not_in_state` | the new state does not lead to this version. Name it in a piece, or leave the part out |
+| `place_empty` | a place holds nothing: the request has no such part |
+| `place_not_ahead` | a place is the part's own or a later one. Move what it names ahead |
+| `place_of_another_kind` | a place holds another kind of part than is asked for there |
+| `words_outside_record` | `words` names positions that the record does not have |
+| `gated_type` | the link's type names one that only a write of its own may make: a key's record, a registry's, a retraction, a supersession, a `replaces`, a correspondence record, an edition claim, or a read-with but the one that finds the new document of links |
+| `address_of_made` | an address in the part is one that this landing itself makes. Name it by its place |
+| `version_sent_whole` | a file's version has no `stretches`. This board does not take one sent whole yet |
+| `new_file` | the landing makes a new file. This board does not take one yet |
+
+**The limits, and `landing_over_budget`.** `over` holds one entry for each
+limit that the landing passes: `figure`, its `value`, the `limit`, by how
+much it is `over`, and whether the value is `reckoned`. A reckoned value
+is never too little, and can be somewhat too large. Split the change into
+several that land one after another.
+
+| `figure` | `limit` | What is counted |
+|----------|---------|-----------------|
+| `request_bytes` | 8388608 | the bytes of this request, and 6791 for the signature that will come with it |
+| `signed_bytes` | 8388608 | reckoned: the bytes of what will be signed |
+| `answer_bytes` | 8454144 | reckoned: the bytes of this answer, the most that a client reads |
+| `reads` | 708608 | one for each piece placed and for each span of a link's end, and two for each stretch |
+| `pieces` | 65536 | the entries of all `ispans` together |
+| `record_positions` | 1048576 | the different positions of the draft that the record takes |
+| `journal_bytes` | 67108864 | reckoned: the bytes that the commit adds to the journal |
+| `stretches` | 4096 | the stretches of one file. It carries `part` |
+| `end_spans` | 4096 | what one end of one link names. It carries `part`, and is reckoned where the end is the record's words |
+
+The first seven hold for the landing whole. There is no limit on the
+number of files or of links but what these make. A request past 8 MiB is
+refused before any of it is read, `413 payload_too_large`.
+
+```json
+{"code":"landing_over_budget","disposition":"permanent","op":"land_preview","over":[{"figure":"pieces","limit":65536,"over":1,"reckoned":false,"value":65537}],"resp":"rejected"}
+```
+
+A board that does not know the question answers `malformed`, `detail`
+`unknown op 'land_preview'`. Take that for no word on the landing.
+
 ## Reading history
 
 A write's acknowledgment carries its position as `at`. A read's answer
@@ -6075,7 +6300,9 @@ reporting `at`:
 
 Rules:
 
-* **Read operations only.** A write frame is refused:
+* **Read operations only.** `land_preview` is no question of a past
+  position and is refused `head_only` (§Landings). A write frame is
+  refused:
 
   <!-- wire: error write_at_history -->
   ```json

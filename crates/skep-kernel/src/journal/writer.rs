@@ -551,35 +551,7 @@ impl Journal {
             "zero-step ops never reach the journal: `transact` returns before \
              minting a coordinate"
         );
-        let mut record_bytes: Vec<Vec<u8>> = Vec::new();
-        // The empty marker's figure, whatever the slot will hold: the
-        // attestation's blob sits outside this budget ([`MARKER_FRAME_LEN`]'s
-        // card says why), so an attested transaction and its unattested twin
-        // are judged alike here.
-        let mut accounted = MARKER_FRAME_LEN;
-        let mut over_budget = false;
-        for record in records {
-            // The closure is the unsizing coercion site: the bare constructor
-            // as a function value does not coerce `bincode`'s boxed error.
-            let bytes = encode_record(&record).map_err(|e| CommitFail::Unencodable(e))?;
-            if record_payload_len(bytes.len()) > MAX_FRAME_LEN as u64 {
-                return Err(CommitFail::Unencodable(
-                    "record's serialized form exceeds the journal's frame cap".into(),
-                ));
-            }
-            accounted = accounted.saturating_add(record_frame_len(bytes.len()));
-            // Past the budget this transaction cannot commit, so only its size
-            // is still wanted: the loop runs on to finish the accounting the
-            // refusal reports and to keep judging each record's own frame cap
-            // first, and the bytes are dropped rather than held.
-            over_budget |= accounted > MAX_TXN_BYTES;
-            if !over_budget {
-                record_bytes.push(bytes);
-            }
-        }
-        if over_budget {
-            return Err(CommitFail::OverBudget { bytes: accounted });
-        }
+        let record_bytes = encode_judged(records)?;
         match self {
             // No marker exists here, so no slot: the attestation is dropped
             // with the frames it would have ridden. A fixture that wants to
@@ -611,6 +583,50 @@ impl Journal {
             Journal::Segments(writer) => writer.repair_after_unwind(),
         }
     }
+}
+
+/// Encodes a transaction's records, judged by the two size limits.
+///
+/// It is the one judgment of what the journal takes: the commit makes it as
+/// it encodes ([`Journal::commit_txn`]), and a transaction that is foretold
+/// and not committed ([`crate::Kernel::foretell`]) is held to the same.
+///
+/// # Errors
+///
+/// [`CommitFail::Unencodable`] for the first record that its serializer
+/// refuses or that no frame carries, whatever the sum is by then; then
+/// [`CommitFail::OverBudget`] with the whole transaction's size.
+pub(crate) fn encode_judged<R: Serialize>(records: Vec<R>) -> Result<Vec<Vec<u8>>, CommitFail> {
+    let mut record_bytes: Vec<Vec<u8>> = Vec::new();
+    // The empty marker's figure, whatever the slot will hold: the
+    // attestation's blob sits outside this budget ([`MARKER_FRAME_LEN`]'s
+    // card says why), so an attested transaction and its unattested twin
+    // are judged alike here.
+    let mut accounted = MARKER_FRAME_LEN;
+    let mut over_budget = false;
+    for record in records {
+        // The closure is the unsizing coercion site: the bare constructor
+        // as a function value does not coerce `bincode`'s boxed error.
+        let bytes = encode_record(&record).map_err(|e| CommitFail::Unencodable(e))?;
+        if record_payload_len(bytes.len()) > MAX_FRAME_LEN as u64 {
+            return Err(CommitFail::Unencodable(
+                "record's serialized form exceeds the journal's frame cap".into(),
+            ));
+        }
+        accounted = accounted.saturating_add(record_frame_len(bytes.len()));
+        // Past the budget this transaction cannot commit, so only its size
+        // is still wanted: the loop runs on to finish the accounting the
+        // refusal reports and to keep judging each record's own frame cap
+        // first, and the bytes are dropped rather than held.
+        over_budget |= accounted > MAX_TXN_BYTES;
+        if !over_budget {
+            record_bytes.push(bytes);
+        }
+    }
+    if over_budget {
+        return Err(CommitFail::OverBudget { bytes: accounted });
+    }
+    Ok(record_bytes)
 }
 
 #[cfg(test)]

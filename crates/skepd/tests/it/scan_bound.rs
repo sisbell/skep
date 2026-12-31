@@ -898,7 +898,7 @@ fn the_guest_and_the_claimant_draw_on_one_pool() {
 
 /// [`skepd::MIN_WORKERS`] is the caller's half of the obligation [`serve`]
 /// states and deliberately does not re-check: leave a worker free of the
-/// six permit pools, or a caller INSIDE every bound occupies the whole pool
+/// seven permit pools, or a caller INSIDE every bound occupies the whole pool
 /// and the daemon answers nothing — `/health` and `/session` included —
 /// with every structure inside it healthy (M-I5 (f): the upload pool
 /// counted in the same budget as the three before it; `operations.md` §4
@@ -908,7 +908,7 @@ fn the_guest_and_the_claimant_draw_on_one_pool() {
 /// wait).
 ///
 /// Named HERE, from outside the library, because that is the whole of what
-/// the constant buys: the six pools' counts are crate-private, so before it
+/// the constant buys: the seven pools' counts are crate-private, so before it
 /// an embedder was handed a relation over quantities it could not name,
 /// evaluate, or watch for change. This test fails to COMPILE if the export
 /// is dropped, which is the check the obligation needs.
@@ -937,8 +937,8 @@ fn the_minimum_worker_count_is_evaluable_and_serves_with_every_pool_drained() {
     };
     const {
         assert!(
-            skepd::DEFAULT_WORKERS >= skepd::MIN_WORKERS,
-            "the shipped default satisfies the obligation it documents"
+            skepd::DEFAULT_WORKERS == skepd::MIN_WORKERS + 1,
+            "the shipped default is the minimum and one worker of slack: raise it by hand with the minimum"
         )
     };
 
@@ -964,6 +964,9 @@ fn the_minimum_worker_count_is_evaluable_and_serves_with_every_pool_drained() {
     while let Some(p) = sd.daemon().try_hold_write_permit() {
         held.push(p);
     }
+    while let Some(p) = sd.daemon().try_hold_landing_permit() {
+        held.push(p);
+    }
     // The per-document pool, to its ceiling: a document's width is two, so
     // three documents drain six, and a fourth is refused by the ceiling.
     let documents = ["1.0.1.0.1", "1.0.1.0.64", "1.0.1.0.65"].map(address);
@@ -980,7 +983,7 @@ fn the_minimum_worker_count_is_evaluable_and_serves_with_every_pool_drained() {
     assert_eq!(
         held.len() + region_held.len() + REGION_READ_WAITERS,
         skepd::MIN_WORKERS - 1,
-        "the six pools' permits and the per-document pool's waiting slots together are one \
+        "the seven pools' permits and the per-document pool's waiting slots together are one \
          short of the minimum"
     );
 

@@ -131,7 +131,7 @@ an embedder or a test. Everything it serves is the operation surface
 of [skep-febe](../skep-febe) over the world of
 [skep-engine](../skep-engine); its core — the session layer, the commits
 and the codec — is [skep-core](../skep-core)'s, the crate below it; the
-counting permit its six pools are built on, the operator's notice line,
+counting permit its seven pools are built on, the operator's notice line,
 the codec's key-sorting `obj` and the caught panic — whose site the
 binary's panic hook notes for the walks' catches and a worker's death to
 say, and an embedder's own hook through the re-exported `note_site` — are

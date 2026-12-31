@@ -22,7 +22,10 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   altered included — is a chain break at its transaction.
 - **Single applier** — one writer critical section (`transact`)
   serializes all mutation; readers take lock-free snapshots
-  (atomically installed immutable worlds).
+  (atomically installed immutable worlds). `foretell` runs a
+  transaction's closure over a snapshot, holds what it stages to the
+  journal's limits and drops it, under no lock: what the `transact` of
+  the same closure would give, with nothing committed.
 - **Checkpoints** — periodic serialized worlds with a fallback chain
   at load: a checkpoint that fails to resolve steps back to an older
   one, or to genesis, and replays forward. The cadence is tested on

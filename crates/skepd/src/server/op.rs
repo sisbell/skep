@@ -143,7 +143,8 @@ impl Daemon {
     /// Answers `POST /op`: one frame in, one marshaled answer out.
     ///
     /// The HTTP exchange is the correlation envelope. The frame is either the
-    /// daemon-served `key_set` read, an M10 read (no lock, the actor's
+    /// daemon-served `key_set` read, the question what a landing would make
+    /// (`landing.rs`), an M10 read (no lock, the actor's
     /// session), or a write, which runs one of the three pinned write
     /// sequences (AUTH-3.35 / AUTH-3.37 / the record grade for registry
     /// records) under a permit of the write pool and the credential lock.
@@ -164,6 +165,7 @@ impl Daemon {
                 let set = key_set_of(snap.world(), &account);
                 op_answer(key_set_reply(snap.seq(), set))
             }
+            Ok(DaemonOp::LandPreview { landing }) => self.land_preview(req, &landing),
             Ok(DaemonOp::Febe { request: frame, presented }) => match write_meta(&frame.op) {
                 // Reads execute directly and take no lock (AUTH-3.36) — under
                 // a permit of the class-scan bound where the frame is

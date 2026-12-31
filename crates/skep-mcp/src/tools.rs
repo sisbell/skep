@@ -18,7 +18,8 @@
 //! spells it, whose arguments are the frame and which the adapter sends as
 //! `op(session, frame)` through the shell — every op of wire.md §Operations
 //! but `publish`, which the shell runs as its `publication` call family, and
-//! `publish_cost`, which its `publication.price` serves — a read among them
+//! `publish_cost`, which its `publication.price` serves, and `land_preview`,
+//! since no tool makes up a landing yet — a read among them
 //! sent at a position where its call names one (`as_of`; `op_frame`); and
 //! the *adapter tools* — the shell's calls (`boards`, `health`, `probe`,
 //! `search`, `places`, `held`, `resolve`, the read of a draft's standing,
@@ -56,8 +57,8 @@ use serde_json::{json, Map, Value};
 /// The shipped catalog (`tools.json` beside `Cargo.toml`).
 pub const EMBEDDED: &str = include_str!("../tools.json");
 
-/// The wire operations this adapter maps: every op of wire.md but `publish`
-/// and `publish_cost`.
+/// The wire operations this adapter maps: every op of wire.md but `publish`,
+/// `publish_cost` and `land_preview`.
 ///
 /// They are the ops of wire.md §Operations, each spelled exactly as the wire
 /// spells it, since the tool name *is* the frame's `op`. No general `op` tool
@@ -69,6 +70,7 @@ pub const EMBEDDED: &str = include_str!("../tools.json");
 /// has none either: it is served through `publication_price`, the shell's
 /// `publication.price`, which composes the request an open would and asks
 /// its price, or prices a publication's own frame as it is given.
+/// `land_preview` has none: no tool makes up a landing yet.
 /// `set_arrangement` has none: it is `edit`'s
 /// operation under the name a frame placing ispans by identity is sent as, and
 /// `edit` takes that form (`EditForm`), so one tool is the one operation.

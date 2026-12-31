@@ -127,9 +127,9 @@ pub const FEED_WALK_PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 /// pruner's are, and is how long a bound that refused must have stood
 /// clear — no refusal — before its next admission says the second line of
 /// its edge pair, `landing:` (`operations.md` §1.1 m12; §4 rows 27 and 33;
-/// §6's three rows). One constant for the ten pairs: the five permit
-/// pools — the reconstruction, the class scan, the fetch, the upload and
-/// the write — the worker pool, the live-stream budget, the live streams'
+/// §6's three rows). One constant for the eleven pairs: the six permit
+/// pools — the reconstruction, the class scan, the fetch, the upload, the
+/// write and the landing — the worker pool, the live-stream budget, the live streams'
 /// threads, the challenge store's live evictions and the workers' `accept`;
 /// each judges it through `skep_util::permits`'s
 /// [`EdgeTracker`](skep_util::permits::EdgeTracker), the one mechanism. The

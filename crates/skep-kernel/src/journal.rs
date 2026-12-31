@@ -57,7 +57,7 @@ pub(crate) use segment::reaches_genesis;
 pub(crate) use segment::reclaim_below;
 pub(crate) use segment::segment_path;
 pub(crate) use segment::SegmentMeta;
-pub(crate) use writer::{CommitFail, Journal, JournalWriter, UnwindRepair};
+pub(crate) use writer::{encode_judged, CommitFail, Journal, JournalWriter, UnwindRepair};
 
 use std::io;
 use std::ops::Range;

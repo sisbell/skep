@@ -1,10 +1,12 @@
 //! MAKELINK (ASN-0120), the open surface, in its three slot forms.
 //!
 //! [`SlotArg`] is the slot argument; [`slot_endset`] the endset a slot builds
-//! under the per-slot budget; `stage_record` the record half both MAKELINK
-//! forms stage; and [`LinkWriter::makelink`] and
-//! [`LinkWriter::makelink_replacing`] the two forms — the one op family that
-//! seats, so the one block bounded by `HasM5`.
+//! under the per-slot budget; [`stage_makelink`] and
+//! [`stage_makelink_replacing`] the two forms as staging functions, for a
+//! write that stages them beside others in one transaction; and
+//! [`LinkWriter::makelink`] and [`LinkWriter::makelink_replacing`] each of
+//! them as a transaction of its own — the one op family that seats, so the
+//! one block bounded by `HasM5`.
 
 use skep_address::{content_subspace, validate, Address, Span};
 use skep_arrangement::{
@@ -167,7 +169,7 @@ fn is_wf_content_spec(m3: &M3State, spec: &VSpec) -> bool {
         && as_ordinal_vspan(&spec.span).is_some_and(|v| v.is_content())
 }
 
-/// Builds one MAKELINK slot's endset, read off the txn base.
+/// Builds one MAKELINK slot's endset, read off the world that `m5` is of.
 ///
 /// It is `None` iff the slot is over the per-slot budget: more than
 /// [`MAX_SLOT_SPANS`] spans in whichever form built it.
@@ -188,7 +190,7 @@ fn is_wf_content_spec(m3: &M3State, spec: &VSpec) -> bool {
 /// `Spans`: the spans as given, counted and copied, reading no state at all
 /// — the one path of the three that touches neither `m5` nor any document,
 /// which is the read check's first premise (the content clause is
-/// `stage_record`'s, ahead of this).
+/// `stage_makelink`'s, ahead of this).
 ///
 /// Public for one caller beside [`LinkWriter::makelink`]: the daemon's
 /// composer of a MAKELINK's entry frame (signed ops), which composes each
@@ -221,20 +223,25 @@ pub fn slot_endset(m5: &M5State, arg: &SlotArg) -> Option<Endset> {
     }
 }
 
-/// Stages the record half of MAKELINK, in a transaction the caller opened.
+/// Stages MAKELINK in a transaction the caller opened (SP-30).
 ///
-/// That half is the home gate, the specs' well-formedness, the I-spans'
-/// shape, the three slots' endsets under their budgets, the four
-/// sole-writer fences, the deposit under the Open gate and its seat —
-/// everything [`LinkWriter::makelink`] states — answering the record's
-/// address. One body, which both MAKELINK forms stage:
-/// [`LinkWriter::makelink`] alone, [`LinkWriter::makelink_replacing`]
-/// followed by the record's `replaces` link.
+/// It is the home gate, the specs' well-formedness, the I-spans' shape, the
+/// three slots' endsets under their budgets, the four sole-writer fences, the
+/// deposit under the Open gate and its seat — everything
+/// [`LinkWriter::makelink`] states — answering the link's address. One body,
+/// which both MAKELINK forms stage: [`LinkWriter::makelink`] alone, and
+/// [`stage_makelink_replacing`] followed by the link's `replaces`.
+///
+/// **What it reads is what the transaction has made so far.** The home and
+/// the sources of a slot are asked of the staged world, so a wider write can
+/// put a link into a document that it makes itself, and lead one from words
+/// that it places itself. For a MAKELINK of its own that world is the base,
+/// nothing being staged ahead of it.
 ///
 /// # Errors
 ///
 /// In the order its steps run: `HomeNotRegistered`, then `NotOwner`, for
-/// `home`, asked of the base; `IllFormedSpec` for a spec of any slot;
+/// `home`, asked of the staged world; `IllFormedSpec` for a spec of any slot;
 /// `NotContentSpan` for the first I-span of any slot that is no content
 /// I-span, slots in declared order; `SlotTooLarge` for the first slot over a
 /// budget; `RetractionClass`, `SupersessionClass`, `ReplacesClass` or
@@ -242,7 +249,7 @@ pub fn slot_endset(m5: &M5State, arg: &SlotArg) -> Option<Endset> {
 /// `EmptyTypeResolution` from the Open gate on
 /// an empty type slot; `Mint` where the mint fails; and `Seat` where the
 /// seat step refuses.
-fn stage_record<W>(
+pub fn stage_makelink<W>(
     stg: &mut Staging<W>,
     visibility: &Visibility<'_, W>,
     caller: Caller,
@@ -258,12 +265,12 @@ where
     let r_class = registry().shipped_class(ShippedType::Retraction);
     let sup_class = registry().shipped_class(ShippedType::Supersedes);
     let (e1, e2, e3) = {
-        let base = stg.base();
+        let world = stg.working();
         // P0 then ω on home, hoisted so both win over every spec/type
         // verdict.
-        home_gate(base.m3(), caller, &[home])?;
+        home_gate(world.m3(), caller, &[home])?;
         let mut specs = from.specs().iter().chain(to.specs()).chain(ty.specs());
-        if !specs.all(|spec| is_wf_content_spec(base.m3(), spec)) {
+        if !specs.all(|spec| is_wf_content_spec(world.m3(), spec)) {
             return Err(MakeLinkError::IllFormedSpec);
         }
         // The I-span form's shape — the content clause — by slot and index,
@@ -277,7 +284,7 @@ where
                 }
             }
         }
-        let endset_of = |arg| slot_endset(base.m5(), arg).ok_or(MakeLinkError::SlotTooLarge);
+        let endset_of = |arg| slot_endset(world.m5(), arg).ok_or(MakeLinkError::SlotTooLarge);
         (endset_of(from)?, endset_of(to)?, endset_of(ty)?)
     };
     // The sole-writer fences. Total: a `Resolve` slot is level-uniform by
@@ -312,6 +319,47 @@ where
     let seat = stage_seat_link(stg.working().m5(), home, &addr)?;
     stg.push(seat.into());
     Ok(addr)
+}
+
+/// Stages MAKELINK with its `replaces` member in the caller's transaction
+/// (SP-30).
+///
+/// It is [`stage_makelink`]'s link and then the link that names what it
+/// replaces, at its next address and seated beside it, as
+/// [`LinkWriter::makelink_replacing`] states the pair. It answers both
+/// addresses, the link's first.
+///
+/// # Errors
+///
+/// [`stage_makelink`]'s, in its order, then the second link's own `Mint` and
+/// `Seat`.
+#[allow(clippy::too_many_arguments)]
+pub fn stage_makelink_replacing<W>(
+    stg: &mut Staging<W>,
+    visibility: &Visibility<'_, W>,
+    caller: Caller,
+    home: &Address,
+    from: &SlotArg,
+    to: &SlotArg,
+    ty: &SlotArg,
+    replaces: &Address,
+) -> Result<(Address, Address), MakeLinkError>
+where
+    W: LinkWorld + HasM5,
+    W::Record: From<LinkRec> + From<M3Rec> + From<M5Rec>,
+{
+    let record = stage_makelink(stg, visibility, caller, home, from, to, ty)?;
+    let pair = Link::triple(enc([&record]), enc([replaces]), enc([replaces_type()]));
+    // `minted`: the Open gate runs no dedup, and the address this
+    // mint takes is the record's next — the one the fold reads.
+    let link = emit_core(stg, visibility, caller, home, pair, Gate::Open)?.minted();
+    // Seated like the record: an unseated link leaves the home's
+    // link subspace one ispan per re-share, and every later link write
+    // into that home pays for the ispans (as measured: 5.7 ms a commit
+    // at 1,000 re-shares, flat at 0.2 ms seated).
+    let seat = stage_seat_link(stg.working().m5(), home, &link)?;
+    stg.push(seat.into());
+    Ok((record, link))
 }
 
 impl<'k, W> LinkWriter<'k, W>
@@ -398,7 +446,7 @@ where
         // line: the attested arm, which is `transact` where this writer
         // carries no attestation (signed ops).
         self.kernel.transact_attested(&[M3State::link_lock_key(home)], self.attest, |stg| {
-            stage_record(stg, self.visibility, caller, home, &from, &to, &ty)
+            stage_makelink(stg, self.visibility, caller, home, &from, &to, &ty)
         })
     }
 
@@ -455,18 +503,7 @@ where
         replaces: &Address,
     ) -> Result<(Address, Seq), TxnError<MakeLinkError>> {
         self.kernel.transact_attested(&[M3State::link_lock_key(home)], self.attest, |stg| {
-            let record = stage_record(stg, self.visibility, caller, home, &from, &to, &ty)?;
-            let pair = Link::triple(enc([&record]), enc([replaces]), enc([replaces_type()]));
-            // `minted`: the Open gate runs no dedup, and the address this
-            // mint takes is the record's next — the one the fold reads.
-            let link = emit_core(stg, self.visibility, caller, home, pair, Gate::Open)?.minted();
-            // Seated like the record: an unseated link leaves the home's
-            // link subspace one ispan per re-share, and every later link write
-            // into that home pays for the ispans (as measured: 5.7 ms a commit
-            // at 1,000 re-shares, flat at 0.2 ms seated).
-            let seat = stage_seat_link(stg.working().m5(), home, &link)?;
-            stg.push(seat.into());
-            Ok(record)
+            stage_makelink_replacing(stg, self.visibility, caller, home, &from, &to, &ty, replaces).map(|(record, _)| record)
         })
     }
 }

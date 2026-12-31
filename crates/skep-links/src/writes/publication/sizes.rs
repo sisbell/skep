@@ -443,6 +443,32 @@ fn copy_fixed_bytes(home: &Tumbler) -> u64 {
         .saturating_add(past(stored_tumbler_bytes(home), SHALLOW_MEMBER_BYTES))
 }
 
+/// Returns the most bytes a link stages that is written into `home`, `spans`
+/// being those of its three slots: its mint, its deposit and its seat.
+///
+/// It prices a link of a wider write as a publication's copy is priced: each
+/// ordinal beneath the home's document counts at no fewer than five bytes,
+/// and each span at its own.
+pub fn price_link_bytes<'s>(home: &Address, spans: impl IntoIterator<Item = &'s Span>) -> u64 {
+    spans.into_iter().map(stored_span_bytes).fold(copy_fixed_bytes(&widened(home)), u64::saturating_add)
+}
+
+/// Returns the bytes that the unit span of `address` stores, as
+/// [`stored_span_bytes`] of the span built would answer, and builds none.
+///
+/// Its width is as deep as the address, a zero for each component but the
+/// last and a one: a byte each.
+pub fn stored_unit_span_bytes(address: &Tumbler) -> u64 {
+    let one = Nat::from(1u32);
+    stored_tumbler_bytes(address) + sequence_len(std::iter::repeat_n(&one, address.len()))
+}
+
+/// Returns the bytes the mint of the document at `document` stages, where the
+/// document is made with nothing in it.
+pub fn price_document_bytes(document: &Address) -> u64 {
+    edition_mint_bytes(document.tumbler())
+}
+
 /// Returns the bytes a claim homed in `home` stages, `from` and `to` the
 /// addresses its two ends name: [`CLAIM_BYTES`] at their own bytes.
 ///
@@ -1230,6 +1256,14 @@ mod tests {
     /// at the constant, never under it. An ordinal the request names
     /// beneath a document is priced at five bytes, and at its own past
     /// 2³².
+    #[test]
+    fn a_unit_spans_bytes_are_those_of_the_span_built() {
+        for address in ["1", "1.0.1.0.65.0.2.300", "1.4294967295.0.1.0.7.3"] {
+            let address = Tumbler::new(address.split('.').map(|n| n.parse::<Nat>().expect("a number"))).expect("nonempty");
+            assert_eq!(stored_unit_span_bytes(&address), stored_span_bytes(&subtree_of(&address)));
+        }
+    }
+
     #[test]
     fn a_flat_kind_is_its_constant_at_the_shallow_end_and_grows_with_its_addresses() {
         let at = |comps: &[u32]| skep_address::validate(Tumbler::new(comps.iter().map(|&c| Nat::from(c))).expect("nonempty")).expect("an address");

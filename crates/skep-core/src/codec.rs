@@ -45,7 +45,8 @@
 //! daemon-originated rejections ([`credential_refused_reply`],
 //! [`registry_refused_reply`]), the `key_set` row, and the `doc_metadata`
 //! list the daemon answers itself at a past position
-//! ([`doc_metadata_reply`]). The transport's own
+//! ([`doc_metadata_reply`]). A landing's request and the board's word on it
+//! are [`land`]'s. The transport's own
 //! shapes — `/health`, `/session`, `/challenge`, `/changes` and its entries,
 //! the `{"error": …}` bodies, the commit stream's payload — are built where
 //! their state lives, and reach determinism by going through [`obj`] and
@@ -55,6 +56,7 @@
 //! front doors (`Tumbler::new`, `validate`, `Span::new`), so no malformed
 //! address or zero-width span survives the trust boundary.
 
+pub mod land;
 mod marshal;
 
 use std::str::FromStr;
@@ -66,6 +68,7 @@ use skep_arrangement::{
     VPos, VSpec, MAX_PLACED_ISPANS,
 };
 use skep_content::Val;
+use skep_engine::landing::Landing;
 use skep_discovery::{FourSet, GoOn, SlotSpec};
 use skep_febe::{
     Codec, Deposit, FaultSite, AskedIspan, Op, OpKind, ParseError, Rejection, ReqId, Request, Response,
@@ -430,17 +433,18 @@ impl JsonCodec {
         to_bytes(&obj(pairs))
     }
 
-    /// Parses a daemon-level frame: the `key_set` frame or the ordinary one.
+    /// Parses a daemon-level frame: `key_set`, `land_preview` or an ordinary
+    /// one.
     ///
-    /// The `key_set` frame is served by the daemon's own dispatcher because
-    /// M10 carries no `key_set` row (AUTH-6.18–6.20); the other is the
-    /// ordinary M10 frame. One grammar discipline for both: internally
+    /// The first two are served by the daemon's own dispatcher because M10
+    /// carries no row for them (AUTH-6.18–6.20); the other is the ordinary
+    /// M10 frame. One grammar discipline for all: internally
     /// tagged, unknown fields refused.
     ///
     /// # Errors
     ///
     /// A [`ParseError`] whose detail names the fault: `invalid JSON: …` for a
-    /// frame that is not JSON, or the grammar's refusal of either frame.
+    /// frame that is not JSON, or the grammar's refusal of the frame.
     pub fn parse_daemon(&self, frame: &[u8]) -> Result<DaemonOp, ParseError> {
         let v: Value = match serde_json::from_slice(frame) {
             Ok(v) => v,
@@ -460,8 +464,13 @@ impl JsonCodec {
     /// A [`ParseError`] whose detail names the grammar's refusal of the
     /// `key_set` frame or of the ordinary frame.
     pub fn parse_daemon_value(&self, v: Value) -> Result<DaemonOp, ParseError> {
-        if v.as_object().and_then(|m| m.get("op")).and_then(Value::as_str) == Some("key_set") {
-            return parse_key_set(v).map_err(|e| ParseError::from(Refusal::from(e)));
+        match v.as_object().and_then(|m| m.get("op")).and_then(Value::as_str) {
+            Some("key_set") => return parse_key_set(v).map_err(|e| ParseError::from(Refusal::from(e))),
+            Some(land::LAND_PREVIEW) => {
+                let landing = land::parse_land_preview(v).map_err(ParseError::from)?;
+                return Ok(DaemonOp::LandPreview { landing: Box::new(landing) });
+            }
+            _ => {}
         }
         parse_value(v)
             .map(|mut request| {
@@ -483,9 +492,11 @@ impl JsonCodec {
     }
 }
 
-/// One parsed daemon-level frame: an M10 request or the `key_set` read.
+/// One parsed daemon-level frame: an M10 request, or one of the two reads
+/// that the daemon serves itself.
 ///
-/// The `key_set` read is the one the daemon serves itself (AUTH-6.18–6.20).
+/// Those are `key_set` (AUTH-6.18–6.20) and `land_preview`, whose steps are
+/// the daemon's own ahead of any store's.
 /// No `Debug`: both consumers match rather than print. The request rides
 /// boxed — it is an order of magnitude wider than the other arm, and this
 /// enum sits on every dispatch path.
@@ -512,6 +523,12 @@ pub enum DaemonOp {
     KeySet {
         /// The account whose key set is asked.
         account: Address,
+    },
+    /// The question what a landing would make, which the daemon answers and
+    /// writes nothing (CHANGE-SETS-1299).
+    LandPreview {
+        /// The landing asked about.
+        landing: Box<Landing>,
     },
 }
 
@@ -2050,14 +2067,25 @@ fn p_original_entry(v: &Value) -> PResult<OriginalEntry> {
 /// [`MAX_WIRE_LIST`], and with the entry's index where `f` refuses an
 /// element.
 fn indexed_list<T>(v: &Value, k: &str, f: impl Fn(&Value) -> PResult<T>) -> Result<Vec<T>, Refusal> {
-    let arr = v.as_array().ok_or_else(|| PErr(format!("field '{k}': expected a JSON array")))?;
-    if arr.len() > MAX_WIRE_LIST {
+    if let Some(n) = v.as_array().map(Vec::len).filter(|n| *n > MAX_WIRE_LIST) {
         return Err(PErr(format!(
-            "field '{k}': array has {} elements, past the {MAX_WIRE_LIST}-element wire cap",
-            arr.len()
+            "field '{k}': array has {n} elements, past the {MAX_WIRE_LIST}-element wire cap"
         ))
         .into());
     }
+    indexed(v, k, f)
+}
+
+/// Parses a list whose entries' refusals name their index, whatever its
+/// length: [`indexed_list`] past its cap, and a landing's parts, which the
+/// request's own bytes bound.
+///
+/// # Errors
+///
+/// A [`Refusal`] with no index where `v` is no array, and with the entry's
+/// index where `f` refuses one.
+fn indexed<T>(v: &Value, k: &str, f: impl Fn(&Value) -> PResult<T>) -> Result<Vec<T>, Refusal> {
+    let arr = v.as_array().ok_or_else(|| PErr(format!("field '{k}': expected a JSON array")))?;
     arr.iter()
         .enumerate()
         .map(|(i, x)| f(x).map_err(|e| Refusal(format!("field '{k}': [{i}]: {e}"), Some(i))))
@@ -2580,13 +2608,22 @@ fn field<T>(
 /// [`MAX_WIRE_LIST`] elements, or where `f` refuses an element, the fault
 /// prefixed with the element's index.
 fn p_list<T>(v: &Value, f: impl Fn(&Value) -> PResult<T>) -> PResult<Vec<T>> {
-    let arr = v.as_array().ok_or_else(|| PErr("expected a JSON array".into()))?;
-    if arr.len() > MAX_WIRE_LIST {
-        return Err(PErr(format!(
-            "array has {} elements, past the {MAX_WIRE_LIST}-element wire cap",
-            arr.len()
-        )));
+    if let Some(n) = v.as_array().map(Vec::len).filter(|n| *n > MAX_WIRE_LIST) {
+        return Err(PErr(format!("array has {n} elements, past the {MAX_WIRE_LIST}-element wire cap")));
     }
+    p_each(v, f)
+}
+
+/// Parses each element of a list, whatever its length: [`p_list`] past its
+/// cap, and a list inside a landing's part, whose limit is told by name
+/// ([`land`]).
+///
+/// # Errors
+///
+/// A [`PErr`] where `v` is no array, or where `f` refuses an element, the
+/// fault prefixed with its index.
+fn p_each<T>(v: &Value, f: impl Fn(&Value) -> PResult<T>) -> PResult<Vec<T>> {
+    let arr = v.as_array().ok_or_else(|| PErr("expected a JSON array".into()))?;
     arr.iter().enumerate().map(|(i, x)| f(x).map_err(|e| PErr(format!("[{i}]: {e}")))).collect()
 }
 

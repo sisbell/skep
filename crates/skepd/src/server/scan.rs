@@ -45,8 +45,8 @@ use skep_core::limits::EDGE_HOLD_DOWN;
 /// refuse a directory.
 ///
 /// The sum of this pool, the per-document pool's ceiling and its waiting
-/// slots ([`MAX_REGION_READ_WAITERS`]), and the other four — the
-/// reconstruction, fetch, upload and write pools — must leave a worker free:
+/// slots ([`MAX_REGION_READ_WAITERS`]), and the other five — the
+/// reconstruction, fetch, upload, write and landing pools — must leave a worker free:
 /// [`MIN_WORKERS`](super::MIN_WORKERS) holds that relation, and an assertion
 /// beside it holds the shipped default to it.
 pub(super) const MAX_CONCURRENT_CLASS_SCANS: usize = 2;

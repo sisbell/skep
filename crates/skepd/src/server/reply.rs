@@ -388,6 +388,14 @@ pub(super) enum TransportError {
     /// the credential lock and the guard are taken, so nothing was committed
     /// and no change-feed line was written.
     WriteBusy,
+    /// The landing pool's refusal: another question what a landing would make
+    /// is being answered (CHANGE-SETS-1342).
+    ///
+    /// Retry-class, `write_busy`'s sibling on the same route. Only the owner
+    /// of what the landing writes into is told it.
+    LandingBusy,
+    /// `/op-at` was asked a question that has an answer at the head alone.
+    HeadOnly,
     // The HTTP layer.
     MalformedHttp,
     PayloadTooLarge,
@@ -511,6 +519,8 @@ impl TransportError {
             TransportError::HistoryBusy => "history_busy",
             TransportError::ScanBusy => "scan_busy",
             TransportError::WriteBusy => "write_busy",
+            TransportError::LandingBusy => "landing_busy",
+            TransportError::HeadOnly => "head_only",
             TransportError::NoJournal => "no_journal",
             TransportError::HistoryIo => "history_io",
             TransportError::HistoryCorrupt => "history_corrupt",
@@ -553,6 +563,7 @@ impl TransportError {
             | TransportError::MalformedOpAt
             | TransportError::MalformedChanges
             | TransportError::WriteAtHistory
+            | TransportError::HeadOnly
             | TransportError::BeyondHead
             | TransportError::NotAPosition
             | TransportError::MalformedHttp
@@ -584,20 +595,22 @@ impl TransportError {
             | TransportError::HistoryCorrupt
             | TransportError::InternalPanic
             | TransportError::BlobIo => 500,
-            // The seven retry-class refusals: a pool is momentarily full —
-            // the reconstruction, class-scan, fetch, upload or write pool —
+            // The eight retry-class refusals: a pool is momentarily full —
+            // the reconstruction, class-scan, fetch, upload, write or landing
+            // pool —
             // or the cell index's walk at open, or the feed's walk behind
             // the listener, is momentarily unfinished.
             TransportError::HistoryBusy
             | TransportError::ScanBusy
             | TransportError::WriteBusy
+            | TransportError::LandingBusy
             | TransportError::IndexRebuilding
             | TransportError::UploadBusy
             | TransportError::FetchBusy
             | TransportError::FeedRebuilding => 503,
             // The failed index, 503 in an arm of its own (`operations.md` §4
             // row 26; PATTERNS P10): the service is unavailable, as above —
-            // and *not* retry-class, so it is not listed with the seven. The
+            // and *not* retry-class, so it is not listed with the eight. The
             // cell index's walk at open died, and no retry can succeed for
             // the life of the process: the detail names a restart and no
             // retry, and a client that retries retry-class tokens stops.
@@ -821,6 +834,20 @@ pub(super) fn refuse_write_busy(kind: OpKind) -> Reply {
         TransportError::WriteBusy,
         vec![
             ("detail", Value::String("all write permits are in use; retry shortly".into())),
+            ("op", Value::String(op_name(kind).into())),
+        ],
+    )
+}
+
+/// Returns the `503 landing_busy` refusal: the one question of its kind that
+/// the board answers at a time is being answered.
+///
+/// In [`refuse_write_busy`]'s shape, and like it before any work.
+pub(super) fn refuse_landing_busy(kind: OpKind) -> Reply {
+    refuse_with(
+        TransportError::LandingBusy,
+        vec![
+            ("detail", Value::String("another landing is being worked out; retry shortly".into())),
             ("op", Value::String(op_name(kind).into())),
         ],
     )

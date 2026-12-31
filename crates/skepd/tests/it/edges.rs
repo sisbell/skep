@@ -1,7 +1,7 @@
 //! THE EDGE PAIRS (`operations.md` §1.1 m12; §4 rows 27 and 33; §6's three
-//! rows): the six permit pools — the reconstruction, the class scan and the
+//! rows): the seven permit pools — the reconstruction, the class scan and the
 //! per-document pool (one pair between them: the two share `scan_busy`), the
-//! fetch, the upload and the write — the worker pool, the live-stream
+//! fetch, the upload, the write and the landing — the worker pool, the live-stream
 //! budget, the live streams' threads, the challenge store and the workers'
 //! `accept` each say their condition at its EDGES, once per episode, on the
 //! operator stream: a `failure:` line when a request first meets the bound,
@@ -11,7 +11,7 @@
 //! the episode's refusals, and the accept loop's recovery its failures; the
 //! challenge store's failure names the bound in force, its cap and its time
 //! to live, and no count), no path, query, principal, peer or reader. The
-//! refusals themselves — the five `503 …_busy` bodies, the budget's clean
+//! refusals themselves — the six `503 …_busy` bodies, the budget's clean
 //! close, `/challenge`'s answer — are the standing suites' and unchanged.
 //!
 //! Judged through the daemon's own record of its lines (`lines_said`) and
@@ -23,7 +23,7 @@
 //! fails the next `k` accepts with a chosen error in place of exhausting
 //! descriptors — the real `EMFILE` stays untested (§4 row 33's TEST column).
 //!
-//! * P1 — each pool's pair, once per episode: the five claims over one
+//! * P1 — each pool's pair, once per episode: the six claims over one
 //!   driver, [`the_pools_pair_is_said_once_per_episode`].
 //! * P2 — the budget's pair at the 65th stream and the first admission a
 //!   hold-down later.
@@ -113,7 +113,7 @@ fn assert_no_digit(lines: &[String]) {
     }
 }
 
-// ── P1: the six pools' five pairs ────────────────────────────────────────
+// ── P1: the seven pools' six pairs ────────────────────────────────────────
 
 /// One pool under the fence: the word its lines name it by (the refusal's
 /// own, `{word}_busy`), the hook that holds one of its permits exactly as
@@ -294,6 +294,24 @@ fn the_scan_pools_pair_is_said_once_per_episode() {
                 br#"{"op":"count_ftt","q":{"from":"any","home":"any","to":"any","ty":"any"}}"#,
             )
         }),
+        door: said,
+        counted: false,
+    };
+    the_pools_pair_is_said_once_per_episode(&sd, &pool);
+    sd.shutdown();
+}
+
+/// P1 — THE LANDING POOL (`503 landing_busy`; a `land_preview` of the owner's
+/// own document, which takes the place and is refused for its form): its pair
+/// on the daemon's record, the word `landing`.
+#[test]
+fn the_landing_pools_pair_is_said_once_per_episode() {
+    let (_dir, sd, port, signed) = claimant_signed();
+    let frame = format!(r#"{{"op":"land_preview","tree":"{CLAIMANT_DOC1}","parts":[]}}"#);
+    let pool = Pool {
+        word: "landing",
+        hold: Daemon::try_hold_landing_permit,
+        request: Box::new(move || http(port, "POST", "/op", Some(&signed), frame.as_bytes())),
         door: said,
         counted: false,
     };

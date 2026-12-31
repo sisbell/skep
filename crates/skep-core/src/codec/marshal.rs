@@ -971,12 +971,17 @@ fn listed_bytes(resp: &'static str, as_of: Seq, each: impl FnOnce(&mut dyn FnMut
 }
 
 fn j_rejection(rej: &Rejection) -> Value {
+    obj(j_rejection_pairs(rej))
+}
+
+/// The members of a `rejected` answer, for one that carries more beside them.
+pub(super) fn j_rejection_pairs(rej: &Rejection) -> Vec<(&'static str, Value)> {
     let mut pairs = vec![
         ("resp", Value::String("rejected".into())),
         ("op", Value::String(op_name(rej.op).into())),
     ];
     pairs.extend(refusal_pairs(rej));
-    obj(pairs)
+    pairs
 }
 
 /// Renders a refused entry of a list answer (wire.md §The response
@@ -1208,7 +1213,7 @@ fn with_longest_value(asked: (&'static str, Value), longest_value: Option<u64>) 
 
 // ── leaf marshalers ──
 
-fn j_seq(s: Seq) -> Value {
+pub(super) fn j_seq(s: Seq) -> Value {
     j_u64(s.0)
 }
 
@@ -1237,11 +1242,11 @@ fn j_time_from(t: MintTime) -> Value {
     )
 }
 
-fn j_usize(n: usize) -> Value {
+pub(super) fn j_usize(n: usize) -> Value {
     j_u64(n as u64)
 }
 
-fn j_nat(n: &Nat) -> Value {
+pub(super) fn j_nat(n: &Nat) -> Value {
     Value::String(n.to_string())
 }
 
@@ -1255,7 +1260,7 @@ fn j_tum(t: &Tumbler) -> Value {
     Value::String(t.to_string())
 }
 
-fn j_addr(a: &Address) -> Value {
+pub(super) fn j_addr(a: &Address) -> Value {
     j_tum(a.tumbler())
 }
 
@@ -1275,7 +1280,7 @@ fn j_spanset(s: &SpanSet) -> Value {
     Value::Array(s.iter().map(j_span).collect())
 }
 
-fn j_endset(e: &Endset) -> Value {
+pub(super) fn j_endset(e: &Endset) -> Value {
     Value::Array(e.spans().map(j_span).collect())
 }
 
@@ -1749,7 +1754,7 @@ fn j_link_value_rows(rows: &[LinkValueRow]) -> Value {
 /// given by its length as `{"long_value"}`. The item
 /// key names the granularity, so a client always knows which world it is
 /// looking at.
-fn each_item(items: &[DeliveryItem], write: &mut dyn FnMut(Value)) {
+pub(super) fn each_item(items: &[DeliveryItem], write: &mut dyn FnMut(Value)) {
     let mut out = ValueItems::new(|s| obj(vec![("content", Value::String(s))]), write);
     for it in items {
         match it {
@@ -2006,11 +2011,12 @@ pub fn op_name(k: OpKind) -> &'static str {
         OpKind::EditionClaims => "edition_claims",
         OpKind::UniversalGrants => "universal_grants",
         OpKind::PublishCost => "publish_cost",
+        OpKind::LandPreview => super::land::LAND_PREVIEW,
         OpKind::Unparseable => "unparseable",
     }
 }
 
-fn disposition_name(d: Disposition) -> &'static str {
+pub(super) fn disposition_name(d: Disposition) -> &'static str {
     match d {
         Disposition::Permanent => "permanent",
         Disposition::Reorder => "reorder",

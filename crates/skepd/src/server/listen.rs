@@ -23,6 +23,7 @@ use skep_util::notice::{self, Class, Moment};
 use skep_util::permits::{edge_clock_now, Edge, EdgeTracker, PoolEdgeLine};
 
 use super::blob_routes;
+use super::landing::MAX_CONCURRENT_LANDING_PREVIEWS;
 use super::http::{
     push_header, read_request, refuse_request, reset_close, response_head, write_chunk,
     write_commit_event, write_fetch_head, write_reply, REQUEST_READ_TIMEOUT, TRANSFER_DEADLINE,
@@ -44,10 +45,10 @@ use skep_core::commits::{CheckpointSignal, StreamStep, Woken};
 
 /// The request worker count `skepd` serves with when the operator names none.
 ///
-/// It is held here rather than in the binary because it is the seventh term
-/// of a budget the other six are meaningless without.
+/// It is held here rather than in the binary because it is the eighth term
+/// of a budget the other seven are meaningless without.
 ///
-/// The six permit pools bound the five expensive surfaces — the
+/// The seven permit pools bound the six expensive surfaces — the
 /// reconstruction; the class scan, whose bound is two pools, the class pool
 /// and the per-document pool under its ceiling, a region read at its page's
 /// width waiting two milliseconds at most, in one of two waiting slots,
@@ -59,14 +60,14 @@ use skep_core::commits::{CheckpointSignal, StreamStep, Woken};
 /// rows 25, 27) — and each card argues its own number against the work that
 /// surface commands. None prices the sum, and the sum is what decides
 /// whether the bounds do the thing they exist for: a caller holding every
-/// permit of all six pools, with a read in each waiting slot, is inside
+/// permit of all seven pools, with a read in each waiting slot, is inside
 /// every bound, and if that exhausts the workers the daemon answers nothing
 /// — `/health` and `/session` included — with every structure inside it
 /// healthy. The relation is therefore `workers >= `[`MIN_WORKERS`], and the
 /// assertion below is what keeps it from being arithmetic a reader has to do
 /// across five files.
 ///
-/// Twenty-two pooled slots — the six pools' twenty permits and the two
+/// Twenty-three pooled slots — the seven pools' twenty-one permits and the two
 /// waiting slots — plus two free is the smallest split that keeps the
 /// liveness probe, the handshake and every read answerable while every pool
 /// is saturated: one worker of slack over the minimum. Two free suffice
@@ -76,31 +77,32 @@ use skep_core::commits::{CheckpointSignal, StreamStep, Woken};
 /// whole file's transfer — the fetch's, which streams the file out, or the
 /// upload's, which streams it in: "a whole file's transfer" reads both ways,
 /// and each holds its worker to the end — or a write parked behind an inline
-/// checkpoint. Twenty-four is the minimum plus one: the per-document pool
+/// checkpoint — or the word on a landing, which does a landing's whole work.
+/// Twenty-five is the minimum plus one: the per-document pool
 /// counts by its ceiling of six and its two waiting slots (the home-index
 /// record's D4 and D3 (b)), so the default is sized to hold them with a
 /// worker of slack.
 ///
 /// An embedder calling [`serve`] with its own count owes the same relation,
 /// and [`MIN_WORKERS`] is the form in which they can evaluate it.
-pub const DEFAULT_WORKERS: usize = 24;
+pub const DEFAULT_WORKERS: usize = 25;
 
 /// The smallest worker count [`serve`]'s pooled-permit obligation admits.
 ///
-/// It is one more than the slots the six permit pools hold together — the
+/// It is one more than the slots the seven permit pools hold together — the
 /// per-document pool counted by its ceiling, the term that bounds it across
 /// documents, never by its per-document widths, and by its waiting slots,
 /// each a region read holding its worker for a bounded wait before its
-/// refusal — so a caller holding every permit of all six, with a read in
+/// refusal — so a caller holding every permit of all seven, with a read in
 /// each waiting slot, still leaves a worker to answer `/health`, `/session`
 /// and every read.
 ///
 /// It is public because it is the caller's half of an obligation [`serve`]
-/// states and deliberately does not re-check: the six pools' own counts
+/// states and deliberately does not re-check: the seven pools' own counts
 /// are this crate's and `skep-media`'s, so `workers >= MIN_WORKERS` is the
 /// only form an embedder naming its own count can evaluate — and the form
 /// the binary's parse refuses a count below, stating the relation. It is
-/// derived from the six rather than written down, so a pool that moves
+/// derived from the seven rather than written down, so a pool that moves
 /// moves this with it — which is what keeps the obligation and the check on
 /// one number.
 pub const MIN_WORKERS: usize = crate::history::MAX_CONCURRENT_RECONSTRUCTIONS
@@ -110,6 +112,7 @@ pub const MIN_WORKERS: usize = crate::history::MAX_CONCURRENT_RECONSTRUCTIONS
     + MAX_CONCURRENT_FETCHES
     + MAX_CONCURRENT_UPLOADS
     + crate::server::MAX_CONCURRENT_WRITES
+    + MAX_CONCURRENT_LANDING_PREVIEWS
     + 1;
 
 const _: () = assert!(
@@ -372,7 +375,7 @@ pub fn bind(at: impl Into<ListenAt>) -> io::Result<Listener> {
 /// thread at every second crossing and never lets the window grow unbounded.
 ///
 /// **Precondition.** `workers >= `[`MIN_WORKERS`] is the obligation the
-/// count carries, which leaves a worker free of the six permit pools. A
+/// count carries, which leaves a worker free of the seven permit pools. A
 /// caller holding every permit of all six is inside every bound, so below
 /// that count they occupy the whole pool and the daemon answers nothing,
 /// `/health` and `/session` included. [`DEFAULT_WORKERS`] satisfies it and
@@ -1212,7 +1215,7 @@ fn say_accept_recovered_if_due(daemon: &Daemon, accepts: &EdgeTracker) {
 /// Tells the worker pool's edges (`operations.md` §1.1 m12's form).
 ///
 /// The pool is the request workers, the budget [`DEFAULT_WORKERS`] sizes
-/// the six permit pools against, and what fills it is unpooled as often as
+/// the seven permit pools against, and what fills it is unpooled as often as
 /// pooled: a slow peer holds a worker to its transfer deadlines, a `/health`
 /// probe or a `/changes` page waits on the change feed's lock while a write's
 /// lines are written or the feed's walk lands under it, and in an `observe`

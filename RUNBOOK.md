@@ -939,7 +939,7 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
      whose network is the boundary, as the hosted image does
      (`README.md`, Running the hosted image).
    - `--workers <N>`, variable `SKEPD_WORKERS`: request threads.
-     Default 24, minimum 23. A count below the minimum is refused,
+     Default 25, minimum 24. A count below the minimum is refused,
      exit 2, naming the minimum. A later build may raise the minimum,
      so a unit or an image that sets `SKEPD_WORKERS` takes the new
      figure before the upgrade. Each worker can hold one request body

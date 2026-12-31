@@ -928,7 +928,9 @@ fn op_index(kind: OpKind) -> usize {
         OpKind::EditionClaims => 51,
         OpKind::UniversalGrants => 52,
         OpKind::PublishCost => 53,
-        OpKind::Unparseable => unreachable!("`Op::kind` never answers `Unparseable`"),
+        OpKind::Unparseable | OpKind::LandPreview => {
+            unreachable!("`Op::kind` answers neither: no `Op` asks what a landing would make")
+        }
     }
 }
 

@@ -487,6 +487,33 @@ impl Daemon {
         self.write_permits.try_acquire()
     }
 
+    /// Holds the one permit of `land_preview` exactly as a question in flight
+    /// does.
+    ///
+    /// **Test hook** (the same standing). It answers `None` when the permit is
+    /// taken, and holds no worker.
+    #[doc(hidden)]
+    #[must_use = "a permit dropped at once holds nothing"]
+    pub fn try_hold_landing_permit(&self) -> Option<Permit<'_>> {
+        self.landing_permit.try_acquire()
+    }
+
+    /// Makes the next `land_preview` panic in the middle of its work, once.
+    ///
+    /// **Test hook** (the same standing). The panic comes with the permit
+    /// held, before the landing is priced.
+    #[doc(hidden)]
+    pub fn fail_the_next_landing(&self) {
+        self.fail_a_landing.store(true, Ordering::Relaxed);
+    }
+
+    /// Panics where [`Daemon::fail_the_next_landing`] armed it.
+    pub(super) fn fail_in_a_landing(&self) {
+        if self.fail_a_landing.swap(false, Ordering::Relaxed) {
+            panic!("test seam: a landing's word fails");
+        }
+    }
+
     /// Holds the write guard: the plain write sequence parks inside it.
     ///
     /// **Test hook** (the same standing). In this process, the plain write
@@ -891,8 +918,8 @@ impl Daemon {
     /// second line through a seam rather than a `sleep`, as
     /// [`Daemon::advance_media_clock_ms`] drives an expiry. The clock is the
     /// *process's* and not this daemon's: one offset every holder in the
-    /// process reads, which is what makes it one clock for the ten pairs —
-    /// the six permit pools' five (the class and the per-document pool share
+    /// process reads, which is what makes it one clock for the eleven pairs —
+    /// the seven permit pools' six (the class and the per-document pool share
     /// one), the worker pool's, the live-stream budget's, the live streams'
     /// threads', the accept loop's and the challenge store's, whose mint
     /// reads it for the nonces' time to live as well, so an expiry and the

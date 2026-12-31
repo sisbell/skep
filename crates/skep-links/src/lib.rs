@@ -154,9 +154,11 @@ pub use state::{
 pub use writes::{
     base_ispans, canonical_member_spans, correspondence_type, edition_type, emit_tuple, is_correspondence_class,
     is_replaces_class, member_end, member_image, names_read_with, plan_deposits,
-    price_publication_reads, price_staged_bytes, read_with_in, read_with_type, replaces_type,
+    price_document_bytes, price_link_bytes, price_publication_reads, price_staged_bytes,
+    read_with_in, read_with_type, replaces_type,
     request_image, resolve_end, retraction_tuple, slot_endset, stage_correspondence,
-    stage_publication, stored_span_bytes, stored_tumbler_bytes, supersession_claim,
+    stage_makelink, stage_makelink_replacing, stage_publication, stored_span_bytes,
+    stored_tumbler_bytes, stored_unit_span_bytes, supersession_claim,
     supersession_claim_in, AlsoPlaces,
     DepositPlan, Deposited, Edit, EndArg, LinkEntry, LinkWriter, MemberEnd, MemberSpan, NamedAddress, OriginalEntry,
     PlannedClaim, PlannedDeposit, PlannedEnd, PlannedHome, PlannedOriginal, PositionImage, PublishDeposits,

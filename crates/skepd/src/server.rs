@@ -221,6 +221,7 @@ mod actor;
 mod blob_routes;
 #[cfg(any(test, feature = "test-hooks"))]
 mod hooks;
+mod landing;
 mod op;
 mod read_routes;
 mod session_routes;
@@ -905,7 +906,7 @@ fn route_of(method: &str, path: &str) -> RouteName {
 /// It is the most write requests admitted onto the write path at once
 /// (`operations.md` §4 rows 25, 27; the spike S25's measurement), every
 /// other refused `503 write_busy` at once, retry-class — a pool and never a
-/// queue (P29), as the five other pools are, the per-document pool's bounded
+/// queue (P29), as the six other pools are, the per-document pool's bounded
 /// wait of two milliseconds before its refusal included.
 ///
 /// **Why a pool on writes at all.** The write path serializes writes under
@@ -924,17 +925,17 @@ fn route_of(method: &str, path: &str) -> RouteName {
 /// writes a second) and parks three writers through one, each answered
 /// inside a client's ten-second patience on a quiet machine; and it keeps
 /// the default's "two free" with every pool saturated —
-/// [`DEFAULT_WORKERS`] 24 less the twenty-two pooled slots, the six pools'
+/// [`DEFAULT_WORKERS`] 25 less the twenty-three pooled slots, the seven pools'
 /// permits and the per-document pool's two waiting slots. A width of one
 /// refuses every overlapping write, backstop or none; two moves the same
 /// pins for less.
 ///
 /// It is crate-internal — `pub` in a private module the crate root does not
-/// re-export — and [`MIN_WORKERS`] is derived from the six pools' counts and
+/// re-export — and [`MIN_WORKERS`] is derived from the seven pools' counts and
 /// the per-document pool's waiting slots by path, as this crate's own and
 /// `skep-media`'s are named there, so the minimum moves with this figure and
 /// no reader does the sum. The daemon's own pool, held on [`Daemon`] beside
-/// the five.
+/// the others.
 pub const MAX_CONCURRENT_WRITES: usize = 4;
 
 /// The daemon's state.
@@ -1030,7 +1031,7 @@ pub struct Daemon {
     /// The write permit pool (`operations.md` §4 rows 25, 27).
     ///
     /// It is an instance of [`skep_util::permits`]'s mechanism, of width
-    /// [`MAX_CONCURRENT_WRITES`], disjoint from the five others by the
+    /// [`MAX_CONCURRENT_WRITES`], disjoint from the six others by the
     /// borrow. Every write request on `/op` that reaches a lock — the plain,
     /// the credential and the registry sequence alike — takes one permit
     /// before the credential lock and the serialization guard (`op.rs`): the
@@ -1056,6 +1057,15 @@ pub struct Daemon {
     /// request; the pool's twin of the tracker each of the other pools
     /// holds for itself, the class-scan bound's two pools sharing one.
     write_edge: EdgeTracker,
+    /// The landing pool: the one permit of `land_preview` (CHANGE-SETS-1342).
+    ///
+    /// It is an instance of [`skep_util::permits`]'s mechanism, disjoint from
+    /// the six others by the borrow, taken in `landing.rs` once the caller is
+    /// found to own what the landing writes into. Its count is a term of
+    /// [`MIN_WORKERS`].
+    landing_permit: Permits,
+    /// The landing pool's edge pair, judged at its one door in `landing.rs`.
+    landing_edge: EdgeTracker,
     /// The checkpoint thread's memory between its wakes ([`CheckpointMemory`]).
     ///
     /// It is the inline count as the thread last said it and the position
@@ -1111,6 +1121,11 @@ pub struct Daemon {
     /// this crate's library, outside its `cfg(test)`.
     #[cfg(any(test, feature = "test-hooks"))]
     hold_between_claim_and_head: AtomicBool,
+    /// Whether the next `land_preview` panics in the middle of its work.
+    ///
+    /// **Test seam**, armed through `Daemon::fail_the_next_landing`.
+    #[cfg(any(test, feature = "test-hooks"))]
+    fail_a_landing: AtomicBool,
     /// The three panic seams the thread-death claims arm ([`ThreadFaults`]).
     ///
     /// **Test seam.** They are the checkpoint thread's, the pruner's and the
@@ -1781,6 +1796,8 @@ impl Daemon {
             uploads,
             write_permits: Permits::new(MAX_CONCURRENT_WRITES),
             write_edge: EdgeTracker::new(EDGE_HOLD_DOWN),
+            landing_permit: Permits::new(landing::MAX_CONCURRENT_LANDING_PREVIEWS),
+            landing_edge: EdgeTracker::new(EDGE_HOLD_DOWN),
             checkpointer: CheckpointMemory::at_open(start_point, newest_at_open, head_at_open),
             resident: ResidentHighWater::new(),
             threads: ThreadLiveness {
@@ -1793,6 +1810,8 @@ impl Daemon {
             history_damage: OnceLock::new(),
             #[cfg(any(test, feature = "test-hooks"))]
             hold_between_claim_and_head: AtomicBool::new(false),
+            #[cfg(any(test, feature = "test-hooks"))]
+            fail_a_landing: AtomicBool::new(false),
             #[cfg(any(test, feature = "test-hooks"))]
             faults: ThreadFaults {
                 checkpointer: AtomicBool::new(false),
@@ -5023,8 +5042,8 @@ impl fmt::Display for RegistrySeededLine<'_> {
 
 // ── the edge pairs' words ────────────────────────────────────────────────
 //
-// What the ten pairs say (`operations.md` §1.1 m12; §4 rows 27 and 33;
-// §6's three rows): the six permit pools — the class-scan bound's two under
+// What the eleven pairs say (`operations.md` §1.1 m12; §4 rows 27 and 33;
+// §6's three rows): the seven permit pools — the class-scan bound's two under
 // one pair, sharing the refusal — and the worker pool in one form —
 // `skep_util::permits`'s `PoolEdgeLine`, under the word each pool names
 // itself by — the live-stream budget in that form too, the live streams'
@@ -5055,9 +5074,14 @@ pub(super) const SCAN_POOL: &str = "scan";
 /// It is the refusal's own, `write_busy`.
 pub(super) const WRITE_POOL: &str = "write";
 
+/// The word the landing pool's two lines name it by.
+///
+/// It is the refusal's own, `landing_busy`.
+pub(super) const LANDING_POOL: &str = "landing";
+
 /// The word the worker pool's two lines name it by.
 ///
-/// The pool is the request workers, the budget the six permit pools are
+/// The pool is the request workers, the budget the seven permit pools are
 /// sized against (`listen.rs`'s `DEFAULT_WORKERS`). Nothing is refused at
 /// it — a connection that finds every worker busy waits in the listen
 /// backlog — so its word is no refusal's but the threads' own,

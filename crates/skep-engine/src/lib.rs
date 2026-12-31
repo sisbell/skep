@@ -96,6 +96,10 @@
 //!   every reader calls ([`skep_registry::honored_links`]) over the links the
 //!   world holds, so the board and its readers name one state
 //!   (CHANGE-SETS-1346).
+//! * **A landing's steps** (the public [`landing`] module) — the one write
+//!   that makes a finished change its tree's next state, staged part by part
+//!   in a transaction that its caller opens, with what it makes read off the
+//!   records it staged (CHANGE-SETS-1341).
 //! * **The commons type pins** (the public [`types`] module) — every commons
 //!   type address the engine or the daemon keys on as a value, in one
 //!   ledger: the credential types the identity slice's fold reads, the grant
@@ -126,6 +130,7 @@ mod editions;
 mod engine;
 mod genesis;
 mod grants;
+pub mod landing;
 mod publication;
 mod readable;
 // The in-crate suites' shared fixtures: the in-memory engine, the delegated

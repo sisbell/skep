@@ -50,6 +50,7 @@ mod identity_slice;
 mod image_page;
 mod ispan_slot;
 mod kept_links;
+mod landing;
 mod line_numbers;
 mod link_age;
 mod mailbox;

@@ -1622,3 +1622,59 @@ fn a_history_read_below_a_base_that_cannot_seed_is_reclaimed_with_its_cause() {
         other => panic!("expected Reclaimed with nothing tried, got {other:?}"),
     }
 }
+
+/// Checks that `foretell` runs a closure as a commit does and commits nothing.
+///
+/// It gives the value that `transact` of the same closure gives next, refuses
+/// what a commit refuses, a halted kernel before the closure runs, and leaves
+/// the journal's bytes, the head and the next position as they were. The
+/// applier lock may be held meanwhile: it takes none.
+#[test]
+fn foretell_says_what_a_commit_would_give_and_leaves_no_trace() {
+    let (dir, k) = fresh_board();
+    commit_each(&k, &[10, 20]);
+    let seg = journal::segment_path(dir.path(), 1);
+    let before = fs::read(&seg).unwrap();
+    let steps = |stg: &mut Staging<Vec<u64>>| {
+        assert_eq!(stg.records(), [] as [u64; 0]);
+        stg.push(stg.working().len() as u64);
+        stg.push(stg.working().iter().sum());
+        assert_eq!(stg.records().len(), 2);
+        Ok::<_, ()>((stg.base().clone(), stg.working().clone()))
+    };
+    let at = k.snapshot();
+    let held = k.applier.acquire();
+    let told = k.foretell(&at, steps).unwrap();
+    drop(held);
+    assert_eq!(told, (vec![10, 20], vec![10, 20, 2, 32]));
+    assert!(matches!(k.foretell(&at, |_| Err::<(), _>("no")), Err(TxnError::Rejected("no"))));
+    assert_eq!(k.snapshot().seq(), at.seq());
+    assert_eq!(fs::read(&seg).unwrap(), before, "not a byte of the journal");
+    let (made, seq) = k.transact(&[], steps).unwrap();
+    assert_eq!((made, seq), (told, Seq(4)));
+
+    k.poisoned.store(true, Ordering::Release);
+    let refused = k.foretell(&k.snapshot(), |_| -> Result<(), ()> { panic!("the closure must not run") });
+    assert!(matches!(refused, Err(TxnError::Poisoned)));
+}
+
+/// Checks that `foretell` holds a staging to the journal's limit as a commit
+/// does, by the same figure: two records at the budget, and one byte past.
+#[test]
+fn foretell_refuses_a_staging_past_the_budget_as_a_commit_does() {
+    let k = Kernel::open(cfg_under(Durability::InMemory), Vec::<Vec<u8>>::new()).unwrap();
+    let empty = || journal::encode_record(&Vec::<u8>::new()).unwrap();
+    let body = (journal::MAX_TXN_BYTES - journal::txn_encoded_len(&[empty(), empty()], None)) as usize;
+    let two = |past: usize| {
+        move |stg: &mut Staging<Vec<Vec<u8>>>| {
+            stg.push(vec![7; body / 2]);
+            stg.push(vec![7; body - body / 2 + past]);
+            Ok::<_, ()>(())
+        }
+    };
+    let at = k.snapshot();
+    assert!(k.foretell(&at, two(0)).is_ok(), "one at the budget is taken");
+    let Err(TxnError::OverBudget { bytes: told }) = k.foretell(&at, two(1)) else { panic!("it fits") };
+    let Err(TxnError::OverBudget { bytes }) = k.transact(&[], two(1)) else { panic!("it fits") };
+    assert_eq!((told, bytes), (journal::MAX_TXN_BYTES + 1, told));
+}

@@ -80,13 +80,14 @@ mod supersession;
 mod publication;
 
 pub use emit::emit_tuple;
-pub use makelink::{slot_endset, SlotArg};
+pub use makelink::{slot_endset, stage_makelink, stage_makelink_replacing, SlotArg};
 pub use nullify::retraction_tuple;
 pub use publication::{
     base_ispans, canonical_member_spans, edition_type, member_end, member_image, names_read_with,
-    plan_deposits, price_publication_reads, price_staged_bytes, read_with_in, read_with_type,
+    plan_deposits, price_document_bytes, price_link_bytes, price_publication_reads,
+    price_staged_bytes, read_with_in, read_with_type,
     request_image, resolve_end, stage_correspondence, stage_publication, stored_span_bytes,
-    stored_tumbler_bytes, supersession_claim_in, AlsoPlaces, DepositPlan, EndArg, LinkEntry,
+    stored_tumbler_bytes, stored_unit_span_bytes, supersession_claim_in, AlsoPlaces, DepositPlan, EndArg, LinkEntry,
     MemberEnd, MemberSpan,
     NamedAddress, OriginalEntry, PlannedClaim, PlannedDeposit, PlannedEnd, PlannedHome,
     PlannedOriginal, PositionImage, PublishDeposits,
@@ -381,15 +382,17 @@ enum HomeFault {
 ///
 /// Asked of every deposit by the gate that admits it, [`emit_core`], of the
 /// working world — so no caller path reaches the mint ungated — and asked
-/// earlier, of the txn base, by each op that has in-transaction verdicts of
-/// its own to order behind them (`emit` has none, and asks only through the
-/// gate). The two askings cannot disagree: the only records a composite
-/// stages between them are M3 element allocations, link deposits and M5
-/// link seats, and none changes a document's registration or its effective
-/// owner. `editlink` and `makelink_replacing` are where the gap is real
-/// (each one's second `emit_core` runs after the first has staged both its
-/// records — and, in `makelink_replacing`, the record's seat), which is why
-/// the agreement is an argument rather than an observation.
+/// earlier by each op that has in-transaction verdicts of its own to order
+/// behind them (`emit` has none, and asks only through the gate): of the txn
+/// base, or, by MAKELINK, of the working world too, since a wider write may
+/// stage it into a document that the same write makes. The two askings
+/// cannot disagree: the only records a composite stages between them are M3
+/// element allocations, link deposits and M5 link seats, and none changes a
+/// document's registration or its effective owner. `editlink` and
+/// `makelink_replacing` are where the gap is real (each one's second
+/// `emit_core` runs after the first has staged both its records — and, in
+/// `makelink_replacing`, the record's seat), which is why the agreement is an
+/// argument rather than an observation.
 ///
 /// # Errors
 ///

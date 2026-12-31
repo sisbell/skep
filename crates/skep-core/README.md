@@ -61,7 +61,12 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   snapshot, which sets on a publication whose `links` name an original the
   ispans its base member arranges over its positions 1..`base_extent`, the
   words (3) leaves out of what a successor must cover; `registry_admission` and
-  `genesis_seeding_check`; `upload_admission` (`UploadRefusal`, `token`);
+  `genesis_seeding_check`; a landing's four steps, taken alike by the question
+  what it would make and by the write: `landing_admission` (`LandingBar`), who
+  may ask; `landing_price`, each figure beside its limit, with
+  `LANDING_SIGNATURE_BYTES` counted into the request's; `landing_steps`
+  (`LandingStop`), the landing itself in the transaction it is handed; and
+  `landing_stopped`, the answer to one that stopped; `upload_admission` (`UploadRefusal`, `token`);
   the two classifiers `deposits_credential_link` and
   `deposits_registry_link`; the refusals `CredentialRefusal` and
   `RegistryRefusal` (each `token`, `disposition`) and the attestation's
@@ -127,7 +132,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `key_set_reply`, `credential_refused_reply`, `registry_refused_reply`,
   `doc_metadata_reply` (`EntryReply`), the list answer a transport builds
   when a past position's load is refused, `wire_address` and
-  `wire_tumbler`.
+  `wire_tumbler`. `DaemonOp::LandPreview` is the question what a landing
+  would make, whose forms are `codec::land`'s: `landing_reply`, and the
+  refusals `landing_refused_reply`, `landing_moved_reply`,
+  `landing_over_budget_reply` (`Measured`) and
+  `landing_part_refused_reply`.
 - **The bounds**, `limits` — `MAX_REQUEST_BODY`, `EDGE_HOLD_DOWN` and
   `STANDING_INTERVAL`, the three the daemon reads too, the last its panic
   hook's rate beside the standing line's cadence;

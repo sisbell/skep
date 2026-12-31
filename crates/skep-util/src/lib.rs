@@ -3,17 +3,17 @@
 //! Six utilities two or more crates of the workspace take and none owns —
 //! the daemon, the media crate, the blob store, the client library and the
 //! shell's core stand above it — in one home, so the media crate's move
-//! out of the daemon copies no helper, the daemon's six pools keep one
+//! out of the daemon copies no helper, the daemon's seven pools keep one
 //! permit type, and the client's, the shell's, the blob store's and the
 //! daemon's core's files keep one tail rule:
 //!
 //! * [`permits`] — the counting permit pool: a try-acquire with no queue
 //!   and no blocking, whose guard returns its slot on drop. One mechanism
-//!   behind the daemon's six bounded pools; a permit is a slot of the pool
+//!   behind the daemon's seven bounded pools; a permit is a slot of the pool
 //!   that minted it, so no bound can spend another's. Beside it, the edge
 //!   tracker: the once-per-episode memory of a bound that refuses — the
 //!   first refusal an edge, the clearing an edge once the condition has
-//!   stood clear for a hold-down — which the six pools, one tracker between
+//!   stood clear for a hold-down — which the seven pools, one tracker between
 //!   the class and the per-document pool, the daemon's worker pool, its
 //!   stream budget and its streams' threads, its challenge store and its
 //!   accept loop each hold, and the one clock their hold-down is judged

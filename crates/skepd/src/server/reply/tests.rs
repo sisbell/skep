@@ -57,6 +57,8 @@ fn every_transport_error_pairs_its_documented_name_with_its_documented_status() 
         (TransportError::HistoryBusy, "history_busy", 503),
         (TransportError::ScanBusy, "scan_busy", 503),
         (TransportError::WriteBusy, "write_busy", 503),
+        (TransportError::LandingBusy, "landing_busy", 503),
+        (TransportError::HeadOnly, "head_only", 400),
         (TransportError::MalformedBlob, "malformed_blob", 400),
         (TransportError::UploadRefused, "upload_refused", 403),
         (TransportError::NoUpload, "no_upload", 404),

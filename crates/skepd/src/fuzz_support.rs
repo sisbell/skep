@@ -48,7 +48,7 @@ pub fn splitmix64(rng: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The 33 response shapes every client must decode.
+/// The 34 response shapes every client must decode.
 ///
 /// wire.md documents them (§The response envelope + §Rejections); every
 /// `200` answer on `/op` carries one of these in `resp`. `doc_metadata` and
@@ -99,6 +99,7 @@ pub const RESP_SHAPES: &[&str] = &[
     "edition_claims",
     "universal_grants",
     "publish_cost",
+    "land_preview",
     "rejected",
 ];
 
@@ -145,6 +146,10 @@ pub const TRANSPORT_ERRORS: &[&str] = &[
     // tokenless exchange, so the name is one no fuzz target is answered
     // today.
     "write_busy",
+    // The word on a landing: one at a time, and at the head alone (wire.md
+    // §Landings).
+    "landing_busy",
+    "head_only",
     // The walk behind the listener (`operations.md` §3.3 step 2; §4 row
     // 16): a `/changes` page whose rows would come from the region a lost
     // or torn `commits.log` left uncovered, before the walk lands it — 503,

@@ -102,6 +102,7 @@ use skep_client::text::draft::{self, answer_lost, content_extent, refused, refus
 
 use super::{Shell, Write, Writer};
 use crate::hold::may_have_landed;
+use crate::never::never_lands;
 use crate::refs::DialId;
 use crate::refusal::{Name, Refusal};
 use crate::sessions::SessionEntry;
@@ -796,7 +797,9 @@ impl Shell {
     /// Makes a text call through the shell's own rows under `session`.
     ///
     /// The call is made under the session ([`Under`]) and answered as the
-    /// row answers it ([`Answer::into_value`]). A halt a call of it met
+    /// row answers it ([`Answer::into_value`]). A change refused for good, on
+    /// published words or in another account's document, says so in
+    /// `never_lands` (the `never` module). A halt a call of it met
     /// whose face names a file, and which it is not answered with, is said
     /// on `Talk` with the call's name, as [`Shell::call`] says the one a
     /// call is answered with (§4b.3; SP-15).
@@ -810,7 +813,14 @@ impl Shell {
         for halt in under.unsaid(&answered) {
             self.say(format!("{call}: {halt}"));
         }
-        answered.map(Answer::into_value)
+        answered.map(|mut answer| {
+            // Every text call answers here, whichever way it read the draft.
+            let never = answer.value["cause"].as_str().zip(answer.value["doc"].as_str()).and_then(|(cause, doc)| never_lands(cause, doc, None));
+            if let Some(never) = never.filter(|_| answer.value["outcome"] == "refused") {
+                answer.value["never_lands"] = never;
+            }
+            answer.into_value()
+        })
     }
 }
 

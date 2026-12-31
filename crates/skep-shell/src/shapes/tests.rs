@@ -98,7 +98,8 @@ fn samples() -> Vec<(&'static str, Value)> {
         ("MomentEvent", json!({"id": "m-0", "kind": "label", "data": {}, "walk": "claim", "board": "b-0", "answerable": true})),
         ("Answer", json!({"id": "m-0", "value": "phone"})),
         ("Cancel", json!({"id": "m-0"})),
-        ("HeldAnswer", json!({"resp": "held", "held": 1, "cause": "unreachable", "unwritable": "No space left on device (os error 28)", "unwritable_class": "full"})),
+        ("HeldAnswer", json!({"resp": "held", "held": 1, "cause": "unreachable", "unwritable": "No space left on device (os error 28)", "unwritable_class": "full", "never_lands": crate::never::never_lands("published_target", "1.0.1.0.5.1", Some(1))})),
+        ("NeverLands", crate::never::never_lands("not_owner", "1.0.2.0.5", Some(1)).expect("it never lands")),
         (
             "HeldRow",
             json!({"held": 1, "doc": "1.0.1.0.1", "base": 5, "frame": {"op": "delete"}, "anchors": {"before": "1.0.1.0.1.0.1.3", "after": null, "span": [{"start": "1.0.1.0.1.0.1.4", "width": "2"}]}, "cause": "moved", "sent": false, "time": 1, "sendable": true, "hands": [{"key": "other", "fingerprint": "ab"}], "again": true, "unwritable": "No space left on device (os error 28)", "unwritable_class": "full"}),

@@ -1452,7 +1452,16 @@ impl Shell {
             Some(Call::NodeStart) => self.node_start(),
             Some(Call::NodeStop) => self.node_stop(),
             Some(Call::NodeRestart) => self.node_restart(),
-            Some(Call::Op) => self.op(args),
+            Some(Call::Op) => self.op(args).map_err(|refusal| {
+                // A change that is no burst is refused at once, and says as a held one
+                // does that it never lands. Any other frame's refusal is the board's alone.
+                let frame = &args["frame"];
+                let edits = matches!(frame["op"].as_str(), Some("edit" | "set_arrangement"));
+                match frame["doc"].as_str().filter(|_| edits) {
+                    Some(doc) => refusal.told_if_never(doc),
+                    None => refusal,
+                }
+            }),
             Some(Call::PublicationOpen) => self.publication_open(args),
             Some(Call::PublicationCount) => self.publication_count(args),
             Some(Call::PublicationConfirm) => self.publication_confirm(args),

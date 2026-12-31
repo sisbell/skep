@@ -1489,6 +1489,11 @@ fn no_act_by_hand_adds_to_a_change_that_was_handed_in_or_shows_one_before() {
     assert!(why.starts_with("No version was made by this") && why.contains(&format!("`skep seal -m <summary> --change {handed_in}`")), "{why}");
     let into = g.call("publication.open", json!({"session": g.session, "draft": other, "doc": edition, "readable_drafts": [other], "published": [edition]})).expect_err("into the page").to_value();
     assert_eq!((into["name"].as_str(), into["is"].as_str(), into["doc"].as_str()), (Some("of_a_change"), Some("edition"), Some(edition.as_str())), "{into}");
+    // Whoever writes on its words is not sent to a publication that is refused there.
+    let at = g.op(frames::doc_metadata(&[&edition]))["as_of"].clone();
+    let edits = json!({"op": "edit", "doc": edition, "changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": "1", "values": []}], "as_of": at});
+    let v = sends(edits).expect_err("published words").to_value();
+    assert!(v["never_lands"]["instead"].as_str().is_some_and(|instead| instead.contains("the page on which a change of one was handed in") && instead.contains("`skep seal`")), "{v}");
     assert_eq!(g.position(), before, "nothing was written");
     sends(link("1.0.1.0.1", json!({"addrs": [handed_in]}))).unwrap_or_else(|r| panic!("it is known by now: {r}"));
     refused(link("1.0.1.0.1", json!({"addrs": [sealed_words]})), "staging", &sealed_words);

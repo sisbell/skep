@@ -38,6 +38,8 @@
 //! * `events` — the event stream: every §4b.2 event as a value, named by an
 //!   [`EventName`] of the nine, fanned out to every subscriber, and the
 //!   watchers run after the fan-out on the emitting thread.
+//! * `never` — what is told of a write that never goes through, on published
+//!   words or in another account's document: why, and what does what was meant.
 //! * `refusal` — [`Refusal`], the one refusal shape the page renders: the
 //!   board's own verdict verbatim, a halt's face, the block, the
 //!   unreachable board, and the shell's own armed refusals, each named by
@@ -200,6 +202,7 @@ use std::sync::Arc;
 mod refs;
 mod log;
 mod events;
+mod never;
 mod refusal;
 mod wire;
 mod attest;

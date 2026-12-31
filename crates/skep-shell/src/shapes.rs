@@ -135,7 +135,7 @@ const SHAPES: &[Shape] = &[
     Shape {
         name: "RefusedByBoard",
         open: false,
-        doc: "a refusal: the board's own verdict, verbatim; `site` the fault's place as the wire names it (wire.md §Rejections), each member absent where the code carries none — `addr` the address the code names (`already_published`'s member, `not_owner`'s document, `withheld`'s origin), `index` the entry (`kept_place_moved`'s `ispans` entry, a deposit's entry in its own list) and `fault` the span fault beside it, `operand` and `region` a compare input's, `slot` an `edit_link` successor's slot, `as_of` and `current` an `arrangement_moved`'s two states — the one the refused burst was typed against, echoed, and the position the document's arrangement last changed at",
+        doc: "a refusal: the board's own verdict, verbatim, and beside it, at an `edit` that never goes through, the shell's `never_lands` (`NeverLands`); `site` the fault's place as the wire names it (wire.md §Rejections), each member absent where the code carries none — `addr` the address the code names (`already_published`'s member, `not_owner`'s document, `withheld`'s origin), `index` the entry (`kept_place_moved`'s `ispans` entry, a deposit's entry in its own list) and `fault` the span fault beside it, `operand` and `region` a compare input's, `slot` an `edit_link` successor's slot, `as_of` and `current` an `arrangement_moved`'s two states — the one the refused burst was typed against, echoed, and the position the document's arrangement last changed at",
         fields: &[
             req("kind", "'refused'"),
             req("name", "string"),
@@ -145,6 +145,7 @@ const SHAPES: &[Shape] = &[
             req("op", "string | null"),
             req("site", "{ addr?: string; index?: number; operand?: 'first' | 'second'; region?: number; slot?: number; fault?: string; as_of?: number; current?: number; budget?: number; fits?: number }"),
             req("body", "unknown"),
+            opt("never_lands", "NeverLands"),
         ],
     },
     Shape { name: "HaltFace", open: false, doc: "a refusal: a halt's face under the armed name", fields: &[req("kind", "'halt'"), req("name", "string"), req("state", "string"), req("cause", "string"), req("act", "string")] },
@@ -292,7 +293,13 @@ const SHAPES: &[Shape] = &[
         name: "HeldAnswer",
         open: false,
         doc: "the `op` answer where the burst's board is HELD (§3c): the shell's own answer, never `ack` — the page takes it as accepted and not acked; `cause` the hold's token — the line's own, though a line ahead of it on its document that awaits the person's act keeps that line's state in front on the `held` event (skep #974); `session_died` where the death signal met the burst, at its dial or, the board having refused it as typed against an older state, at the shell's read for its shift or for the hands that moved its document, the session then ended and its `session-died` naming the arm (§3c.4) — and `unwritable` — why — where the device refused the line's copy, or refused a copy the held file still owes an earlier line of the principal's at the board — its first copy, a re-mark or its `done` (the line waits behind it, both written in order once the device takes them) — or refused the held store itself: the held directory or its lock could not be made, the held file could not be read, or an earlier run's lines in it could not be renumbered past this run's — the burst held in memory alone, owed to the file, and written at the first retry the device takes (a board unclaimed or away, or whose head will not read, keeps no line in memory: its lines go to the pending file from the first touch, and another shell's hold on the store refuses the burst `another_window` instead, §3c.3); and `unwritable_class` beside `unwritable`, always with it, the class the page keys its act by, read off the refusal's kind and never its words, which differ by platform (§3c.3's face): `full` a full disk or a spent quota, which space freed on this device ends, the shell's retry then writing the line, `read_only` a read-only volume or a write the shell has no right to make, which no space freed ends, `other` every other kind of I/O refusal — a line waiting behind a refused copy carrying that copy's class unchanged",
-        fields: &[req("resp", "'held'"), req("held", "number"), req("cause", "string"), opt("unwritable", "string"), opt("unwritable_class", "'full' | 'read_only' | 'other'")],
+        fields: &[req("resp", "'held'"), req("held", "number"), req("cause", "string"), opt("unwritable", "string"), opt("unwritable_class", "'full' | 'read_only' | 'other'"), opt("never_lands", "NeverLands")],
+    },
+    Shape {
+        name: "NeverLands",
+        open: false,
+        doc: "what is told of a write that never goes through, on published words or in another account's document (`HeldAnswer`, `TextRefused` at `published`, `published_target` and `not_owner`, `RefusedByBoard` at an `edit`, the `not_owner` of a take-back or a restore of a published document): `why` it does not, `instead` what does what was meant, and `first`, where a line of it is held, the call that takes the line away, since each later burst of the account waits behind it",
+        fields: &[req("why", "string"), req("instead", "string"), opt("first", "{ call: 'resolve'; with: { held: number; act: 'drop' } }")],
     },
     Shape {
         name: "HeldRow",

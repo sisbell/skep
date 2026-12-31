@@ -481,6 +481,7 @@ use super::gaps::{Doing, Given, Reports, Settled, Sources};
 use super::history::marker_json;
 use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, leak_gate_json, left_private_json, put_checked, put_lacks, put_not_chosen, via_name, Confirmation, OpenArgs, Signed};
 use super::{of_a_change, optional, Shell, Write, Writer};
+use crate::never::{never_lands, PUBLISHED};
 use crate::refusal::{Name, Refusal};
 use crate::sessions::SessionEntry;
 use crate::wire::bounded_address;
@@ -1344,7 +1345,7 @@ impl Shell {
             R::TwoDrafts => Refusal::shell(Name::TWO_DRAFTS, json!({})),
             R::OverCap { ispans, cap } => Refusal::shell(Name::OVER_CAP, json!({"n": ispans, "cap": cap})),
             R::NotOwner { draft } | R::UnownedDraft { draft } => Refusal::shell(Name::NOT_OWNER, json!({"addr": s(&draft)})),
-            R::Published { doc } => Refusal::shell(Name::NOT_OWNER, json!({"addr": s(&doc), "published": true})),
+            R::Published { doc } => Refusal::shell(Name::NOT_OWNER, json!({"addr": s(&doc), "published": true, "never_lands": never_lands(PUBLISHED, &doc.to_string(), None)})),
             R::PublishedJournal { journal } => other("published_journal", json!({"journal": s(&journal)})),
             R::AlreadyPublished { draft, member } => other("already_published", json!({"draft": s(&draft), "member": s(&member)})),
             // The library's own landing on the trunk asks these; the shell lands a merge

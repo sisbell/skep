@@ -559,7 +559,9 @@ fn a_published_document_is_refused_before_any_write() {
     for doc in [&edition, &member] {
         let (is_error, answer) = replace(&mut mcp, doc, "add", "sub");
         assert!(!is_error, "{answer}");
-        assert_eq!(answer, json!({"outcome": "refused", "cause": "published", "doc": doc, "published": edition}));
+        let never = &answer["never_lands"];
+        assert!(never["instead"].as_str().is_some_and(|instead| instead.contains(&format!("stage a draft from {edition} "))), "what does what was meant: {answer}");
+        assert_eq!(answer, json!({"outcome": "refused", "cause": "published", "doc": doc, "published": edition, "never_lands": never}));
     }
     let writes: Vec<Passed> = fixture.relay().passed().into_iter().filter(|passed| ["insert", "delete", "edit", "set_arrangement"].contains(&passed.op.as_str())).collect();
     assert!(writes.is_empty(), "no write reached the board: {writes:?}");

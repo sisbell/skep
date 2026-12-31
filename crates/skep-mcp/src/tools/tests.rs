@@ -1239,6 +1239,47 @@ fn a_secret_in_the_words_is_reported_first_in_the_cards_the_references_and_the_h
     assert!(merging.contains("report it first to the person who answers for you (PUBLISHING)") && merging.contains(&arm), "{merging}");
 }
 
+/// Checks that an agent knows before it publishes that this is for good, and what
+/// can still be done afterwards (PUB-2890, PUB-1736, PUB-2886).
+///
+/// It is told by the first words of its session and by the card of each tool whose
+/// write can land in public, with no help asked for, and by no card of a write that
+/// stays private. The two that publish send it to the person who told it to first, where
+/// that person is there (PUB-1722). The help says what is left to do, and names no act
+/// that nobody can take.
+#[test]
+fn an_agent_is_told_before_it_publishes_that_it_is_for_good() {
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let first = catalog.instructions();
+    assert!(first.contains("STAYS READABLE FOR GOOD, this version and each later one") && first.contains("neither you, your owner nor whoever runs the board can take it back"), "{first}");
+    let public = ["publication_open", "publication_confirm", "merge_land", "version", "insert", "create_well_known_document", "make_link", "emit", "nullify", "assert_sup", "edit_link"];
+    for name in Tool::names() {
+        let said = card(&catalog, name);
+        let (for_good, takes) = (said.to_lowercase().contains("for good"), said.contains("nobody can take it back") || said.contains("PUBLISHED home"));
+        assert!(if public.contains(&name) { for_good } else { !takes }, "{name}: the card says that a write is public for good exactly where it can land in public: {said}");
+    }
+    for name in ["publication_confirm", "merge_land"] {
+        assert!(card(&catalog, name).contains("Is the person there who told you to publish?") && card(&catalog, name).contains("wait for their word"), "{name}");
+        assert!(reference(&catalog, name).contains("where nobody is there, go on"), "{name}: an agent with nobody there is not held up");
+    }
+    assert!(card(&catalog, "version").contains("To prepare a change use stage, whose draft is private"));
+    let help = topic(&catalog, "PUBLISHING");
+    for said in [
+        "with an account there or with none",
+        "skep has no act that takes it back or hides it",
+        "A SECRET that went out is made useless first, where it was issued",
+        "publish the next version without it",
+        "the version before keeps it, readable for good at its own address",
+        "The passage is taken out in the change, by the command `skep edit-text`, and the change handed in again, by `skep seal`",
+        "it stands there still, and goes out again with that draft's next publication",
+        "a key of your account that still signs in",
+        "its pages are served as before",
+    ] {
+        assert!(help.contains(said), "PUBLISHING says {said:?}: {help}");
+    }
+    assert!(topic(&catalog, "HELD BURSTS").contains("never_lands"));
+}
+
 /// Checks that a landing is told to name its merge, on the card, in the schema and in
 /// the help (PUB-2908).
 #[test]

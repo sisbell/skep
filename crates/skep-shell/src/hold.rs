@@ -334,6 +334,7 @@ use crate::held::{
     i_address, Anchor, Anchors, CopiesOwed, Done, Entered, HaltWhy, HeldDir, HeldLine, HeldQueue, Joined, Joining, Opened, Owed, Reason, RenumberRefused, Settled, Torn, Unheld, MAX_BURST_ID_BYTES,
     MAX_HELD_BYTES, MAX_HELD_LINES,
 };
+use crate::never::never_lands;
 use crate::refs::{BoardEntry, DialId, DIAL_ID_ROOM};
 use crate::refusal::{Name, Refusal};
 use crate::sessions::{board_head, HeadRead, SessionEntry, Sessions};
@@ -4892,7 +4893,9 @@ impl Holds {
     /// `HeldQueue::retry`), or the device refused the store — the held
     /// directory or its lock, the file's read, the renumbering copy the read
     /// owed — so the queue's file is not yet read and every line of it waits
-    /// (`HeldQueue::refuse`).
+    /// (`HeldQueue::refuse`). A burst that the board refuses for good, on published
+    /// words or in another account's document, says so in `never_lands`, with what
+    /// does what was meant (the `never` module).
     ///
     /// # Errors
     ///
@@ -4922,6 +4925,9 @@ impl Holds {
         }
         self.note_waiting(session.facts.principal, ph);
         let mut answer = json!({"resp": "held", "held": entered.k, "cause": cause});
+        if let Some(never) = never_lands(&cause, &doc, Some(entered.k)) {
+            answer["never_lands"] = never;
+        }
         if let Some(why) = entered.unwritten.as_ref().map(Unwritable::from) {
             why.answer_in(&mut answer);
             ph.unwritable_docs.insert(doc.clone());

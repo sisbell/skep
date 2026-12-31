@@ -101,7 +101,7 @@ fn a_line_holding_a_lone_surrogate_escape_reads_with_a_stand_in_but_for_its_id()
 ///
 /// It is *a refusal as a result*. An answer is the text whole; the board's
 /// verdict rides as the refusal's whole value — its body verbatim under
-/// `body`, every member skep-shell declares for it beside it and no other
+/// `body`, every member skep-shell declares for each beside it and no other
 /// — `isError` false; a halt, the block, the unreachable board and the
 /// shell's own refusals are `isError` true with the refusal's value as the
 /// text, a halt's face as its three words and never the path it names
@@ -128,9 +128,9 @@ fn an_answer_and_the_boards_verdict_are_data_and_every_other_refusal_is_an_error
     assert_eq!((value["kind"].as_str(), value["name"].as_str(), value["status"].as_u64()), (Some("refused"), Some("doc_not_registered"), Some(200)));
     assert_eq!(value["body"], verdict, "the verdict's body verbatim");
     assert_eq!(value, expected, "the board's verdict rides as the refusal's whole value");
-    let declared: BTreeSet<&str> = skep_shell::shapes::shape("RefusedByBoard").expect("skep-shell declares the board's refusal").fields.iter().map(|field| field.name).collect();
+    let declared: BTreeSet<&str> = skep_shell::shapes::shape("RefusedByBoard").expect("skep-shell declares the board's refusal").fields.iter().filter(|field| field.required).map(|field| field.name).collect();
     let members: BTreeSet<&str> = value.as_object().expect("the refusal is an object").keys().map(String::as_str).collect();
-    assert_eq!(members, declared, "every member skep-shell declares, and no other");
+    assert_eq!(members, declared, "every member that skep-shell declares for each verdict, and no other");
     let face = Face { state: "s".into(), cause: "c".into(), act: "a".into(), path: None };
     for other in [
         Refusal::named(Name::NO_KEY, face.clone()),

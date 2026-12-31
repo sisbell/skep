@@ -50,7 +50,11 @@ usage: skep <command> [flags]
                one JSON document on stdout; --publish lands it as the next
                version with its record once every gap has a choice (while
                one is open nothing is published), asking first at every
-               window part of the merged text (no answer given for you),
+               window part of the merged text (no answer given for you).
+               What it publishes is public for good: anyone who can read
+               the board can read it, and nobody can take it back, so run
+               the line without --publish first; a wrong passage leaves
+               the page by the next version and stays readable at this one.
                --into sets a draft's whole text to the merged text in one
                write — what the draft held is replaced and named, and
                --undo <draft> puts it back while nothing else is written

@@ -1111,3 +1111,55 @@ fn a8_talk_lines_go_to_stderr_never_stdout_and_eof_closes_the_session() {
     assert!(took, "the stop's time, said once it returned, after the stop's line:\n{log}");
     assert!(!log.contains("did not close"), "the board closed the session:\n{log}");
 }
+
+/// A3 WORDS THAT ARE PUBLIC: an agent that takes words out of a page by its address or
+/// by a version's is told in that answer that this never goes through, what does, and
+/// which call takes the line away. Done as it is told, the page's next version is
+/// without them, the one before keeps them, and no later write waits.
+#[test]
+fn a3_a_write_on_published_words_is_told_to_be_hopeless_with_what_does_it() {
+    let fixture = Fixture::new("a3-never-lands");
+    let mut mcp = Launch::over(&fixture, 1).spawn();
+    mcp.initialize();
+    let edition = mcp.acked("create_new_document", json!({"account": CLAIMANT_ACCOUNT, "published": true}))["addr"].as_str().expect("the edition").to_string();
+    let draft = stage_of(&mut mcp, &edition);
+    let insert = |mcp: &mut Mcp, doc: &str, text: &str| {
+        let typed = mcp.position();
+        mcp.call_json("insert", json!({"as_of": typed, "doc": doc, "at": {"subspace": "1", "ordinal": "1"}, "values": [text]}))
+    };
+    insert(&mut mcp, &draft, "the pay is 5. the end");
+    let publish = |mcp: &mut Mcp, draft: &str| {
+        mcp.call_json("publication_open", json!({"draft": draft, "doc": edition}));
+        mcp.call_json("publication_confirm", json!({}))["member"].as_str().expect("a version").to_string()
+    };
+    let first = publish(&mut mcp, &draft);
+    for doc in [edition.clone(), first.clone()] {
+        let typed = mcp.position();
+        let held = mcp.call_json("delete", json!({"doc": doc, "p": {"subspace": "1", "ordinal": "1"}, "width": "14", "as_of": typed}));
+        let never = &held["never_lands"];
+        assert_eq!((held["resp"].as_str(), held["cause"].as_str(), &never["first"]["call"]), (Some("held"), Some("published_target"), &json!("resolve")), "{held}");
+        assert!(never["instead"].as_str().is_some_and(|instead| instead.contains(&format!("with `doc` {edition}"))), "{held}");
+        mcp.call_json("resolve", never["first"]["with"].clone());
+        // Every tool that is no burst says it too, and leaves nothing to clear.
+        let typed = mcp.position();
+        for (tool, with) in [
+            ("replace_text", json!({"old": "the pay is 5. ", "new": ""})),
+            ("edit_text", json!({"edits": [{"old": "the pay is 5. ", "new": ""}]})),
+            ("move_lines", json!({"first": 1})),
+            ("edit", json!({"changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": "14", "values": []}], "as_of": typed})),
+        ] {
+            let mut args = with;
+            args["doc"] = json!(doc);
+            let refused = mcp.call_json(tool, args);
+            let never = &refused["never_lands"];
+            assert!(never["instead"].as_str().is_some_and(|instead| instead.contains(&format!("with `doc` {edition}"))) && never["first"].is_null(), "{tool}: {refused}");
+            assert!(refused["body"]["never_lands"].is_null(), "{tool}: the board's verdict stays its own: {refused}");
+        }
+        assert_eq!(mcp.call_json("held", json!({})), json!([]), "nothing is held");
+    }
+    mcp.call_json("replace_text", json!({"doc": draft, "old": "the pay is 5. ", "new": ""}));
+    let second = publish(&mut mcp, &draft);
+    assert_eq!((text_of(&mut mcp, &second, 30), text_of(&mut mcp, &first, 30)), ("the end".to_string(), "the pay is 5. the end".to_string()));
+    assert_eq!(insert(&mut mcp, &draft, "x")["resp"], "ack_addr", "nothing waits behind it");
+    assert!(mcp.finish().success());
+}

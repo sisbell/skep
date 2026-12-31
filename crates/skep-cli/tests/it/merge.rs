@@ -679,6 +679,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert!(r.err.contains(&format!("merging the alternative {daughter} with {head}, the head of {d}, at {}", rig.origin)), "the entry line: {}", r.err);
     assert!(r.err.contains(&format!("composed over the base {base}: 3 ispans from the head's 3 and the side's 1, 0 gaps")), "{}", r.err);
     assert!(!r.err.contains("need a choice") && !r.err.contains("needs a choice"), "{}", r.err);
+    assert!(r.err.contains("this run publishes nothing; what `--publish` publishes is public for good") && r.err.contains("skep has no act that takes it back"), "told before it publishes (PUB-2890): {}", r.err);
 
     // PUBLISH: the next version, whose image is the report's ispans; the
     // record found from the daughter by the link of the kind.
@@ -697,7 +698,8 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert_eq!(rig.image(&token, &addr(&member), 11), ispans_of(&v), "the member's image over its placed positions is M");
     let found = rig.read(&token, &frames::find_links_ftt(&kind_s, &daughter_s));
     assert_eq!(found["addrs"], json!([link]), "the record is found FROM the daughter by the kind");
-    assert!(r.err.contains(&format!("published {member} at position")), "{}", r.err);
+    let published = r.err.find(&format!("published {member} at position")).unwrap_or_else(|| panic!("{}", r.err));
+    assert!(r.err.find("what this run publishes is public for good").is_some_and(|said| said < published), "said ahead of it: {}", r.err);
     assert!(r.err.contains(&format!("the record's link is {link}")), "{}", r.err);
 
     // THE SAME PUBLISH AGAIN, the head named (the feed's head is now the

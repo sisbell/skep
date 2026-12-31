@@ -504,6 +504,9 @@ fn run(
         publishes_no_change(board, &merged, merger, answers).map_err(|r| of_a_change(r, answers))?;
     }
     say_composed(&merged);
+    if let Some(line) = for_good(landing.as_ref()) {
+        talk(line);
+    }
     // A published `--journal` said before any landing flag is acted on: the
     // landing's own check refuses it below, and a landing found standing
     // checks none. Every other answer of the check is the landing's to say.
@@ -1581,6 +1584,22 @@ fn say_composed(merged: &Merged) {
             merged.inputs.doc, counts.m, merged.cap
         ));
     }
+}
+
+/// Returns what is said of a merge that this run publishes, ahead of its first public
+/// write, and of one that a run with `--publish` would: that it is for good, who can
+/// read it, and what is left to do afterwards (PUB-2890, PUB-1736, PUB-2886). A landing
+/// in a draft is told nothing of it, since a draft is private.
+fn for_good(landing: Option<&Land>) -> Option<String> {
+    let what = match landing {
+        Some(Land::Publish(_)) => "what this run publishes",
+        None => "this run publishes nothing; what `--publish` publishes",
+        Some(Land::Into(_) | Land::New) => return None,
+    };
+    Some(format!(
+        "{what} is public for good: anyone who can read this board can read it, with an account there or with none, this version and each later one, and skep has no act that takes it back, not for you nor for whoever runs the board. \
+         A wrong passage leaves the page by the next version without it, for which you need a key of the account, and stays readable at this one"
+    ))
 }
 
 /// Says what the check for secrets says of the version `at`; and, of one that

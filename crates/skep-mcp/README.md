@@ -247,6 +247,18 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `supersede_refused` race — are data; the shell's own refusals,
   `base_unknown`, `which_merge`, `no_merge`, `nothing_to_undo`, `window_parts_owed`,
   `other_panel` and `held_lines` among them, are `isError`.
+- **What is published is public for good, and that is said first.** The words at
+  the start of a session say it, and the card of each tool whose write can land in
+  public: no act of skep's takes it back, the agent's, its owner's or that of whoever
+  runs the board. The two that publish tell the agent to put what it was answered to
+  the person who told it to, where that person is there, and to wait for their word;
+  nothing checks that it does. The help topic PUBLISHING says what can still be done
+  afterwards.
+- **A write on published words is told to be hopeless.** Each tool that changes a
+  text answers it there, or in another account's document, with `never_lands`: why
+  it never goes through, and what does what was meant. A burst is held as every
+  refused one is, so its answer also has the `resolve` that takes the line away,
+  since each later burst waits behind it.
 - **A draft that changed is told before it goes out.** A draft published whole
   goes out as it stands at the confirm, and never with words the agent was not
   told of. Where it changed since, by the agent's hand or another's, the next

@@ -29,6 +29,8 @@ use serde_json::{json, Map, Value};
 use skep_client::halt::{Blocked, Face, Halt, Refused};
 use skep_client::DialError;
 
+use crate::never::{never_lands, NEVER_LANDS};
+
 /// The refusal: the error every call answers.
 ///
 /// A `Halt` converts into its member by `From`, so `?` carries a walk's halt
@@ -725,6 +727,21 @@ impl Refusal {
         Refusal::shell(Name::MALFORMED_ARGS, json!({"what": what.into()}))
     }
 
+    /// Returns the board's verdict on a change of `doc` with the shell's word that
+    /// it never lands, where that is so, as [`Refusal::to_value`] tells it
+    /// (the `never` module). Every other refusal is returned as it is.
+    pub(crate) fn told_if_never(self, doc: &str) -> Refusal {
+        match self {
+            Refusal::Board(mut r) => {
+                if let (Some(never), Some(body)) = (never_lands(&r.code, doc, None), r.body.as_object_mut()) {
+                    body.insert(NEVER_LANDS.to_string(), never);
+                }
+                Refusal::Board(r)
+            }
+            other => other,
+        }
+    }
+
     /// Returns a halt the row arms no name for.
     pub fn halt(face: Face) -> Refusal {
         Refusal::Halt { name: Name::HALT, face }
@@ -781,7 +798,7 @@ impl Refusal {
                         site.insert(member.into(), Value::from(n));
                     }
                 }
-                json!({
+                let mut told = json!({
                     "kind": "refused",
                     "name": name,
                     "status": r.status,
@@ -790,7 +807,12 @@ impl Refusal {
                     "op": r.op,
                     "site": Value::Object(site),
                     "body": r.body,
-                })
+                });
+                // The shell's own word, which stands beside the board's and not in it.
+                if let Some(never) = told["body"].as_object_mut().and_then(|body| body.remove(NEVER_LANDS)) {
+                    told[NEVER_LANDS] = never;
+                }
+                told
             }
             Refusal::Halt { face, .. } => json!({
                 "kind": "halt",

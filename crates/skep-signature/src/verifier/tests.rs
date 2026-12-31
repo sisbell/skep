@@ -1,3 +1,7 @@
+use curve25519_dalek::constants::EIGHT_TORSION;
+use curve25519_dalek::traits::IsIdentity as _;
+use curve25519_dalek::{EdwardsPoint, Scalar};
+
 use super::*;
 use crate::hooks::SeededRng06;
 use crate::signer::HybridSigner;
@@ -698,6 +702,92 @@ fn an_ed25519_s_raised_by_the_group_order_is_refused() {
             Err(HybridFault::Signature),
             "tag {tag}"
         );
+    }
+}
+
+/// The Ed25519 signature (`r_point`, k·a + `r`) over `msg` by `ed`'s holder.
+///
+/// It is what RFC 8032's signer makes where `r_point` is r·B; its key's
+/// holder, and nobody else, can make it over any other point too. The second
+/// answer is what is left of the plain equation, R + k·A − S·B: the identity
+/// where it holds, and a point of small order where only the equation
+/// multiplied by 8 does.
+fn signed_over(
+    ed: &ed25519_dalek::SigningKey,
+    msg: &[u8],
+    r_point: EdwardsPoint,
+    r: Scalar,
+) -> ([u8; 64], EdwardsPoint) {
+    use sha2::{Digest as _, Sha512};
+    let (r_bytes, a) = (r_point.compress().to_bytes(), ed.verifying_key());
+    let hashed = Sha512::new().chain_update(r_bytes).chain_update(a.as_bytes()).chain_update(msg);
+    let k = Scalar::from_bytes_mod_order_wide(&hashed.finalize().into());
+    let s = k * ed.to_scalar() + r;
+    let mut sig = [0u8; 64];
+    sig[..32].copy_from_slice(&r_bytes);
+    sig[32..].copy_from_slice(&s.to_bytes());
+    (sig, r_point + k * a.to_edwards() - EdwardsPoint::mul_base(&s))
+}
+
+/// THE EQUATION WITHOUT THE COFACTOR, UNDER A SOUND KEY (SIGNED-OPS-1033):
+/// RFC 8032 section 5.1.7 lets a verifier multiply its equation by 8, and
+/// then a signature whose `R` is off by a point of small order passes. The
+/// key's holder makes one for each of the seven such points, under both tags
+/// and beside a genuine post-quantum half; each passes that equation, fails
+/// the plain one, and answers `Signature`. The same making with nothing added
+/// to `R` verifies, so the added point is all that is refused. `R` itself is
+/// of large order in each, so the small-order check refuses none of them.
+#[test]
+fn an_ed25519_signature_good_only_times_the_cofactor_is_refused() {
+    let msg = b"the entry frame";
+    for tag in [TAG_MLDSA65_ED25519, TAG_FNDSA512_PREVIEW_ED25519] {
+        let signer = HybridSigner::from_seed(tag, &[0x42; 32]).unwrap();
+        let ed = signer.ed25519_signing_key().0;
+        assert!(!ed.verifying_key().is_weak(), "the premise: a sound key");
+        let genuine = signer.sign_with_rng(&mut SeededRng06::new([7; 32]), msg);
+        let r = Scalar::from(0x5eed_u64);
+        for (i, small) in EIGHT_TORSION.into_iter().enumerate() {
+            let r_point = EdwardsPoint::mul_base(&r) + small;
+            assert!(!r_point.is_small_order(), "the premise: `R` is of large order");
+            let (ed_sig, left) = signed_over(&ed, msg, r_point, r);
+            assert!(left.is_small_order(), "the premise: it passes the equation times 8");
+            assert_eq!(left.is_identity(), i == 0, "the premise: the plain one, point {i}");
+            let mut blob = genuine.clone();
+            blob[genuine.len() - 64..].copy_from_slice(&ed_sig);
+            let expected = if i == 0 { Ok(()) } else { Err(HybridFault::Signature) };
+            assert_eq!(verify(tag, signer.public_key(), msg, &blob), expected, "tag {tag}, {i}");
+        }
+    }
+}
+
+/// AN `R` OF SMALL ORDER, UNDER A SOUND KEY (SIGNED-OPS-1033): the key's
+/// holder signs over each of the eight points of small order as `R`, under
+/// both tags and beside a genuine post-quantum half, and each answers
+/// `Signature`. The one over the identity passes the plain equation, and
+/// `ed25519-dalek`'s own lenient `verify` with it, so the check of `R`'s
+/// order alone refuses it.
+#[test]
+fn an_ed25519_signature_whose_r_is_of_small_order_is_refused() {
+    use ed25519_dalek::Verifier as _;
+    let msg = b"the entry frame";
+    for tag in [TAG_MLDSA65_ED25519, TAG_FNDSA512_PREVIEW_ED25519] {
+        let signer = HybridSigner::from_seed(tag, &[0x42; 32]).unwrap();
+        let ed = signer.ed25519_signing_key().0;
+        assert!(!ed.verifying_key().is_weak(), "the premise: a sound key");
+        let genuine = signer.sign_with_rng(&mut SeededRng06::new([7; 32]), msg);
+        for (i, small) in EIGHT_TORSION.into_iter().enumerate() {
+            let (ed_sig, left) = signed_over(&ed, msg, small, Scalar::ZERO);
+            assert!(left.is_small_order(), "the premise: it passes the equation times 8");
+            let lenient = ed.verifying_key().verify(msg, &ed_sig.into()).is_ok();
+            assert_eq!((left.is_identity(), lenient), (i == 0, i == 0), "the premise, point {i}");
+            let mut blob = genuine.clone();
+            blob[genuine.len() - 64..].copy_from_slice(&ed_sig);
+            assert_eq!(
+                verify(tag, signer.public_key(), msg, &blob),
+                Err(HybridFault::Signature),
+                "tag {tag}, point {i}"
+            );
+        }
     }
 }
 

@@ -207,6 +207,44 @@ fn a_dropped_signer_wipes_both_keys_and_the_half_seeds_but_not_the_kdf_state() {
     );
 }
 
+/// Checks the Ed25519 signer against RFC 8032's own keys and signatures.
+///
+/// Section 7.1's five cases, message lengths 0, 1, 2, 64 and 1,023: each
+/// secret key put in the place of a signer's Ed25519 half makes the RFC's
+/// public key, and the last 64 bytes of the blob over the RFC's message are
+/// the RFC's signature, under both tags. A signer can give its key away in
+/// signatures that all verify, a nonce used twice among the ways, and no
+/// round trip shows that; the bytes do (SIGNED-OPS-1043).
+#[test]
+fn the_ed25519_half_signs_rfc_8032s_values() {
+    fn unhex(s: &str) -> Vec<u8> {
+        let byte = |i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex digits");
+        (0..s.len()).step_by(2).map(byte).collect()
+    }
+    let cases: Vec<[&str; 5]> = include_str!("../../tests/vectors/rfc8032-ed25519.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.split(' ').collect::<Vec<_>>().try_into().expect("five fields"))
+        .collect();
+    let mut lengths = Vec::new();
+    for [name, secret, public, message, signature] in cases {
+        let message = if message == "-" { Vec::new() } else { unhex(message) };
+        lengths.push(message.len());
+        for tag in [TAG_MLDSA65_ED25519, TAG_FNDSA512_PREVIEW_ED25519] {
+            let derived = HybridSigner::from_seed(tag, &[0x42; 32]).unwrap();
+            let ed = EdSigningKey::from_bytes(&unhex(secret).try_into().expect("32 bytes"));
+            let ed_pk = ed.verifying_key().to_bytes();
+            assert_eq!(ed_pk[..], unhex(public), "tag {tag}, {name}: the public key");
+            let key = derived.public_key();
+            let public = PublicKey::from_halves(key.alg(), key.pq_half(), &ed_pk).unwrap();
+            let signer = HybridSigner { ed, public, ..derived };
+            let blob = signer.sign(&message);
+            assert_eq!(blob[blob.len() - 64..], unhex(signature), "tag {tag}, {name}");
+        }
+    }
+    assert_eq!(lengths, [0, 1, 2, 1023, 64], "RFC 8032 section 7.1's five cases");
+}
+
 /// What a panic said, where it said a literal, as the programs' hooks read it.
 fn literal(panicked: Box<dyn std::any::Any + Send>) -> &'static str {
     panicked.downcast_ref::<&'static str>().copied().expect("the message is a literal")

@@ -116,3 +116,8 @@ sha2.workspace = true
 # gate every future bump of the pinned crate must pass. `tests/it/wire_doc.rs`
 # builds tag 1's post-quantum half of a blob with it, without the signer.
 fips204 = { version = "=0.5.2", default-features = false, features = ["ml-dsa-65"] }
+# THE CURVE's OWN ARITHMETIC, for the Ed25519 signatures a key's holder can
+# make and no signer does: one good only under the equation times 8, and one
+# whose `R` is of small order (`src/verifier/tests.rs`). It is the version
+# `ed25519-dalek` runs on, which `tests/it/tidy.rs` holds.
+curve25519-dalek = "4"

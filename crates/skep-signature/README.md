@@ -26,8 +26,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   stream and the other test-only doors. No shipped signer enables it.
 - **Goldens** — per tag, one seed to both public keys, the
   fingerprint and the signatures over fixed entry frames; tag 1
-  checked byte for byte against a second FIPS 204 implementation; and
-  the keygen-from-seed rule as `docs/wire.md` publishes it — its
+  checked byte for byte against a second FIPS 204 implementation, and
+  the Ed25519 signer against RFC 8032's own values; and the keygen-from-seed rule as `docs/wire.md` publishes it — its
   formula, recomputed from RFC 5869 against the KDF; its key and blob
   layout, rebuilt from each half's own library and held to the signer
   and the verify; and its two vectors, checked against the keys

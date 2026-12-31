@@ -15,9 +15,9 @@ use sha2::{Digest, Sha256};
 use skep_identity::{
     entry_body_insert, entry_body_make_link, entry_body_make_link_replacing, entry_body_publish,
     entry_frame, unit_span, BoardTerm, DocTerm, EntrySlot, Fingerprint, LinkSlots,
-    ShotSegmentPiece, SigAlgRow, ALG_MLDSA65_ED25519,
+    PublicKey, ShotSegmentPiece, SigAlgRow, ALG_MLDSA65_ED25519,
 };
-use skep_signature::{pq_widths, verify, HybridFault, HybridSigner, PqWidths, SeededRng06};
+use skep_signature::{key_decodes, pq_widths, verify, HybridFault, HybridSigner, PqWidths, SeededRng06};
 
 use crate::frames::{addr, extent, fixed_frames, publish_supersede};
 
@@ -413,6 +413,39 @@ fn each_half_alone_fails_under_both_tags() {
             Ok(()),
             "tag {tag}: our blob, unmixed"
         );
+    }
+}
+
+/// A KEY THAT SHARES ONE HALF WITH THE SIGNER'S IS ANOTHER KEY: a good
+/// signature answers `Signature` under a sound key that joins the signer's
+/// own post-quantum half to another key's Ed25519 half, and under the reverse,
+/// for both tags. The half that is shared passes, so the half that is not is
+/// all that refuses it: whoever tries keys to find a signer is never led to a
+/// key that did not sign (SIGNED-OPS-1001, SIGNED-OPS-1844).
+#[test]
+fn a_signature_fails_under_a_key_that_shares_one_half_with_its_signers() {
+    for tag in [1u8, 3] {
+        let (signer, signed) = sign_fixed_frames(tag);
+        let other = HybridSigner::from_seed(tag, &[0x99; 32]).unwrap();
+        let (own, foreign) = (signer.public_key(), other.public_key());
+        let joined = |pq: &PublicKey, ed: &PublicKey| {
+            PublicKey::from_halves(own.alg(), pq.pq_half(), ed.ed25519_half())
+                .expect("the row's widths")
+        };
+        assert_eq!(&joined(own, own), own, "the premise: joined from its own halves");
+        for SignedFrame { name, frame, sig } in &signed {
+            assert_eq!(verify(tag, &joined(own, own), frame, sig), Ok(()), "tag {tag}, `{name}`");
+            for (shared, key) in
+                [("post-quantum", joined(own, foreign)), ("Ed25519", joined(foreign, own))]
+            {
+                assert!(key_decodes(&key), "the premise: a sound key");
+                assert_eq!(
+                    verify(tag, &key, frame, sig),
+                    Err(HybridFault::Signature),
+                    "tag {tag}, `{name}`: under a key that shares the {shared} half"
+                );
+            }
+        }
     }
 }
 

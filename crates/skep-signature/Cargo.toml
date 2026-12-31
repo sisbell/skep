@@ -48,11 +48,11 @@ ed25519-dalek = "2"
 # and both are PINNED EXACTLY, so that no version moves unseen: an algorithm
 # tag names one exact verification rule and one exact keygen-from-seed rule
 # (the design record §1's algorithm row; the frozen-tag rule), and a bump may
-# change either. Until skep has users a version may be changed freely; from
-# then on a bump that changes which signatures verify, or what a seed
-# derives, is a NEW tag, and one that changes neither is none (`src/lib.rs`,
-# "When a change is a new tag"). The crates beneath them, and `ed25519-dalek`
-# with its own, are held by the lock and `tests/it/tidy.rs`.
+# change either. Until the first board that is to be kept a version may be
+# changed freely; from then on a bump that changes which signatures verify,
+# or what a seed derives, is a NEW tag, and one that changes neither is none
+# (`src/lib.rs`, "When a change is a new tag"). The crates beneath them, and
+# `ed25519-dalek` with its own, are held by the lock and `tests/it/tidy.rs`.
 # Tag 1 (PRODUCTION): ML-DSA-65 + Ed25519 — RustCrypto `ml-dsa`, pure Rust,
 # final FIPS 204 with the seed entry point `SigningKey::from_seed`. Built
 # WITH its `zeroize` feature, so a dropped signing key overwrites ξ and the

@@ -34,9 +34,9 @@
 //!
 //! **When a change is a new tag.** What a tag promises is which signatures
 //! verify under it and what a seed derives under it, never the number of a
-//! library's version. Until skep has users no signature and no key has to
-//! last, and a library may be moved freely, whatever that changes. From then
-//! on a change of which signatures verify, or of what a seed derives, is a
+//! library's version. Until the first board that is to be kept no signature
+//! and no key has to last, and a library may be moved freely, whatever that
+//! changes. From then on a change of which signatures verify, or of what a seed derives, is a
 //! new tag, and a version that changes neither is none; nor is a fix that
 //! refuses only what the tag's rule refuses already. Every library is held at
 //! one version all the same, with each crate beneath it that has a part in

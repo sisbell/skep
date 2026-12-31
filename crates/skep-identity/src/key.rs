@@ -70,9 +70,10 @@ pub const FNDSA512_PREVIEW_ED25519_KEY_LEN: usize = FNDSA512_PREVIEW_KEY_LEN + E
 /// [`SigAlgRow::pq_sig_len`] is where the halves part.
 ///
 /// Tag `0` is the empty marker slot and has no row; tag `2` is reserved for
-/// the final FIPS 206 and has none yet. Under the frozen-tag rule a row, once
-/// a signature has been committed under it, is never edited: a change to
-/// what verifies — or to what a seed derives — is a new row.
+/// the final FIPS 206 and has none yet. Under the frozen-tag rule no row is
+/// edited from the first board that is to be kept: from then on a change to
+/// what verifies — or to what a seed derives — is a new row
+/// (SIGNED-OPS-1011).
 ///
 /// Comparable as a whole, unlike [`AlgRow`]: every column is data. The routes
 /// to a row — [`SigAlgRow::of_tag`], [`SigAlgRow::of_token`],

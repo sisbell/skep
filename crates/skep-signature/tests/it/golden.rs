@@ -54,9 +54,10 @@ const GOLDEN_STREAM_SEED: [u8; 32] = GOLDEN_SEED;
 /// KDF, the keygen and THE KEY PIN's half order — and the fingerprint of
 /// that key `docs/wire.md` publishes (`wire_doc.rs`). A moved key is a
 /// changed rule, and a moved fingerprint renames every key a board has
-/// enrolled: once skep has users none is ever re-pinned, and such a change
-/// ships as a NEW tag. A SIGNATURE pin is a function of the key, its fixed
-/// frame and, under tag 3, the fixtures' stream (`GOLDEN_STREAM_SEED`), and
+/// enrolled: from the first board that is to be kept none is ever re-pinned,
+/// and such a change ships as a NEW tag. A SIGNATURE pin is a function of the
+/// key, its fixed frame and, under tag 3, the fixtures' stream
+/// (`GOLDEN_STREAM_SEED`), and
 /// is re-pinned in the change that moves one of those: a frame that changes
 /// — skep-identity's entry frame, changed in place under `skep-entry-v1`
 /// (l6-A3), or a fixed instance in `frames.rs` — moves that frame's own
@@ -65,12 +66,13 @@ const GOLDEN_STREAM_SEED: [u8; 32] = GOLDEN_SEED;
 /// change to `SeededRng06` moves every tag-3 signature at once. A signature
 /// that moves while its frame's preimage pin and, under tag 3, the stream
 /// stand is a change to what the tag signs, and may be one to what it
-/// verifies: once skep has users, a change of what verifies is a NEW tag,
-/// never a re-pin.
+/// verifies: from the first board that is to be kept, a change of what
+/// verifies is a NEW tag, never a re-pin.
 ///
-/// Until skep has users a library may be moved freely, and a pin that moves
-/// with it is re-pinned in the same change — for tag 1 only where
-/// `differential.rs` bears the new bytes out.
+/// Until the first board that is to be kept a change is made in place, a
+/// moved library among them, and a pin that moves with it is re-pinned in the
+/// same change — for tag 1 only where `differential.rs` bears the new bytes
+/// out.
 ///
 /// Made to the signer and the verifier alike, a changed rule passes every
 /// round trip in this crate; two tests see it whatever these pins are
@@ -136,18 +138,20 @@ fn check_golden(g: &TagGolden) {
     );
     assert_eq!(
         pq, g.pq_pk,
-        "the PQ public half moved — the keygen changed: a NEW tag once skep has users\n{report}"
+        "the PQ public half moved — the keygen changed: a NEW tag from the first board that is \
+         to be kept\n{report}"
     );
-    assert_eq!(ed, g.ed_pk, "the Ed25519 half moved — the KDF is a frozen pin\n{report}");
+    assert_eq!(ed, g.ed_pk, "the Ed25519 half moved — the KDF changed: a NEW tag from the first board that is to be \
+         kept\n{report}");
     assert_eq!(
         raw, g.raw_key,
         "the raw key moved with both halves standing — the KEY PIN's order changed: a NEW \
-         tag once skep has users\n{report}"
+         tag from the first board that is to be kept\n{report}"
     );
     assert_eq!(
         fp, g.fingerprint,
         "the fingerprint moved with the key standing — that renames every enrolled key and moves \
-         wire.md's published vectors: never a re-pin once skep has users\n{report}"
+         wire.md's published vectors: never a re-pin from the first board that is to be kept\n{report}"
     );
     for (i, SignedFrame { name, .. }) in signed.iter().enumerate() {
         assert_eq!(
@@ -155,8 +159,8 @@ fn check_golden(g: &TagGolden) {
             "the signature over `{name}` moved under tag {} — re-pinned only beside a moved \
              preimage pin under the same name in `the_frame_preimage_per_op_cell_is_pinned` (or, \
              under tag 3, a changed fixture stream) and with the two tests `TagGolden` names \
-             green, or with a library moved before skep has users; otherwise the rule moved: a \
-             NEW tag\n{report}",
+             green, or with a change made in place before the first board that is to be kept; \
+             from that board on the rule moved otherwise: a NEW tag\n{report}",
             g.tag
         );
     }

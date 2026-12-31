@@ -11,8 +11,11 @@
 //! state has: so the board leads on from it to each draft that the change had before, and
 //! those stay guarded ([`unsealed`](crate::unsealed)).
 //!
-//! **What a move left out** is no matter of either: each place stays named in the document
-//! as it stood.
+//! **What a move left out of the file** is settled by [`How::Keep`] too: it has been made
+//! again there, or is dropped, and the document names it no more (SOURCE-CLIENT-1723). The
+//! places go by the same one write as the file's position. [`Settled::left_out`] has them,
+//! for whoever gave the word is told what it dropped (CHANGE-SETS-1429); each other file's
+//! stay as they stood, and so does each place at [`How::Anew`].
 //!
 //! **A word holds for what its giver saw** (SOURCE-CLIENT-1225). It comes with the
 //! position at which the draft was shown. Where the draft has changed since, nothing is
@@ -25,7 +28,7 @@
 
 use serde_json::Value;
 
-use super::document::{Fault, File};
+use super::document::{Document, Fault, File, Place};
 use super::{acked_addr, acked_at, id, names, read, write, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::address::{document_of, own_document};
 use crate::board::{answers, frames, paged_image, whole_image, Board, Token};
@@ -34,7 +37,8 @@ use crate::tree::read::{Reader, Refusal};
 /// What the maker says of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum How<'h> {
-    /// Its draft stands as it is meant.
+    /// Its draft stands as it is meant, and what a move left out of it is made again there
+    /// or dropped.
     Keep,
     /// It is to be as the state beneath the change has it, with none of the change's
     /// edits.
@@ -53,6 +57,8 @@ pub struct Settled {
     pub was: File,
     /// The entry as it is.
     pub is: File,
+    /// The places that a move had left out of the file, and that the document names no more.
+    pub left_out: Vec<Place>,
     /// A position at which the change's document stood as it was before.
     pub before: u64,
     /// The position of the write.
@@ -88,7 +94,8 @@ impl From<Refusal> for NotSettled {
 
 /// Settles the file whose document is `file` in the change at `change`, as `how` says and
 /// for its draft as it stood at `as_of`; `None` where the change counts the draft as it
-/// stands, and nothing is to be written.
+/// stands and, at [`How::Keep`], names nothing that a move left out of it: nothing is to be
+/// written then.
 ///
 /// **Cost.** The change's document and one `doc_metadata`, each time that it is tried; one
 /// write, and at [`How::Anew`] two, or three where a move had made the draft.
@@ -100,24 +107,34 @@ impl From<Refusal> for NotSettled {
 /// **Precondition.** `reader` reads under `token`, the change is of the account whose
 /// session that is, and the board has come to `as_of`.
 pub fn settle(board: &Board, token: &Token, reader: &Reader<'_>, change: &str, file: &str, as_of: u64, how: How<'_>) -> Result<Option<Settled>, NotSettled> {
+    let mut lost = None;
+    let made = tries(board, token, reader, change, file, as_of, how, &mut lost);
+    // Whatever is met behind a write with no answer, it does not say that this one never
+    // landed (CLIENT-2961).
+    made.map_err(|no| lost.map_or(no, |(_, why)| NotSettled::NotKnown(why)))
+}
+
+/// Tries it as often as other runs write first. `lost` is the write of the change's
+/// document whose answer was lost, and why, where no later look has found it.
+#[allow(clippy::too_many_arguments)]
+fn tries(board: &Board, token: &Token, reader: &Reader<'_>, change: &str, file: &str, as_of: u64, how: How<'_>, lost: &mut Option<(Settled, String)>) -> Result<Option<Settled>, NotSettled> {
     let mut spare: Option<(String, u64)> = None;
-    // The write whose answer was lost, and why.
-    let mut lost: Option<(Settled, String)> = None;
     for _ in 0..TRIES {
         let kept = read(reader, change).map_err(NotSettled::Unread)?;
         let own = kept.document().files.iter().find(|own| own.file == file).cloned().ok_or(NotSettled::NotEdited)?;
-        if let Some((settled, _)) = lost.take_if(|(settled, _)| settled.is == own) {
+        let left_out: Vec<Place> = if how == How::Keep { kept.document().places.iter().filter(|place| place.file == file).cloned().collect() } else { Vec::new() };
+        if let Some((settled, _)) = lost.take_if(|(settled, _)| settled.is == own && left_out.is_empty()) {
             return Ok(Some(Settled { at: kept.as_of, ..settled }));
         }
         let changed_at = changed_at(reader, &own)?;
-        if changed_at.is_some_and(|at| at <= own.position) {
+        if changed_at.is_some_and(|at| at <= own.position) && left_out.is_empty() {
             return Ok(None);
         }
         if changed_at.is_some_and(|at| at > as_of) {
             return Err(NotSettled::Changed(changed_at));
         }
         let is = match how {
-            How::Keep => File { position: changed_at.ok_or(NotSettled::Changed(None))?, ..own.clone() },
+            How::Keep => File { position: changed_at.ok_or(NotSettled::Changed(None))?.max(own.position), ..own.clone() },
             How::Anew { state, version } => {
                 if kept.document().state != state {
                     return Err(NotSettled::Moving);
@@ -130,16 +147,24 @@ pub fn settle(board: &Board, token: &Token, reader: &Reader<'_>, change: &str, f
                 File { draft, position, ..own.clone() }
             }
         };
-        let settled = |at: u64| Settled { was: own.clone(), is: is.clone(), before: kept.as_of, at };
-        match kept.enter(board, token, std::slice::from_ref(&is)) {
+        let settled = |at: u64| Settled { was: own.clone(), is: is.clone(), left_out: left_out.clone(), before: kept.as_of, at };
+        let entered = if left_out.is_empty() {
+            kept.enter(board, token, std::slice::from_ref(&is))
+        } else {
+            let mut next: Document = kept.document().clone();
+            next.places.retain(|place| place.file != file);
+            next.files.iter_mut().filter(|own| own.file == file).for_each(|own| *own = is.clone());
+            kept.becomes(board, token, next)
+        };
+        match entered {
             Ok(Kept { as_of, .. }) => return Ok(Some(settled(as_of))),
             Err(NotEntered::Moved) => {}
             Err(NotEntered::Fault(fault)) => return Err(NotSettled::Fault(fault)),
-            Err(NotEntered::Unwritten(Unwritten::Unknown(why))) => lost = Some((settled(kept.as_of), why)),
+            Err(NotEntered::Unwritten(Unwritten::Unknown(why))) => *lost = Some((settled(kept.as_of), why)),
             Err(NotEntered::Unwritten(why)) => return Err(NotSettled::Unwritten(why)),
         }
     }
-    Err(lost.map_or(NotSettled::Moving, |(_, why)| NotSettled::NotKnown(why)))
+    Err(NotSettled::Moving)
 }
 
 /// Reads when the draft of `own` last changed.

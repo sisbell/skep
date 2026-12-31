@@ -3,7 +3,9 @@
 //! CHANGE-SETS-1062, CHANGE-SETS-1426 to CHANGE-SETS-1430, SOURCE-CLIENT-1601): WHAT MET
 //! NOTHING, written out over the newer state and handed in there, held to what somebody
 //! with no account puts together; WHERE BOTH SIDES MET, shown first and whole, and what
-//! each command then says and refuses; THE WAY BACK, by the printed line alone, at once,
+//! each command then says and refuses; EACH SUCH PLACE SHOWN AGAIN by `skep change mend` as
+//! the move showed it, and settled by the maker's word, which is told what it drops and is
+//! taken back by one line (CHANGE-SETS-1429, CHANGE-SETS-1430); THE WAY BACK, by the printed line alone, at once,
 //! after an edit that the change counts and after one that it does not; A MOVE CUT OFF at
 //! each of its writes, a lost answer and a board that has halted among it; and AN EDIT BY A
 //! SECOND PROGRAM at each of them, which is never lost unsaid.
@@ -94,7 +96,7 @@ impl Made {
         state
     }
 
-    fn change_as_kept(&self, change: &str) -> Kept {
+    pub fn change_as_kept(&self, change: &str) -> Kept {
         self.stand.asked(|board, token| read(&Reader::new(board, Some(token)), change).unwrap())
     }
 
@@ -272,8 +274,8 @@ fn what_a_move_left_out_is_shown_and_keeps_the_change_from_being_whole() {
     ] {
         at += run.out[at..].find(&words).unwrap_or_else(|| panic!("`{words}` behind {at} in {}", run.out));
     }
-    assert!(!run.out.contains('\u{1b}') && run.err.contains("In this build that is the one way on") && run.err.contains("It still shows the change over the older state") && run.err.contains("with each edit that was left out"), "{run:?}");
-    assert!(run.err.contains(&format!("What comes next is `skep change mend --change {change}")) && run.err.contains("settles nothing"), "{}", run.err);
+    assert!(!run.out.contains('\u{1b}') && run.err.contains("An edit of any file in the change closes that way.") && run.err.contains("It still shows the change over the older state") && run.err.contains("with each edit that was left out"), "{run:?}");
+    assert!(run.err.contains(&format!("What comes next is `skep change mend --change {change}")) && run.err.contains("gives the line that settles it"), "{}", run.err);
     let back = line(&run, "skep restore");
     assert_eq!(made.reads(&change, "a.txt"), NEXT_A.replace("red", "blue"));
 
@@ -291,7 +293,7 @@ fn what_a_move_left_out_is_shown_and_keeps_the_change_from_being_whole() {
             assert_eq!(run.code, code, "{args:?}: {run:?}");
             assert!(said.contains(&format!("The change {change} is NOT whole: as it was moved to the state {state}, edits were left out of it at 1 place, in a.txt (1 place).")) && said.contains("no mark stands in it") && said.contains(&format!("{older} holds a.txt")), "{args:?}: {said}");
             // Typed in the folder, a line has the person of its record too.
-            assert!(said.contains(back.split(" --board").next().unwrap()) && said.contains("No command of this build settles such a place") && !said.contains("typed again, finishes it") && !run.out.contains(" is whole"), "{args:?}: {run:?}");
+            assert!(said.contains(back.split(" --board").next().unwrap()) && said.contains("Until each place is settled the change is neither written out, moved nor sealed.") && (args == ["change", "mend"] || said.contains(&format!("`skep change mend --change {change}"))) && !said.contains("typed again, finishes it") && !run.out.contains(" is whole"), "{args:?}: {run:?}");
             assert!(!said.contains("It is whole") && !said.contains(&format!("{change} is whole")), "{args:?}: {said}");
         }
     }
@@ -304,7 +306,7 @@ fn what_a_move_left_out_is_shown_and_keeps_the_change_from_being_whole() {
     let told = document_of(&made.here(&["read-lines", "a.txt", "--json"]));
     assert!(told["whole"] == false && told["left_out"]["places"][0]["path"] == "a.txt" && told["left_out"]["places"][0]["older_draft"] == json!(older) && told["left_out"]["back"] == json!(back), "{told}");
     let mended = made.here(&["change", "mend"]);
-    assert!(mended.out.contains("NOT whole: a move left edits out of it at 1 place in 1 file") && mended.err.contains("still shows it over the older state"), "{mended:?}");
+    assert!(mended.out.contains("NOT whole: a move left edits out of it at 1 place in 1 file") && mended.err.contains("It still shows the change over the older state"), "{mended:?}");
     // Another begun beside it names it as one that is not whole.
     assert!(new(stand, &["--hidden", "-m", "other", "--tree", &made.project]).err.contains("NOT whole: a move left something out of it"));
     // The older draft is read by the line that is given, in a session of its own.
@@ -343,10 +345,216 @@ fn what_a_move_left_out_is_shown_and_keeps_the_change_from_being_whole() {
     assert_eq!(made.change_as_kept(&change).document().places, places);
 }
 
+/// A change that was moved with an edit left out at the first line of a.txt and at its last:
+/// with what the move answered, plainly and as a document.
+pub fn with_two_places() -> (Made, String, Value) {
+    let made = made();
+    let change = made.change.clone();
+    made.edit("a.txt", "red", "blue");
+    made.edit("a.txt", "white", "whiter");
+    made.edit("b.txt", "beta", "BETA");
+    assert_eq!(made.here(&["export"]).code, 0);
+    made.lands("a.txt", A, &[New("one RED door\n"), Lines(2, 5)]);
+    made.lands("a.txt", &A.replace("red", "RED"), &[Lines(1, 4), New("five WHITE clouds\n")]);
+    let run = made.here(&["change", "update"]);
+    assert_eq!(run.code, 3, "{run:?}");
+    assert_eq!(made.types(&line(&run, "skep restore")).code, 0);
+    let told = document_of(&made.on(&change, &["change", "update", "--json"]));
+    assert_eq!(told["places"].as_array().map(Vec::len), Some(2), "{told}");
+    (made, run.out, told)
+}
+
+/// The places of an answer, each as it is printed, up to what became of it.
+fn places_of(out: &str) -> Vec<String> {
+    let all = out.split("\nall files of the change:\n").next().unwrap();
+    all.split("\nplace ").skip(1).map(|place| place.split("  since the move: ").next().unwrap().to_string()).collect()
+}
+
+/// What `mended` has of each place, by the members that the move gave it.
+fn as_told(mended: &Value, told: &Value) -> Vec<Value> {
+    let members = told["places"][0].as_object().unwrap();
+    mended["places"].as_array().unwrap().iter().map(|place| members.keys().map(|name| (name.clone(), place[name].clone())).collect::<serde_json::Map<_, _>>().into()).collect()
+}
+
+/// Each place is shown again as the move showed it, in a new session, once the older draft
+/// was written over, and where the board keeps nothing of what that held. An edit is made
+/// again at one of the two, and the word on the file says which it drops; the change is then
+/// written out and can be handed in. One line takes the word back, and both are shown again.
+#[test]
+fn what_a_move_left_out_is_shown_again_and_settled_by_one_word() {
+    let (made, moved, told) = with_two_places();
+    let (stand, change) = (&made.stand, made.change.clone());
+    let mended = |args: &[&str]| made.on(&change, &[&["change", "mend"], args].concat());
+    let (position, was) = (head(stand), made.change_as_kept(&change));
+    let shown = mended(&[]);
+    assert_eq!((shown.code, places_of(&shown.out)), (0, places_of(&moved)), "{shown:?}");
+    assert_eq!(shown.out.matches("since the move: nothing was edited here").count(), 2, "{shown:?}");
+    let document = document_of(&mended(&["--json"]));
+    assert_eq!((json!(as_told(&document, &told)), &document["change_side"], &document["outcome"]), (told["places"].clone(), &told["change_side"], &json!("left_out")), "{document}");
+    let here = made.here(&["change", "mend"]);
+    assert!(here.err.contains(&format!("It still shows the change over the older state {}, with each edit that was left out", told["from"].as_str().unwrap())) && here.err.contains("brings it to the newer one, once the change is whole"), "{here:?}");
+    assert_eq!(head(stand), position);
+
+    // The older draft is written over.
+    let older = told["places"][0]["older_draft"].as_str().unwrap().to_string();
+    stand.asked(|board, token| {
+        let count: u64 = asked(board, Some(token), &frames::doc_metadata(&[&older]))["docs"][0]["own_count"].as_str().unwrap().parse().unwrap();
+        asked(board, Some(token), &frames::edit(&older, &[frames::minted(1, count, "gone")], board.health().unwrap().log_position(), None))
+    });
+    assert_eq!(places_of(&mended(&[]).out), places_of(&moved));
+    let floor = head(stand);
+    stand.under(move |line, body| {
+        let is_older = || serde_json::from_slice::<Value>(body).is_ok_and(|asked| asked["at"].as_u64().is_some_and(|at| at < floor));
+        if line.starts_with("POST /op-at ") && is_older() { Passing::Answered(410, format!(r#"{{"error":"history_reclaimed","floor":{floor}}}"#)) } else { Passing::On }
+    });
+    let (document, plain) = (document_of(&mended(&["--json"])), mended(&[]));
+    stand.under(|_, _| Passing::On);
+    let mut without = told["places"].clone();
+    for place in without.as_array_mut().unwrap() {
+        place["change"].as_array_mut().unwrap().iter_mut().for_each(|row| row["number"] = Value::Null);
+    }
+    assert_eq!(json!(as_told(&document, &told)), without);
+    assert!(plain.out.contains("    +      \tone blue door\n") && plain.out.contains("they have no number here") && plain.err.contains("The move cannot be taken back"), "{plain:?}");
+
+    // One is made again.
+    assert_eq!(made.edit_of(&change, "a.txt", "one RED door", "one BLUE door").code, 0);
+    let shown = mended(&[]);
+    assert!(shown.out.contains("since the move: edited here. The file has here now, in the change:\n          1\tone BLUE door\n") && shown.out.matches("nothing was edited here").count() == 1 && shown.err.contains("nothing was edited at 1 of them, so that line DROPS") && !shown.err.contains("the file has the project's lines"), "{shown:?}");
+    let keep = line(&shown, "skep change mend --change");
+    assert!(keep.contains(" --keep a.txt --as-of "), "{keep}");
+    let before = made.change_as_kept(&change);
+    let kept = made.types(&keep);
+    assert!(kept.code == 0 && kept.out.starts_with(&format!("kept a.txt in the change {change}, at position ")) && kept.out.contains("At 1 of these 2 the file was NOT edited since, so what was left out there is DROPPED."), "{kept:?}");
+    let (first, second) = kept.out.split_once("\nplace 2 of 2: a.txt, from line 5 on\n").expect("both are named");
+    assert!(first.contains("place 1 of 2: a.txt, from line 1 on\n  edited here since the move") && first.contains("one BLUE door") && !first.contains("  DROPPED"), "{first}");
+    assert!(second.starts_with("  DROPPED: the file was not edited here since the move") && second.contains("five whiter clouds") && second.contains("five WHITE clouds"), "{second}");
+    assert!(kept.err.contains(&format!("The change {change} is whole.")) && made.change_as_kept(&change).document().places.is_empty(), "{kept:?}");
+    assert_eq!(made.here(&["export"]).code, 0);
+    let now = "one BLUE door\ntwo grey walls\nthree green trees\nfour black cats\nfive WHITE clouds\n";
+    assert_eq!((fs::read_to_string(made.folder.join("a.txt")).unwrap().as_str(), made.on(&change, &["seal", "-m", "x", "--dry-run"]).code), (now, 0));
+
+    // The word is taken back, as it is printed.
+    let back = made.types(&line(&kept, "skep restore"));
+    assert_eq!((back.code, made.change_as_kept(&change).document()), (0, before.document()), "{back:?}");
+    assert_eq!(made.change_as_kept(&change).document().places, was.document().places);
+    let shown = mended(&[]);
+    assert!(shown.out.contains("place 1 of 2") && shown.out.contains("place 2 of 2") && shown.out.contains("one BLUE door"), "{shown:?}");
+    let told = document_of(&made.types(&format!("{} --json", line(&shown, "skep change mend --change"))));
+    assert_eq!((&told["outcome"], &told["dropped"], &told["whole"], &told["places"][0]["since"], &told["places"][1]["is_dropped"]), (&json!("kept"), &json!(1), &json!(true), &json!("edited"), &json!(true)), "{told}");
+}
+
+/// Of two files each is settled by its own word, given by the file's document too, and the
+/// other's place stays named. A place where the project only took lines out is told so. A
+/// change that was handed in names its page as before, and is handed in again.
+#[test]
+fn each_file_that_a_move_left_something_out_of_is_settled_by_itself() {
+    let made = made();
+    let change = made.change.clone();
+    made.edit("a.txt", "white", "whiter");
+    made.edit("c.txt", "second", "2nd");
+    let digest = |says: &str| document_of(&made.on(&change, &["seal", "-m", says, "--dry-run", "--json"]))["digest"].as_str().expect("a digest").to_string();
+    assert_eq!(made.on(&change, &["seal", "-m", "First.", &format!("--yes={}", digest("First."))]).code, 0);
+    let edition = made.change_as_kept(&change).document().edition.clone();
+    made.lands("a.txt", A, &[Lines(1, 4)]);
+    made.lands("c.txt", "first\nsecond\nthird\n", &[Lines(1, 1), New("SECOND\n"), Lines(3, 3)]);
+    assert_eq!(made.update(&change).code, 3);
+    let shown = document_of(&made.on(&change, &["change", "mend", "--json"]));
+    let to_settle = shown["places_to_settle"].as_array().unwrap();
+    assert_eq!((&to_settle[0]["path"], &to_settle[1]["path"], &shown["places"][0]["now"], &shown["places"][0]["since"]), (&json!("a.txt"), &json!("c.txt"), &json!([]), &json!("not_edited")), "{shown}");
+    let document = to_settle[0]["document"].as_str().unwrap();
+    let kept = made.types(&to_settle[0]["keep"].as_str().unwrap().replace("--keep a.txt", &format!("--keep {document}")));
+    assert!(kept.code == 0 && kept.out.contains("The file was NOT edited at that place since, so what was left out there is DROPPED.") && kept.out.contains("nothing: the lines around stand side by side") && !kept.out.contains("c.txt"), "{kept:?}");
+    assert!(kept.err.contains("edits were left out of it at 1 place, in c.txt (1 place)") && !kept.err.contains(&format!("{change} is whole")), "{kept:?}");
+    let now = made.change_as_kept(&change);
+    assert_eq!((now.document().places.len(), &now.document().edition), (1, &edition));
+    assert_eq!(made.on(&change, &["seal", "-m", "x", "--dry-run"]).code, 3);
+    assert_eq!(made.edit_of(&change, "c.txt", "SECOND", "2ND").code, 0);
+    let kept = made.types(&line(&made.on(&change, &["change", "mend"]), "skep change mend --change"));
+    assert!(kept.code == 0 && kept.err.contains(&format!("The change {change} is whole.")) && !kept.out.contains("DROPPED"), "{kept:?}");
+    let now = made.change_as_kept(&change);
+    assert!(now.document().edition == edition && now.document().values()[0].contains(r#""schema":2"#), "{:?}", now.document().values());
+    assert_eq!(made.on(&change, &["seal", "-m", "Second.", &format!("--yes={}", digest("Second."))]).code, 0);
+    let now = (A.replace("five white clouds\n", ""), "first\n2ND\nthird\n".to_string());
+    assert_eq!((made.reads(&change, "a.txt"), made.reads(&change, "c.txt")), now);
+    // Whoever judges it gets the file as it was settled, and nothing of what was dropped.
+    let (folder, sealed) = (made.stand.dir.path().join("to-judge"), as_a_guest(&made.stand, &made.project).0.version);
+    let run = made.stand.export(&["--seal", &sealed, s(&folder)]);
+    assert_eq!((run.code, fs::read_to_string(folder.join("a.txt")).unwrap(), fs::read_to_string(folder.join("c.txt")).unwrap()), (0, now.0, now.1), "{run:?}");
+}
+
+/// Where the project has moved once more and nothing was edited since the move, the line that
+/// takes the move back stands ahead of the places, also after a word that was taken back;
+/// and typed, it leads on to the newest state. After an edit it is given no more.
+#[test]
+fn where_the_project_has_moved_again_the_way_back_comes_first() {
+    let (made, _, told) = with_two_places();
+    let change = made.change.clone();
+    let third = made.lands("b.txt", B, &[Lines(1, 2), New("GAMMA\n")]);
+    let mended = || made.on(&change, &["change", "mend"]);
+    for again in [false, true] {
+        let shown = mended();
+        let (first, place) = (shown.out.find("\nfirst: The project has come to another state once more").expect("it stands first"), shown.out.find("\nplace 1 of 2").expect("the places"));
+        let (back, moves) = (shown.out.find("skep restore").unwrap(), shown.out.find("skep change update").unwrap());
+        assert!(first < back && back < moves && moves < place && shown.out.contains(&third) && !shown.err.contains(&format!("skep restore {change} ")), "{again}: {shown:?}");
+        if !again {
+            let kept = made.types(&line(&shown, "skep change mend --change"));
+            assert!(kept.out.contains("The file was NOT edited at any of them since, so what was left out there is DROPPED."), "{kept:?}");
+            assert!(kept.err.contains(&format!("The project has another state by now, {third}. `skep change update --change {change}")), "{kept:?}");
+            assert_eq!(made.types(&line(&kept, "skep restore")).code, 0);
+        } else {
+            assert_eq!(made.edit_of(&change, "b.txt", "alpha", "ALPHA").code, 0);
+            let edited = mended();
+            assert!(!edited.out.contains("first: ") && !edited.err.contains("skep restore") && edited.err.contains("moves the change there once it is whole"), "{edited:?}");
+        }
+    }
+    let (made, ..) = with_two_places();
+    let change = made.change.clone();
+    let third = made.lands("b.txt", B, &[Lines(1, 2), New("GAMMA\n")]);
+    let shown = made.on(&change, &["change", "mend"]);
+    let restored = made.types(&line(&shown, "skep restore"));
+    assert!(restored.code == 0 && made.change_as_kept(&change).document().state != told["to"], "{restored:?}");
+    assert_eq!((made.update(&change).code, made.change_as_kept(&change).document().state.as_str()), (3, third.as_str()));
+}
+
+/// The word holds for what its giver saw: where the file was written in since, counted by
+/// the change or not, nothing is settled and the places are shown again. And a word whose
+/// write is lost, or whose answer is, says no more than is known.
+#[test]
+fn a_word_on_a_place_holds_for_what_its_giver_saw() {
+    let (made, _, _) = with_two_places();
+    let (stand, change) = (&made.stand, made.change.clone());
+    let places = || made.change_as_kept(&change).document().places.len();
+    let shown = || made.on(&change, &["change", "mend"]);
+    let draft = made.as_it_is(&change)[0].1.clone();
+    for is_counted in [true, false] {
+        let keep = line(&shown(), "skep change mend --change");
+        let edited = if is_counted { made.edit_of(&change, "a.txt", "grey", "gray") } else { made.types(&format!("skep edit-text {draft} --old gray --new grey --board {} --dir {}", stand.at, s(&stand.store))) };
+        assert_eq!(edited.code, 0, "{edited:?}");
+        let position = head(stand);
+        let refused = made.types(&keep);
+        assert!(refused.code == 3 && refused.err.contains("so `--keep` settles nothing") && refused.out.contains("place 2 of 2"), "{is_counted}: {refused:?}");
+        assert_eq!((head(stand), places()), (position, 2));
+    }
+    // The file is in doubt now, and one word settles both.
+    let both = shown();
+    assert!(both.out.contains("1 of the 2 files that it edits is in doubt, and a move left edits out of it at 2 places in 1 file"), "{both:?}");
+    let keep = line(&both, "skep change mend --change");
+    for (met, code, left) in [(Met::Lost, 3, 2), (Met::Halted, 3, 2), (Met::AnswerLost, 0, 0)] {
+        meets(&made, 0, met);
+        let run = made.types(&keep);
+        stand.under(|_, _| Passing::On);
+        assert_eq!((run.code, places()), (code, left), "{met:?}: {run:?}");
+        assert!(!run.err.contains("the board refused") && (code == 0 || run.err.contains("whether a.txt is settled is not known")), "{met:?}: {run:?}");
+    }
+    assert!(shown().out.contains(" whole: the change counts all"), "{:?}", shown());
+    let again = made.types(&keep);
+    assert!(again.code == 0 && again.out.contains("nothing to settle"), "{again:?}");
+}
+
 /// A change that was handed in, and then moved with something left out: whoever is shown the
 /// seal is told by what its maker moves it, and that says nothing of the move, which is
-/// private; its maker is told what is missing, by its address and by the yes typed again,
-/// and gets no line for a further seal.
+/// private, and gets the same files, those that were handed in; its maker is told what is
+/// missing, by its address and by the yes typed again, and gets no line for a further seal.
 #[test]
 fn a_seal_that_a_move_left_behind_is_shown_and_its_maker_told_what_is_missing() {
     let made = made();
@@ -360,7 +568,17 @@ fn a_seal_that_a_move_left_behind_is_shown_and_its_maker_told_what_is_missing() 
     let by = |store: &std::path::Path, address: &str| crate::common::skep(&["change", "show", address, "--board", &stand.at, "--dir", s(store)], &[], None);
     let before = by(&nobody, &seal);
     assert!(before.code == 0 && before.out.contains("so its maker has to move it to the newer one, by `skep change update`, and hand it in again.") && !before.out.contains(&change), "{before:?}");
+    let written_out = |store: &std::path::Path, name: &str| {
+        let folder = stand.dir.path().join(name);
+        let run = crate::common::skep(&["export", "--seal", &seal, s(&folder), "--board", &stand.at, "--dir", s(store)], &[], None);
+        assert_eq!((run.code, fs::read_to_string(folder.join("a.txt")).unwrap(), fs::read_to_string(folder.join("b.txt")).unwrap()), (0, A.replace("white", "whiter"), B.to_string()), "{run:?}");
+        assert!(run.err.contains("and nothing of that one is in this folder.") && !run.err.contains("NOT whole"), "{run:?}");
+        (run.out.replace(name, "folder"), run.err.replace(name, "folder"))
+    };
+    let judged = written_out(&nobody, "look-1");
     assert_eq!(made.update(&change).code, 3);
+    assert_eq!(written_out(&nobody, "look-2"), judged);
+    written_out(&stand.store, "look-3");
     let after = by(&nobody, &seal);
     let ahead = |run: &Run| run.out.split_once('\n').unwrap().1.to_string();
     assert_eq!((after.code, ahead(&after)), (0, ahead(&before)));

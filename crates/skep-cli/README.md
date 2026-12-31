@@ -569,7 +569,7 @@ of the project where there is one, with the files of the change that are another
 and the line that moves the change (CODE-ORGANIZATION-1141). Nothing is written of a change that is not whole
 (TREE-RECORD-1885), as where an edit of it was stopped, or is at work while the export
 reads: the file is named, and that edit's own line finishes it, or `change mend`. Nor is
-one that a move left something out of (`change update`), nor one that holds
+one that a move left something out of (`change update`), which `change mend` settles, nor one that holds
 something which this build does not know. An edit made in the folder by hand is kept as
 at any other export. A folder is in one change: another one, another state, or the
 project without the change goes into a new folder, which is written out first.
@@ -767,6 +767,18 @@ said, and all that the change did in the file is shown instead. Two ways are lef
 change loses every edit of it, and the private draft that holds them is named. Where the
 board still keeps the older text `--anew` is refused, and the file is shown.
 
+**What a move left out** (`change update`) `change mend` shows as the move did, in any
+session and whatever became of the older draft: of each place what stood there before, both
+sides and whose each is, and the lines around. It adds what the file has there since. The
+edit is made again by `edit-text`, or not at all; `--keep` then settles every place of the
+file, and the change is whole there. Its answer names each of them (CHANGE-SETS-1429). It
+says whether the file was edited there since the move, or still holds what the project has,
+so that the edit is dropped. Whether an edit there is the one that was left out it cannot
+say. One line takes the word back, and each place is shown again. Where the project has
+moved once more, and nothing was edited since the move, the line that takes the move back
+stands first (CHANGE-SETS-1430). That a folder still shows the older state is said too.
+`--anew` settles no place.
+
 A command that meets a change which is not whole names the line that was stopped first,
 and then `change mend`; where a draft was put back it names that alone, since no line
 typed again helps there. `skep edit-text <draft>` and `skep restore <draft>`, given the
@@ -776,6 +788,13 @@ give the line. With `--json` it is one document, whose `outcome` is `whole`, `in
 `counted` where there was nothing to settle, or `changed_since`; `files`
 has for each `why` (`written`, `put_back`, `past_not_kept`, `draft_gone`), `last_written`,
 the members of a comparison, and `lines_to_settle`, with `keep`, `restore` and `anew`.
+`places` has what a move left out, each with the members that `change update` gives it,
+`since` (`not_edited`, `edited`, `edited_beside`, `not_known`), `now`, the lines that the
+file has there, and `is_dropped`, true where a `--keep` drops the edit and null where only
+its maker can tell; `places_to_settle` has the `keep` line of each such file. After a
+`--keep` it is `places` too, with `dropped`, how many of them were dropped, and `back`.
+Where no answer says whether a word was taken, that is said, the `outcome` is `unknown`,
+and it ends 3.
 
 `change show` shows a change that was handed in, for whoever is to judge it
 (SOURCE-CLIENT-1142). `skep change show <seal>` takes the address that `seal` gave, under
@@ -839,8 +858,8 @@ kept, the change's title and account, and each act of the project that altered t
 stand the project's lines, and no mark (CHANGE-SETS-1428). It ends 3, `stopped`.
 
 The change is then not whole: `export`, `seal` and `change update` refuse it, edits still
-go into it, and every answer about it names the files. No command of this build settles
-such a place. `skep change mend` names them, and the way on is back.
+go into it, and every answer about it names the files. `skep change mend` shows each place
+again, and settles it, above.
 
 **The way back** is one line, given with every move: the `skep restore` of the change's own
 document. It leaves the change as it was, each file, draft and address, and writes nothing

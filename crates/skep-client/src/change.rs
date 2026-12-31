@@ -57,7 +57,8 @@
 //!
 //! **Moved to a later state** by an act that does this alone (the module `update`,
 //! CHANGE-SETS-1057), which writes the new drafts first and the document last. What takes
-//! that write back, and what is said while it left something out, is [`back`]'s.
+//! that write back, and what is said while it left something out, is [`back`]'s. What it
+//! left out is shown again by `update::again`, until [`mend`] has its maker's word on it.
 //!
 //! **What is refused** ([`plan`]). No change is begun in a private look, which takes no
 //! act, nor on a project that follows a git branch (CODE-ORGANIZATION-1111). Whether it
@@ -79,9 +80,7 @@ use serde_json::Value;
 
 use crate::address::{account_of, parent_account};
 use crate::board::answers;
-use crate::board::frames::{self, Content, T_STAGES_FOR, T_WORKS_ON};
-#[cfg(feature = "merge")]
-use crate::board::frames::MAX_WIRE_LIST;
+use crate::board::frames::{self, Content, MAX_WIRE_LIST, T_STAGES_FOR, T_WORKS_ON};
 use crate::board::{acked_addr, acked_at, send_write, Answer, Board, Rejection, Token};
 use crate::derive::{agent_space_of, hirer_of};
 use crate::halt::{Halt, HALTED};
@@ -371,23 +370,22 @@ impl Kept {
         })
     }
 
-    /// Writes `next`, the change over another state, in the place of what the document
-    /// says: the state, each file's new draft and each place that was left out go in by one
-    /// write or none (CODE-ORGANIZATION-1138). Returns the change as it then stands.
+    /// Writes `next` in the place of what the document says: the state, each file's draft
+    /// and each place that was left out go in by one write or none, as where the change is
+    /// moved (CODE-ORGANIZATION-1138) or a place is settled. Returns the change as it then
+    /// stands.
     ///
-    /// **Precondition.** `next` has the files of this document in their order, and this
-    /// one names no place.
+    /// **Precondition.** `next` has the files of this document in their order.
     ///
     /// # Errors
     ///
     /// As [`Kept::enter`]'s; a board that has halted has refused nothing, and is told as one
     /// that may have taken the write.
-    #[cfg(feature = "merge")]
-    fn moves_to(&self, board: &Board, token: &Token, next: Document) -> Result<Kept, NotEntered> {
+    fn becomes(&self, board: &Board, token: &Token, next: Document) -> Result<Kept, NotEntered> {
         let values = next.values();
         Document::of(&values.iter().map(|value| Some(value.clone().into_bytes())).collect::<Vec<_>>()).map_err(NotEntered::Fault)?;
         // The head and the places are one stretch, and so is each run of entries that change.
-        let mut stretches: Vec<(u64, u64, Vec<String>)> = vec![(1, 1, values[..=next.places.len()].to_vec())];
+        let mut stretches: Vec<(u64, u64, Vec<String>)> = vec![(1, self.document.places.len() as u64 + 1, values[..=next.places.len()].to_vec())];
         for (k, (own, file)) in self.document.files.iter().zip(&next.files).enumerate().filter(|(_, (own, file))| own != file) {
             debug_assert_eq!(own.file, file.file, "the files keep their order");
             let at = self.document.position_of(k);
@@ -400,7 +398,7 @@ impl Kept {
             }
         }
         if stretches.len() > MAX_WIRE_LIST {
-            stretches = vec![(1, self.document.files.len() as u64 + 1, values)];
+            stretches = vec![(1, self.document.position_of(self.document.files.len()) - 1, values)];
         }
         let changes: Vec<Value> = stretches.iter().map(|(at, width, values)| frames::minted_atoms(*at, *width, values)).collect();
         let answer = write(board, token, &frames::edit(&self.address, &changes, self.as_of, Some(&id()))).map_err(|unwritten| match unwritten {

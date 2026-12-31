@@ -25,6 +25,10 @@
 //! place (CHANGE-SETS-1431). Which lines were kept in their order is the longest common
 //! sequence of the two texts ([`common`]).
 //!
+//! **A place that is found again** ([`found_again`]) has its lines from the change's document,
+//! where the text that the change was made of is not to be had. **What became of one since**
+//! ([`became`]) is asked of the text as the move left it and as it stands now.
+//!
 //! **The bound** ([`MOST_PAIRS`]). A file whose lines have the same addresses over and over
 //! makes as many pairs of them as the product of their counts, and past the bound it is
 //! laid over nothing: [`TooAlike`].
@@ -32,7 +36,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use crate::board::Image;
 use crate::publication::StoredIspan;
 use crate::unsealed::document::Kind;
 
@@ -50,12 +53,12 @@ pub(super) struct Line {
 
 /// Cuts a text into its lines, `image` saying where each byte of it comes from. `None`
 /// where the image is of another length than the text.
-pub(super) fn cut(bytes: &[u8], image: &Image) -> Option<Vec<Line>> {
-    if image.extent() != bytes.len() as u64 {
+pub(super) fn cut(bytes: &[u8], image: &[StoredIspan]) -> Option<Vec<Line>> {
+    if width_of(image) != bytes.len() as u64 {
         return None;
     }
     let (mut lines, mut from) = (Vec::new(), 0);
-    let mut ispans = image.ispans().iter().map(|ispan| StoredIspan { chain: ispan.prefix.clone(), first: ispan.first, width: ispan.width });
+    let mut ispans = image.iter().cloned();
     let mut now = ispans.next();
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
         let mut spans = Vec::new();
@@ -73,6 +76,11 @@ pub(super) fn cut(bytes: &[u8], image: &Image) -> Option<Vec<Line>> {
         from += line.len();
     }
     Some(lines)
+}
+
+/// Returns how many words `spans` have.
+pub(super) fn width_of(spans: &[StoredIspan]) -> u64 {
+    spans.iter().fold(0, |sum, span| sum.saturating_add(span.width))
 }
 
 /// Puts `span` behind `spans`, as one with the last where it goes on from that.
@@ -203,6 +211,20 @@ impl<'t> Known<'t> {
         let is_there = |at: &&usize| (!starts || **at == 0) && (!ends || **at + part.len() == self.lines.len()) && self.lines[**at..].starts_with(part);
         self.places.get(first).into_iter().flatten().filter(is_there).map(|at| at + (of.start - from)).collect()
     }
+
+    /// Returns each stretch at which the old lines `of` stand, for a run that was left out
+    /// since they do at several; none for another `kind`.
+    fn copies_of(&self, before: &[u32], of: &Range<usize>, kind: Kind) -> Vec<Range<usize>> {
+        if kind == Kind::Twice { self.stands(before, of).into_iter().map(|at| at..at + of.len()).collect() } else { Vec::new() }
+    }
+
+    /// Returns where the first of `lines` stands that are here and not in the stretch
+    /// `place`, and how many those are.
+    fn took(&self, lines: &[u32], place: &Range<usize>) -> Option<(usize, usize)> {
+        let here: HashSet<u32> = self.lines[place.clone()].iter().copied().collect();
+        let taken: Vec<usize> = lines.iter().filter(|line| !here.contains(line)).filter_map(|line| self.places.get(line)?.first().copied()).collect();
+        taken.iter().min().map(|first| (*first, taken.len()))
+    }
 }
 
 /// Returns whether the copy of the lines `of` that stands at `at` in `project` is the one
@@ -217,6 +239,19 @@ fn is_the_same_copy(before: &[u32], of: &Range<usize>, copies: &[usize], project
         }
     }
     Ok(true)
+}
+
+/// Returns where in `project` the run of the old lines `of` goes, or why it goes nowhere;
+/// `stood` and `known` are the two texts.
+fn goes_to(before: &[u32], of: &Range<usize>, project: &[u32], stood: &Known<'_>, known: &Known<'_>) -> Result<Result<usize, Kind>, TooAlike> {
+    Ok(match known.stands(before, of).as_slice() {
+        [] => Err(Kind::Met),
+        [at] => match stood.stands(before, of).as_slice() {
+            copies if copies.len() > 1 && !is_the_same_copy(before, of, copies, project, *at)? => Err(Kind::OneLeft),
+            _ => Ok(*at),
+        },
+        _ => Err(Kind::Twice),
+    })
 }
 
 /// A place at which something of a change was left out. Each range is of lines.
@@ -271,17 +306,7 @@ pub(super) fn laid(before: &[u32], change: &[u32], project: &[u32]) -> Result<La
     let runs = runs(&by_the_change, before.len(), change.len());
     let (known, stood) = (Known::of(project), Known::of(before));
     // Of each run where it goes, or why it goes nowhere.
-    let mut goes: Vec<Result<usize, Kind>> = Vec::with_capacity(runs.len());
-    for run in &runs {
-        goes.push(match known.stands(before, &run.before).as_slice() {
-            [] => Err(Kind::Met),
-            [at] => match stood.stands(before, &run.before).as_slice() {
-                copies if copies.len() > 1 && !is_the_same_copy(before, &run.before, copies, project, *at)? => Err(Kind::OneLeft),
-                _ => Ok(*at),
-            },
-            _ => Err(Kind::Twice),
-        });
-    }
+    let mut goes = runs.iter().map(|run| goes_to(before, &run.before, project, &stood, &known)).collect::<Result<Vec<_>, _>>()?;
     // Between two runs there stands a line that neither has touched. Where the project has
     // moved lines so that there is none, neither is put in.
     loop {
@@ -312,7 +337,7 @@ pub(super) fn laid(before: &[u32], change: &[u32], project: &[u32]) -> Result<La
             let above = behind.checked_sub(1).map(|k| both[k]);
             let below = both.get(behind).copied().unwrap_or((before.len(), change.len(), project.len()));
             let from = above.map_or((0, 0, 0), |(a, b, c)| (a + 1, b + 1, c + 1));
-            let these = if kind == Kind::Twice { known.stands(before, &run.before).into_iter().map(|at| at..at + run.before.len()).collect() } else { Vec::new() };
+            let these = known.copies_of(before, &run.before, kind);
             match out.last_mut().filter(|last| last.before == (from.0..below.0) && last.change == (from.1..below.1)) {
                 Some(last) => {
                     last.runs += 1;
@@ -325,13 +350,99 @@ pub(super) fn laid(before: &[u32], change: &[u32], project: &[u32]) -> Result<La
         for place in &mut out {
             let copies = stood.stands(before, &place.before);
             place.copy = (copies.iter().take_while(|at| **at <= place.before.start).count() as u64, copies.len() as u64);
-            let here: HashSet<u32> = project[place.project.clone()].iter().copied().collect();
-            let taken: Vec<usize> = before[place.before.clone()].iter().filter(|line| !here.contains(line)).filter_map(|line| known.places.get(line)?.first().copied()).collect();
-            place.elsewhere = taken.iter().min().map(|first| (*first, taken.len()));
+            place.elsewhere = known.took(&before[place.before.clone()], &place.project);
             place.went_along = runs.iter().zip(&goes).filter(|(run, at)| at.is_ok() && place.before.start <= run.before.start && run.before.end <= place.before.end).count();
         }
     }
     Ok(Laid { lines, along: goes.iter().filter(|at| at.is_ok()).count(), out })
+}
+
+/// Finds the lines `of` in `before` again, that stood there between the lines `above` and
+/// `below`, or the start or the end where one is `None`: of the copies of them the one that
+/// is number `which`, from 1.
+pub(super) fn stood(before: &[Line], of: &[StoredIspan], above: Option<&[StoredIspan]>, below: Option<&[StoredIspan]>, which: u64) -> Option<Range<usize>> {
+    let width = width_of(of);
+    let is = |line: Option<&Line>, spans: Option<&[StoredIspan]>| line.map(|line| line.spans.as_slice()) == spans;
+    let mut copies = (0..=before.len()).filter_map(|from| {
+        if !is(from.checked_sub(1).map(|k| &before[k]), above) {
+            return None;
+        }
+        let (mut to, mut wide) = (from, 0);
+        while wide < width {
+            wide += width_of(&before.get(to)?.spans);
+            to += 1;
+        }
+        (is(before.get(to), below) && spans_of(&before[from..to]) == of).then_some(from..to)
+    });
+    copies.nth(usize::try_from(which.checked_sub(1)?).ok()?)
+}
+
+/// Returns the place at which `these`, the change's lines, were left out of `project` where
+/// the lines `of` of `before` stood, as [`laid`] gives it, but that of the change's other
+/// lines nothing is known: a run that was left out since another one came beside it counts
+/// as one that went along. `change` says where `these` stand in the text that is shown.
+pub(super) fn found_again(before: &[u32], of: Range<usize>, these: &[u32], change: Range<usize>, project: &[u32], kind: Kind, copy: (u64, u64)) -> Result<Out, TooAlike> {
+    let by_the_project = common(before, project)?;
+    let at = |line: usize| by_the_project.iter().find(|(own, _)| *own == line).map(|(_, project)| *project);
+    let from = of.start.checked_sub(1).map_or(Some(0), |above| at(above).map(|above| above + 1));
+    let to = if of.end == before.len() { Some(project.len()) } else { at(of.end) };
+    let between = from.zip(to).filter(|(from, to)| from <= to).map_or(0..0, |(from, to)| from..to);
+    let (known, stands_in) = (Known::of(project), Known::of(before));
+    let kept = common(&before[of.clone()], these)?;
+    let mut out = Out { kind, runs: 0, before: of.clone(), change, stands: Vec::new(), copy, elsewhere: known.took(&before[of.clone()], &between), went_along: 0, project: between };
+    for run in runs(&kept, of.len(), these.len()) {
+        let run = of.start + run.before.start..of.start + run.before.end;
+        match goes_to(before, &run, project, &stands_in, &known)? {
+            Ok(_) => out.went_along += 1,
+            Err(kind) => {
+                out.runs += 1;
+                out.stands.extend(known.copies_of(before, &run, kind));
+            }
+        }
+    }
+    if out.runs == 0 {
+        (out.runs, out.went_along) = (out.went_along.max(1), 0);
+    }
+    Ok(out)
+}
+
+/// What became of a place since the move, by the text as it stands now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Became {
+    /// It reads as the move left it.
+    AsLeft,
+    /// Its own lines read otherwise.
+    Edited,
+    /// They stand there still, or there were none, and a line right beside them reads
+    /// otherwise.
+    Beside,
+}
+
+/// A text by its lines, twice: by their addresses, and by how they read.
+#[derive(Clone, Copy)]
+pub(super) struct Twofold<'t> {
+    pub(super) lines: &'t [u32],
+    pub(super) reads: &'t [u32],
+}
+
+/// Tells what became of the lines `place` of the text `left`, as the move left it, in the
+/// text `now`, and where what stands there now stands.
+///
+/// The stretch between the nearest lines on either side that stand in both, by their
+/// addresses, is held together by how it reads: a line that was typed again as it was is no
+/// edit that anybody made there.
+pub(super) fn became(left: Twofold<'_>, place: &Range<usize>, now: Twofold<'_>) -> Result<(Became, Range<usize>), TooAlike> {
+    let kept = common(left.lines, now.lines)?;
+    let above = kept.iter().take_while(|(line, _)| *line < place.start).last().map_or((0, 0), |(a, b)| (a + 1, b + 1));
+    let below = kept.iter().find(|(line, _)| *line >= place.end).copied().unwrap_or((left.lines.len(), now.lines.len()));
+    let (lead, tail, own) = (&left.reads[above.0..place.start], &left.reads[place.end..below.0], &left.reads[place.clone()]);
+    let here = &now.reads[above.1..below.1];
+    if here.len() >= lead.len() + tail.len() && here.starts_with(lead) && here.ends_with(tail) {
+        let at = above.1 + lead.len()..below.1 - tail.len();
+        return Ok((if now.reads[at.clone()] == *own { Became::AsLeft } else { Became::Edited }, at));
+    }
+    let stands = own.is_empty() || here.windows(own.len()).any(|part| part == own);
+    Ok((if stands { Became::Beside } else { Became::Edited }, above.1..below.1))
 }
 
 /// Returns the lines of the text before that both sides kept in their old order, each with
@@ -484,6 +595,70 @@ mod tests {
         assert!(!is("abcde", "abcDe") && !is("abcde", "Zabcde"));
         // The line beside it was gone in between.
         assert!(is("bcde", "aXcde") && !is("bcde", "bcdeZ"));
+    }
+
+    /// A place is found again from what the document keeps of it, over texts of a few lines
+    /// that stand in them again and again: the same stretches of each text, and as many
+    /// edits.
+    #[test]
+    fn a_place_is_found_again_without_the_changes_text() {
+        let mut seed = 11u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let lines = |text: &[u32]| text.iter().enumerate().map(|(k, line)| Line { at: k..k + 1, spans: vec![StoredIspan { chain: "1".to_string(), first: u64::from(*line) * 2, width: 1 }] }).collect::<Vec<_>>();
+        let (mut met, mut counted) = (0, 0);
+        for _ in 0..3000 {
+            let before: Vec<u32> = (0..next(9)).map(|k| if next(6) == 0 { 0 } else { k as u32 + 1 }).collect();
+            let mut edited = |new: u32| before.iter().flat_map(|line| match next(7) { 0 => vec![], 1 => vec![new + line], 2 => vec![*line, new + line], _ => vec![*line] }).collect::<Vec<u32>>();
+            let (change, project) = (edited(100), edited(200));
+            for out in laid(&before, &change, &project).unwrap().out {
+                let (text, line) = (lines(&before), |k: Option<usize>| k.and_then(|k| before.get(k)).map(|line| vec![StoredIspan { chain: "1".to_string(), first: u64::from(*line) * 2, width: 1 }]));
+                let (above, below) = (line(out.before.start.checked_sub(1)), line(Some(out.before.end)));
+                assert_eq!(stood(&text, &spans_of(&text[out.before.clone()]), above.as_deref(), below.as_deref(), out.copy.0), Some(out.before.clone()), "{before:?} {out:?}");
+                let again = found_again(&before, out.before.clone(), &change[out.change.clone()], out.change.clone(), &project, out.kind, out.copy).unwrap();
+                assert_eq!((&again.before, &again.project, again.elsewhere, again.kind), (&out.before, &out.project, out.elsewhere, out.kind), "{before:?} {change:?} {project:?}");
+                met += 1;
+                counted += usize::from((again.runs, again.went_along, &again.stands) == (out.runs, out.went_along, &out.stands));
+            }
+        }
+        assert!(met > 1000 && counted * 100 > met * 95, "{counted} of {met}");
+    }
+
+    /// Whether a place was edited since the move: by how it reads, whatever was edited
+    /// elsewhere, lines that are typed again among it.
+    #[test]
+    fn what_became_of_a_place_is_told_by_how_it_reads() {
+        let reads = |text: &str| of(&text.to_lowercase());
+        let is = |left: &str, place: Range<usize>, now: &str| {
+            let (a, b) = ([of(left), reads(left)], [of(now), reads(now)]);
+            let (became, at) = became(Twofold { lines: &a[0], reads: &a[1] }, &place, Twofold { lines: &b[0], reads: &b[1] }).unwrap();
+            (became, now[at].to_string())
+        };
+        let of = |became, text: &str| (became, text.to_string());
+        // A capital is the same line typed again: another address, the same words.
+        for (now, came) in [
+            ("abcde", of(Became::AsLeft, "c")),
+            ("abCde", of(Became::AsLeft, "c".to_uppercase().as_str())),
+            ("xbcdy", of(Became::AsLeft, "c")),
+            ("aBcDe", of(Became::AsLeft, "c")),
+            ("abxde", of(Became::Edited, "x")),
+            ("abcxde", of(Became::Edited, "cx")),
+            ("abxcde", of(Became::Edited, "xc")),
+            ("abde", of(Became::Edited, "")),
+            ("aBxDe", of(Became::Edited, "x")),
+            ("axcde", of(Became::Beside, "xc")),
+            ("axyde", of(Became::Edited, "xy")),
+            ("", of(Became::Edited, "")),
+        ] {
+            assert_eq!(is("abcde", 2..3, now), came, "{now}");
+        }
+        // Where the project took lines out, nothing stands there.
+        assert_eq!(is("abde", 2..2, "abde"), of(Became::AsLeft, ""));
+        assert_eq!(is("abde", 2..2, "abxde"), of(Became::Edited, "x"));
+        assert_eq!(is("abde", 2..2, "axde"), of(Became::Beside, "x"));
+        assert_eq!(is("ab", 0..0, "xab"), of(Became::Edited, "x"));
     }
 
     /// A longest common sequence, held to the plain table of all lengths.

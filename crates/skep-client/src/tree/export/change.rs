@@ -119,7 +119,7 @@ impl Run<'_> {
                 let later = self.later(&found, reader).map_err(read)?;
                 let typed = &self.answer.typed;
                 let path_of = |file: &str| found.state.names().of(file).map_or_else(|| file.to_string(), |named| shown(named.path.as_bytes()));
-                let said = LeftOut::of(reader, &kept, later.as_ref()).map(|left| left.said(change, path_of, &typed.moves(change, tree), typed.settings())).unwrap_or_default();
+                let said = LeftOut::of(reader, &kept, later.as_ref()).map(|left| left.said(change, path_of, &typed.moves(change, tree), Some(&typed.mends(change, tree)), typed.settings())).unwrap_or_default();
                 return Err((Stop::Refused { said: [vec!["Nothing is written of a change that is not whole, and the folder is as it was.".to_string()], said].concat(), paths: Vec::new() }, false));
             }
             Err(NotWhole::Moving) => return Err((self.edited_meanwhile(Vec::new()), false)),

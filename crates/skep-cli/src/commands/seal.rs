@@ -327,7 +327,7 @@ fn not_foreseen(reading: &Reading, reader: &Reader<'_>, within: &In, no: NotFore
         NotForeseen::TooMuch { what, holds, takes } => refused(format!("a seal would refuse the change {change}, since it needs more than one publication, and a seal in several is not built yet: it has {holds} {what}, and one publication takes {takes}. What can be done is to make the change in parts, each a change of its own."), json!({"is": "needs_several_publications", "holds": holds, "takes": takes})),
         NotForeseen::Title(NoTitle::Unknown(fault)) => refused(format!("the title of the change {change} is not one that this build reads: {fault}."), json!({"is": "no_title"})),
         NotForeseen::Title(NoTitle::NotThere { address }) => refused(format!("a seal would refuse the change {change}, since its title is gone: its document says that it stands at {address}, and the board has no words there."), json!({"is": "no_title"})),
-        NotForeseen::LeftOut => refused(format!("a seal takes no change that is not whole, and a move left something out of the change {change}. `{}` names it.", within.line(reading, "change mend", "", "")), json!({"is": "not_whole"})),
+        NotForeseen::LeftOut => refused(format!("a seal takes no change that is not whole, and a move left something out of the change {change}. `{}` shows it, and how it is settled.", within.line(reading, "change mend", "", "")), json!({"is": "not_whole"})),
         NotForeseen::Moved => refused(format!("the change {change} was edited while it was read, so nothing is told of it. The same line can be typed again."), json!({"is": "moved"})),
         NotForeseen::Refused(refusal) => reading.refused(reader, refusal),
     }

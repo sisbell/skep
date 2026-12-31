@@ -89,7 +89,7 @@ pub(super) fn of_a_change(board: &Board, token: &Token, account: &str, draft: &s
         Ok(Some((FileDraft { change, file, path, has_left_out, .. }, project))) => {
             let mends = format!("skep change mend --change {change} --tree {project}{words}");
             let name = path.as_ref().map_or_else(|| file.clone(), |path| named(path.as_bytes()));
-            let said = format!("{draft} is the draft of {name} in the change {change}, which is NOT whole now: it does not count what was written here by the draft's own address, and no line typed again makes it. `{mends}` shows what is in doubt, and gives the line that counts it.{}", if has_left_out { " A move left something out of the change too, which that line names, and what was written here closes the way back from it." } else { "" });
+            let said = format!("{draft} is the draft of {name} in the change {change}, which is NOT whole now: it does not count what was written here by the draft's own address, and no line typed again makes it. `{mends}` shows what is in doubt, and gives the line that counts it.{}", if has_left_out { " A move left something out of the change too, which that line shows, and what was written here closes the way back from it." } else { "" });
             Some(OfAChange { said, facts: json!({"change": change, "path": path, "document": file, "whole": false, "mend": mends}) })
         }
         Err(why) => Some(OfAChange { said: format!("Whether {draft} is the draft of a file in a change of a project, which would then not be whole now, is not known: {why}."), facts: Value::Null }),

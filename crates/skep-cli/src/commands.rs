@@ -82,6 +82,7 @@ mod keygen;
 mod list_tree;
 mod mend;
 mod merge;
+mod places;
 mod read_lines;
 mod reading;
 mod recover;

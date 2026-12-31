@@ -12,7 +12,7 @@
 //! - a request that was let by after the act, the close of its session, changes nothing.
 
 use std::fs;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -21,13 +21,16 @@ use skep_client::dial::PlainHttp;
 use skep_client::Origin;
 use skepd::Skepd;
 
-use crate::change::{begun, new, project};
+use crate::change::{begun, head, lines_of, new, project};
+use crate::changing::cut;
 use crate::common::{on_a_terminal_typing, origin, s, shell_word, skep, spawn_behind_a_door, Passing, Run};
-use crate::hire::agent_keygen;
 use crate::handing_in::sealed_at;
-use crate::import::{document_of, op_of, Stand};
+use crate::hire::agent_keygen;
+use crate::import::{document_of, op_of, typed as typed_in, Stand};
 use crate::judging::{agent, Agent};
+use crate::mending::dropped_before;
 use crate::merge::Rig;
+use crate::updating::with_two_places;
 
 /// The writes that the commands send.
 const WRITES: [&str; 14] =
@@ -120,7 +123,7 @@ fn holds(what: &str, run: &Run, seen: &Seen, n: usize, met: Met, before: u64, af
     assert!(!in_doubt || [0, 3].contains(&run.code), "{what}: nobody answered a write, and the run ended {}: {}", run.code, run.err);
     if (moved || in_doubt) && run.code == 3 {
         let published = if seen.in_public.load(Ordering::SeqCst) { "othing was published" } else { "never landed" };
-        for untrue in ["othing was written", "othing was changed", "othing was sent", published, "never landed", "the board refused"] {
+        for untrue in ["othing was written", "othing was settled", "othing was changed", "othing was sent", published, "never landed", "the board refused"] {
             assert!(!said.contains(untrue), "{what}: `{untrue}`, and the board went from {before} to {after}, by a write with no answer {in_doubt}: {}", run.err);
         }
     }
@@ -315,6 +318,58 @@ fn a_word_on_a_change() {
 #[test]
 fn a_first_word_on_a_change() {
     over_a_change_handed_in("a first judge", &EACH, true, true);
+}
+
+/// The line of `shown`, an answer of `change mend`, that settles a.txt by `word`, to be run.
+fn settles(stand: &Stand, shown: &Run, word: &str) -> Box<dyn FnOnce() -> Run> {
+    let line = lines_of(&shown.err).into_iter().find(|line| line.starts_with("skep change mend") && line.contains(&format!(" {word} a.txt "))).unwrap_or_else(|| panic!("{word}: {shown:?}"));
+    let at = stand.dir.path().to_path_buf();
+    Box::new(move || typed_in(&line, &at, &[]))
+}
+
+/// What a move left out is settled by one write. The line reads much, so its connection is
+/// broken at each request in one way, and in the others at the write alone.
+#[test]
+fn a_place_that_is_settled() {
+    let ready = || {
+        let (made, ..) = with_two_places();
+        let left_out_at = head(&made.stand);
+        (made, left_out_at)
+    };
+    for (mets, writes) in [(&[Met::Lost][..], false), (&[Met::AnswerLost, Met::Halted, Met::HaltedAfter], true)] {
+        sweeps("change mend --keep", mets, writes, ready, |(made, _), judge| made.stand.under(judge), |(made, _)| made.stand._daemon.port(), |(made, left_out_at), _| {
+            if made.change_as_kept(&made.change).document().places.is_empty() {
+                assert_eq!(line(&made.stand, &["restore", &made.change, "--at", &left_out_at.to_string()])().code, 0);
+            }
+            settles(&made.stand, &made.on(&made.change, &["change", "mend"]), "--keep")
+        }, false);
+    }
+}
+
+/// A file is made again by two writes, where the board no longer keeps it as the change had
+/// it: a draft, and the change's document, which names it.
+#[test]
+fn a_file_that_is_made_again() {
+    let ready = || {
+        let made = crate::changing::Made::new();
+        (made, Arc::new(AtomicU64::new(0)))
+    };
+    sweeps("change mend --anew", &EACH, false, ready, |(made, floor), mut judge| {
+        let floor = Arc::clone(floor);
+        made.stand.under(move |line, body| dropped_before(floor.load(Ordering::SeqCst), line, body).unwrap_or_else(|| judge(line, body)));
+    }, |(made, _)| made.stand._daemon.port(), |(made, floor), _| {
+        if made.is_whole(&made.change) {
+            floor.store(0, Ordering::SeqCst);
+            assert_eq!(made.edit(&made.change, "a.txt", "red", "blue").code, 0);
+            cut(&made.stand, 3, false);
+            assert_eq!(made.edit(&made.change, "a.txt", "grey", "pink").code, 3);
+            made.stand.under(|_, _| Passing::On);
+            floor.store(head(&made.stand), Ordering::SeqCst);
+            let floor = Arc::clone(floor);
+            made.stand.under(move |line, body| dropped_before(floor.load(Ordering::SeqCst), line, body).unwrap_or(Passing::On));
+        }
+        settles(&made.stand, &made.on(&made.change, &["change", "mend"]), "--anew")
+    }, false);
 }
 
 /// The merges: published, into a draft, and each taken back.

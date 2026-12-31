@@ -21,8 +21,8 @@
 //! that keeps it from being so (CODE-ORGANIZATION-1125), and what gets on: the line of a
 //! stopped edit, typed again, and then `skep change mend` (`mend`); or that one alone,
 //! where no such line finishes anything. Ahead of that, what a move left out of it, that
-//! no mark stands in the file, and the way back (`skep_client::change::back`,
-//! CHANGE-SETS-1428, CHANGE-SETS-1430). That the project has another
+//! no mark stands in the file, the line that shows and settles each place, and the way back
+//! (`skep_client::change::back`, CHANGE-SETS-1428, CHANGE-SETS-1430). That the project has another
 //! state by now, with the files shown that are another there (CODE-ORGANIZATION-1141) and
 //! the line that moves the change; and that the folder shows another state. Where the change holds something that
 //! this build does not know, nothing is written and nothing is shown
@@ -205,8 +205,14 @@ impl In {
 
     /// Returns what is said where a move left something out of the change.
     pub(super) fn left_out(&self, reading: &Reading) -> Vec<String> {
+        self.left_out_beside(reading, Some(&self.line(reading, "change mend", "", "")))
+    }
+
+    /// Returns the same with `mends` for the line that shows and settles each place, `None`
+    /// where the answer is that line's own.
+    pub(super) fn left_out_beside(&self, reading: &Reading, mends: Option<&str>) -> Vec<String> {
         let moves = self.line(reading, "change update", "", "");
-        self.left.as_ref().map(|left| left.said(self.change(), |document| self.path_of(reading, document), &moves, &reading.settings)).unwrap_or_default()
+        self.left.as_ref().map(|left| left.said(self.change(), |document| self.path_of(reading, document), &moves, mends, &reading.settings)).unwrap_or_default()
     }
 
     /// Returns what gets the change to the state `later`, the project's current one: the line
@@ -258,7 +264,7 @@ impl In {
         let not_whole: Vec<Value> = self.looks.iter().map(|look| doubtful(look, self.found.state.names().of(&look.doubt.file.file))).collect();
         let all = joined(joined(facts(&self.found, position), reading.of_the_folder()), json!({"change": self.change(), "whole": self.is_whole(), "not_whole": not_whole}));
         let Some(left) = &self.left else { return all };
-        let place = |place: &Place| json!({"path": self.found.state.names().of(&place.file).map(|file| &file.path), "document": place.file, "kind": place.kind.word(), "over": place.state, "older_draft": place.draft, "copy": place.copy.0, "copies": place.copy.1, "addresses": super::update::addresses(place)});
+        let place = |place: &Place| json!({"path": self.found.state.names().of(&place.file).map(|file| &file.path), "document": place.file, "kind": place.kind.word(), "over": place.state, "older_draft": place.draft, "copy": place.copy.0, "copies": place.copy.1, "addresses": super::places::addresses(place)});
         joined(all, json!({"left_out": {"places": left.places.iter().map(place).collect::<Vec<_>>(), "back": left.open().map(|back| back.line(self.change(), &reading.settings)), "a_mark_in_the_file": false}}))
     }
 

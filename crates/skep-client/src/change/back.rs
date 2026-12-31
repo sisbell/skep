@@ -11,6 +11,10 @@
 //! ([`way_back`]). So the way back can be given again by whoever has lost the answer that
 //! gave it, for as long as the board keeps that state.
 //!
+//! **A word that was taken back closes nothing.** Where the document's last write put it
+//! back to just what the move had made of it, as after a `change mend --keep` that was
+//! taken back, the move is looked for behind that write, and the line takes back all of it.
+//!
 //! **Closed by an edit** ([`Closed::Edited`]). An edit that the change counts is a write of
 //! the document, and then the move is its last one no more. One that it does not count yet,
 //! as where a line was stopped or a draft was edited by its own address, stands in a draft
@@ -18,9 +22,11 @@
 //! ([`takes_back`]): the edit would else be out of the change with nobody told.
 //!
 //! **What a move left out** ([`LeftOut`]) keeps the change from being written out, moved
-//! and sealed until it is settled (CODE-ORGANIZATION-1127), and no command of this build
-//! settles it. Whoever is told of it is told that, and first of all the way back, while
-//! that is open: an edit closes it.
+//! and sealed until it is settled (CODE-ORGANIZATION-1127). Whoever is told of it is told
+//! that, with the line that shows each place and settles it. The way back is said beside
+//! that, while it is open, for an edit closes it; and ahead of it where the project has
+//! moved once more, since a place would else be settled over a state that is past
+//! (CHANGE-SETS-1430).
 
 use std::collections::BTreeMap;
 
@@ -31,6 +37,7 @@ use crate::tree::typed::Settings;
 use crate::unsealed::values_of;
 
 use super::document::{Document, Place};
+use super::doubt::{writes, MOST};
 use super::{doubts, read, Doubt, Kept, Unread};
 
 /// Where a move of a change is taken back to.
@@ -105,10 +112,13 @@ pub(super) fn written_at(reader: &Reader<'_>, kept: &Kept) -> Result<Option<u64>
 }
 
 /// Finds the way back from the last move of the change `kept`: where that is the last write
-/// of its document, and no draft of it was written in since.
+/// of its document, or all that was written in it since is taken back, and no draft of it
+/// was written in since.
 ///
 /// **Cost.** One `doc_metadata` for the document, one for each 4,096 drafts, and three reads
-/// of the document as it stood before.
+/// of the document as it stood before. Of a change that a move left something out of, where
+/// its document's last write was no move, a walk of the feed over the document, and six such
+/// reads for each of its last [`MOST`] writes since a draft was written.
 ///
 /// # Errors
 ///
@@ -121,9 +131,30 @@ pub fn way_back(reader: &Reader<'_>, kept: &Kept) -> Result<Result<Back, Closed>
     let Some(at) = ahead_of(reader, &kept.address, as_of)? else { return Ok(Err(Closed::NotKept)) };
     Ok(match stood(reader, &kept.address, at)? {
         None => Err(Closed::NotKept),
-        Some(before) if before.state == kept.document.state => Err(Closed::Edited),
+        Some(before) if before.state == kept.document.state => return behind(reader, kept, as_of),
         Some(before) => Ok(Back { at, as_of, state: before.state }),
     })
+}
+
+/// Finds the way back where the document's last write, at `as_of`, was no move: from the
+/// move behind which it stood as it stands now.
+fn behind(reader: &Reader<'_>, kept: &Kept, as_of: u64) -> Result<Result<Back, Closed>, Refusal> {
+    if !kept.has_left_out() {
+        return Ok(Err(Closed::Edited));
+    }
+    // An edit that the change counts stands ahead of the write that counts it, so a move
+    // that this very document is of came behind them all.
+    let since = kept.document.files.iter().map(|file| file.position).max().unwrap_or_default();
+    for write in writes(reader, &kept.address, since)?.iter().rev().filter(|write| write.at < as_of).take(MOST) {
+        if stood(reader, &kept.address, write.at)?.as_ref() != Some(&kept.document) {
+            continue;
+        }
+        let Some(at) = ahead_of(reader, &kept.address, write.at)? else { return Ok(Err(Closed::NotKept)) };
+        if let Some(before) = stood(reader, &kept.address, at)?.filter(|before| before.state != kept.document.state) {
+            return Ok(Ok(Back { at, as_of, state: before.state }));
+        }
+    }
+    Ok(Err(Closed::Edited))
 }
 
 // ── the line itself ───────────────────────────────────────────────────────
@@ -211,30 +242,43 @@ impl LeftOut {
         self.back.as_ref().ok().and_then(|back| back.as_ref().ok())
     }
 
+    /// Returns whether the way back comes first: the project has moved once more, and the
+    /// move can still be taken back (CHANGE-SETS-1430).
+    pub fn is_back_first(&self) -> bool {
+        self.later.is_some() && self.open().is_some()
+    }
+
     /// Says all of it of the change at `change`: that it is not whole, and where; and then
     /// what gets on. `path_of` spells a file by its document, `moves` is the line that moves
-    /// the change, and `settings` stand behind each line.
-    pub fn said(&self, change: &str, path_of: impl Fn(&str) -> String, moves: &str, settings: &Settings) -> Vec<String> {
+    /// the change, `mends` the one that shows and settles each place, `None` where that is
+    /// the line that says this, and `settings` stand behind each line.
+    pub fn said(&self, change: &str, path_of: impl Fn(&str) -> String, moves: &str, mends: Option<&str>, settings: &Settings) -> Vec<String> {
         let files = self.files();
         let places = |n: usize| if n == 1 { "1 place".to_string() } else { format!("{n} places") };
         let each: Vec<String> = files.iter().map(|(file, (count, _))| format!("{} ({})", path_of(file), places(*count))).collect();
         let held: Vec<String> = files.iter().map(|(file, (_, draft))| format!("{draft} holds {}", path_of(file))).collect();
         let what = format!(
-            "The change {change} is NOT whole: as it was moved to the state {}, edits were left out of it at {}, in {}. There the file has the project's lines and not the change's, and no mark stands in it. What was left out stands in the older draft still, as private as before: {}.",
+            "The change {change} is NOT whole: as it was moved to the state {}, edits were left out of it at {}, in {}. There the move gave the file the project's lines and not the change's, and no mark stands in it. What was left out it left in the older draft, as private as before: {}.",
             self.state,
             places(self.places.len()),
             each.join(", "),
             held.join(", ")
         );
-        const NONE: &str = "No command of this build settles such a place";
-        const UNTIL: &str = "Until it is settled the change is neither written out, moved nor sealed.";
+        const UNTIL: &str = "Until each place is settled the change is neither written out, moved nor sealed.";
+        let settles = mends.map(|line| format!(" `{line}` shows each place with both its sides, and gives the line that settles it, once you have made the edit again in the file or mean to drop it.")).unwrap_or_default();
         let on = match (&self.back, &self.later) {
-            (Ok(Ok(back)), None) => format!("{UNTIL} {NONE}, so one way on is left, and it is open only while nothing is edited in the change: `{}` takes the whole move back, and the change is then over {} again, with every edit.", back.line(change, settings), back.state),
-            (Ok(Ok(back)), Some(later)) => format!("The project has come to another state once more, {later}. So first `{}`, which takes the whole move back, while nothing is edited in the change: it is then over {} again, with every edit. And then `{moves}`, which moves it to the newest state from there. {UNTIL} {NONE}.", back.line(change, settings), back.state),
-            (Ok(Err(Closed::Edited)), _) => format!("{UNTIL} {NONE}, and the line that takes the move back is closed, since the change was written in after it. So in this build the change can be edited, compared and read, and no more. Nothing of it is lost."),
-            (Ok(Err(Closed::NotKept)), _) => format!("{UNTIL} {NONE}, and the move cannot be taken back, since the board no longer keeps the change as it stood before it. So in this build the change can be edited, compared and read, and no more. Nothing of it is lost."),
-            (Err(why), _) => format!("{UNTIL} {NONE}. Whether the move can still be taken back was not read ({why})."),
+            (Ok(Ok(back)), None) => format!("{UNTIL}{settles} Or, only while nothing is edited in the change: `{}` takes the whole move back, and the change is then over {} again, with every edit.", back.line(change, settings), back.state),
+            (Ok(Ok(back)), Some(later)) => format!("The project has come to another state once more, {later}. So first `{}`, which takes the whole move back, while nothing is edited in the change: it is then over {} again, with every edit. And then `{moves}`, which moves it to the newest state from there. What is settled before that is settled over a state that is past. {UNTIL}{settles}", back.line(change, settings), back.state),
+            (Ok(Err(Closed::Edited)), _) => format!("{UNTIL}{settles} And the line that takes the move back is closed, since the change was written in after it. Nothing of the change is lost.{}", self.moves_later(moves)),
+            (Ok(Err(Closed::NotKept)), _) => format!("{UNTIL}{settles} The move cannot be taken back, since the board no longer keeps the change as it stood before it. Nothing of the change is lost.{}", self.moves_later(moves)),
+            (Err(why), _) => format!("{UNTIL}{settles} Whether the move can still be taken back was not read ({why}).{}", self.moves_later(moves)),
         };
         vec![what, on]
+    }
+
+    /// Says by what the change gets to the state that the project has by now, where the move
+    /// is not to be taken back.
+    fn moves_later(&self, moves: &str) -> String {
+        self.later.as_ref().map(|later| format!(" The project has come to another state once more, {later}: `{moves}` moves the change there once it is whole.")).unwrap_or_default()
     }
 }

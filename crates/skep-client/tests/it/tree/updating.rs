@@ -16,6 +16,7 @@ use skep_client::change::back::{takes_back, way_back, Closed};
 use skep_client::change::document::{Kind, Place};
 use skep_client::change::edit::{put, Target};
 use skep_client::change::mend::{settle, How};
+use skep_client::change::update::again::{again, Again, Since};
 use skep_client::change::update::{update, Cause, Came, Moved, NotMoved, Row, Shown, Why};
 use skep_client::change::{begin, plan, read as read_change, Kept};
 use skep_client::text::edit::Pair;
@@ -233,6 +234,27 @@ impl Bench {
         causes
     }
 
+    /// The places that are not settled, as they are shown again.
+    fn again(&self) -> Vec<Again> {
+        again(self.rig.board, &self.rig.token, &mut self.reader(), &self.kept(), None).expect("the places")
+    }
+
+    /// Holds what is shown again to what the move showed, while nothing was edited since.
+    #[track_caller]
+    fn shows_again(&self, moved: &[Shown]) {
+        let again = self.again();
+        assert_eq!(again.len(), moved.len());
+        for (again, moved) in again.iter().zip(moved) {
+            assert_eq!((again.shown.as_ref(), &again.since, says(&again.now)), (Ok(moved), &Since::AsLeft, says(&moved.project)));
+        }
+    }
+
+    /// Writes over all that `draft` holds.
+    fn writes_over(&self, draft: &str) {
+        let count = self.rig.metadata(draft)["own_count"].as_str().unwrap().parse().unwrap();
+        self.rig.plain(&frames::edit(draft, &[frames::minted(1, count, "gone")], self.head(), None));
+    }
+
     /// The words at the addresses that the change's document keeps.
     fn at_addresses(&self, spans: &[StoredIspan]) -> String {
         spans.iter().map(|span| {
@@ -344,11 +366,17 @@ fn what_met_is_left_out_run_by_run_and_kept_by_addresses() {
     let moved = bench.moves();
     let kept = bench.kept();
     assert_eq!((moved.places.len(), kept.document().places.len(), kept.has_left_out()), (cases.len(), cases.len(), true));
-    // Whatever a draft holds by then.
-    for draft in &older {
-        let count = bench.rig.metadata(draft)["own_count"].as_str().unwrap().parse().unwrap();
-        bench.rig.plain(&frames::edit(draft, &[frames::minted(1, count, "gone")], bench.head(), None));
-    }
+    bench.shows_again(&moved.places);
+    // Whatever a draft holds by then: what it held is looked for.
+    older.iter().for_each(|draft| bench.writes_over(draft));
+    bench.shows_again(&moved.places);
+    // And where that is out of reach, the change's lines alone have no number.
+    (0..9).for_each(|_| older.iter().for_each(|draft| bench.writes_over(draft)));
+    let unnumbered: Vec<Shown> = moved.places.iter().cloned().map(|mut shown| {
+        shown.change.iter_mut().for_each(|row| row.number = None);
+        shown
+    }).collect();
+    bench.shows_again(&unnumbered);
     for (k, (what, _, _, [before, change, project], now)) in cases.iter().enumerate() {
         let shown: &Shown = &moved.places[k];
         assert_eq!(shown.path, paths[k]);
@@ -372,6 +400,20 @@ fn what_met_is_left_out_run_by_run_and_kept_by_addresses() {
     assert!(matches!(bench.update(), Err(NotMoved { why: Why::NotWhole(_), wrote: false })));
     bench.edits(&paths[0], "five", "5");
     assert_eq!(bench.kept().document().places, places);
+    // An edit elsewhere in the file is none of the place, and one there is.
+    assert_eq!(bench.again()[0].since, Since::AsLeft);
+    bench.edits(&paths[0], "TWO", "2 of them");
+    let again = bench.again();
+    assert_eq!((&again[0].since, says(&again[0].now).as_str(), again[1..].iter().all(|again| again.since == Since::AsLeft)), (&Since::Edited, "2 of them\n", true));
+    bench.edits(&paths[2], "one", "1");
+    assert_eq!(bench.again()[2].since, Since::Beside);
+
+    // One word settles the one file, by one write, and says what it was about.
+    let (before, file) = (bench.head(), places[0].file.clone());
+    let word = |at: u64| settle(bench.rig.board, &bench.rig.token, &bench.reader(), &bench.change, &file, at, How::Keep);
+    let settled = word(before).expect("settled").expect("a place");
+    assert_eq!((settled.left_out, bench.head(), bench.kept().document().places.as_slice()), (vec![places[0].clone()], settled.at, &places[1..]));
+    assert_eq!((word(bench.head()), settled.is), (Ok(None), settled.was));
 }
 
 /// Two runs that one insertion joins are one place; a run whose surroundings stand twice in
@@ -399,6 +441,11 @@ fn runs_that_reach_to_the_same_lines_are_one_place_and_copies_are_told() {
     assert_eq!((copied.place.kind, &copied.stands[..], copied.place.copy), (Kind::Twice, &[(2, 2), (9, 9)][..], (1, 1)));
     assert_eq!((twins.place.kind, &twins.stands[..], twins.place.copy), (Kind::Twice, &[(2, 2), (6, 6)][..], (2, 2)));
     assert_eq!(bench.text(&bench.draft("copied")), "one\ntwo\nthree\nfour\nfive\n6\nseven\none\ntwo\nthree\n");
+    bench.shows_again(&moved.places);
+    (0..10).for_each(|_| moved.places.iter().for_each(|shown| bench.writes_over(&shown.place.draft)));
+    let again: Vec<Shown> = bench.again().into_iter().map(|again| again.shown.expect("shown")).collect();
+    let told = |shown: &[Shown]| shown.iter().map(|shown| (shown.edits, says(&shown.before), says(&shown.change), says(&shown.project), shown.stands.clone(), shown.now_at)).collect::<Vec<_>>();
+    assert_eq!(told(&again), told(&moved.places));
 }
 
 /// Each act since the older state that left other lines at the place is named, in order,
@@ -422,6 +469,7 @@ fn each_act_that_altered_the_place_is_named_in_order() {
     let acts: Vec<_> = place.acts.iter().map(|act| (act.state.as_str(), act.act.clone(), act.only_took_out)).collect();
     assert_eq!(acts, [(taken_out.as_str(), Some(Act::Landing), true), (put_back.as_str(), Some(Act::Undo), false), (unknown.as_str(), Some(Act::Other("a_later_act".to_string())), false)]);
     assert_eq!(says(&place.project), "TWO\n");
+    bench.shows_again(&moved.places);
 }
 
 /// What this build cannot move it names, all of it at once, and nothing is written: a file

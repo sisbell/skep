@@ -66,7 +66,7 @@ const BEGIN: &str = "begin";
 const LATER: [&str; 4] = ["use", "list", "wait", "give-up"];
 
 /// What can be done with a change, each by its line.
-const CAN: &str = "What can be done with one: `skep change new --hidden -m <title>` begins it, `skep edit-text <path>` edits a file in it, `skep diff` shows what it did and `skep read-lines <path>` a file as it has it, `skep export` writes it into a folder, `skep change mend` shows what keeps it from being whole, `skep change update` moves it to the project's newest state, `skep seal -m <summary>` hands it in, and `skep change show <seal>` shows one that was handed in, by the address that `skep seal` gave, to whoever is to judge it. All but the first and the last take `--change <change>`, which can be left out in a folder of the change";
+const CAN: &str = "What can be done with one: `skep change new --hidden -m <title>` begins it, `skep edit-text <path>` edits a file in it, `skep diff` shows what it did and `skep read-lines <path>` a file as it has it, `skep export` writes it into a folder, `skep change mend` shows what keeps it from being whole and settles it, `skep change update` moves it to the project's newest state, `skep seal -m <summary>` hands it in, and `skep change show <seal>` shows one that was handed in, by the address that `skep seal` gave, to whoever is to judge it. All but the first and the last take `--change <change>`, which can be left out in a folder of the change";
 
 /// Begins a change, shows one (`show`), makes one whole (`mend`), or moves one (`update`).
 ///
@@ -254,7 +254,7 @@ fn opened(plan: &Plan) -> Vec<String> {
     let (count, them) = if open.len() == 1 { ("one change".to_string(), "it") } else { (format!("{} changes", open.len()), "them") };
     let mut said = vec![format!("{account} has {count} open on this project already. The new one is another, and holds nothing of {them}:")];
     said.extend(open.iter().map(|Open { address, title }| match title {
-        Ok(title) if left_out.contains(address) => format!("  {address}  {}  (NOT whole: a move left something out of it, which `skep change mend --change {address}` names)", inert(title).0),
+        Ok(title) if left_out.contains(address) => format!("  {address}  {}  (NOT whole: a move left something out of it, which `skep change mend --change {address}` shows)", inert(title).0),
         Ok(title) => format!("  {address}  {}", inert(title).0),
         Err(NoTitle::Unknown(fault)) => format!("  {address}  is not read by this build, which writes nothing in it: {fault}. A build of skep that knows this can go on with it."),
         Err(NoTitle::NotThere { address: at }) => format!("  {address}  has no title that can be read: its document says that it stands at {at}"),

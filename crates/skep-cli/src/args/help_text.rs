@@ -640,10 +640,10 @@ usage: skep <command> [flags]
                project's state has it, with no edit of the change's; what was
                edited stays in a private draft, which is named. Where the board
                still keeps it, --anew is refused
-               Where a move left something out of the change it names each file,
-               with the draft that still holds what was left out, and the line
-               that takes the move back. It settles none of it, and no --keep
-               makes it be forgotten
+               Where a move left something out it shows each place again, with
+               what the file has there now. Make the edit again by edit-text or
+               drop it: --keep settles each place of the file, says which edits
+               it drops, and gives the line that takes that word back
                skep change update, in the folder of the change or with --change
                <change>, moves a change of yours to its project's newest state.
                Your edits are laid over the files as they are there, each word
@@ -657,8 +657,8 @@ usage: skep <command> [flags]
                lines as they were, as the change has them and as the project
                has them, whose each side is and what the project did there. It
                ends 3. The change is then not whole: it is neither written out,
-               moved nor sealed. No command of this build settles such a place,
-               so the way on is back, by the line that it gives
+               moved nor sealed. skep change mend shows each place again, and
+               settles it. The way back is the line that the move gives
                That line, a skep restore of the change's own document, takes the
                whole move back. It writes nothing where anything was edited in
                the change since, and works as long as the board keeps the older

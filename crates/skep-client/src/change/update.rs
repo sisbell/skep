@@ -11,7 +11,8 @@
 //! **What does not** is left out run by run, and the change's document names each place
 //! ([`Place`], CODE-ORGANIZATION-1139, CHANGE-SETS-1067). It is shown with what stood there
 //! before, with both sides, and with each act of the project that altered it ([`Shown`],
-//! CHANGE-SETS-1062, CHANGE-SETS-1063).
+//! CHANGE-SETS-1062, CHANGE-SETS-1063); and so it is again, from that document, for as long
+//! as its maker has not settled it (the module [`again`]).
 //!
 //! **What stops it** ([`Cause`]), with nothing written: a file that the current state no
 //! longer has, or has under another name; a change of which something has landed; and
@@ -60,6 +61,7 @@ use crate::tree::names::{Entry, File as Named};
 use crate::tree::read::{Act, Asked, Found, Reader, Refusal};
 use crate::tree::source::class::is_text;
 
+pub mod again;
 mod lines;
 
 use lines::{altered, cut, laid, spans_of, From as Comes, Known, Line, Numbers, Out, TooAlike};
@@ -126,8 +128,8 @@ pub struct FileMoved {
 /// A line as it is shown: its number in its text, and its bytes with the line end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    /// Its number, from 1.
-    pub number: u64,
+    /// Its number, from 1; `None` where the text that it stood in is not to be had.
+    pub number: Option<u64>,
     /// Its bytes.
     pub words: Vec<u8>,
 }
@@ -339,7 +341,7 @@ struct Side {
 
 impl Side {
     fn rows(&self, range: std::ops::Range<usize>) -> Vec<Row> {
-        range.map(|k| Row { number: k as u64 + 1, words: self.bytes[self.lines[k].at.clone()].to_vec() }).collect()
+        range.map(|k| Row { number: Some(k as u64 + 1), words: self.bytes[self.lines[k].at.clone()].to_vec() }).collect()
     }
 }
 
@@ -354,6 +356,8 @@ struct Over<'f> {
     lines: Vec<Comes>,
     along: usize,
     out: Vec<Out>,
+    /// Whether the change's side is a text that it had, and no more than lines of one.
+    is_numbered: bool,
 }
 
 impl Over<'_> {
@@ -390,7 +394,10 @@ impl Over<'_> {
         // Where the project's line `k` stands in the file as it is now.
         let now = |k: usize| self.lines.iter().position(|line| *line == Comes::Project(k)).map(number);
         let now_at = if out.project.is_empty() { out.project.start.checked_sub(1).and_then(now).map_or(1, |above| above + 1) } else { now(out.project.start).unwrap_or(number(out.project.start)) };
-        let (change_rows, project_rows) = (change.rows(out.change.clone()), project.rows(out.project.clone()));
+        let (mut change_rows, project_rows) = (change.rows(out.change.clone()), project.rows(out.project.clone()));
+        if !self.is_numbered {
+            change_rows.iter_mut().for_each(|row| row.number = None);
+        }
         let words = |rows: &[Row]| rows.iter().flat_map(|row| row.words.clone()).collect::<Vec<u8>>();
         Shown {
             place: self.place(out, state),
@@ -484,7 +491,7 @@ impl Run<'_> {
         if !kept.since(&reader)?.is_nothing() {
             return Ok(None);
         }
-        let (now, at) = match kept.moves_to(self.board, self.token, next.clone()) {
+        let (now, at) = match kept.becomes(self.board, self.token, next.clone()) {
             Ok(now) => (now.clone(), Some(now.as_of)),
             Err(NotEntered::Moved) => return Ok(None),
             Err(NotEntered::Fault(fault)) => return Err(Why::Unread(Unread::Unknown(fault))),
@@ -580,7 +587,7 @@ impl Run<'_> {
             Ok(laid) => laid,
             Err(TooAlike) => return Ok(Laying::Not("the same lines stand in it too many times over for its edits to be placed".to_string())),
         };
-        let over = Over { own, new, versions, sides, lines: laid.lines, along: laid.along, out: laid.out };
+        let over = Over { own, new, versions, sides, lines: laid.lines, along: laid.along, out: laid.out, is_numbered: true };
         let pieces = over.spans().len();
         if pieces > MAX_WIRE_ISPANS {
             return Ok(Laying::Not(format!("it would be put together from {pieces} pieces, and one draft takes {MAX_WIRE_ISPANS} at most")));
@@ -590,9 +597,9 @@ impl Run<'_> {
 
     /// Reads a text with where each word of it comes from; `None` where a draft moved
     /// meanwhile, and the inner error why it is no text of lines, as a clause.
-    fn side(&self, address: &str) -> Result<Result<Option<Side>, String>, Why> {
+    fn side(&self, address: &str) -> Result<Result<Option<Side>, String>, Refusal> {
         let asks = Asks { board: self.board, token: self.token, at: None };
-        let text = match draft::read(&asks, address)? {
+        let text = match draft::read(&asks, address).map_err(Refusal::Halt)? {
             Ok(read) => read.text,
             Err(answer) if answer.value["cause"] == "arrangement_moved" => return Ok(Ok(None)),
             Err(answer) => return Ok(Err(cause_of(&answer))),
@@ -603,8 +610,8 @@ impl Run<'_> {
         if !is_text(&text.bytes) {
             return Ok(Err("it is no text".to_string()));
         }
-        let image = match image(&asks, address, address)? {
-            Ok((image, _)) => image,
+        let image: Vec<StoredIspan> = match image(&asks, address, address).map_err(Refusal::Halt)? {
+            Ok((image, _)) => image.ispans().iter().map(|ispan| StoredIspan { chain: ispan.prefix.clone(), first: ispan.first, width: ispan.width }).collect(),
             Err(answer) => return Ok(Err(cause_of(&answer))),
         };
         Ok(Ok(cut(&text.bytes, &image).map(|lines| Side { bytes: text.bytes, lines })))
@@ -659,7 +666,7 @@ fn since(reader: &mut Reader<'_>, old: &Found, current: &Found) -> Result<Vec<cr
 
 /// Returns for each place of `over`, in their order, the acts that altered it since the
 /// state `old` (CHANGE-SETS-1063).
-fn acts_on(run: &Run<'_>, reader: &mut Reader<'_>, old: &Found, current: &Found, over: &[Over<'_>]) -> Result<Vec<Vec<ActOn>>, Why> {
+fn acts_on(run: &Run<'_>, reader: &mut Reader<'_>, old: &Found, current: &Found, over: &[Over<'_>]) -> Result<Vec<Vec<ActOn>>, Refusal> {
     if over.iter().all(|file| file.out.is_empty()) {
         return Ok(Vec::new());
     }

@@ -152,14 +152,14 @@ fn typed_by(reader: &Reader<'_>, kept: &Kept, at: u64) -> Result<Option<(String,
 }
 
 /// A write of a draft, as the change feed has it.
-struct Wrote {
-    at: u64,
+pub(super) struct Wrote {
+    pub(super) at: u64,
     time: Option<u64>,
 }
 
 /// Reads the writes of `draft` past `since`, in their order: none where the feed does not
 /// go back so far.
-fn writes(reader: &Reader<'_>, draft: &str, since: u64) -> Result<Vec<Wrote>, Refusal> {
+pub(super) fn writes(reader: &Reader<'_>, draft: &str, since: u64) -> Result<Vec<Wrote>, Refusal> {
     let mut wrote = Vec::new();
     let walked = reader.feed_after(&ChangesQuery { since, under: Some(draft), drafts: true, limit: None }, |row: &Value| {
         let is_one = row["op"].as_str().is_some_and(|op| op == MADE || WRITES.contains(&op));
@@ -170,7 +170,7 @@ fn writes(reader: &Reader<'_>, draft: &str, since: u64) -> Result<Vec<Wrote>, Re
 
 /// The words of a draft by their addresses: each run's address but its last part, the
 /// first of that, and how many.
-type Spans = Vec<(String, u64, u64)>;
+pub(super) type Spans = Vec<(String, u64, u64)>;
 
 /// Why an image did not come: the board's own refusal, or that the position is not kept,
 /// with the oldest that is.
@@ -181,7 +181,7 @@ enum NoImage {
 
 /// Reads which words `draft` holds, now or as it stood at `at`; the inner error is that
 /// the board keeps no such state, with the oldest that it keeps.
-fn image(reader: &Reader<'_>, draft: &str, at: Option<u64>) -> Result<Result<Spans, Option<u64>>, Refusal> {
+pub(super) fn image(reader: &Reader<'_>, draft: &str, at: Option<u64>) -> Result<Result<Spans, Option<u64>>, Refusal> {
     let read = paged_image(&frames::image(draft, 1, WHOLE_CONTENT), |frame, page_at| match at.or(page_at) {
         None => reader.op(frame).map_err(NoImage::Refused),
         Some(at) => match reader.op_at(at, frame).map_err(NoImage::Refused)? {

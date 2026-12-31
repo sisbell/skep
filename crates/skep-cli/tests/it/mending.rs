@@ -224,12 +224,15 @@ fn a_word_holds_for_what_its_giver_saw() {
     assert!(run.code == 0 && run.out.starts_with("kept src/b.txt "), "{run:?}");
 }
 
+/// The answer to a request for a state older than `floor`, of a board that keeps none.
+pub fn dropped_before(floor: u64, line: &str, body: &[u8]) -> Option<Passing> {
+    let is_older = || serde_json::from_slice::<Value>(body).is_ok_and(|asked| asked["at"].as_u64().is_some_and(|at| at < floor));
+    (line.starts_with("POST /op-at ") && is_older()).then(|| Passing::Answered(410, format!(r#"{{"error":"history_reclaimed","floor":{floor}}}"#)))
+}
+
 /// Lets the board answer for no state older than `floor`.
 fn keeps_from(made: &Made, floor: u64) {
-    made.stand.under(move |line, body| {
-        let is_older = || serde_json::from_slice::<Value>(body).is_ok_and(|asked| asked["at"].as_u64().is_some_and(|at| at < floor));
-        if line.starts_with("POST /op-at ") && is_older() { Passing::Answered(410, format!(r#"{{"error":"history_reclaimed","floor":{floor}}}"#)) } else { Passing::On }
-    });
+    made.stand.under(move |line, body| dropped_before(floor, line, body).unwrap_or(Passing::On));
 }
 
 /// Where the board no longer keeps the older text it says so, and gives the two ways that

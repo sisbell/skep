@@ -237,7 +237,7 @@ use skep_address::Address;
 
 use crate::address::{account_of, parse_address};
 use crate::board::answers::{self, ImageIspan, LinkValue};
-use crate::board::frames::{self, Slot, REGISTRY_DOCUMENT, T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_EXECUTABLE, T_FIXES, T_FOUND_WHILE, T_GRANT, T_HELD_REMOVAL, T_MARKS, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
+use crate::board::frames::{self, Slot, REGISTRY_DOCUMENT, T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_EXECUTABLE, T_FIXES, T_FOUND_WHILE, T_GRANT, T_HELD_REMOVAL, T_JUDGMENT, T_MARKS, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{T_CLAIM, T_ENROLL, T_RETIRE, T_RETRACTION, T_SUPERSEDES};
 use crate::unsealed::{refuse, Goes, Passage};
 
@@ -1764,9 +1764,12 @@ pub(crate) fn windows_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, 
 /// and the seven a file tree writes in itself: its designation (`3.28`), its
 /// snapshots and their pieces (`3.31.1`, `3.31.2`), its names (`3.27.1`,
 /// `3.27.2.1`, `3.27.3`) and its title (`3.100`), a copy of any of which
-/// would stand in a document that is no tree — and the edition class with its
-/// subtypes. The title is judged by its type alone, so a title link a person
-/// made is no candidate either. The code-link family is
+/// would stand in a document that is no tree — and two classes with their subtypes: the
+/// edition's, and a judgment's (`3.63.8`), by whatever kind and also where the slot names
+/// one twice, as the board keeps it. A judgment in public stays for good and can keep a
+/// change out, so one goes out by the act that asks its writer for just that, and a
+/// private one stays where it is (CHANGE-SETS-1087). The title is judged by its type
+/// alone, so a title link a person made is no candidate either. The code-link family is
 /// matched kind by kind, never by its prefix `3.63`: its `tests`, `explains`
 /// and `guides` are authored links the offer carries (commons-map decision
 /// 11 (g)).
@@ -1797,6 +1800,10 @@ pub fn is_record_class(value: &LinkValue) -> bool {
         T_TITLE,
     ];
     if exact.iter().any(|t| value.typed_exactly(t)) {
+        return true;
+    }
+    let is_a_judgments = |kind: &crate::board::LinkSpan| kind.start.strip_prefix(T_JUDGMENT).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+    if !value.ty.is_empty() && value.ty.iter().all(is_a_judgments) {
         return true;
     }
     value.ty.len() == 1 && value.ty[0].is_unit() && (value.ty[0].start == T_EDITION || value.ty[0].start.starts_with(&format!("{T_EDITION}.")))

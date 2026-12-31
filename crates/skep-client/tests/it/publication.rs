@@ -372,6 +372,25 @@ fn send_and_drop(port: u16, token: &Token, frame: &Value) {
     stream.flush().unwrap();
 }
 
+/// A judgment that somebody keeps in private is offered to no publication, though its words
+/// go out: a judgment that is public stays for good and can keep a change out, so it takes
+/// an act that asks its writer for just that (CHANGE-SETS-1087).
+#[test]
+fn a_private_judgment_is_offered_to_no_publication() {
+    let (dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
+    let seeded = seed(board, &session, &device, &bare_token, &dir.path().join("anchors"));
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
+    let mut kept = Vec::new();
+    for kind in ["", ".1", ".2", ".3", ".4"] {
+        let frame = frames::make_link_spec(&seeded.d, &[(&seeded.d, 1, 4)], &[&seeded.e1], &format!("{}{kind}", frames::T_JUDGMENT), None);
+        let Answer::Document(answer) = board.op(Some(&bare_token), &frame).expect("an answer") else { panic!("closed") };
+        kept.push(acked_addr(&answer).unwrap_or_else(|| panic!("{answer}")).to_string());
+    }
+    let en = enumerate(&p, &inputs(&seeded)).expect("enumerated");
+    let all: Vec<String> = en.candidates.iter().map(|candidate| candidate.link.to_string()).collect();
+    assert!(all.contains(&seeded.cite_d) && kept.iter().all(|link| !all.contains(link)), "{kept:?}: {all:?}");
+}
+
 /// THE WHOLE COMPOSITION on the daemon: THE FIRST GATE — the enumeration
 /// equals the daemon's own filter over the same spans, the sub-account's
 /// link dropped off its address — the panel's rows in order with the

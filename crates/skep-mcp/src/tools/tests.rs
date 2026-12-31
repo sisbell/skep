@@ -1239,6 +1239,16 @@ fn a_secret_in_the_words_is_reported_first_in_the_cards_the_references_and_the_h
     assert!(merging.contains("report it first to the person who answers for you (PUBLISHING)") && merging.contains(&arm), "{merging}");
 }
 
+/// Checks that a landing is told to name its merge, on the card, in the schema and in
+/// the help (PUB-2908).
+#[test]
+fn a_landing_is_told_to_name_the_merge_it_was_shown() {
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    for said in [card(&catalog, "merge_land"), reference(&catalog, "merge_land"), topic(&catalog, "MERGING")] {
+        assert!(said.contains("into") && said.contains("as_of") && said.contains("which_merge"), "{said}");
+    }
+}
+
 /// Each short card says what an agent needs first.
 ///
 /// Each card holds, itself, the tokens an agent acts on before it reads any

@@ -75,6 +75,7 @@ mod held;
 mod history;
 mod merge;
 mod modes;
+mod named;
 mod publication;
 /// The daemon suite's own: a fresh board whose registry is seeded already.
 #[path = "../../../skepd/tests/it/common/seeded.rs"]

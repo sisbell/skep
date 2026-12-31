@@ -590,8 +590,10 @@ impl Shell {
             }
         }
         let mut keep = json!({"as_of": doing.as_of, "resolutions": {"$gap": "$answer"}});
-        if let Some(statement) = doing.statement {
-            keep["statement"] = json!(statement);
+        match doing.statement {
+            Some(statement) => keep["statement"] = json!(statement),
+            // A landing names the draft that its merge stands in (PUB-2908).
+            None => keep["into"] = json!(doing.draft.to_string()),
         }
         let mut how = Map::new();
         if let Some(again) = again {

@@ -108,6 +108,7 @@ impl Shell {
         self.tell_unsettled(session, signed, &key, doing, came.clone(), &mut extra)?;
         let answer = report_json(&merged, &form, "landed", extra);
         let composition = Composition { session: session.reference.clone(), form, merged: came.merged, into: into.clone(), at: Some(position), given: Given::default(), sent: false };
+        self.merges.asked.told(&key, &composition, &answer);
         self.merges.stand_over(key, composition, over);
         Ok(answer)
     }
@@ -180,7 +181,7 @@ impl Shell {
         let (merged, not_taken) = self.as_published(session, key, &came, given, &by_the_words)?;
         // What was typed into the draft since is in no version yet.
         let lacks = gate::lacking(&session.board, Some(&session.token), into, &member).map_err(|r| self.merge_refusal(session, r))?;
-        self.merges.take(key);
+        self.merges.take_from(key, into);
         let recorded = lib::record_published(&session.board, &merged, signed.merger(&session.token), &member, made, None, &[]);
         let mut v = json!({
             "outcome": "landed",

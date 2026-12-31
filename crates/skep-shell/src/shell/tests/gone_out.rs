@@ -19,7 +19,7 @@ fn go_on(g: &Ground, way: &Value) -> Value {
     fn filled(v: &Value, addr: &Value, last: &Value) -> Value {
         match v {
             Value::String(s) if s == "$stage.addr" => addr.clone(),
-            Value::String(s) if s == "$last.at" => last.clone(),
+            Value::String(s) if s.starts_with("$last.") => last[&s["$last.".len()..]].clone(),
             Value::Array(list) => list.iter().map(|v| filled(v, addr, last)).collect(),
             Value::Object(members) => members.iter().map(|(k, v)| (k.clone(), filled(v, addr, last))).collect(),
             v => v.clone(),
@@ -43,7 +43,7 @@ fn go_on(g: &Ground, way: &Value) -> Value {
         if call == "stage" {
             addr = answer["addr"].clone();
         }
-        last = answer["at"].clone();
+        last = answer.clone();
         if call == "publication.open" {
             answer = published(g);
         }

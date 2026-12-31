@@ -462,6 +462,13 @@ impl Name {
     /// names the `session` where no composition stands, else the `draft`,
     /// with the `withdrawal` named beside it at a withdrawal's undo.
     pub const NO_MERGE: Name = Name("no_merge");
+    /// A `merge.land` by an agent that could mean another merge than the one it
+    /// would publish (PUB-2908).
+    ///
+    /// More than one merge was asked for and the call names none, or the report it
+    /// names is of a landing that its draft holds no more. Nothing is sent, and every
+    /// merge stands as it stood. The halt says what to name.
+    pub const WHICH_MERGE: Name = Name("which_merge");
     /// A call over a panel of the draft in another form or document.
     ///
     /// At `merge.land` the family's panel of the draft the composition

@@ -210,8 +210,9 @@
 //! answer goes by the report that `as_of` names (CHANGE-SETS-1136).
 //!
 //! **`merge.land`** — `{resolutions?, as_of?, into?, answers?}` — publishes
-//! the merge from the draft the standing composition landed in, once every
-//! gap of it is settled, THE SHOT CARRYING THE
+//! the merge that `into` and `as_of` name, the latest one where a person is
+//! present and names none (the `named` module; PUB-2908), from the draft its
+//! composition landed in, once every gap of it is settled, THE SHOT CARRYING THE
 //! SUPERSESSION CLAIM, then the record: ONE PATH for the shot, the
 //! publication family's — the panel the page opened over the draft at the
 //! composition's document, standing or held, with the switches and answers
@@ -378,11 +379,11 @@
 //! its row, the write standing out at the board until then
 //! (`hold::WriteOut`; skep #1000).
 //!
-//! **The compositions** ([`Merges`]): one per (board, principal), the
-//! latest composed standing — a second compose replaces it, there being no
-//! re-open of a composition as there is of a panel: the re-open is the
-//! marker's, the board's — recording the session it was composed under and
-//! dying with it, dropped by the bus's watcher at `session-died` as the
+//! **The compositions** ([`Merges`]): one per (board, principal) and draft,
+//! the latest composed standing — one that a compose in another draft takes
+//! the place of is kept beside it for the landing that names its draft, and
+//! no other row acts on it. Each records the session it was composed under and
+//! dies with it, dropped by the bus's watcher at `session-died` as the
 //! panels are, or by a call that comes before the watcher
 //! (`Shell::family_key`), saying nothing: a composition's state crosses in
 //! its calls' answers alone, and the contract names no event for the
@@ -485,6 +486,9 @@ use crate::sessions::SessionEntry;
 use crate::wire::bounded_address;
 
 mod answered;
+mod named;
+
+use named::Asked;
 
 /// Returns the merge record kind's type address this shell names for
 /// `account`: the account's own doc 1.
@@ -747,6 +751,10 @@ fn fork_moved(form: &Form, merged: &lib::Merged, draft: &Address, marker: &Merge
 /// a later landing replaced, a draft and an `at` naming one marker stamp.
 type SetAside = ((String, u64), String, u64);
 
+/// The key of a composition that stands in a draft of its own: the family's key, with
+/// that draft.
+type InDraft = ((String, u64), String);
+
 /// The compositions the shell holds, by (board reference, principal).
 ///
 /// `withdrawn` holds the standing composition a withdrawal took aside, by
@@ -757,9 +765,17 @@ type SetAside = ((String, u64), String, u64);
 /// read it, until an undo that puts the marker back — this session's or
 /// another device's — stands it again (skep #981). Where `standing` and
 /// `replaced` are both held, `standing` is locked first.
+///
+/// `beside` holds each composition that a later one took the standing place of
+/// while it stood in a draft of its own, by the key and that draft: a landing
+/// that names the draft lands it ([`named`]). No other row acts on one. It is
+/// locked between the two.
 #[derive(Debug, Default)]
 pub(super) struct Merges {
     standing: Mutex<BTreeMap<(String, u64), Composition>>,
+    beside: Mutex<BTreeMap<InDraft, Composition>>,
+    /// The merges that were asked for, by which a landing's name is read.
+    asked: Asked,
     withdrawn: Mutex<BTreeMap<SetAside, Composition>>,
     replaced: Mutex<BTreeMap<SetAside, Composition>>,
     /// What the gap reports of these sessions told (the `gaps` module).
@@ -778,8 +794,53 @@ impl Merges {
         self.standing(key).filter(|c| c.into == *draft).and_then(|c| c.at.map(|at| (at, c.merged)))
     }
 
-    fn stand(&self, key: (String, u64), composition: Composition) {
-        self.standing.lock().expect("the compositions' lock").insert(key, composition);
+    /// Returns the composition whose merge was landed in `draft`, the standing one
+    /// or one beside it.
+    fn in_draft(&self, key: &(String, u64), draft: &Address) -> Option<Composition> {
+        self.standing(key).filter(|c| c.into == *draft).or_else(|| self.beside.lock().expect("the compositions' lock").get(&(key.clone(), draft.to_string())).cloned())
+    }
+
+    /// Returns whether a composition stands beside the latest one's place.
+    fn any_beside(&self, key: &(String, u64)) -> bool {
+        self.beside.lock().expect("the compositions' lock").keys().any(|(k, _)| k == key)
+    }
+
+    /// Stands `composition` as the latest, the one it takes the place of kept
+    /// beside it where that one stands in another draft, and returns the earlier
+    /// one of its own draft.
+    fn stand(&self, key: (String, u64), composition: Composition) -> Option<Composition> {
+        let mut standing = self.standing.lock().expect("the compositions' lock");
+        let mut beside = self.beside.lock().expect("the compositions' lock");
+        let earlier = beside.remove(&(key.clone(), composition.into.to_string()));
+        let into = composition.into.clone();
+        match standing.insert(key.clone(), composition) {
+            Some(replaced) if replaced.into != into => {
+                beside.insert((key, replaced.into.to_string()), replaced);
+                earlier
+            }
+            replaced => replaced.or(earlier),
+        }
+    }
+
+    /// Keeps `composition` where the one of its draft stands: a landing under way
+    /// changes no other's place.
+    fn keep(&self, key: &(String, u64), composition: Composition) {
+        let mut standing = self.standing.lock().expect("the compositions' lock");
+        match standing.get_mut(key) {
+            Some(latest) if latest.into == composition.into => *latest = composition,
+            _ => {
+                self.beside.lock().expect("the compositions' lock").insert((key.clone(), composition.into.to_string()), composition);
+            }
+        }
+    }
+
+    /// Takes out the composition of `draft`, and no other.
+    fn take_from(&self, key: &(String, u64), draft: &Address) {
+        let mut standing = self.standing.lock().expect("the compositions' lock");
+        if standing.get(key).is_some_and(|c| c.into == *draft) {
+            standing.remove(key);
+        }
+        self.beside.lock().expect("the compositions' lock").remove(&(key.clone(), draft.to_string()));
     }
 
     fn take(&self, key: &(String, u64)) -> Option<Composition> {
@@ -795,9 +856,8 @@ impl Merges {
     /// (`Composition::marks`), for whichever undo puts the landing back to
     /// stand it again ([`Merges::stand_again`]).
     fn stand_over(&self, key: (String, u64), composition: Composition, marker: Option<&MergeMarker>) {
-        let mut standing = self.standing.lock().expect("the compositions' lock");
         let draft = composition.into.clone();
-        let Some(earlier) = standing.insert(key.clone(), composition) else {
+        let Some(earlier) = self.stand(key.clone(), composition) else {
             return;
         };
         if let Some(at) = marker.filter(|m| earlier.marks(&draft, m)).and_then(|m| m.at) {
@@ -817,15 +877,27 @@ impl Merges {
     /// ([`Merges::stand_over`]), that composition stands in place of the one
     /// taken out: the draft carries its landing again, and the next
     /// `merge.undo` takes that landing back (skep #981). Else none stands.
+    ///
+    /// Of a composition beside the standing one the same is so in its own place.
     fn stand_again(&self, key: &(String, u64), draft: &Address, marker: Option<&MergeMarker>) {
         let mut standing = self.standing.lock().expect("the compositions' lock");
-        standing.remove(key);
+        let mut beside = self.beside.lock().expect("the compositions' lock");
+        let its_place = (key.clone(), draft.to_string());
+        let is_beside = standing.get(key).is_some_and(|c| c.into != *draft);
+        if !is_beside {
+            standing.remove(key);
+        }
+        beside.remove(&its_place);
         let Some((marker, at)) = marker.and_then(|m| m.at.map(|at| (m, at))) else {
             return;
         };
         let earlier = self.replaced.lock().expect("the compositions' lock").remove(&(key.clone(), draft.to_string(), at));
         if let Some(earlier) = earlier.filter(|c| c.marks(draft, marker)) {
-            standing.insert(key.clone(), earlier);
+            if is_beside {
+                beside.insert(its_place, earlier);
+            } else {
+                standing.insert(key.clone(), earlier);
+            }
         }
     }
 
@@ -899,6 +971,7 @@ impl Merges {
     /// Drops every composition whose session `gone` names, set aside or not.
     pub(super) fn drop_under(&self, gone: impl Fn(&str) -> bool) {
         self.standing.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
+        self.beside.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
         self.withdrawn.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
         self.replaced.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
         self.reports.drop_under(&gone);
@@ -1572,6 +1645,9 @@ impl Shell {
         let first_write = if into.is_some() { "set_arrangement" } else { "stage" };
         let signed = self.signed(&session, Write::call("merge.compose", first_write).over(into.iter().map(ToString::to_string)))?;
         let key = self.family_key(&session);
+        // Noted ahead of the composing: whoever asked for a merge that was then
+        // refused, and lands with no name, means none that stands.
+        self.merges.asked.for_a_merge(&key, form.side());
         let kind = merge_kind(&signed.account).ok_or_else(|| Refusal::shell(Name::NO_ACCOUNT, json!({})))?;
         // No merge goes into a change, and that is told ahead of whatever else is.
         if let Some(into) = &into {
@@ -1786,6 +1862,7 @@ impl Shell {
         let doing = Doing { keep: "merge.land", statement: None, draft: &landed_in, as_of: composition.merged.as_of, marked: None };
         self.tell_unsettled(&session, &signed, &key, doing, came, &mut extra)?;
         let answer = report_json(&merged, &composition.form, "landed", extra);
+        self.merges.asked.told(&key, &composition, &answer);
         self.merges.stand_over(key, composition, over.as_ref());
         Ok(answer)
     }
@@ -1975,7 +2052,9 @@ impl Shell {
             self.merges.reports.known_by(&key, into, stood.as_of, merged.as_of);
         }
         let answer = report_json(&read, &form, "reopened", extra);
-        self.merges.stand(key, Composition { session: session.reference.clone(), form, merged, into: into.clone(), at, given: Given::default(), sent: false });
+        let composition = Composition { session: session.reference.clone(), form, merged, into: into.clone(), at, given: Given::default(), sent: false };
+        self.merges.asked.told(&key, &composition, &answer);
+        self.merges.stand(key, composition);
         Ok(answer)
     }
 
@@ -2112,15 +2191,19 @@ impl Shell {
     /// choice is given and it is absent, `into` where that is no address, and
     /// `answers` where it is present and no object of strings;
     /// `malformed_args` naming `session`, then
-    /// `session_ended`; `no_merge` naming the session where no composition
+    /// `session_ended`; `which_merge` where the latest merge is gone, another
+    /// stands and the call names none, with no person present; `no_merge`
+    /// naming the session where no composition
     /// stands under its board and principal and none is set aside — where
     /// one is, the write door's as below, naming `publish` and no draft, then
     /// each such draft's marker read's, as the marker read's below, and
     /// `no_merge` naming the session where none stands again
     /// (`Shell::standing_or_set_aside`); `malformed_args` naming `into` where
     /// the report that `as_of` names was told of two drafts and the call names
-    /// neither, and `no_merge` naming `into` where the composition stands in
-    /// another draft; the write door's, in its order —
+    /// neither, and `no_merge` naming `into` where no composition stands in
+    /// that draft; `which_merge` where, with no person present, the call could
+    /// mean another merge or names the report of one that its draft holds no
+    /// more (the `named` module); the write door's, in its order —
     /// `write_in_bare_session`, `another_window`, `stopped`, `poisoned` or
     /// `halted` naming `publish`, `held_lines` naming the draft the
     /// composition landed in or the draft side and the lines of the
@@ -2164,20 +2247,35 @@ impl Shell {
     pub(super) fn merge_land(&self, args: &Value) -> Result<Value, Refusal> {
         let given = Given::of(args)?;
         let named_draft = optional(args, "into", address_arg)?;
+        let (named_here, as_of) = (named_draft.is_some(), optional(args, "as_of", Value::as_u64)?);
         let raw_answers = optional(args, "answers", |v| v.as_object().filter(|m| m.values().all(Value::is_string)).cloned())?.unwrap_or_default();
         let session = self.session(&args["session"])?;
         let key = self.family_key(&session);
         // The composition standing, or one set aside whose landing its draft
         // carries again, read by its marker as this row's gate reads it.
-        let mut composition = self.standing_or_set_aside(&session, &key, Write::call("merge.land", "publish"), |draft| self.draft_marker(&session, draft))?;
+        // The one that the call names, or, where it names none, the only merge that
+        // was asked for (the `named` module).
+        let named_draft = match named_draft {
+            None if self.surface() == Surface::Agent => self.merges.asked.draft_of(&key, as_of),
+            named => named,
+        };
+        let mut composition = match named_draft.as_ref().and_then(|draft| self.merges.in_draft(&key, draft)) {
+            Some(composition) => composition,
+            // The latest is gone, and another task's stands still.
+            None if self.surface() == Surface::Agent && !named_here && self.merges.standing(&key).is_none() && self.merges.any_beside(&key) => return Err(named::not_named(None)),
+            None => self.standing_or_set_aside(&session, &key, Write::call("merge.land", "publish"), |draft| self.draft_marker(&session, draft))?,
+        };
         let into = composition.into.clone();
         // An answer goes by the report it was read from: where two drafts' reports
         // were told at one position, the call says which it is of.
-        if named_draft.is_none() && given.reports().iter().any(|as_of| !self.merges.reports.others(&key, &into, *as_of).is_empty()) {
+        if !named_here && given.reports().iter().any(|as_of| !self.merges.reports.others(&key, &into, *as_of).is_empty()) {
             return Err(Refusal::malformed("into"));
         }
         if let Some(other) = named_draft.filter(|named| *named != into) {
             return Err(Refusal::shell(Name::NO_MERGE, json!({"draft": other.to_string()})));
+        }
+        if self.surface() == Surface::Agent {
+            self.merges.asked.is_meant(&key, &composition, named_here, as_of, !given.is_empty())?;
         }
         // The merger's answers: the call's own over those an earlier call of the
         // composition named.
@@ -2256,7 +2354,7 @@ impl Shell {
         }
         let before = std::mem::replace(&mut composition.given, answered.clone());
         composition.sent = true;
-        self.merges.stand(key.clone(), composition.clone());
+        self.merges.keep(&key, composition.clone());
         // The caller's answers, in the panel's form. The landing composes no
         // answer of its own at any window part (the module doc). One given at a
         // part of the panel as it was told goes with that part's words where the
@@ -2282,9 +2380,9 @@ impl Shell {
         let left_private = left_private_json(&state, &answers, &switches);
         let confirmation = self.confirm_standing(&session, &key, &state, switches, answers, &answered, "merge.land");
         // Answers that a refusal of the call met are no answers of the next one's.
-        if confirmation.is_err() && self.merges.standing(&key).is_some_and(|c| c.at == composition.at) {
+        if confirmation.is_err() && self.merges.in_draft(&key, &into).is_some_and(|c| c.at == composition.at) {
             composition.given.clone_from(&before);
-            self.merges.stand(key.clone(), composition.clone());
+            self.merges.keep(&key, composition.clone());
         }
         // Nor does a panel that this row opened outlive an answer that was none.
         if keyed.is_none() && matches!(&confirmation, Err(refusal) if [Name::MALFORMED_ARGS, Name::GAPS_UNKNOWN].map(|name| name.to_string()).contains(&refusal.name().to_string())) {
@@ -2302,7 +2400,7 @@ impl Shell {
                 // the landing as an error.
                 let merger = signed.merger(&current.token);
                 let recorded = lib::record_published(&current.board, &merged, merger, &ack.member, ack.at, None, &part_answers);
-                self.merges.take(&key);
+                self.merges.take_from(&key, &into);
                 self.acknowledged(&current, &key, &into, &ack);
                 let daughter = !is_trunk_member(&composition.merged.inputs.doc, &ack.member);
                 let mut v = json!({
@@ -2343,10 +2441,11 @@ impl Shell {
                 Err(Refusal::shell(Name::WINDOW_PARTS_OWED, owed_detail(&parts, &given, &[], left_private)))
             }
             Confirmation::Answered(answer) => {
+                self.merges.asked.told(&key, &composition, &answer);
                 // The race: the composition made again on the head the
                 // refusal names.
                 if answer["arm"] == "supersede_refused" && answer["detail"] == "head_moved" {
-                    self.merges.take(&key);
+                    self.merges.take_from(&key, &into);
                 } else if !answer["not_taken"].is_null() {
                     // An answer that was not taken is no answer of the next call's.
                     composition.given.drop_named(&answer["not_taken"]);
@@ -2355,7 +2454,7 @@ impl Shell {
                     if keyed.is_none() {
                         self.publications.drop_draft(&key, &into);
                     }
-                    self.merges.stand(key, composition);
+                    self.merges.keep(&key, composition);
                 }
                 Ok(answer)
             }

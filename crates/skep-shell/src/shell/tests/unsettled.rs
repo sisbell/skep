@@ -17,7 +17,7 @@ const SHELVES: &str = "Shelf 1: count it monthly.\nShelf 5: count it monthly.\nS
 /// The account every draft here is of.
 const OWN: &str = "1.0.1";
 
-fn words(g: &Ground, doc: &str) -> String {
+pub(super) fn words(g: &Ground, doc: &str) -> String {
     g.text(doc, 10_000)
 }
 
@@ -40,12 +40,12 @@ fn open(g: &Ground, draft: &str, form: Value) -> Value {
 }
 
 /// Puts `new` in the place of `old` in `doc`.
-fn write(g: &Ground, doc: &str, old: &str, new: &str) {
+pub(super) fn write(g: &Ground, doc: &str, old: &str, new: &str) {
     let answer = g.call("text.replace", json!({"session": g.session, "doc": doc, "old": old, "new": new})).unwrap_or_else(|r| panic!("{r}"));
     assert!(answer["outcome"] == "replaced", "{old:?} in {doc}: {answer}");
 }
 
-fn stage(g: &Ground, from: &str) -> String {
+pub(super) fn stage(g: &Ground, from: &str) -> String {
     g.addr(frames::stage(from, None))
 }
 
@@ -63,13 +63,13 @@ fn publish(g: &Ground, draft: &str, form: Value) -> String {
 }
 
 /// A document of `text`, its head changed by one hand and an alternative by another.
-struct Meeting {
-    doc: String,
-    head: String,
+pub(super) struct Meeting {
+    pub(super) doc: String,
+    pub(super) head: String,
     alternative: String,
 }
 
-fn meeting(g: &Ground, text: &str, head: impl Fn(&str), alternative: impl Fn(&str)) -> Meeting {
+pub(super) fn meeting(g: &Ground, text: &str, head: impl Fn(&str), alternative: impl Fn(&str)) -> Meeting {
     let first = publish(g, &g.draft(text), json!({"mint": OWN}));
     let doc = first.rsplit_once('.').unwrap().0.to_string();
     let (one, other) = (stage(g, &first), stage(g, &first));
@@ -89,7 +89,7 @@ fn shelves(g: &Ground) -> Meeting {
 
 impl Meeting {
     /// Composes the merge, into `into` where one is named.
-    fn compose(&self, g: &Ground, more: Value) -> Value {
+    pub(super) fn compose(&self, g: &Ground, more: Value) -> Value {
         let mut args = json!({"session": g.session, "doc": self.doc, "alternative": self.alternative, "resolutions": {}});
         args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         let answer = g.call("merge.compose", args).unwrap_or_else(|r| panic!("{r}"));

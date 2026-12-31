@@ -7,7 +7,8 @@
 //! each `{call, with}`: `call` the call's name and `with` its arguments. A step
 //! that makes a draft or writes in one is answered with an address and a position
 //! that a later step needs: `$stage.addr` stands for the address that the way's
-//! `stage` answers, and `$last.at` for the `at` of the step before.
+//! `stage` answers, and `$last.at` for the `at` of the step before, as `$last.into` and
+//! `$last.as_of` stand for those members of it.
 
 use serde_json::{json, Value};
 use skep_address::Address;
@@ -23,6 +24,11 @@ const STAGED: &str = "$stage.addr";
 
 /// The position the step before was answered with.
 const LAST: &str = "$last.at";
+
+/// The draft that the step before landed a merge in, and the position of its report,
+/// by which the landing on the page names it (PUB-2908).
+const MERGED_IN: &str = "$last.into";
+const MERGED_AT: &str = "$last.as_of";
 
 /// Returns the document a version is of.
 fn page_of(member: &Address) -> String {
@@ -69,7 +75,7 @@ fn step_json(step: &Step) -> Value {
             ("publication.open", with)
         }
         Step::Compose { doc, draft } => ("merge.compose", json!({"doc": doc.to_string(), "draft": draft.to_string()})),
-        Step::Land => ("merge.land", json!({})),
+        Step::Land => ("merge.land", json!({"into": MERGED_IN, "as_of": MERGED_AT})),
     };
     json!({"call": call, "with": with})
 }

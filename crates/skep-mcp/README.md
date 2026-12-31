@@ -221,7 +221,12 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   there, or at an `anchor` gap, is refused `malformed_args`, the rules
   having placed it.
   `merge_land {resolutions?, as_of?, into?, answers?}` is the shell's
-  `merge.land`: the draft published through the publication family's one signed write with
+  `merge.land`: the merge that `into`, its draft, and `as_of`, the report that
+  the agent read, name. Tasks that share this adapter share its session, so the
+  one named goes out whatever another task composed meanwhile, and no other; a
+  call that names none is taken only where one merge alone was ever asked for
+  since the adapter was started, and else refused `which_merge`, `isError`,
+  nothing sent. The draft is published through the publication family's one signed write with
   the supersession claim on the daughter — none at the draft or fork
   side — then the merge record, every window part — at the fork side the
   fork's own words — answered by the agent or the landing refused
@@ -240,7 +245,7 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   the session: after a board restart `merge_land` and `merge_undo` answer
   `no_merge`. The board's verdicts — `arrangement_moved`, and the shot's
   `supersede_refused` race — are data; the shell's own refusals,
-  `base_unknown`, `no_merge`, `nothing_to_undo`, `window_parts_owed`,
+  `base_unknown`, `which_merge`, `no_merge`, `nothing_to_undo`, `window_parts_owed`,
   `other_panel` and `held_lines` among them, are `isError`.
 - **A draft that changed is told before it goes out.** A draft published whole
   goes out as it stands at the confirm, and never with words the agent was not

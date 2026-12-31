@@ -2012,6 +2012,7 @@ pub fn op_name(k: OpKind) -> &'static str {
         OpKind::UniversalGrants => "universal_grants",
         OpKind::PublishCost => "publish_cost",
         OpKind::LandPreview => super::land::LAND_PREVIEW,
+        OpKind::Land => super::land::LAND,
         OpKind::Unparseable => "unparseable",
     }
 }

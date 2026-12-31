@@ -567,8 +567,8 @@ fn an_edit_whose_changes_place_ispans_is_sent_as_set_arrangement() {
 /// The dispatch has two kinds of tool, and is counted.
 ///
 /// Fifty-two wire ops — every op of wire.md §Operations but `publish`,
-/// `publish_cost`, which `publication_price` serves, and `land_preview`,
-/// which no tool asks yet, the six the first catalog lacked among them, the count by home, the
+/// `publish_cost`, which `publication_price` serves, and `land_preview` and
+/// `land`, which no tool asks yet, the six the first catalog lacked among them, the count by home, the
 /// retracted-links read, the landing, the well-known creation and the line
 /// read — and twenty-seven adapter tools, the `publication` family's four
 /// among them, the read of a draft's standing and the price with no panel

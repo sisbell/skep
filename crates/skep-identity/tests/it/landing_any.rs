@@ -366,7 +366,6 @@ fn trial(seed: u64) -> bool {
     let signed = entry_body_land(&asked, usize::MAX).expect("a landing");
     let read = stands.landing().expect("what a landing leaves");
     assert_eq!(entry_body_land(&read, usize::MAX), Ok(signed.clone()), "seed {seed}");
-    assert_eq!(stands.refuse_own_addresses(&asked), Ok(()), "seed {seed}");
 
     // One end of one link now leads to something older, and that is told.
     let other = [unit_span(&under(&document(12), &[2]))];

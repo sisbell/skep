@@ -10,11 +10,13 @@
 //! read off the board and the forget; `bridge` — the query crossing nothing,
 //! the places at the call's class, the jump's band; `large_values` — values
 //! and documents too large for one answer, read back whole in parts and
-//! searched round. The fixture is this module's.
+//! searched round; `landed` — a whole landing's row, as the board writes it.
+//! The fixture is this module's.
 
 mod bridge;
 mod consumer;
 mod directory;
+mod landed;
 mod large_values;
 mod resume;
 

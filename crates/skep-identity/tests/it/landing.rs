@@ -585,14 +585,11 @@ fn a_hole_in_a_documents_links_is_a_link_not_handed_in() {
 }
 
 /// An address of what the landing makes, given as one, is never a place
-/// (CHANGE-SETS-1411).
+/// (CHANGE-SETS-1411): it is another body, and where it has no place at all
+/// what stands is no landing.
 #[test]
 fn an_address_of_the_landings_own_making_is_refused() {
     let board = Board::new();
-    let stands = board.stands();
-    assert_eq!(stands.refuse_own_addresses(&board.asked()), Ok(()));
-    let own = |t: &Span| Err(StoredFault::MadeNamedByAddress(t.start().clone()));
-
     // A signer that guessed the address right: what stands is the same, and
     // the body is another.
     for guessed in ["1.0.1.0.11.5", "1.0.1.0.31", "1.0.1.0.31.1", "1.0.1.0.10.0.2.9"] {
@@ -600,16 +597,10 @@ fn an_address_of_the_landings_own_making_is_refused() {
         let mut asked = board.asked();
         asked.links[1].to[0] = LandedEnd::Span(&guessed);
         assert_ne!(body(&asked), by_hand());
-        assert_eq!(stands.refuse_own_addresses(&asked), own(&guessed));
     }
-    let word = words_at("1.0.1.0.31.0.1.2", 1);
-    let start = at("1.0.1.0.31.0.1.2");
-    let mut asked = board.asked();
-    asked.versions[0].pieces[0] = ShotSegmentPiece::Window { start: &start, width: width(1) };
-    assert_eq!(stands.refuse_own_addresses(&asked), own(&word), "a word quoted in a file");
     let mut asked = board.asked();
     asked.links[5].home = LinkHome::Standing(at("1.0.1.0.32"));
-    assert_eq!(stands.refuse_own_addresses(&asked), own(&unit_span(&at("1.0.1.0.32"))), "a home");
+    assert_ne!(body(&asked), by_hand(), "a home");
 
     // What stands so has no place that anybody could have signed.
     let refused = |alter: fn(&mut Board)| {

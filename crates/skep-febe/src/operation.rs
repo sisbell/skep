@@ -475,6 +475,23 @@ where
         self.memo.get(session, id, kind).map(Response::from)
     }
 
+    /// Keeps the acknowledgment of a write that the caller committed itself,
+    /// for [`recall`](OperationSurface::recall) to answer a repeat with.
+    ///
+    /// It is step (d) of [`execute`](OperationSurface::execute) on its own,
+    /// for a write that no [`Op`](crate::Op) asks for and a transport runs over the kernel
+    /// itself: a whole landing. `resp` is the answer that the caller gives. A
+    /// refusal and a read's answer are kept by nothing, as `execute` keeps
+    /// neither.
+    ///
+    /// **Precondition.** `session` is the one that the write was committed
+    /// under, and `kind` the write's own.
+    pub fn remember(&self, session: SessionId, id: ReqId, kind: OpKind, resp: &Response) {
+        if let Some(ack) = resp.to_ack() {
+            self.memo.put(session, id, kind, ack);
+        }
+    }
+
     /// Returns the coordinate of the committed head — the last committed write.
     ///
     /// It lies on the same log every `at` and `as_of` names, and is directly

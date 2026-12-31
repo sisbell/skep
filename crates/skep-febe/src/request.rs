@@ -1099,17 +1099,18 @@ pub enum AskedIspanFault {
     EmptyWidth,
 }
 
-/// The fieldless echo of [`Op`], plus [`OpKind::LandPreview`] and
-/// [`OpKind::Unparseable`].
+/// The fieldless echo of [`Op`], plus [`OpKind::LandPreview`],
+/// [`OpKind::Land`] and [`OpKind::Unparseable`].
 ///
-/// It has one unit variant per operation, and one for the question what a
-/// landing would make, which a transport answers itself and whose refusals
-/// are this crate's all the same. `execute` only ever sees an
+/// It has one unit variant per operation, one for the question what a
+/// landing would make and one for the write that makes it. Those two a
+/// transport answers itself, and their refusals are this crate's all the
+/// same. `execute` only ever sees an
 /// already-parsed [`Request`], so a `Codec::parse` failure has produced no
 /// `Op`; the transport builds that one `Response::Rejected` itself, around
 /// [`Rejection::unparseable`], which stamps it `OpKind::Unparseable`
 /// (§Public interface/Codec). [`Op::kind`] produces every variant except
-/// those two. `Copy + PartialEq` so `execute` captures it before dispatch
+/// those three. `Copy + PartialEq` so `execute` captures it before dispatch
 /// moves the op and threads it to both idempotency steps and its own two
 /// gates' rejections — every other rejection takes its own copy off the op,
 /// save the successor build's, which names `OpKind::EditLink` itself — and
@@ -1242,6 +1243,12 @@ pub enum OpKind {
     /// has checks of its own; a store's refusal of one of those steps is
     /// lowered under this kind ([`lower_txn`](crate::lower_txn)).
     LandPreview,
+    /// The write of a whole landing, which no [`Op`] asks for either.
+    ///
+    /// The daemon commits it itself, by the same steps, and its
+    /// acknowledgment is kept in this crate's memo under this kind
+    /// ([`OperationSurface::remember`](crate::OperationSurface::remember)).
+    Land,
 }
 
 impl Op {
@@ -1332,8 +1339,8 @@ impl Op {
         !self.is_read()
     }
 
-    /// Returns the op's fieldless echo, never [`OpKind::LandPreview`] nor
-    /// [`OpKind::Unparseable`].
+    /// Returns the op's fieldless echo, never [`OpKind::LandPreview`],
+    /// [`OpKind::Land`] nor [`OpKind::Unparseable`].
     pub fn kind(&self) -> OpKind {
         match self {
             Op::CreateNewDocument { .. } => OpKind::CreateNewDocument,

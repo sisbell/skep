@@ -17,7 +17,8 @@
 //! * a file's version is the next one after its base, and never a version
 //!   beside it, since it is signed as the file's next;
 //! * nothing that the landing made is named in a form that has no place
-//!   (CHANGE-SETS-1411): no signer could have signed that;
+//!   (CHANGE-SETS-1411): no signer could have signed that. The board refuses
+//!   a request that does it ahead of its commit (`skep_engine::landing`);
 //! * the links of a home are one run of its numbers. A hole is a link that
 //!   the caller did not hand in.
 //!
@@ -196,21 +197,6 @@ impl<'a> StoredLanding<'a> {
         };
         read.made.refuse_named(&landing)?;
         Ok(landing)
-    }
-
-    /// Holds a request to the rule that it gives no address of its own making.
-    ///
-    /// `asked` is what a client asks for, and `self` what the commit made of
-    /// it (CHANGE-SETS-1411). It is for the board, which refuses such a
-    /// request whole: its signature covers an address, where every later
-    /// checker reads a place.
-    ///
-    /// # Errors
-    ///
-    /// [`StoredFault::MadeNamedByAddress`] for the first address so given; and
-    /// what [`StoredLanding::landing`] refuses of the lists themselves.
-    pub fn refuse_own_addresses(&self, asked: &Landing<'_>) -> Result<(), StoredFault> {
-        Read::of(self)?.made.refuse_named(asked)
     }
 
     /// Returns whether the landing's signature covers `address`.

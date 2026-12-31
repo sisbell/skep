@@ -120,6 +120,15 @@ impl Board {
         self.engine.kernel().foretell(&self.snapshot(), |stg| landing_steps(stg, landing, LANDER, |_, _| None))
     }
 
+    /// How long the body is that is signed of `landing`.
+    fn signed(&self, landing: &Landing) -> u64 {
+        let body = self.engine.kernel().foretell(&self.snapshot(), |stg| {
+            let made = landing_steps(stg, landing, LANDER, |_, _| None)?;
+            Ok::<_, LandingStop>(body(stg.working(), &landing.tree, &made).expect("it can be checked"))
+        });
+        body.expect("a sound landing").as_bytes().len() as u64
+    }
+
     /// The figure of `landing` by its name, of the whole or of a part.
     fn figure(&self, parts: &[Value], name: &str) -> Measured {
         let (landing, body) = self.landing(parts);
@@ -165,6 +174,7 @@ fn what_the_word_says_is_what_the_commit_makes() {
         assert_eq!(board.snapshot().seq(), at, "nothing is committed");
         assert_eq!(board.foretell(&landing).expect("again"), word);
 
+        let signed = board.signed(&landing);
         let before = journal();
         let steps = |stg: &mut Staging<World>| landing_steps(stg, &landing, LANDER, |_, _| None);
         let (made, _) = board.engine.kernel().transact(&[], steps).expect("it commits");
@@ -187,6 +197,11 @@ fn what_the_word_says_is_what_the_commit_makes() {
         assert!(reckoned("answer_bytes") >= answer, "{} reckoned, {answer} given", reckoned("answer_bytes"));
         assert!(reckoned("journal_bytes") >= staged, "{} reckoned, {staged} staged", reckoned("journal_bytes"));
         assert!(reckoned("answer_bytes") < 2 * answer + 4096, "near what it bounds: {price:?}");
+        assert!(reckoned("signed_bytes") >= signed, "{} reckoned, {signed} signed", reckoned("signed_bytes"));
+        assert!(reckoned("signed_bytes") < 2 * signed + 4096, "near what it bounds: {signed}, {price:?}");
+        // The row in the feed: every version, and the documents beside them.
+        let row = word.versions.iter().map(|v| v.version.to_string().len() as u64 + 3).sum::<u64>();
+        assert!(reckoned("row_bytes") > row, "{} reckoned, {row} and more served", reckoned("row_bytes"));
         assert_eq!(staged > 0, n == 10, "the premise: ten files go to disk");
         assert!(n != 10 || reckoned("journal_bytes") < 2 * staged + 4096, "near what it bounds: {staged}, {price:?}");
     }
@@ -276,6 +291,40 @@ fn a_figure_is_held_at_its_limit(figure: &str, limit: u64, name: &str) {
     assert!(past > limit && past - (one - none) <= limit, "{figure}: {fits} names, {past}");
 }
 
+/// Checks that the question and the write are priced at one figure, whatever
+/// signature came with the write, and that a landing whose row in the feed
+/// would be longer than a page may be is past a limit.
+#[test]
+fn the_write_is_priced_as_the_question_and_its_row_fits_a_page() {
+    let row = &SIG_ALGS[0];
+    let attest = Attestation::new(row.tag, vec![7; row.sig_len()]).expect("an attestation");
+    let question = json!({"op": "land_preview", "tree": "1.0.1.0.7", "parts": []}).to_string().len();
+    let sig = "07".repeat(row.sig_len());
+    let write = json!({"op": "land", "tree": "1.0.1.0.7", "parts": [], "attest": {"alg": row.token, "sig": sig}}).to_string().len();
+    assert_eq!(landing_question_bytes(write, Some(&attest)), question);
+    assert_eq!(landing_question_bytes(write, None), write + 8);
+
+    // Links into many documents of a deep account: each is named in the row.
+    let board = Board::new(1);
+    let mut landing = board.landing(&board.parts()).0;
+    let home = |n: u32| wire_address(&format!("1.0.1{}.0.{n}", ".1".repeat(60))).expect("an address");
+    let link = |n: u32| Part::Link(NewLink {
+        home: Named::Address(home(n)),
+        from: End::Named(Vec::new()),
+        to: End::Named(Vec::new()),
+        ty: SlotArg::Addrs(vec![landing_type()]),
+        replaces: None,
+    });
+    landing.parts.extend((100_000..116_500).map(link));
+    let price = landing_price(board.snapshot().world(), &landing, LANDER, 1);
+    let row = price.iter().find(|m| m.figure == "row_bytes").expect("a figure");
+    assert!(row.value > row.limit, "{row:?}");
+}
+
+fn landing_type() -> Address {
+    wire_address("1.1.0.1.0.1.0.3.63.1").expect("an address")
+}
+
 /// An address of some 2,200 characters: it reaches a limit on bytes with few
 /// names.
 fn long_name() -> String {
@@ -306,6 +355,9 @@ fn more_than_4096_links_are_taken() {
     let small = |_| json!({"make": "link", "home": {"part": 1}, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.63.1"]}});
     let (landing, _) = board.landing(&[board.parts(), (0..4_100).map(small).collect()].concat());
     assert_eq!(board.foretell(&landing).expect("4,100 links").links.len(), 4_100 + 5);
+    let price = landing_price(board.snapshot().world(), &landing, LANDER, 1);
+    let figure = price.iter().find(|m| m.figure == "signed_bytes").expect("a figure").value;
+    assert!(figure >= board.signed(&landing), "{figure} reckoned for many links");
 }
 
 /// Checks that a record of odd words is never reckoned too small: text that
@@ -335,6 +387,8 @@ fn a_records_answer_is_never_longer_than_reckoned() {
         let word = board.foretell(&board.landing(&parts).0).expect("a sound landing");
         let given = landing_reply(Seq(1), &word).len() as u64;
         assert!(reckoned >= given, "{reckoned} reckoned, {given} given: {parts:?}");
+        let (figure, signed) = (board.figure(&parts, "signed_bytes").value, board.signed(&board.landing(&parts).0));
+        assert!(figure >= signed, "{figure} reckoned, {signed} signed: {parts:?}");
         let word_spans: usize = word.links.iter().map(|l| l.link.from_slot().len()).max().unwrap_or(0);
         assert!(word_spans > 0);
     }

@@ -52,6 +52,10 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 - **`OperationSurface::execute`** — total by contract: every input yields a
   `Response`, never a panic; failures are typed rejections with
   fault-site localization.
+- **`OperationSurface::recall`** and **`OperationSurface::remember`** — the
+  retry memo's two halves, for a transport that answers a repeat ahead of
+  its own checks, and that commits a write no `Op` asks for (a whole
+  landing) and keeps its acknowledgment.
 - **`Rejection::io_kind`** — a durability refusal carries the I/O kind
   behind its code for the daemon to read (a full volume is `StorageFull`);
   it never crosses the wire.

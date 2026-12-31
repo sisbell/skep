@@ -117,6 +117,7 @@ impl Daemon {
             // It speaks of the board as it is now: an address that a landing
             // would get at an earlier position is none that it can get.
             DaemonOp::LandPreview { .. } => refuse(TransportError::HeadOnly, None),
+            DaemonOp::Land { .. } => refuse(TransportError::WriteAtHistory, None),
             DaemonOp::Febe { request: frame, .. } => {
                 // The partition is M10's own, asked directly: this daemon
                 // holds no second reading of it, and `skep_core::commits`'s

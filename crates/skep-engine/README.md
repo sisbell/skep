@@ -45,9 +45,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   the world holds.
 - **A landing's steps** — the `landing` module: `Landing`, the request for
   the one write that makes a finished change its tree's next state;
-  `Landing::check`, which holds it to the state, the versions and the seal
-  that it was made over and checks its parts; and `Checked::stage`, which
-  stages it in the caller's transaction and answers `Foretold`, read off
+  `Landing::hold`, which holds it to the state, the versions and the seal
+  that it was made over; `Held::check`, which checks its parts; and
+  `Checked::stage`, which stages it in the caller's transaction and answers `Foretold`, read off
   the records it staged.
 - **The commons type pins** — the `types` module: every commons type
   address the engine or the daemon keys on as a value, in one ledger

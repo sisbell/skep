@@ -248,23 +248,48 @@ pub(super) fn attestation_check(
     };
     // 7 — (2): the member's marker tag names its row, whose token is the
     // entry frame's `alg`.
-    let row = SigAlgRow::of_tag(presented.sig_alg()).ok_or(invalid(AttestFault::Malformed))?;
-    if presented.sig().len() != row.sig_len() {
-        return Err(invalid(AttestFault::Malformed));
-    }
+    let row = row_of(&presented).map_err(invalid)?;
     let bytes = entry_frame.to_bytes(row.token);
+    verified(world, principal, signer, row, &presented, &bytes).map_err(invalid)?;
+    Ok(Some(presented))
+}
+
+/// Returns the algorithm's row that an attestation's marker tag names.
+///
+/// # Errors
+///
+/// [`AttestFault::Malformed`] where no row has the tag, or the blob is not as
+/// wide as the row's.
+pub(super) fn row_of(presented: &Attestation) -> Result<&'static SigAlgRow, AttestFault> {
+    SigAlgRow::of_tag(presented.sig_alg())
+        .filter(|row| presented.sig().len() == row.sig_len())
+        .ok_or(AttestFault::Malformed)
+}
+
+/// Finds that a key which `principal` has now signed `bytes`.
+///
+/// It is the one place where the daemon verifies an entry's signature, a
+/// landing's among them.
+///
+/// # Errors
+///
+/// [`AttestFault::NotEnrolledAtPosition`] where the set that opens the
+/// principal's account holds no key of the row; [`AttestFault::Signature`]
+/// where none of those verifies.
+pub(super) fn verified(
+    world: &World,
+    principal: PrincipalId,
+    signer: Option<&Fingerprint>,
+    row: &SigAlgRow,
+    presented: &Attestation,
+    bytes: &[u8],
+) -> Result<(), AttestFault> {
     let candidates = candidates(world, principal, signer, row);
     if candidates.is_empty() {
-        return Err(invalid(AttestFault::NotEnrolledAtPosition));
+        return Err(AttestFault::NotEnrolledAtPosition);
     }
-    if candidates
-        .iter()
-        .any(|key| skep_signature::verify(row.tag, key, &bytes, presented.sig()).is_ok())
-    {
-        Ok(Some(presented))
-    } else {
-        Err(invalid(AttestFault::Signature))
-    }
+    let verifies = |key: &&PublicKey| skep_signature::verify(row.tag, key, bytes, presented.sig()).is_ok();
+    if candidates.iter().any(verifies) { Ok(()) } else { Err(AttestFault::Signature) }
 }
 
 /// Returns the keys an attestation under `row` is tried against, in order.

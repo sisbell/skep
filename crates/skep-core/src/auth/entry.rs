@@ -177,6 +177,8 @@ use skep_namespace::{well_known_address, HasM3, PrincipalId};
 use crate::commits::board_term;
 use skep_engine::World;
 
+pub(super) mod landing;
+
 /// The most bytes a `publish`'s entry-frame body may reach.
 ///
 /// It is parity with the request-body cap,

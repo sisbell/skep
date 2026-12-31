@@ -49,7 +49,8 @@ mod upload;
 
 pub use credential::{op_shape_refusal, precheck, DepositSpans, RecordSig};
 pub use landing::{
-    landing_admission, landing_price, landing_steps, landing_stopped, LandingBar, LandingStop, LANDING_SIGNATURE_BYTES,
+    landing_admission, landing_price, landing_question_bytes, landing_steps, landing_stopped, landing_uncommitted, signed_landing_steps, Lander,
+    LandingBar, LandingDoor, LandingStop, LANDING_SIGNATURE_BYTES,
 };
 pub use plain::{
     keeps_in_public, plain_admission, publication_base, publication_read_refusal,

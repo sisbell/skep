@@ -193,6 +193,7 @@ use parking_lot::{Condvar, Mutex};
 use skep_address::{document_of, parent, Address};
 use skep_arrangement::{trunk_of, HasM5};
 use skep_cell::names_kind_by_prefix;
+use skep_engine::landing::{Landing, Named, NewLink, Part};
 use skep_engine::{Engine, EngineStores, World};
 use skep_febe::{MintTime, Op, OpKind, RejectCode, Rejection, Response, Stores, TimeSource};
 use skep_kernel::{Attestation, Seq, Snapshot};
@@ -244,6 +245,7 @@ pub use registry::{
 
 use self::classify::derived_journal;
 use self::head::HeadWriter;
+use self::landing::{landed_docs, landed_record};
 use self::time::TimeWriter;
 use crate::limits::{HEAD_RETRY_CAP, HEAD_RETRY_FIRST, STANDING_INTERVAL};
 
@@ -1659,6 +1661,9 @@ impl Commits {
                 }
                 docs
             }
+            AffectedDocs::Landed { tree, files, written } => {
+                landed_docs(pre, post.world(), &tree, &files, &written)
+            }
         };
         if post.seq() == at {
             match (&minting, minted) {
@@ -1667,6 +1672,11 @@ impl Commits {
                 }
                 (Minting::Publish { reinserted }, Some(member)) if *reinserted > 0 => {
                     self.index.enter_publish(post.world(), member, *reinserted);
+                }
+                (Minting::Landing { tree, nth, reinserted }, _) if *reinserted > 0 => {
+                    if let Some(record) = landed_record(pre, post.world(), tree, *nth) {
+                        self.index.enter_publish(post.world(), &record, *reinserted);
+                    }
                 }
                 _ => {}
             }
@@ -2188,9 +2198,10 @@ impl FrameMeta {
 /// It is the cell index's entry at commit, decided per op by [`write_meta`]
 /// — every arm stating it, as it states its documents and its terms — off
 /// the frame, and completed by [`Commits::record`] off the post-commit
-/// snapshot. Two ops mint content from a request's or a draft's values;
-/// every other mints none, `copy` and `version` sharing identity (the media
-/// record's §The publication seam: a copy of a cell mints no baptism).
+/// snapshot. Two ops, and a landing by its record, mint content from a
+/// request's or a draft's values; every other mints none, `copy` and `version`
+/// sharing identity (the media record's §The publication seam: a copy of a
+/// cell mints no baptism).
 #[derive(Debug)]
 enum Minting {
     /// No content value is minted.
@@ -2203,6 +2214,14 @@ enum Minting {
     /// nothing and reads nothing after it. An edit that mints nothing names
     /// none and answers no address.
     Insert { naming: Vec<usize> },
+    /// A landing: its record is a publication of its own, which re-inserts
+    /// `reinserted` values of the staging draft.
+    ///
+    /// The ack names the landing's snapshot, so the record's version is read
+    /// off the commit's two worlds: it is the first version of the `nth`
+    /// document that the landing makes. `tree` says in which account. The
+    /// versions of the files mint nothing, their words being quoted.
+    Landing { tree: Address, nth: usize, reinserted: u64 },
     /// A `publish`: the shot re-inserts `reinserted` values of the draft.
     ///
     /// The staging draft's values are re-inserted as fresh identity under the
@@ -2337,6 +2356,14 @@ enum AffectedDocs {
         read_with: Vec<Address>,
         supersede: Vec<Address>,
     },
+    /// A landing's documents: the tree FIRST, then each version that the
+    /// commit made, then every other document that it wrote
+    /// (CHANGE-SETS-1179; `landing.rs`).
+    ///
+    /// `files` are the documents that the request asks a next version of, and
+    /// `written` the homes of its links and the staging draft. What was made
+    /// is read at record time, off the commit's two worlds.
+    Landed { tree: Address, files: Vec<Address>, written: Vec<Address> },
 }
 
 /// Which of the op's own terms (`sidecar::OpTerms`) its row carries.
@@ -2435,6 +2462,35 @@ impl RowTerms {
         );
         terms
     }
+}
+
+/// Returns the [`FrameMeta`] of a landing, the one write that no [`Op`] asks
+/// for.
+///
+/// Its row names the operation `land` (CHANGE-SETS-1393), the tree ahead of
+/// all else, and no version's terms (CHANGE-SETS-1352).
+pub fn landing_meta(landing: &Landing) -> FrameMeta {
+    let tree = landing.tree.clone();
+    let (mut files, mut written) = (Vec::new(), Vec::new());
+    let (mut documents, mut minting) = (0, Minting::None);
+    for part in &landing.parts {
+        match part {
+            Part::Record(shot) => {
+                written.extend(shot.draft_document());
+                // The media door's reading of the same shot: a count past a
+                // u64 is one that the store refuses.
+                let reinserted = u64::try_from(&shot.reinserted_values()).unwrap_or(u64::MAX);
+                minting = Minting::Landing { tree: tree.clone(), nth: documents, reinserted };
+                documents += 1;
+            }
+            Part::LinksDocument => documents += 1,
+            Part::Version { doc, .. } => files.push(doc.clone()),
+            Part::Link(NewLink { home: Named::Address(home), .. }) => written.push(home.clone()),
+            Part::Link(_) | Part::NewFile => {}
+        }
+    }
+    let docs = AffectedDocs::Landed { tree, files, written };
+    FrameMeta { kind: OpKind::Land, docs, terms: RowTerms::Absent, minting }
 }
 
 /// Returns the [`FrameMeta`] of a write `Op`, or `None` for a read.

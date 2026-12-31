@@ -1,4 +1,7 @@
 //! `POST /op`: the dispatch, the three write sequences, and the claim flip.
+//!
+//! A whole landing is a fourth write, with a sequence of its own in
+//! `landing.rs`: it is no op of M10's.
 
 #[cfg(any(test, feature = "test-hooks"))]
 use std::sync::atomic::Ordering;
@@ -58,7 +61,8 @@ impl Daemon {
     /// path's lock the claim's `commit_under` ran under, held through this
     /// method: every commit this daemon makes takes it
     /// ([`Commits::serial_lock`](skep_core::commits::Commits::serial_lock) —
-    /// the three write sequences, and the head writer's door inside them and
+    /// the three write sequences, a landing's, and the head writer's door
+    /// inside them and
     /// at the open), so no write of any kind lands between the claim and
     /// `H.1`: the head names the claim's own position, and — where the head
     /// writer's driver admits it — the first write admitted after the claim
@@ -143,8 +147,8 @@ impl Daemon {
     /// Answers `POST /op`: one frame in, one marshaled answer out.
     ///
     /// The HTTP exchange is the correlation envelope. The frame is either the
-    /// daemon-served `key_set` read, the question what a landing would make
-    /// (`landing.rs`), an M10 read (no lock, the actor's
+    /// daemon-served `key_set` read, a landing or the question what one would
+    /// make (`landing.rs`), an M10 read (no lock, the actor's
     /// session), or a write, which runs one of the three pinned write
     /// sequences (AUTH-3.35 / AUTH-3.37 / the record grade for registry
     /// records) under a permit of the write pool and the credential lock.
@@ -166,6 +170,7 @@ impl Daemon {
                 op_answer(key_set_reply(snap.seq(), set))
             }
             Ok(DaemonOp::LandPreview { landing }) => self.land_preview(req, &landing),
+            Ok(DaemonOp::Land { landing, id, presented }) => self.land(req, &landing, id, presented.as_ref()),
             Ok(DaemonOp::Febe { request: frame, presented }) => match write_meta(&frame.op) {
                 // Reads execute directly and take no lock (AUTH-3.36) — under
                 // a permit of the class-scan bound where the frame is
@@ -300,7 +305,8 @@ impl Daemon {
     /// Takes a write permit through the write pool's one door.
     ///
     /// It answers one of `MAX_CONCURRENT_WRITES`, or `None` (`operations.md`
-    /// §4 rows 25, 27; §1.1 m12) — the three write sequences take it before
+    /// §4 rows 25, 27; §1.1 m12) — the three write sequences, and a
+    /// landing's, take it before
     /// any lock, so a write that finds none is refused `503 write_busy` at
     /// once and nothing is committed. Beside it is the pool's edge pair,
     /// judged here and said at the edge through [`Daemon::say`], with no
@@ -314,15 +320,15 @@ impl Daemon {
     /// (`PoolEdgeLine::counted`): they are writes refused, the evidence of
     /// whether `MAX_CONCURRENT_WRITES` parks too many writers through a
     /// backstop (§4 row 27), and they count no reader. One helper for the
-    /// three sites, so the pair cannot be judged at two of them and missed at
-    /// the third. The test hook (`Daemon::try_hold_write_permit`) takes its
+    /// four sites, so the pair cannot be judged at three and missed at the
+    /// fourth. The test hook (`Daemon::try_hold_write_permit`) takes its
     /// permits beside this door and crosses no edge: what a suite holds is
     /// the pool, not a request. The head writer's own commits take no permit
     /// and pass no door: they run inside the triggering write's turn, or at
     /// the open before anything is served.
     #[must_use = "a permit dropped at once returns its slot at once: bind it for the sequence's \
                   whole frame"]
-    fn take_write_permit(&self) -> Option<Permit<'_>> {
+    pub(super) fn take_write_permit(&self) -> Option<Permit<'_>> {
         let permit = self.write_permits.try_acquire();
         let now = edge_clock_now();
         let edge = match &permit {
@@ -350,11 +356,12 @@ impl Daemon {
     /// state, despite the name. Idempotent, for the reason
     /// [`Daemon::resolve_at_head`] states.
     ///
-    /// **Precondition.** The credential lock is the caller's: the three
+    /// **Precondition.** The credential lock is the caller's: the
     /// sequences hold different guard types (the read arm for the plain and
-    /// registry paths, the write arm for the credential path), and holding
+    /// registry paths and for a landing, the write arm for the credential
+    /// path), and holding
     /// one is the half this signature cannot state.
-    fn locked_state(&self, _serial: &SerialGuard<'_>, req: &HttpRequest) -> (Snapshot<World>, Resolved) {
+    pub(super) fn locked_state(&self, _serial: &SerialGuard<'_>, req: &HttpRequest) -> (Snapshot<World>, Resolved) {
         let snap = self.engine.kernel().snapshot();
         let resolved = self.resolve_actor(req, snap.world());
         (snap, resolved)

@@ -91,16 +91,12 @@ impl Landing {
 /// the version of each file, and each document it made under the tree's
 /// account, with a first version where it has one.
 ///
-/// Called by no write yet: the operation that asks for a landing is to call
-/// it from the record step.
-///
 /// **Precondition.** `before` and `after` are the worlds on either side of
 /// the one commit, which gives no document two versions (CHANGE-SETS-1330).
 ///
 /// **Cost.** A look at two frontiers for each file and each document made.
 /// Neither the board's links nor its documents are walked, since the record
 /// step runs under the lock that every write waits for.
-#[cfg_attr(not(test), expect(dead_code, reason = "no operation of the wire asks for a landing yet"))]
 pub(super) fn landed_docs(
     before: &World,
     after: &World,
@@ -118,6 +114,15 @@ pub(super) fn landed_docs(
         .collect();
     let others = written.iter().cloned().chain(made).collect();
     Landing { tree: Some(tree.clone()), versions }.docs(others)
+}
+
+/// Returns the version of the record that a landing made, where `nth` counts
+/// the record among the documents that the landing makes, from 0.
+///
+/// It is read off the commit's two worlds, as [`landed_docs`] reads the rest:
+/// the documents are made in the request's order (CHANGE-SETS-1409).
+pub(super) fn landed_record(before: &World, after: &World, tree: &Address, nth: usize) -> Option<Address> {
+    documents_made(before, after, tree).get(nth).and_then(|record| after.m3().latest_version(record))
 }
 
 /// Returns the documents that a commit made under the account of `tree`.

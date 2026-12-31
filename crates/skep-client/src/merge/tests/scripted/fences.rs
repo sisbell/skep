@@ -266,6 +266,21 @@ fn the_position_of_a_version_is_read_off_a_landings_row_too() {
     assert_eq!(at(made_since(Some("transmute"), &[Z, &newest])).0, None, "never taken for a publication");
 }
 
+/// NO MERGE WENT OUT IN A LANDING: a landing's row names the versions that it
+/// made and the draft that its record was staged in, and no version of a page
+/// is told from it as a merge of that draft, nor a merge as what the version
+/// was published from.
+#[test]
+fn a_landings_row_tells_of_no_merge_that_went_out() {
+    let newest = format!("{D}.3");
+    let (_, board, _) = open(made_since(Some("land"), &[Z, &newest, S]));
+    let token = token();
+    assert_eq!(crate::merge::gate::went_in(&board, Some(&token), &a(D), &a(S)).expect("walked"), None);
+    let kind = race_inputs().kind;
+    let taken = crate::merge::gate::taken_in(&board, Some(&token), ACCOUNT, &kind, &a(&newest), &a(S)).expect("walked");
+    assert!(taken.is_none());
+}
+
 /// A WALK OF THE DRAFTS SUPPLEMENT ASKS THE WIRE'S WHOLE PAGE: a draft's own
 /// rows carry no `attest`, so every walk over them asks 4096 rows a page, the
 /// wire's most, and the walk that judges a draft with no recorded base reads

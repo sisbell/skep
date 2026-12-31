@@ -572,7 +572,8 @@ fn under_prefix(prefix: &str, doc: &str) -> bool {
 /// still first, and a `create_new_document` or `fork` row whose reduction
 /// dropped the mailbox alone, its home still first: THE EXEMPTION (the
 /// link-sets design §5.7), the preimage naming no member the reduction
-/// withholds, so the row keeps its `attest`.
+/// withholds, so the row keeps its `attest`. A `land` row that still names its
+/// tree first keeps it too, whatever draft was reduced away.
 fn expected(
     log: &[Entry],
     drafts: &BTreeSet<String>,
@@ -596,10 +597,11 @@ fn expected(
             continue;
         }
         let whole = reduced.len() == e.docs.len();
-        // The exemption: a `publish` row still naming its member first, and
-        // a home's row still naming its home first, keep their `attest`
-        // though the draft or the mailbox beside it was reduced away.
-        let composable = matches!(e.op, "publish" | "create_new_document" | "fork")
+        // The exemption: a `publish` row still naming its member first, a
+        // home's row still naming its home first, and a landing's still naming
+        // its tree first, keep their `attest` though the draft or the mailbox
+        // beside it was reduced away.
+        let composable = matches!(e.op, "publish" | "create_new_document" | "fork" | "land")
             && reduced.first() == e.docs.first();
         let mut entry = Map::new();
         entry.insert("at".into(), Value::Number(e.at.into()));

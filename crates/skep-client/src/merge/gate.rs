@@ -1151,6 +1151,10 @@ fn rows_of(reader: &Reader<'_>, under: &str) -> Result<Rows, Unsure> {
                     }
                 }
                 (Some("insert"), Some(draft)) => rows.typed.push((draft.clone(), at)),
+                // A landing's row (`land`) makes versions too, and is passed over
+                // rightly: it quotes what a file gets from a sealed change and
+                // publishes no draft's text but its own record's, so no version
+                // that it made is one that a merge of a draft went out as.
                 (Some("publish"), Some(member)) => rows.publications.push((at, member.clone(), named[1..].to_vec())),
                 (None, _) | (Some("set_arrangement"), None) => rows.lost = true,
                 _ => {}

@@ -1846,7 +1846,7 @@ fn doc_states_the_word_on_a_landing_its_refusals_and_its_limits() {
     .expect("a board in memory");
     let world = engine.kernel().snapshot();
     let price = landing_price(world.world(), &landing, PrincipalId(1), request.len());
-    assert_eq!(price.len(), 7, "nothing of a part alone is passed: {price:?}");
+    assert_eq!(price.len(), 8, "nothing of a part alone is passed: {price:?}");
     for figure in price {
         let counted = if figure.reckoned { "reckoned: " } else { "" };
         assert!(text.contains(&format!("| `{}` | {} | {counted}", figure.figure, figure.limit)), "{figure:?}");
@@ -1857,6 +1857,52 @@ fn doc_states_the_word_on_a_landing_its_refusals_and_its_limits() {
     }
     let model = prose("\n## The model", &["\n### Endpoints"]);
     assert_eq!(figure_after(&model, "`MAX_CONCURRENT_LANDING_PREVIEWS` ("), 1);
+}
+
+/// Checks that §Landings gives the write as the question's frame under its own
+/// name with an `attest`, the answer as the daemon spells it, and the bytes
+/// that open each thing which is signed.
+#[test]
+fn doc_states_the_write_of_a_landing_and_what_is_signed() {
+    use skep_core::codec::DaemonOp;
+    let text = prose("\n**`land`** — THE LANDING WRITTEN", &["\n## Reading history"]);
+    let question = prose("\n### Landings", &["\n**`land`** — THE LANDING WRITTEN"]);
+    let request = question.split("```json ").nth(1).and_then(|rest| rest.split(" ```").next()).expect("an example");
+    let Ok(DaemonOp::LandPreview { landing: asked }) = JsonCodec.parse_daemon(request.as_bytes()) else { panic!("the question") };
+    let mut frame: Value = serde_json::from_str(request).expect("JSON");
+    frame["op"] = Value::String("land".into());
+    frame["id"] = Value::String("once".into());
+    let row = skep_identity::SigAlgRow::of_tag(skep_signature::TAG_MLDSA65_ED25519).expect("tag 1");
+    frame["attest"] = serde_json::json!({"alg": row.token, "sig": "00".repeat(row.sig_len())});
+    let Ok(DaemonOp::Land { landing, id, presented }) = JsonCodec.parse_daemon(frame.to_string().as_bytes()) else { panic!("the write") };
+    assert_eq!(landing, asked, "one request under two names");
+    assert!(id.is_some() && presented.is_some());
+    // What is signed of it, composed from the request by the text's own rules.
+    let tree = frame["tree"].as_str().expect("the project");
+    let parts = frame["parts"].as_array().expect("the parts");
+    let staged = |_: &str, first: u64, width: u64| -> Vec<Vec<u8>> {
+        b"landed"[first as usize - 1..][..width as usize].iter().map(|b| vec![*b]).collect()
+    };
+    let body = crate::landing::signed::body_of_request(tree, parts, &[], &staged);
+    let body: String = body.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let shown = text.split("```text ").nth(1).and_then(|rest| rest.split(" ```").next()).expect("the body").replace(' ', "");
+    assert_eq!(shown, body, "the example's body");
+    // Its answer.
+    let answer = text.split("```json ").nth(1).and_then(|rest| rest.split(" ```").next()).expect("an answer");
+    let answer: Value = serde_json::from_str(answer).expect("JSON");
+    let said = JsonCodec.marshal(&Response::AckAddr { addr: a(&[1, 0, 1, 0, 64, 0, 2, 4]), at: Seq(52), committed: true, head_moved: None });
+    assert_eq!(answer, serde_json::from_slice::<Value>(&said).expect("JSON"));
+    for term in [
+        "attestation_required", "attestation_invalid:signature", "attestation_invalid:board_unavailable",
+        "attestation_invalid:malformed", "attestation_invalid:not_enrolled_at_position", "write_busy", "landing_moved",
+        "durability", "poisoned", "NOT DETERMINABLE HERE",
+        "`0x01 ‖ be64(number)`", "`0x02 ‖ be64(number)`", "`0x03 ‖ be32(len) ‖ the file's address`",
+        "`0x04 ‖ its home ‖ be64(number)`", "`0x05 ‖ be64(document) ‖ be64(ordinal) ‖ be64(width)`",
+    ] {
+        assert!(text.contains(term), "§Landings says {term:?} of the write");
+    }
+    let checked = prose("\n**The two attestation codes**", &["\n**The entry frame's rows**"]);
+    assert!(checked.contains("a `land` (§Landings), the twelfth kind that is signed"));
 }
 
 /// Checks the figures §Transport states for the largest answer.

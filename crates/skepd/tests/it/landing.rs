@@ -6,7 +6,8 @@
 //! sealed change whose words the files' next versions quote, and a staging
 //! draft with the words of the landing's record. [`Ready::parts`] is a
 //! landing of all ten that nothing is wrong with; a test changes one thing in
-//! it and looks at the answer.
+//! it and looks at the answer. The write itself, `land`, is the child module
+//! `written`'s.
 
 use std::collections::BTreeSet;
 use std::io::{ErrorKind, Write};
@@ -18,6 +19,9 @@ use skep_kernel::Step;
 use skepd::{Daemon, Skepd};
 
 use crate::common::*;
+
+pub mod signed;
+mod written;
 
 const T_PIECE: &str = "1.1.0.1.0.1.0.3.31.2";
 const T_SNAPSHOT: &str = "1.1.0.1.0.1.0.3.31.1";

@@ -92,6 +92,9 @@ const T_RETRACTION: &str = "1.1.0.1.0.1.0.1.5";
 
 /// A kind of the checked set: one of the eleven that have an entry frame.
 ///
+/// The board checks one more, `land`, a whole landing (wire.md §Landings).
+/// The shell makes up none and signs none, so it is no kind here.
+///
 /// The eleven (wire.md §Credential refusals) are read off a frame's op by
 /// [`CheckedKind::named`] alone, so the composer's dispatch is one arm per
 /// kind, which the compiler holds exhaustive.

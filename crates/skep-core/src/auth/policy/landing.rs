@@ -13,11 +13,15 @@
 //!    out before any of it is made (CHANGE-SETS-1353).
 //! 3. [`landing_steps`] — the landing held to what it was made over, then
 //!    each part checked, then all of it staged in the transaction that the
-//!    caller opened.
+//!    caller opened, then what is signed of it composed.
 //!
-//! No step here asks for a signature or judges one. The read that says what a
-//! landing would make takes none (CHANGE-SETS-1341), and the write is to
-//! check its own behind step 1.
+//! **The signature** is the write's alone, [`signed_landing_steps`]: the read
+//! that says what a landing would make takes none (CHANGE-SETS-1341). It is
+//! asked for as soon as nothing has moved, and it is verified last, over the
+//! body that the daemon composes from what the landing has staged
+//! (`auth::entry`'s `landing`): that is what a later checker has. So a landing
+//! that nobody could check is refused by the word as by the write, and one
+//! whose signature is good over other bytes commits nothing.
 //!
 //! **The price counts nothing that the caller may not read** (PUB-1715). It
 //! is arithmetic on the request, but for four reads: the units and the bytes
@@ -35,9 +39,9 @@ use skep_arrangement::{
 use skep_content::{HasContent, Piece};
 use skep_engine::landing::{is_version_of, End, Foretold, Landing, LandingError, Named, NewLink, Part};
 use skep_engine::World;
-use skep_febe::{lower_txn, Op, OpKind, RejectCode, Response, SlotArg};
-use skep_identity::{Fingerprint, HasIdentity, SIG_ALGS};
-use skep_kernel::{Staging, TxnError, MAX_TXN_BYTES};
+use skep_febe::{lower_txn, Op, OpKind, RejectCode, Rejection, Response, SlotArg};
+use skep_identity::{entry_frame, DocTerm, Fingerprint, HasIdentity, SigAlgRow, SIG_ALGS};
+use skep_kernel::{Attestation, Staging, TxnError, MAX_TXN_BYTES};
 use skep_links::{
     price_document_bytes, price_link_bytes, price_staged_bytes, replaces_type, stored_span_bytes,
     stored_unit_span_bytes, PublicationError, PublishDeposits, PublishTarget, MAX_PUBLICATION_READS, MAX_SLOT_SPANS,
@@ -45,12 +49,16 @@ use skep_links::{
 use skep_media::door::MediaRefusal;
 use skep_namespace::{HasM3, PrincipalId};
 
+use super::attestation::{row_of, verified};
 use super::registry::registry_deposit_kind;
-use super::{addr_spans, record_deposit_kind, CredentialRefusal};
+use super::{addr_spans, record_deposit_kind, AttestFault, CredentialRefusal};
+use crate::auth::entry::landing::{body, Uncheckable};
 use crate::codec::land::{
-    answer_bytes, landing_moved_reply, landing_part_refused_reply, landing_refused_reply, Measured,
+    answer_bytes, landing_moved_reply, landing_over_budget_reply, landing_part_refused_reply, landing_refused_reply,
+    Measured,
 };
-use crate::limits::MAX_REQUEST_BODY;
+use crate::commits::board_term;
+use crate::limits::{MAX_CHANGES_PAGE_BYTES, MAX_REQUEST_BODY};
 
 /// The bytes that a landing's signature adds to its request, at the most.
 ///
@@ -63,8 +71,8 @@ pub const LANDING_SIGNATURE_BYTES: usize = {
     let mut at = 0;
     while at < SIG_ALGS.len() {
         let row = &SIG_ALGS[at];
-        // The blob as hex, and `,"attest":{"alg":"…","sig":"…"}` around both.
-        let bytes = 2 * row.sig_len() + row.token.len() + 30;
+        // And one to spare.
+        let bytes = spelled_signature(row.sig_len(), row.token.len()) + 1;
         if bytes > most {
             most = bytes;
         }
@@ -72,6 +80,25 @@ pub const LANDING_SIGNATURE_BYTES: usize = {
     }
     most
 };
+
+/// Returns the bytes of an `attest` member: the blob as hex and its token,
+/// with `,"attest":{"alg":"…","sig":"…"}` around both.
+const fn spelled_signature(blob: usize, token: usize) -> usize {
+    2 * blob + token + 29
+}
+
+/// Returns the length that the question about a landing has, for a request of
+/// `body` bytes that asks to write the same one.
+///
+/// The two are one frame but for its name and the signature, so both are
+/// priced at one figure, and what the word finds to fit fits when it is sent.
+pub fn landing_question_bytes(body: usize, presented: Option<&Attestation>) -> usize {
+    let signature = presented.map_or(0, |attest| {
+        let token = SigAlgRow::of_tag(attest.sig_alg()).map_or(0, |row| row.token.len());
+        spelled_signature(attest.sig().len(), token)
+    });
+    (body + "land_preview".len() - "land".len()).saturating_sub(signature)
+}
 
 /// Why a landing is not let in, ahead of what it costs.
 #[derive(Debug, PartialEq, Eq)]
@@ -167,6 +194,11 @@ pub enum LandingStop {
         /// The door's refusal.
         refusal: MediaRefusal,
     },
+    /// The write's signature is missing, or is not good over the landing.
+    Signature(CredentialRefusal),
+    /// What is signed of it would pass its limit, though it was reckoned to
+    /// stay below.
+    SignedBytes,
 }
 
 impl From<LandingError> for LandingStop {
@@ -178,16 +210,18 @@ impl From<LandingError> for LandingStop {
 /// Takes a landing's steps in the transaction that `stg` is, and says what it
 /// makes.
 ///
-/// It is the one body for the word beforehand and for the write: the first
-/// runs it where nothing is committed ([`skep_kernel::Kernel::foretell`]),
-/// the second inside its commit. `media_door` answers the media door's own
-/// question of a publication, which the record is one of.
+/// It is the word's; the write's is [`signed_landing_steps`], and both are one
+/// body: the first runs it where nothing is committed
+/// ([`skep_kernel::Kernel::foretell`]), the second inside its commit.
+/// `media_door` answers the media door's own question of a publication, which
+/// the record is one of.
 ///
 /// # Errors
 ///
-/// What has moved and what is wrong with a part, as
-/// [`Landing::check`](skep_engine::landing::Landing::check) orders them; the
-/// media door's refusal; then what a store refuses.
+/// What has moved ([`Landing::hold`](skep_engine::landing::Landing::hold)); what
+/// is wrong with a part ([`Held::check`](skep_engine::landing::Held::check)); the
+/// media door's refusal; what a store refuses; then a landing whose signature
+/// nobody could check.
 ///
 /// **Precondition.** [`landing_admission`] has passed `landing` for
 /// `principal`.
@@ -197,7 +231,67 @@ pub fn landing_steps(
     principal: PrincipalId,
     media_door: impl FnOnce(&World, &Op) -> Option<MediaRefusal>,
 ) -> Result<Foretold, LandingStop> {
-    let checked = landing.check(stg.base(), Caller::Principal(principal), has_a_gate)?;
+    steps(stg, landing, principal, media_door, None)
+}
+
+/// Who sends a landing to be written, and the signature that came with it.
+#[derive(Debug, Clone, Copy)]
+pub struct Lander<'a> {
+    /// The session's principal.
+    pub principal: PrincipalId,
+    /// The key that opened the session.
+    pub signer: Option<&'a Fingerprint>,
+    /// The signature as the frame presented it, judged by nobody yet.
+    pub presented: Option<&'a Attestation>,
+}
+
+/// Takes a landing's steps as [`landing_steps`] does, and holds the landing to
+/// the signature that came with it.
+///
+/// Where it answers, `lander.presented` is good over all that the landing
+/// makes, for the tree as the document written into (CHANGE-SETS-1350), under
+/// a key that the lander has at this moment.
+///
+/// # Errors
+///
+/// Those of [`landing_steps`], in their order, and
+/// [`LandingStop::Signature`]: directly behind what has moved where the board
+/// has no first head, where no signature came or where its width is none that
+/// is known; and last where it is good over other bytes, or by another key.
+///
+/// **Precondition.** As [`landing_steps`]'s, and the credential lock is held,
+/// so the key set that is asked is the commit's.
+pub fn signed_landing_steps(
+    stg: &mut Staging<World>,
+    landing: &Landing,
+    lander: Lander<'_>,
+    media_door: impl FnOnce(&World, &Op) -> Option<MediaRefusal>,
+) -> Result<Foretold, LandingStop> {
+    steps(stg, landing, lander.principal, media_door, Some(lander))
+}
+
+/// The one body of [`landing_steps`] and [`signed_landing_steps`].
+fn steps(
+    stg: &mut Staging<World>,
+    landing: &Landing,
+    principal: PrincipalId,
+    media_door: impl FnOnce(&World, &Op) -> Option<MediaRefusal>,
+    lander: Option<Lander<'_>>,
+) -> Result<Foretold, LandingStop> {
+    let invalid = |fault| LandingStop::Signature(CredentialRefusal::AttestationInvalid(fault));
+    let held = landing.hold(stg.base())?;
+    // Behind what has moved and ahead of any one part (CHANGE-SETS-1348). The
+    // board's own term comes first: without it nobody can sign.
+    let signature = match lander {
+        None => None,
+        Some(lander) => {
+            let board = board_term(stg.base()).ok_or(invalid(AttestFault::BoardUnavailable))?;
+            let presented =
+                lander.presented.ok_or(LandingStop::Signature(CredentialRefusal::AttestationRequired))?;
+            Some((lander, board, presented, row_of(presented).map_err(invalid)?))
+        }
+    };
+    let checked = held.check(stg.base(), Caller::Principal(principal), has_a_gate)?;
     let record = landing.parts.iter().enumerate().find_map(|(at, part)| match part {
         Part::Record(shot) => Some((at, shot)),
         _ => None,
@@ -214,36 +308,76 @@ pub fn landing_steps(
             return Err(LandingStop::Media { part, refusal });
         }
     }
-    Ok(checked.stage(stg)?)
+    let made = checked.stage(stg)?;
+    let signed = body(stg.working(), &landing.tree, &made).map_err(|e| match e {
+        Uncheckable::Part(part, fault) => LandingStop::Landing(LandingError::Refused { part, fault }),
+        Uncheckable::PastBudget => LandingStop::SignedBytes,
+    })?;
+    if let Some((lander, board, presented, row)) = signature {
+        let base = stg.base();
+        let account = base.m3().principal_prefix(principal).ok_or(invalid(AttestFault::NotEnrolledAtPosition))?;
+        let frame = entry_frame(row.token, board, account, DocTerm::One(&landing.tree), &signed);
+        verified(base, principal, lander.signer, row, presented, &frame).map_err(invalid)?;
+    }
+    Ok(made)
+}
+
+/// A refusal of a landing whose answer is the daemon's to build.
+#[derive(Debug)]
+pub enum LandingDoor {
+    /// The media door's.
+    Media(MediaRefusal),
+    /// The signature's, in the words that every write gets.
+    Signature(CredentialRefusal),
+}
+
+/// Returns the kernel's own refusal of a landing's transaction, under `kind`.
+///
+/// # Errors
+///
+/// The landing's stop, given back, where its own steps made it.
+pub fn landing_uncommitted(kind: OpKind, stop: TxnError<LandingStop>) -> Result<Rejection, LandingStop> {
+    // The kernel's words are the same whatever was staged, so they are lowered
+    // under the type of any one store's error.
+    let kernel: TxnError<PublicationError> = match stop {
+        TxnError::Rejected(stop) => return Err(stop),
+        TxnError::Durability(e) => TxnError::Durability(e),
+        TxnError::Unencodable(e) => TxnError::Unencodable(e),
+        TxnError::OverBudget { bytes } => TxnError::OverBudget { bytes },
+        TxnError::Poisoned => TxnError::Poisoned,
+    };
+    Ok(lower_txn(kind, kernel))
 }
 
 /// Renders why a landing is not made, as the answer that says so.
 ///
-/// A store's own refusal of a part keeps the code that the write of that part
-/// alone would be answered with, and the part stands beside it.
+/// `kind` is what was asked, the word or the write, and the answer names it.
+/// All else in it is the same for both. A store's own refusal of a part keeps
+/// the code that the write of that part alone would be answered with, and the
+/// part stands beside it.
 ///
 /// # Errors
 ///
-/// The media door's refusal, whose answer is the daemon's to build.
-pub fn landing_stopped(stop: TxnError<LandingStop>) -> Result<Vec<u8>, MediaRefusal> {
-    const KIND: OpKind = OpKind::LandPreview;
-    // The kernel's own words are the same whatever was staged.
-    let kernel = |e: TxnError<PublicationError>| landing_part_refused_reply(None, &lower_txn(KIND, e));
-    let stop = match stop {
-        TxnError::Rejected(LandingStop::Media { refusal, .. }) => return Err(refusal),
-        TxnError::Rejected(LandingStop::Landing(stop)) => stop,
-        TxnError::Durability(e) => return Ok(kernel(TxnError::Durability(e))),
-        TxnError::Unencodable(e) => return Ok(kernel(TxnError::Unencodable(e))),
-        TxnError::OverBudget { bytes } => return Ok(kernel(TxnError::OverBudget { bytes })),
-        TxnError::Poisoned => return Ok(kernel(TxnError::Poisoned)),
+/// [`LandingDoor`], where the answer is not built here.
+pub fn landing_stopped(kind: OpKind, stop: TxnError<LandingStop>) -> Result<Vec<u8>, LandingDoor> {
+    let stop = match landing_uncommitted(kind, stop) {
+        Ok(kernel) => return Ok(landing_part_refused_reply(None, &kernel)),
+        Err(LandingStop::Media { refusal, .. }) => return Err(LandingDoor::Media(refusal)),
+        Err(LandingStop::Signature(refusal)) => return Err(LandingDoor::Signature(refusal)),
+        Err(LandingStop::SignedBytes) => {
+            let limit = MAX_REQUEST_BODY as u64;
+            let past = Measured { figure: "signed_bytes", part: None, value: limit + 1, limit, reckoned: true };
+            return Ok(landing_over_budget_reply(kind, &[past]));
+        }
+        Err(LandingStop::Landing(stop)) => stop,
     };
     let store = |part, rejection| landing_part_refused_reply(Some(part), &rejection);
     Ok(match stop {
-        LandingError::Refused { part, fault } => landing_refused_reply(part, fault.token()),
-        LandingError::Moved(moved) => landing_moved_reply(&moved),
-        LandingError::Version { part, error } => store(part, lower_txn(KIND, TxnError::Rejected(error))),
-        LandingError::Link { part, error } => store(part, lower_txn(KIND, TxnError::Rejected(error))),
-        LandingError::Document { part, error } => store(part, lower_txn(KIND, TxnError::Rejected(error))),
+        LandingError::Refused { part, fault } => landing_refused_reply(kind, part, fault.token()),
+        LandingError::Moved(moved) => landing_moved_reply(kind, &moved),
+        LandingError::Version { part, error } => store(part, lower_txn(kind, TxnError::Rejected(error))),
+        LandingError::Link { part, error } => store(part, lower_txn(kind, TxnError::Rejected(error))),
+        LandingError::Document { part, error } => store(part, lower_txn(kind, TxnError::Rejected(error))),
     })
 }
 
@@ -262,7 +396,8 @@ fn record_target(landing: &Landing) -> PublishTarget {
 
 /// Works out each figure of `landing` beside its limit.
 ///
-/// `request` is the length of the body that asked. A figure that is reckoned
+/// `request` is the length of the body that asked, with no signature in it
+/// ([`landing_question_bytes`]). A figure that is reckoned
 /// is never too little: every number that the board would give out is taken at
 /// the widest that a number under 2^32 is written, and no address is worked
 /// out. The figures of the whole come first, and then those of a part alone
@@ -273,6 +408,7 @@ fn record_target(landing: &Landing) -> PublishTarget {
 pub fn landing_price(world: &World, landing: &Landing, principal: PrincipalId, request: usize) -> Vec<Measured> {
     let mut sum = Sum::of(world, landing, principal);
     sum.add_parts();
+    let row = sum.row_bytes();
     let Sum { signed, answer, journal, reads, pieces, positions, mut alone, .. } = sum;
     let whole = |figure, value, limit, reckoned| Measured { figure, part: None, value, limit, reckoned };
     let mut figures = vec![
@@ -283,6 +419,7 @@ pub fn landing_price(world: &World, landing: &Landing, principal: PrincipalId, r
         whole("pieces", pieces, MAX_PLACED_ISPANS as u64, false),
         whole("record_positions", positions, MAX_REINSERTED_VALUES as u64, false),
         whole("journal_bytes", journal, MAX_TXN_BYTES, true),
+        whole("row_bytes", row, MAX_CHANGES_PAGE_BYTES as u64, true),
     ];
     figures.append(&mut alone);
     figures
@@ -357,6 +494,32 @@ impl<'a> Sum<'a> {
             alone: Vec::new(),
             record: None,
         }
+    }
+
+    /// Returns the bytes of the landing's row in the change feed.
+    ///
+    /// The row names every document that the landing writes. One longer than a
+    /// page may be would let nobody read past it, so the landing is refused.
+    fn row_bytes(&self) -> u64 {
+        // An address as a string of the list, with its comma.
+        let listed = |address: &Address| text(address) + 3;
+        let mut standing: BTreeSet<&Address> = BTreeSet::from([&self.landing.tree]);
+        let mut made = 0;
+        for (part, widest) in self.landing.parts.iter().zip(&self.widest) {
+            match part {
+                // The record's document, and its version.
+                Part::Record(shot) => {
+                    made += listed(&self.made) + listed(widest);
+                    standing.extend(&shot.draft);
+                }
+                Part::Version { .. } => made += listed(widest),
+                Part::Link(NewLink { home: Named::Address(home), .. }) => drop(standing.insert(home)),
+                Part::Link(_) => {}
+                Part::LinksDocument | Part::NewFile => made += listed(&self.made),
+            }
+        }
+        // The signature, and the row's other members.
+        LANDING_SIGNATURE_BYTES as u64 + 512 + made + standing.into_iter().map(listed).sum::<u64>()
     }
 
     fn add_parts(&mut self) {

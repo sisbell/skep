@@ -88,7 +88,8 @@
 //! checkpoints with the world (AUTH-2.79), which every route here reads off
 //! the one head snapshot it already holds, so the world a check reads and
 //! the table it reads are one committed state.
-//! What `server` adds is the three write sequences that call them in their
+//! What `server` adds is the three write sequences, with a landing's
+//! beside them (`landing.rs`), that call them in their
 //! pinned order, and the `/session` and `/health` marshals. Tokens are
 //! uptime-scoped; the daemon binds `127.0.0.1` unless `--bind` or
 //! `SKEPD_BIND` names another IPv4 address.
@@ -150,6 +151,7 @@
 //! published head writer its turn, which when the cadence is due writes `H`
 //! under that same guard before `commit_under` returns. What `server` adds
 //! is the frame's parse, its classification, and the three write sequences,
+//! with a landing's beside them,
 //! which take `serial_lock` themselves so their gates and the execute they
 //! gate stand on one committed state; the ordering the commit stream and
 //! the change feed below rest on is not a thing a handler here can take
@@ -2221,8 +2223,8 @@ impl Daemon {
     /// same pair by hand for `/events` (AUTH-4.44) and `fetch_route` runs it
     /// itself, as `blob_route` does for the upload family.
     ///
-    /// The three write sequences wrap again, against their own locked
-    /// resolution — which can find a death this one did not — and that
+    /// The write sequences, a landing's too, wrap again, against their own
+    /// locked resolution — which can find a death this one did not — and that
     /// double is harmless by construction: [`with_signal`] attaches the
     /// header once however many sites observed the death.
     fn token_route(&self, req: &HttpRequest, f: impl FnOnce(&Resolved) -> Reply) -> Reply {

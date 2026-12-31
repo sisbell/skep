@@ -210,14 +210,24 @@ pub const HEAD_RETRY_CAP: Duration = Duration::from_secs(60);
 /// `attest`, and an attested row is dominated by that member: under tag 1
 /// the hybrid blob is 3,373 bytes, 6,746 as hex, with its `alg` token and
 /// punctuation under 6,800; the rest of a row — the position and the time
-/// (at most twenty digits each), the op's token, the documents (two
-/// addresses at most, `nullify`'s two homes, of ordinary depth), the op's
+/// (at most twenty digits each), the op's token, the documents (a few
+/// addresses of ordinary depth, a landing's apart), the op's
 /// own terms (a link address, or two decimal counts), the member names and
 /// the punctuation — is a few hundred bytes more, so an attested row of
 /// this board's ordinary addresses is under 7.2 KiB and 8 KiB bounds it
 /// with room. So the *default* page of such rows is always served whole,
 /// the maximal `limit` over attested rows (~27.6 MB at 4,096 rows) is not,
-/// and a reader of a signed feed pages at or below ~300 rows. The budget is
+/// and a reader of a signed feed pages at or below ~300 rows.
+///
+/// **A landing's row** names every version that its commit makes and every
+/// document that it writes (CHANGE-SETS-1179), so it grows with the change:
+/// past some 60 files it is over 8 KiB, and one of 1,667 files is near
+/// 30 KiB. A default page of such rows is refused with the `limit` that fits,
+/// and the reader asks again with that. No one row passes the budget by
+/// itself: a landing whose row would is refused ahead of its commit
+/// (`auth/policy/landing.rs`, the figure `row_bytes`).
+///
+/// The budget is
 /// measured in the feed's own marshal as rows are rendered
 /// (`commits/feed.rs`), so a row larger than the bound — an address of
 /// pathological depth — is counted by the same measure, and a page it

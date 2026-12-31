@@ -64,9 +64,13 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `genesis_seeding_check`; a landing's four steps, taken alike by the question
   what it would make and by the write: `landing_admission` (`LandingBar`), who
   may ask; `landing_price`, each figure beside its limit, with
-  `LANDING_SIGNATURE_BYTES` counted into the request's; `landing_steps`
-  (`LandingStop`), the landing itself in the transaction it is handed; and
-  `landing_stopped`, the answer to one that stopped; `upload_admission` (`UploadRefusal`, `token`);
+  `LANDING_SIGNATURE_BYTES` counted into the request's and
+  `landing_question_bytes`, by which the write is priced as its question;
+  `landing_steps` (`LandingStop`), the landing itself in the transaction it
+  is handed, and `signed_landing_steps`, the same for a `Lander`, held to
+  the signature that came with it; and `landing_stopped` (`LandingDoor`),
+  the answer to one that stopped, with `landing_uncommitted`, which tells
+  the kernel's refusal from the landing's own; `upload_admission` (`UploadRefusal`, `token`);
   the two classifiers `deposits_credential_link` and
   `deposits_registry_link`; the refusals `CredentialRefusal` and
   `RegistryRefusal` (each `token`, `disposition`) and the attestation's
@@ -122,7 +126,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   (`CheckpointSignal`: `wait`, `stop`, `is_stopped`, `Woken` — a raise,
   the head retry, the tick or the stop), `shutdown`
   and `lines`, the classed door `Lines` (`say`) a line of the daemon's
-  goes through to stand in the one record; `write_meta` (`FrameMeta`,
+  goes through to stand in the one record; `write_meta` and, for a whole
+  landing, `landing_meta` (`FrameMeta`,
   `attributed`, `WriteMeta`, `Signed`), what the feed will say of a write;
   and `KernelHaltLine` (`at`, `cause`), the kernel's halt line as a
   value.
@@ -133,7 +138,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `doc_metadata_reply` (`EntryReply`), the list answer a transport builds
   when a past position's load is refused, `wire_address` and
   `wire_tumbler`. `DaemonOp::LandPreview` is the question what a landing
-  would make, whose forms are `codec::land`'s: `landing_reply`, and the
+  would make and `DaemonOp::Land` the write that makes it, whose forms are
+  `codec::land`'s: `landing_reply`, and the
   refusals `landing_refused_reply`, `landing_moved_reply`,
   `landing_over_budget_reply` (`Measured`) and
   `landing_part_refused_reply`.

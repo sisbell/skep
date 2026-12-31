@@ -928,8 +928,8 @@ fn op_index(kind: OpKind) -> usize {
         OpKind::EditionClaims => 51,
         OpKind::UniversalGrants => 52,
         OpKind::PublishCost => 53,
-        OpKind::Unparseable | OpKind::LandPreview => {
-            unreachable!("`Op::kind` answers neither: no `Op` asks what a landing would make")
+        OpKind::Unparseable | OpKind::LandPreview | OpKind::Land => {
+            unreachable!("`Op::kind` answers none of them: no `Op` asks for a landing, or what one would make")
         }
     }
 }

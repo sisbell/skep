@@ -10,20 +10,30 @@
 //! that list, counted from 0, since nobody holds its address before the
 //! commit (CHANGE-SETS-1331).
 //!
-//! **One way to make it.** [`Landing::check`] holds a landing to the board,
-//! and [`Checked::stage`] stages it in a transaction that its caller opened,
-//! by the staging functions that a publication and a link write are made of. Whoever wants to know what a
-//! landing would make runs it where nothing is committed
-//! ([`skep_kernel::Kernel::foretell`]); whoever writes one runs it inside a
-//! commit. So the two cannot differ (CHANGE-SETS-1341). What was made is read
-//! off the records that were staged ([`Foretold`]), so a link or a document
-//! that a step wrote without being asked is told too.
+//! **One way to make it.** [`Landing::hold`] holds a landing to what it was
+//! made over, [`Held::check`] checks its parts, and [`Checked::stage`] stages
+//! it in a transaction that its caller opened, by the staging functions that a
+//! publication and a link write are made of. They are three steps, since a
+//! caller who asks for a signature asks between the first two
+//! (CHANGE-SETS-1348). Whoever wants to know what a landing would make runs
+//! them where nothing is committed ([`skep_kernel::Kernel::foretell`]);
+//! whoever writes one runs them inside a commit. So the two cannot differ
+//! (CHANGE-SETS-1341). What was made is read off the records that were
+//! staged ([`Foretold`]), so a link or a document that a step wrote
+//! without being asked is told too.
 //!
 //! **What it is held to** is read off its own writes (CHANGE-SETS-1345): the
 //! state from what the snapshot replaces, each file's version from what its
 //! next is made over, and the seal from the record's link to it. Where one
 //! has moved, all that moved is told ([`Moved`]), ahead of whatever else is
 //! wrong with a part (CHANGE-SETS-1347, CHANGE-SETS-1348).
+//!
+//! **What everybody can check afterwards.** One signature covers a landing,
+//! and whoever reads the tree has to be able to put together what was signed.
+//! So everything that a landing writes stands where every reader of the tree
+//! reads it: in the tree itself, or in a public document. A link or a version
+//! that goes into another private document is refused
+//! ([`Fault::PrivateDocument`]), in a private tree as in a public one.
 //!
 //! **What this build does not take.** A landing that makes a file is refused
 //! by name ([`Fault::NewFile`]), and so is one that sends a file whole and not
@@ -199,8 +209,18 @@ pub enum Fault {
     WordsOutsideRecord,
     /// The link is of a type that only one write of its own may make.
     GatedType,
+    /// The part writes into a private document other than the tree, so not
+    /// every reader of the tree could check what was signed.
+    PrivateDocument,
     /// Something that the landing itself makes is given by an address.
     AddressOfMade,
+    /// What the landing would leave is nothing that a signature over it could
+    /// be held to afterwards.
+    ///
+    /// Every way to it that is known is refused by a fault of its own. The
+    /// daemon composes what is signed from what stands, and answers with this
+    /// one where it cannot.
+    Uncheckable,
     /// A file's next version is not sent as its change, which this build does
     /// not take.
     VersionSentWhole,
@@ -210,7 +230,7 @@ pub enum Fault {
 
 impl Fault {
     /// Every fault, for a text that names each.
-    pub const ALL: [Fault; 28] = [
+    pub const ALL: [Fault; 30] = [
         Fault::TreeNotADocument,
         Fault::NoState,
         Fault::SecondState,
@@ -236,7 +256,9 @@ impl Fault {
         Fault::PlaceOfAnotherKind,
         Fault::WordsOutsideRecord,
         Fault::GatedType,
+        Fault::PrivateDocument,
         Fault::AddressOfMade,
+        Fault::Uncheckable,
         Fault::VersionSentWhole,
         Fault::NewFile,
     ];
@@ -269,7 +291,9 @@ impl Fault {
             Fault::PlaceOfAnotherKind => "place_of_another_kind",
             Fault::WordsOutsideRecord => "words_outside_record",
             Fault::GatedType => "gated_type",
+            Fault::PrivateDocument => "private_document",
             Fault::AddressOfMade => "address_of_made",
+            Fault::Uncheckable => "uncheckable",
             Fault::VersionSentWhole => "version_sent_whole",
             Fault::NewFile => "new_file",
         }
@@ -373,6 +397,19 @@ pub struct Foretold {
     pub draft_links: usize,
 }
 
+impl Foretold {
+    /// Returns the tree's new state, the landing's one snapshot.
+    ///
+    /// # Panics
+    ///
+    /// Panics on a value that no landing's steps gave: each holds one.
+    pub fn snapshot(&self) -> &Address {
+        let is_state = enc([t_snapshot()]);
+        let state = self.links.iter().find(|made| *made.link.type_slot() == is_state);
+        &state.expect("a landing makes one snapshot").address
+    }
+}
+
 /// A file's next version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForetoldVersion {
@@ -440,41 +477,25 @@ fn refused(part: impl Into<Option<usize>>, fault: Fault) -> LandingError {
 
 impl Landing {
     /// Holds the landing to `world`, the state that it is about to be made
-    /// over, and checks its parts, for `caller` to stage it there.
-    ///
-    /// `gated` answers whether a type is one of those that the caller of this
-    /// function judges by a sequence of its own, as the daemon does a key's
-    /// record and a registry's (CHANGE-SETS-1383). The types that the stores
-    /// keep to one writer are looked at here.
+    /// over: reads off its writes what it was planned over, and finds that
+    /// none of it has moved.
     ///
     /// **Cost.** One walk of the tree's own links for the newest state
-    /// ([`World::current_snapshot`]), two looks for each file, and the parts
-    /// themselves.
+    /// ([`World::current_snapshot`]), and one look for each file.
     ///
     /// # Errors
     ///
-    /// In this order. What it is held to cannot be read:
-    /// [`LandingError::Refused`] for the state, a file's base or the seal.
-    /// Something has moved: [`LandingError::Moved`], with all that has. A part
-    /// is at fault in itself: [`LandingError::Refused`], the first part's
-    /// first fault, and then what is missing among all of them.
+    /// [`LandingError::Refused`] where the state, a file's base or the seal
+    /// cannot be read; then [`LandingError::Moved`], with all that has moved.
     ///
-    /// **Precondition.** That `caller` owns every document written into, and
+    /// **Precondition.** That the caller owns every document written into, and
     /// may read what was sealed, has been asked already (CHANGE-SETS-1348): a
     /// refusal names what is newest there.
-    pub fn check(
-        &self,
-        world: &World,
-        caller: Caller,
-        gated: impl Fn(&Address) -> bool,
-    ) -> Result<Checked<'_>, LandingError> {
-        let held = self.held_to()?;
-        if let Some(moved) = held.moved(&self.tree, world) {
-            return Err(LandingError::Moved(moved));
+    pub fn hold(&self, world: &World) -> Result<Held<'_>, LandingError> {
+        match self.held_to()?.moved(&self.tree, world) {
+            Some(moved) => Err(LandingError::Moved(moved)),
+            None => Ok(Held { landing: self }),
         }
-        self.check_parts(gated)?;
-        self.check_links_document(world, caller)?;
-        Ok(Checked { landing: self, caller })
     }
 
     /// Returns the snapshot links, with their places.
@@ -678,6 +699,23 @@ impl Landing {
         unnamed.map_or(Ok(()), |at| Err(refused(at, Fault::VersionNotInState)))
     }
 
+    /// Checks that each document that stands and is written into is one that
+    /// every reader of the tree may read: the tree, or a public one.
+    ///
+    /// The record's draft is none of them. What the board notes there is
+    /// signed by nobody.
+    fn check_public(&self, world: &World) -> Result<(), LandingError> {
+        let hidden = |part: &Part| {
+            let document = match part {
+                Part::Version { doc, .. } => doc,
+                Part::Link(NewLink { home: Named::Address(home), .. }) => home,
+                _ => return false,
+            };
+            *document != self.tree && !world.published(document)
+        };
+        self.parts.iter().position(hidden).map_or(Ok(()), |at| Err(refused(at, Fault::PrivateDocument)))
+    }
+
     /// Checks that the lander has no document of links for the tree yet,
     /// where the landing makes one (CHANGE-SETS-1410).
     fn check_links_document(&self, world: &World, caller: Caller) -> Result<(), LandingError> {
@@ -691,9 +729,9 @@ impl Landing {
         if stands { Err(refused(at, Fault::LinksDocumentStands)) } else { Ok(()) }
     }
 
-    /// Stages the parts in order. It answers what each made, and how many
-    /// records stood once each was staged.
-    fn stage_parts(&self, stg: &mut Staging<World>, caller: Caller) -> Result<(Vec<Address>, Vec<usize>), LandingError> {
+    /// Stages the parts in order, and answers how many records stood once each
+    /// was staged.
+    fn stage_parts(&self, stg: &mut Staging<World>, caller: Caller) -> Result<Vec<usize>, LandingError> {
         let readable = World::visible_to(caller);
         let account = parent(&self.tree).expect("a document's own address stands under an account");
         let mut made: Vec<Address> = Vec::with_capacity(self.parts.len());
@@ -746,25 +784,25 @@ impl Landing {
             });
             ends.push(stg.records().len());
         }
-        Ok((made, ends))
+        Ok(ends)
     }
 
     /// Checks that no address in the request is one that the landing made, or
-    /// lies in a document or a version that it made (CHANGE-SETS-1411).
-    fn check_given(&self, made: &[Address]) -> Result<(), LandingError> {
-        let mut own: BTreeSet<Address> = made.iter().cloned().collect();
-        for (part, version) in self.parts.iter().zip(made) {
-            if matches!(part, Part::Record(_)) {
-                own.insert(trunk_of(version));
-            }
-        }
+    /// lies in something that it made (CHANGE-SETS-1411).
+    ///
+    /// What it made is read off the staged records, so the link that says what
+    /// the snapshot replaces, and the ones that the board notes in the draft,
+    /// are among it.
+    fn check_given(&self, staged: &[Record]) -> Result<(), LandingError> {
+        let made: BTreeSet<&Address> = staged
+            .iter()
+            .filter_map(|record| match record {
+                Record::Namespace(M3Rec::Allocate(minted)) => Some(minted.addr()),
+                _ => None,
+            })
+            .collect();
         let is_made = |given: &Address| {
-            own.contains(given)
-                || document_of(given).is_some_and(|document| {
-                    std::iter::successors(Some(document), parent)
-                        .take_while(|above| above.level() == Level::Document)
-                        .any(|above| own.contains(&above))
-                })
+            std::iter::successors(Some(given.clone()), parent).any(|above| made.contains(&above))
         };
         for (at, part) in self.parts.iter().enumerate() {
             if part.addresses().iter().any(is_made) {
@@ -808,9 +846,11 @@ impl Landing {
                     let address = skep_address::validate(addr.clone()).expect("a link was minted at an address");
                     // What a publication notes in the draft that it takes
                     // words from. Told by its type, and by where it stands: a
-                    // link in a public document is always told whole.
+                    // link that every reader of the tree reads, in a public
+                    // document or in the tree, is always told whole.
                     let home = document_of(&address).expect("a link stands in a document");
-                    if home == draft && !world.published(&home) && is_correspondence_class(value.type_slot()) {
+                    let hidden = home != self.tree && !world.published(&home);
+                    if home == draft && hidden && is_correspondence_class(value.type_slot()) {
                         draft_links += 1;
                     } else {
                         links.push(ForetoldLink { part, address, link: value.clone() });
@@ -834,7 +874,43 @@ impl Landing {
     }
 }
 
-/// A landing that [`Landing::check`] has passed, and nothing else makes one.
+/// A landing over which nothing has moved: [`Landing::hold`] has passed it,
+/// and nothing else makes one.
+#[derive(Debug)]
+pub struct Held<'l> {
+    landing: &'l Landing,
+}
+
+impl<'l> Held<'l> {
+    /// Checks the landing's parts, for `caller` to stage it over `world`.
+    ///
+    /// `gated` answers whether a type is one of those that the caller of this
+    /// function judges by a sequence of its own, as the daemon does a key's
+    /// record and a registry's (CHANGE-SETS-1383). The types that the stores
+    /// keep to one writer are looked at here.
+    ///
+    /// # Errors
+    ///
+    /// [`LandingError::Refused`]: the first part's first fault, then what is
+    /// missing among all of them, then the first part that writes into a
+    /// private document, then a second document of links.
+    ///
+    /// **Precondition.** `world` is the one that [`Landing::hold`] was asked
+    /// of.
+    pub fn check(
+        self,
+        world: &World,
+        caller: Caller,
+        gated: impl Fn(&Address) -> bool,
+    ) -> Result<Checked<'l>, LandingError> {
+        self.landing.check_parts(gated)?;
+        self.landing.check_public(world)?;
+        self.landing.check_links_document(world, caller)?;
+        Ok(Checked { landing: self.landing, caller })
+    }
+}
+
+/// A landing that [`Held::check`] has passed, and nothing else makes one.
 #[derive(Debug)]
 pub struct Checked<'l> {
     landing: &'l Landing,
@@ -852,10 +928,10 @@ impl Checked<'_> {
     /// request gives by its address something that the landing has now made.
     ///
     /// **Precondition.** The transaction's base is the world that
-    /// [`Landing::check`] was asked of, and nothing is staged yet.
+    /// [`Held::check`] was asked of, and nothing is staged yet.
     pub fn stage(self, stg: &mut Staging<World>) -> Result<Foretold, LandingError> {
-        let (made, ends) = self.landing.stage_parts(stg, self.caller)?;
-        self.landing.check_given(&made)?;
+        let ends = self.landing.stage_parts(stg, self.caller)?;
+        self.landing.check_given(stg.records())?;
         Ok(self.landing.foretold(stg, &ends))
     }
 }

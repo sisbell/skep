@@ -680,8 +680,8 @@ fn the_accept_pair_is_said_once_across_two_workers_and_recovered_after_the_hold_
 /// pairs' sections of the files that hold older un-classed lines elsewhere
 /// hold none — every site says its edge under the edge's own class word
 /// (`edge.class()`, or `Class::Landing` for the recovery), and the write
-/// pool's three sequences take their permit through the one helper and no
-/// other door. The class word on every captured line is the other half,
+/// pool's three sequences, and a landing's in its own file, take their permit
+/// through the one helper and no other door. The class word on every captured line is the other half,
 /// asserted by every claim above.
 #[test]
 fn no_edge_pair_takes_the_unclassed_door_and_the_write_pool_has_one_door() {
@@ -747,7 +747,7 @@ fn no_edge_pair_takes_the_unclassed_door_and_the_write_pool_has_one_door() {
     );
     let op = read("src/server/op.rs");
     let door =
-        section(&op, "    fn take_write_permit(", "    /// The locked state one write sequence");
+        section(&op, "fn take_write_permit(", "    /// The locked state one write sequence");
     unclassed("the write pool's door", &door);
     assert!(door.contains("self.say(edge.class(), PoolEdgeLine::counted(WRITE_POOL, edge))"));
     assert_eq!(
@@ -760,6 +760,9 @@ fn no_edge_pair_takes_the_unclassed_door_and_the_write_pool_has_one_door() {
         3,
         "the three sequences take the one door"
     );
+    let landing = read("src/server/landing.rs");
+    assert_eq!(landing.matches("self.take_write_permit()").count(), 1, "a landing takes the same door");
+    assert!(!landing.contains("write_permits"), "and no other");
 }
 
 // ── P6: the worker pool ──────────────────────────────────────────────────

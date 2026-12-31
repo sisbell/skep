@@ -3,9 +3,10 @@
 //! The request is one frame: the tree, and `parts`, the list of what the
 //! landing makes, in order. A part says by `make` what it is. Where it leads
 //! to what an earlier part makes, it names that part by its place in the
-//! list, `{"part": n}`, counted from 0 (CHANGE-SETS-1331). The write that is
-//! still to come is the same frame under the name `land`, with its signature,
-//! so [`p_landing`] is the one parse for both.
+//! list, `{"part": n}`, counted from 0 (CHANGE-SETS-1331). The question what a
+//! landing would make and the write that makes it are one frame under two
+//! names, `land_preview` and `land`; the write carries its signature beside
+//! it. So [`p_landing`] is the one parse for both.
 //!
 //! **What the parse refuses is form alone.** A place that leads nowhere, a
 //! second version of one file and every other fault of a landing are told by
@@ -29,12 +30,14 @@ use skep_util::json::obj;
 
 use super::marshal::{disposition_name, each_item, j_addr, j_endset, j_nat, j_rejection_pairs, j_seq, j_usize, op_name};
 use super::{
-    asked_ispan_extent, field, indexed, p_addr, p_asked_ispan, p_each, p_nat, p_obj, p_shot_ispan, p_str,
+    asked_ispan_extent, field, indexed, DaemonOp, p_addr, p_asked_ispan, p_each, p_nat, p_obj, p_shot_ispan, p_str,
     p_stretch, p_u64, to_bytes, Fields, PErr, PResult, Refusal,
 };
 
 /// The name of the question what a landing would make.
 pub(super) const LAND_PREVIEW: &str = "land_preview";
+/// The name of the write that makes one (CHANGE-SETS-1414).
+pub(super) const LAND: &str = "land";
 
 /// Parses the frame that asks what a landing would make.
 ///
@@ -55,6 +58,29 @@ pub(super) fn parse_land_preview(v: Value) -> Result<Landing, Refusal> {
     let landing = p_landing(&mut fields)?;
     fields.finish()?;
     Ok(landing)
+}
+
+/// Parses the frame that asks for a landing to be written.
+///
+/// It is the question's frame with two members that count here: the
+/// idempotency `id`, and the `attest`, which is taken as it is presented and
+/// verified by nobody yet. One that is missing is told later, once it is known
+/// who asks and that nothing has moved.
+///
+/// # Errors
+///
+/// As [`parse_land_preview`]'s, and for an `attest` that is none.
+pub(super) fn parse_land(v: Value) -> Result<DaemonOp, Refusal> {
+    let Value::Object(m) = v else {
+        return Err(PErr("request frame must be a JSON object".into()).into());
+    };
+    let mut fields = Fields(m);
+    let _ = fields.string("op")?;
+    let id = fields.req_id()?;
+    let presented = fields.presented()?;
+    let landing = Box::new(p_landing(&mut fields)?);
+    fields.finish()?;
+    Ok(DaemonOp::Land { landing, id, presented })
 }
 
 /// Takes a landing's own members, `tree` and `parts`.
@@ -316,7 +342,7 @@ pub struct Measured {
 
 /// Marshals the refusal of a landing that passes a limit, each that it passes
 /// with the figure, the limit and by how much.
-pub fn landing_over_budget_reply(over: &[Measured]) -> Vec<u8> {
+pub fn landing_over_budget_reply(kind: OpKind, over: &[Measured]) -> Vec<u8> {
     let over = over.iter().map(|m| {
         let mut pairs = vec![
             ("figure", Value::String(m.figure.into())),
@@ -328,20 +354,20 @@ pub fn landing_over_budget_reply(over: &[Measured]) -> Vec<u8> {
         pairs.extend(m.part.map(|part| ("part", j_usize(part))));
         obj(pairs)
     });
-    landing_rejected("landing_over_budget", vec![("over", Value::Array(over.collect()))])
+    landing_rejected(kind, "landing_over_budget", vec![("over", Value::Array(over.collect()))])
 }
 
 /// Marshals the refusal of a landing whose request is at fault, by the
 /// fault's name and the part.
-pub fn landing_refused_reply(part: Option<usize>, fault: &'static str) -> Vec<u8> {
+pub fn landing_refused_reply(kind: OpKind, part: Option<usize>, fault: &'static str) -> Vec<u8> {
     let mut pairs = vec![("detail", Value::String(fault.into()))];
     pairs.extend(part.map(|part| ("part", j_usize(part))));
-    landing_rejected("landing_refused", pairs)
+    landing_rejected(kind, "landing_refused", pairs)
 }
 
 /// Marshals the refusal of a landing over something that has moved: each that
 /// has, by its newest address, or `null` where there is none.
-pub fn landing_moved_reply(moved: &Moved) -> Vec<u8> {
+pub fn landing_moved_reply(kind: OpKind, moved: &Moved) -> Vec<u8> {
     let newest = |a: &Option<Address>| a.as_ref().map_or(Value::Null, j_addr);
     let mut pairs = Vec::new();
     pairs.extend(moved.state.as_ref().map(|state| ("state", newest(state))));
@@ -352,7 +378,7 @@ pub fn landing_moved_reply(moved: &Moved) -> Vec<u8> {
         });
         pairs.push(("files", Value::Array(files.collect())));
     }
-    landing_rejected("landing_moved", vec![("moved", obj(pairs))])
+    landing_rejected(kind, "landing_moved", vec![("moved", obj(pairs))])
 }
 
 /// Marshals another write's own refusal, as a landing's part met it: that
@@ -364,11 +390,11 @@ pub fn landing_part_refused_reply(part: Option<usize>, rejection: &Rejection) ->
 }
 
 /// Each of a landing's own refusals is permanent: the same request is refused
-/// again.
-fn landing_rejected(code: &'static str, more: Vec<(&'static str, Value)>) -> Vec<u8> {
+/// again. `kind` is the word or the write, as it was asked.
+fn landing_rejected(kind: OpKind, code: &'static str, more: Vec<(&'static str, Value)>) -> Vec<u8> {
     let mut pairs = vec![
         ("resp", Value::String("rejected".into())),
-        ("op", Value::String(op_name(OpKind::LandPreview).into())),
+        ("op", Value::String(op_name(kind).into())),
         ("code", Value::String(code.into())),
         ("disposition", Value::String(disposition_name(Disposition::Permanent).into())),
     ];

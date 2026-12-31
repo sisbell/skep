@@ -433,10 +433,10 @@ impl JsonCodec {
         to_bytes(&obj(pairs))
     }
 
-    /// Parses a daemon-level frame: `key_set`, `land_preview` or an ordinary
-    /// one.
+    /// Parses a daemon-level frame: `key_set`, `land_preview`, `land` or an
+    /// ordinary one.
     ///
-    /// The first two are served by the daemon's own dispatcher because M10
+    /// The first three are served by the daemon's own dispatcher because M10
     /// carries no row for them (AUTH-6.18–6.20); the other is the ordinary
     /// M10 frame. One grammar discipline for all: internally
     /// tagged, unknown fields refused.
@@ -470,6 +470,7 @@ impl JsonCodec {
                 let landing = land::parse_land_preview(v).map_err(ParseError::from)?;
                 return Ok(DaemonOp::LandPreview { landing: Box::new(landing) });
             }
+            Some(land::LAND) => return land::parse_land(v).map_err(ParseError::from),
             _ => {}
         }
         parse_value(v)
@@ -492,11 +493,12 @@ impl JsonCodec {
     }
 }
 
-/// One parsed daemon-level frame: an M10 request, or one of the two reads
-/// that the daemon serves itself.
+/// One parsed daemon-level frame: an M10 request, or one of the three that the
+/// daemon serves itself.
 ///
-/// Those are `key_set` (AUTH-6.18–6.20) and `land_preview`, whose steps are
-/// the daemon's own ahead of any store's.
+/// Those are `key_set` (AUTH-6.18–6.20), and `land_preview` and `land`, whose
+/// steps are the daemon's own ahead of any store's.
+///
 /// No `Debug`: both consumers match rather than print. The request rides
 /// boxed — it is an order of magnitude wider than the other arm, and this
 /// enum sits on every dispatch path.
@@ -529,6 +531,16 @@ pub enum DaemonOp {
     LandPreview {
         /// The landing asked about.
         landing: Box<Landing>,
+    },
+    /// A landing to be written, which the daemon commits itself
+    /// (CHANGE-SETS-1414).
+    Land {
+        /// The landing.
+        landing: Box<Landing>,
+        /// The request's idempotency id.
+        id: Option<ReqId>,
+        /// The `attest` that the frame presented, unverified.
+        presented: Option<Attestation>,
     },
 }
 
@@ -1115,6 +1127,15 @@ impl Fields {
         if !in_checked_set(kind) {
             return Ok(None);
         }
+        self.presented()
+    }
+
+    /// Takes the `attest` member as the frame presents it, where it has one.
+    ///
+    /// # Errors
+    ///
+    /// A [`PErr`] where the member is refused ([`p_attest`]).
+    fn presented(&mut self) -> PResult<Option<Attestation>> {
         match self.take_opt("attest") {
             None => Ok(None),
             Some(v) => p_attest(&v).map(Some).map_err(|e| PErr(format!("field 'attest': {e}"))),

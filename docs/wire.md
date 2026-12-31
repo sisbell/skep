@@ -38,7 +38,8 @@ codes).
 
 The question what a landing would make is answered one at a time, by a
 pool of its own, `MAX_CONCURRENT_LANDING_PREVIEWS` (1). A second is
-refused `503 landing_busy`, retry-class (§Landings).
+refused `503 landing_busy`, retry-class (§Landings). The landing itself is
+a write, and takes one of the write permits.
 
 ### Endpoints
 
@@ -1979,6 +1980,13 @@ Transport and lifecycle:
   what stands before the write is sent again. Reads are served
   throughout.
 
+  The write at which the board halted is answered so too, and the answer
+  does not say whether it was yours. That write may stand after the next
+  start, or not. No read before then settles it: the board serves the state
+  before it until it is started again. So `poisoned` is no proof that your
+  write is not in. Read once the board has been started again, and send
+  nothing in its place before.
+
   Undecided: today a write repeated after its acknowledgement was lost can
   get that acknowledgement from a memo, ahead of the halt. A repeat that
   no memo answers first meets the halt. This may change.
@@ -2806,6 +2814,9 @@ CLAIMED board, above the claim entry, before the transaction. It judges:
   a signed session. The kinds: `create_new_document`, `fork`, `version`,
   `create_well_known_document`, `insert`, `publish`, `make_link`, `emit`,
   `nullify`, `assert_sup`, `edit_link`;
+- a `land` (§Landings), the twelfth kind that is signed. Its check is asked
+  for in a private project as in a public one, and at its own place among the
+  landing's steps;
 - at THE RECORD GRADE, every credential deposit above the claim, over the
   record's own `sig`, at the deposit's `make_link` (§The claim ceremony
   and credentials).
@@ -2923,8 +2934,8 @@ Each op's `doc` and `body` are stated at the op. The mints' and the
 well-known creation's are in §Namespace, with `version` under
 §Arrangement. `insert`'s and `publish`'s are in §Arrangement, and the five
 link writes' in §Links (writes). The record grade's is in §The claim
-ceremony and credentials. A mint's `doc` is the parent account. The
-creation's is THE SLOT DOCUMENT's OWN ADDRESS, `<account>.0.<slot>`.
+ceremony and credentials, and `land`'s in §Landings. A mint's `doc` is the
+parent account. The creation's is THE SLOT DOCUMENT's OWN ADDRESS, `<account>.0.<slot>`.
 
 **Three more tokens** (`credential_refused`, PERMANENT):
 
@@ -6180,9 +6191,10 @@ writes the links of the project's new state, publishes a record of what
 was done, and leads from that record to what was sealed. All of it goes
 in by one commit, or none of it.
 
-**No frame writes a landing yet.** This board answers what one would
-make. The write is to be the same frame under the name `land`, with an
-`attest`. Today `land` is an unknown op.
+Two frames ask for one. `land_preview` asks what it would make, and
+writes nothing. `land` writes it. They are one request under two names.
+Ask first, compare the answer with what you meant, sign, and send the same
+request as `land`. What it writes is public for good.
 
 **`land_preview`** — WHAT A LANDING WOULD MAKE, asked before the act.
 → `land_preview` (§The response envelope).
@@ -6241,6 +6253,13 @@ A part names only parts ahead of it. What the landing itself makes is
 never given by an address. The links of one home are made in the order of
 the request.
 
+**Where a landing may write.** Every `doc` and every `home` is a public
+document, or the project's own. Whoever reads the project has to be able to
+check what was signed, so another private document is refused
+(`private_document`), in a private project too. The staging draft is the one
+exception: the record's words are taken from it, and nobody signs what the
+board notes there.
+
 This asks what a landing of one changed file would make. The project has
 no document of links of yours yet:
 
@@ -6264,8 +6283,8 @@ comes of.
 - `record`: the record whole. Each entry of `words` is a run of
   addresses, with what would stand there under `items`, spelled as a
   `delivery` spells it.
-- `links`: every public link that would be written, as the board would
-  store it: its address `a`, its `home`, and its three ends as spans. The
+- `links`: every link that would be written where a reader of the project
+  reads it, as the board would store it: its address `a`, its `home`, and its three ends as spans. The
   link that says what the new state replaces is among them, behind the
   state, with the state's `part`.
 - `draft`: your staging draft, and under `links` how many links the
@@ -6278,7 +6297,8 @@ The board makes the answer by the landing's own steps over its present
 state, and gives up what they made. It writes nothing. It takes no lock
 and no write permit.
 
-**Who may ask, and in what order it is refused.** Each step answers alone:
+**Who may ask, and in what order it is refused.** Each step answers alone.
+`land` goes by the same steps, with its own differences below:
 
 1. A frame of the wrong form: `malformed`, with `site.index` the part.
 2. No session: `unauthenticated`. A board that nobody has claimed:
@@ -6302,6 +6322,8 @@ and no write permit.
     a `publish` or a `make_link` of it gets (§Rejection codes). A
     picture's cell among the record's words meets the media door first
     (§Media).
+12. What the landing would leave can be checked by its signature: else
+    `landing_refused`, `uncheckable`.
 
 A refusal from step 3 on carries `part`, the place of the part at fault,
 where there is one. Each is permanent for the same request but where its
@@ -6311,8 +6333,8 @@ own row says otherwise. At `/op-at` the question is refused `head_only`.
 has not:
 
 - `state`: the project's newest state, by the rule that every reader goes
-  by. `null` where it has none that counts. Plan the landing again over
-  it;
+  by. Plan the landing again over it. `null` where it has none that counts:
+  then nothing can be landed there until its owner has given it one;
 - `files`: each file with a newer version than your `base`, as `part`,
   `doc` and `newest`. A file can move though the project did not: a run
   stopped half-way leaves a version that no state names;
@@ -6349,7 +6371,9 @@ has not:
 | `place_of_another_kind` | a place holds another kind of part than is asked for there |
 | `words_outside_record` | `words` names positions that the record does not have |
 | `gated_type` | the link's type names one that only a write of its own may make: a key's record, a registry's, a retraction, a supersession, a `replaces`, a correspondence record, an edition claim, or a read-with but the one that finds the new document of links |
+| `private_document` | the part writes into a private document other than the project. Give a public one |
 | `address_of_made` | an address in the part is one that this landing itself makes. Name it by its place |
+| `uncheckable` | what the landing would leave is nothing that a signature could be held to. No request is known to meet it. Report it |
 | `version_sent_whole` | a file's version has no `stretches`. This board does not take one sent whole yet |
 | `new_file` | the landing makes a new file. This board does not take one yet |
 
@@ -6368,10 +6392,11 @@ several that land one after another.
 | `pieces` | 65536 | the entries of all `ispans` together |
 | `record_positions` | 1048576 | the different positions of the draft that the record takes |
 | `journal_bytes` | 67108864 | reckoned: the bytes that the commit adds to the journal |
+| `row_bytes` | 2097152 | reckoned: the bytes of the landing's row in the change feed |
 | `stretches` | 4096 | the stretches of one file. It carries `part` |
 | `end_spans` | 4096 | what one end of one link names. It carries `part`, and is reckoned where the end is the record's words |
 
-The first seven hold for the landing whole. There is no limit on the
+The first eight hold for the landing whole. There is no limit on the
 number of files or of links but what these make. A request past 8 MiB is
 refused before any of it is read, `413 payload_too_large`.
 
@@ -6381,6 +6406,226 @@ refused before any of it is read, `413 payload_too_large`.
 
 A board that does not know the question answers `malformed`, `detail`
 `unknown op 'land_preview'`. Take that for no word on the landing.
+
+**`land`** — THE LANDING WRITTEN, whole or not at all. → `ack_addr`.
+
+The frame is the one that you asked about, with `op` `land` and two members
+more:
+
+- `attest`: the owner's signature (below), as `{"alg": …, "sig": …}`;
+- `id`, optional: your idempotency key (§Correlation and idempotency).
+
+```json
+{"addr":"1.0.1.0.64.0.2.4","at":52,"resp":"ack_addr"}
+```
+
+`addr` is the project's new state. `at` is the one position at which all of
+the landing stands: every version, every link and the record. Nothing is
+left to be written behind it. The answer is given once the board's disk
+holds the landing. Whoever reads meanwhile meets the state before it or the
+one after it, and never a part of it.
+
+The addresses are the ones that `land_preview` gave, where you made nothing
+in between. If you did, only the numbers of what the landing makes differ.
+What it was made over is held to all the same.
+
+**What `land` refuses, and in what order.** It refuses what `land_preview`
+refuses, with the same code, `detail`, figures and `part`. `op` is `land`.
+The two differ in this alone:
+
+- A repeat under a used `id` gets the first answer again, ahead of step 3.
+- At step 6 it takes one of the places that all writes share: else
+  `503 write_busy`. Nothing was written. Send it again shortly.
+- Step 9 is asked at the moment of the write. What came in after your
+  question, or while the landing waited for its turn, is seen.
+- Between steps 9 and 10 it asks for the signature: `credential_refused`,
+  with `attestation_invalid:board_unavailable`, `attestation_required` or
+  `attestation_invalid:malformed` (§Credential refusals).
+- Behind step 12 it checks the signature:
+  `attestation_invalid:not_enrolled_at_position`, or
+  `attestation_invalid:signature`. Any key that your account has enrolled at
+  that moment will do, and no retired one.
+- The board can fail as at any write: `durability` or `poisoned` (below).
+
+A refused landing leaves nothing, in the staging draft either. The next
+write gets the addresses that it would have got.
+
+**What to do at a refusal.**
+
+- `landing_moved`: read what moved, and plan the landing again. Of two
+  landings over one state one goes in, and the other is told so. Ahead of a
+  second try, look whether the new state is your own (below).
+- `landing_refused`, `landing_over_budget`, and a part's own refusal: the
+  request is at fault. Mend it, ask again, and sign again.
+- `attestation_required`: sign, and send it again.
+  `attestation_invalid:board_unavailable`: send it again as it is.
+- `attestation_invalid:signature`: you signed other bytes than the board
+  composed, for another board, or with a key that is not enrolled. Compose
+  the body again (below).
+- `durability`: the journal could not be written, and nothing of the landing
+  is there. The same request goes in once there is room.
+- `poisoned`: see WHERE THE BOARD HAS HALTED.
+
+**After a lost answer.** The landing stands whole, or left nothing.
+
+- In the same session, send it again under the same `id`. If it went in, you
+  get the first answer. If not, it is judged afresh.
+- In any other case, after a restart or in another session, send it again as
+  it is, or read the project's newest state. It never goes in twice: where
+  the first one stands, the second is refused `landing_moved`, and
+  `moved.state` is the state that the first one made, or a later one where
+  something has landed since. The `from` of that state leads to the record
+  of whichever landing made it, and that record to what it landed. Each
+  state's `replaces` leads to the one before it, so walk back until you meet
+  your own landing or the state that you planned over.
+- A repeat may meet the first one still on its way. One of them goes in.
+
+**WHERE THE BOARD HAS HALTED,** it answers `poisoned`, and that answer may
+be to the very landing at which it halted. That landing may stand after the
+next start, or not. No read before then settles it, since the board goes on
+serving the state before it. Wait until the board has been started again,
+then read the project's newest state. Where the landing is not in, send it
+again as it is. Until then send nothing in its place, and tell nobody that it
+was refused.
+
+**What is signed.** The signature is made over the entry frame (§Credential
+refusals, the entry frame's rows): `doc` is the project's document, `op` is
+`land`, and `body` spells all that the landing makes public. No address that
+it gives out is in the body, since nobody holds one before the commit.
+Whatever it makes is named by its PLACE among what is made, counted from 1:
+
+- a document made, by its number among them, in the order of the request:
+  the record's document, and the document of links;
+- a document's first version, by that document's number;
+- a file's next version, by the file's address;
+- a link, by its home and its number among the links that the landing makes
+  there;
+- the record's own words, by the record's number and their positions in it.
+
+`be32` and `be64` are a number in four and in eight bytes, the highest
+first. Addresses are put in order number by number, so `1.0.1.0.65` stands
+ahead of `1.0.1.0.100`. In the frame, `board`'s `chain` is its 32 bytes, and
+the tag `skep-entry-v1` stands first with no length ahead of it.
+
+The body is three lists, each `be64(n)` and then its entries:
+
+1. THE DOCUMENTS, in the order of the request. Each is `0x01`, then
+   `be32(len) ‖ the account's address`, then its first version as one
+   length-delimited `publish` body (§Arrangement), its base group empty,
+   `be32(0)`, and no stretch row. For the document of links, made empty, the
+   whole version is empty, `be32(0)`.
+2. THE FILES, in the order of their addresses. Each is `0x02`, then
+   `be32(len) ‖ the file's address`, then its next version as one
+   length-delimited `publish` body, with its base group and its stretch row.
+3. THE LINKS. Each is `0x03`, its HOME, its type slot, its `from` slot, its
+   `to` slot, then the optional-address row of what it replaces. That row is
+   empty but for the new state's. They stand home by home: first the homes
+   that stood before, in the order of their addresses, then the new
+   document of links. Within one home they keep the request's order.
+
+A `publish` body in here is the one that a publication of the same words
+has, with no deposit rows:
+
+- By their VALUES: in the record, the words taken from the staging draft; in
+  a file, the words first written in that same file, which its change puts
+  in again. Values at positions that follow one another are one segment.
+- By where they are quoted from: every other word, a word of the staging
+  draft in a FILE among them. Two runs in a row whose addresses follow one
+  another are one segment, within one stretch.
+
+A HOME is `0x01 ‖ be32(len) ‖ address`, or `0x02 ‖ be64(number)` for a
+document made. A SLOT is `0x05 ‖ be64(n)`, then its elements:
+
+| Element | Spelled |
+|---------|---------|
+| something that stood before | `0x00`, then the stored span: `be32(len) ‖ start ‖ be32(len) ‖ width` |
+| a document made | `0x01 ‖ be64(number)` |
+| a made document's first version | `0x02 ‖ be64(number)` |
+| a file's next version | `0x03 ‖ be32(len) ‖ the file's address` |
+| a link made | `0x04 ‖ its home ‖ be64(number)` |
+| the record's own words | `0x05 ‖ be64(document) ‖ be64(ordinal) ‖ be64(width)` |
+
+- A slot's elements stand in the order of the request, and what is named
+  twice stands twice. The spans of `addrs` and `spans` are spelled as they
+  are given and never joined. A span of `n` words from `start` has a width
+  of zeros and then `n`, as many numbers as `start` has.
+- `{"part": n}` names the version of a record, `0x02`, and of a file, `0x03`.
+  Of the document of links it names the document, `0x01`.
+- `words` that the record took from the staging draft are the record's own.
+  Name each by its position in the record; where the record places the same
+  word twice, by the lower one. Then join those of the slot that stand
+  behind one another and whose positions follow one another, however you cut
+  them.
+- `words` that the record quotes from another document are named by where
+  they stand there: within each entry of the slot's `spans`, one stored span
+  for each run of addresses. Two entries are never joined. `land_preview`
+  gives the same spans at the link's end.
+- THE `replaces` LINK that the board writes behind the new state is not in
+  the list and is not counted. What it names stands in the new state's row.
+- A record staged in a PUBLIC document, or in the project itself, leaves one
+  link there, typed `1.1.0.1.0.1.0.3.102.1`, for each piece of its words.
+  `land_preview` gives them among `links`, with the record's `part`. Whoever
+  reads the project reads them, so they are signed. They are counted, and
+  stand ahead of the landing's other links into that document, in the order
+  that `land_preview` gives. The end that leads into the record is spelled as
+  the record's own words, and the other as the span that it is. Stage the
+  record in a private draft of its own and there are none.
+
+The request above, sent as `land` with the staged words `landed`, has this
+`body`:
+
+```text
+00000000000000020100000005312e302e31000000330000000000000006020000000000
+000006000000016c0000000161000000016e000000016400000001650000000164000000
+000100000005312e302e31000000000000000000000001020000000a312e302e312e302e
+36350000007700000000000000020100000010312e302e312e302e36382e302e312e3100
+00000000000002000000210100000000000000010000000c312e302e312e302e36352e33
+000000000000000c00000009737472657463686573000000000000000100000000000000
+0400000000000000020000000000000002000000000000000403010000000a312e302e31
+2e302e36340500000000000000010000000014312e312e302e312e302e312e302e332e33
+312e3200000013302e302e302e302e302e302e302e302e302e3105000000000000000005
+0000000000000001030000000a312e302e312e302e36350000000003010000000a312e30
+2e312e302e36340500000000000000010000000014312e312e302e312e302e312e302e33
+2e33312e3100000013302e302e302e302e302e302e302e302e302e310500000000000000
+010500000000000000010000000000000001000000000000000605000000000000000104
+010000000a312e302e312e302e363400000000000000010000001d010000000000000001
+00000010312e302e312e302e36342e302e322e3203020000000000000002050000000000
+0000010000000012312e312e302e312e302e312e302e332e373100000011302e302e302e
+302e302e302e302e302e31050000000000000001000000000a312e302e312e302e363400
+000009302e302e302e302e31050000000000000001010000000000000002000000000302
+00000000000000020500000000000000010000000014312e312e302e312e302e312e302e
+332e36372e3100000013302e302e302e302e302e302e302e302e302e3105000000000000
+000105000000000000000100000000000000010000000000000001050000000000000001
+000000000c312e302e312e302e36382e310000000b302e302e302e302e302e3100000000
+```
+
+**What is not signed:** the staging draft and where the words stood in it,
+how you mixed the files and the links of different homes in `parts`, and
+`id`.
+
+**How a landing is checked later.** Whoever may read the project can put the
+same bytes together from what stands. No account is needed for a public one.
+
+1. Take the landing's row (§The change feed): `op` is `land`, the project
+   stands first in `docs`, and `attest` is the signature.
+2. A version named there was made by the landing. `doc_metadata` gives its
+   terms, `image` what each stretch placed, and `retrieve_i` the values: as
+   for a publication (§Arrangement).
+3. The documents made are those whose `doc_metadata` gives the row's `at`.
+4. Of each document in the row that you may read, take the links whose
+   `read_link` gives the row's `at`. Leave out the staging draft: the one
+   private document in the row that is not the project.
+5. Exactly one is typed `1.1.0.1.0.1.0.3.12`. It stands directly behind the
+   new state in the project, leads from it, and names what it replaces. Any
+   other finding makes the landing UNSIGNED.
+6. Turn each address that the landing made into its place, and compose the
+   body.
+
+A row that names no operation, with an `attest` or without one, is of a
+landing or another write whose record was lost. Its signature is NOT
+DETERMINABLE HERE, and never unsigned.
+
+**What this board does not take yet:** a new file, and a file sent whole.
 
 ## Reading history
 
@@ -6655,6 +6900,16 @@ Each entry:
   - every other home the commit's deposits touched, in address order, each
     once.
 
+  A `land` (§Landings) names, in this order:
+  - the project, whose new state the landing is;
+  - each version that it made, by the version's own address, in address
+    order, the record's among them;
+  - every other document that it wrote, in address order: the documents
+    that it made, the homes of its links, and the staging draft.
+
+  So a file's newest version is found in a `publish` row by its first
+  document, and in a `land` row by the versions behind the project.
+
   Outside the mint form a `publish` row reads `[member, D, A, …]`, with `D`
   the rendering draft and `A` an `also` draft.
 * `key` — the write's testimony, present only on an unsigned entry's row.
@@ -6690,7 +6945,8 @@ Each entry:
     `system` rows.
   - It is absent, too, on a row whose `docs` your class REDUCES, the third
     absence. A `publish` row reduced from `[member, D]` to `[member]` keeps
-    it. So does a first-mint row reduced from `[home, mailbox]` to `[home]`.
+    it. So does a first-mint row reduced from `[home, mailbox]` to `[home]`,
+    and a `land` row that still names its project first.
 * `new_prefix`, `new_id` — on a `delegate` row: the minted account
   address, the `ack_addr` the op answered, and the principal id it seated.
   The id is a JSON number, at most 2^53 − 1. Absent on every other op's
@@ -6716,7 +6972,8 @@ Each entry:
   The row carries neither `stretches` nor `chain_depth`: 4,096 entries
   would pass the 8 KiB an ordinary row stays under. Read both off the
   minted member's `doc_metadata`, where `stretches` is `null` for a shot
-  that named none. Absent on every other op's row, but `base` on an
+  that named none. A `land` row carries none of the three: ask each version
+  that it names. Absent on every other op's row, but `base` on an
   `edit`'s and a `set_arrangement`'s.
 * `base`, `merge` — on an `edit` row and a `set_arrangement` row
   (§Arrangement). A call of several changes is ONE row, at its one commit.
@@ -6765,7 +7022,10 @@ budget, **`MAX_CHANGES_PAGE_BYTES`** (2 MiB), is REFUSED whole:
 Its `fits` is the largest `limit` whose page from the same `since` fits
 the budget. Re-ask with `limit=N`, and the page is served whole. The
 budget is 256 rows of 8 KiB, the bound a row of ordinary addresses stays
-under. An attested row under tag 1 is under 7.2 KiB, so a reader of a
+under, but a landing's. That one names every version it made: past some 60
+files it is longer than 8 KiB, and with 1,667 files near 30 KiB. So page a
+project with large landings by `fits`. No one row is longer than a page may
+be: such a landing is refused (§Landings, `row_bytes`). An attested row under tag 1 is under 7.2 KiB, so a reader of a
 signed feed pages at or below ~300 rows. The response carries
 `last`, the final entry's position or your `since` echoed when the page
 is empty, and `more`. Pass `last` as the next request's `since` to page.
@@ -6861,8 +7121,17 @@ the journal's answer:
 - a replacing `make_link` carries `link` with its `op`, and a `nullify`
   its `op` alone;
 - every other link write carries `link`, its `op` `null`;
+- a landing's row names no operation, to any reader: its `op` is `null`,
+  and so is every term. Told as the publication of one version, its
+  signature would be held to that version alone;
 - a term the journal rules out is absent, and one it cannot decide is
   `null`.
+
+An `attest` on a row whose `op` is `null` says that the write was signed. Of
+what, this row cannot say. So its signature is NOT DETERMINABLE HERE, and a
+row with no `attest` and no `op` is no more: neither is ever UNSIGNED. The
+board still keeps the signature. A reader for whom the row's documents are
+cut is served none of it.
 
 A data dir holds three writes the engine made before any daemon ran. They
 are a delegate at 2, an account's first mint at 4 and an insert at 7. This

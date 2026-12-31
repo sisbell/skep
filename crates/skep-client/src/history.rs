@@ -140,8 +140,11 @@ pub struct Past {
     /// The position the state was read at.
     pub at: u64,
     /// The position the draft stands at — the first read's `as_of`, which
-    /// the write is typed against. An editor that types its writes against
-    /// its own last acknowledgment sets it there before the write.
+    /// the write is typed against. A caller that types its write against a
+    /// state of its own — an editor's last acknowledgment, the command's
+    /// `--as-of` — sets it there before the write. The board takes a write
+    /// typed past its head, so such a caller holds its state to this position
+    /// first.
     pub as_of: u64,
     /// The arrangement as read at `at`, in V order.
     pub state: Vec<Ispan>,

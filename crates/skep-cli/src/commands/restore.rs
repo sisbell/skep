@@ -14,6 +14,17 @@
 //! the library's refusal is named for, through the renderer the commands
 //! share (`commands.rs`'s `refused`); a halt is exit 3.
 //!
+//! **What it is held to.** `--as-of` names the state its caller decided from,
+//! and the write is typed against it (SOURCE-CLIENT-1225): a draft that has
+//! changed since that position is refused whole, `arrangement_moved`, and the
+//! refusal gives the line that shows the draft and the one that takes the later
+//! change back as well. The board takes a write typed past its own head, so a
+//! position that it has not reached is refused here, `beyond_head`, before the
+//! write: nobody read the draft there. An `--at` that is not before the
+//! `--as-of` is refused as the line is read, the two having been given the wrong
+//! way round. Without the flag the write is typed against the command's own
+//! read, and that is said before it, with what it takes back.
+//!
 //! **The marker is said, never taken out.** A restore to a state before a
 //! merge landed leaves the draft's marker standing, so the draft's next
 //! publication would still carry the merge's claim: the talk names the
@@ -33,9 +44,12 @@
 //! them, so a restore of one would change what the others show. It is refused
 //! before the draft's past is read, exit 3.
 //!
-//! **The way back.** The report's `as_of` is the position the draft stood
-//! at before the restore — the one that puts the restore back, since the
-//! command has no undo stack: `skep restore --draft <S> --at <as_of>`.
+//! **The way back.** The command has no undo stack, so it prints the line that
+//! puts the restore back, whole: `--at` the position the draft stood at before,
+//! the report's `as_of`, and `--as-of` the restore's own, the report's
+//! `position`, so that it takes back the restore and nothing written after it.
+//! The line carries the board, the key store, the key and the principal, and
+//! holds in a new terminal.
 //!
 //! The session is the command's own, as `merge`'s: the selected signing
 //! key, a content-scoped signed session opened as `skep session` opens its
@@ -50,13 +64,14 @@
 //! `position` (the write's), `ispans` (what the write sent, each `origin`,
 //! `i_start`, `width`), `extent` and `covered` (the state's positions, and
 //! how many a record re-composed), `marker` (the merge marker as it stands,
-//! `{at, head, head_copied, sides}`, else null). `--json` is every
-//! command's flag and changes nothing here: the report is JSON always.
+//! `{at, head, head_copied, sides}`, else null), `restore` (the line that puts
+//! the restore back). `--json` is every command's flag and changes nothing here:
+//! the report is JSON always.
 
 use serde_json::{json, Value};
 use skep_address::Address;
-use skep_client::address::parse_address;
-use skep_client::board::{Board, Scope};
+use skep_client::address::{document_of, parse_address};
+use skep_client::board::{frames, sole_entry, Answer, Board, Scope};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
@@ -67,7 +82,7 @@ use skep_client::tree::home::{of_a_look, OfALook};
 use skep_client::tree::read::{Reader, Refusal};
 
 use super::{
-    board_of, data_verbatim, key_named, principal_or_bound, refused, select_key, store_of, talk,
+    board_of, data_verbatim, key_named, known_flags, principal_or_bound, refused, select_key, store_of, talk,
     Step, Stop,
 };
 use crate::args::{CommandLine, Usage};
@@ -80,34 +95,40 @@ struct Asked {
     draft: Address,
     /// The position its state is read as of.
     at: u64,
+    /// The position its caller read it at, where the line names one: the write
+    /// lands only where the draft has not changed since.
+    as_of: Option<u64>,
 }
 
 impl Asked {
     /// Reads the line whole, before any socket opens.
     ///
+    /// The draft is the operand (SOURCE-CLIENT-1164), or `--draft`'s value.
+    ///
     /// # Errors
     ///
-    /// In this order: `--draft` absent or no address; `--at` absent or no
+    /// In this order: the draft absent or no address; `--at` absent or no
     /// position — a non-negative integer, a commit's number as the change
-    /// feed and the acknowledgments give it.
+    /// feed and the acknowledgments give it; `--as-of` no position; and an
+    /// `--at` that is not before the `--as-of`.
     fn of(c: &CommandLine) -> Result<Asked, Usage> {
-        let draft = match c.value("--draft") {
-            Some(d) => parse_address(d).ok_or_else(|| {
-                Usage(format!("--draft: '{d}' is not an address (the wire's dotted spelling)"))
-            })?,
-            None => return Err(Usage("--draft <S> is required: the draft to put back".into())),
+        let (named, draft) = match (c.operand(), c.value("--draft")) {
+            (Some(d), _) => ("<draft>", d),
+            (None, Some(d)) => ("--draft", d),
+            (None, None) => return Err(Usage("<draft> is required: the address of the draft to put back, as `skep restore <draft> --at <n>`".into())),
         };
-        let at = match c.value("--at") {
-            Some(n) => n.parse::<u64>().map_err(|_| {
-                Usage(format!("--at: '{n}' is not a position (a non-negative integer, a commit's number on the change feed)"))
-            })?,
-            None => {
-                return Err(Usage(
-                    "--at <n> is required: the position the draft is put back to".into(),
-                ))
-            }
+        let draft = parse_address(draft).ok_or_else(|| Usage(format!("{named}: '{draft}' is not an address (the wire's dotted spelling)")))?;
+        let position = |flag: &str| {
+            c.value(flag)
+                .map(|n| n.parse::<u64>().map_err(|_| Usage(format!("{flag}: '{n}' is not a position (a non-negative integer, a commit's number on the change feed)"))))
+                .transpose()
         };
-        Ok(Asked { draft, at })
+        let at = position("--at")?.ok_or_else(|| Usage("--at <n> is required: the position the draft is put back to".into()))?;
+        let as_of = position("--as-of")?;
+        if let Some(as_of) = as_of.filter(|as_of| at >= *as_of) {
+            return Err(Usage(format!("--at {at} is not before --as-of {as_of}: --at names the earlier position, the one the draft is put back to, and --as-of the later one, at which you read it")));
+        }
+        Ok(Asked { draft, at, as_of })
     }
 }
 
@@ -133,7 +154,7 @@ pub fn restore(c: &CommandLine) -> Result<(), Stop> {
         session.account(),
         key_named(&key)
     ));
-    let outcome = run(&board, &session, &asked);
+    let outcome = run(&board, &session, &asked, &known_flags(c, &board, principal));
     // The session is closed on every exit; a close the board refuses speaks
     // only where the run itself passed.
     match session.close() {
@@ -148,12 +169,16 @@ pub fn restore(c: &CommandLine) -> Result<(), Stop> {
 /// Runs the act under the session: the reads, the statement, the one write
 /// and the report.
 ///
+/// `known` is what each line it prints carries of this run's own.
+///
 /// # Errors
 ///
-/// Returns a library refusal (`refused`) from the reads or the write, and
-/// the halt a write stdout refuses comes to.
-fn run(board: &Board, session: &Session<'_>, asked: &Asked) -> Result<(), Stop> {
-    let Asked { draft, at } = asked;
+/// In this order: a look's draft; the reads' refusals (`refused`); a position
+/// at `--as-of` that the board has not reached; the write's refusals, a draft
+/// changed since among them ([`moved`]); and the halt a write stdout refuses
+/// comes to.
+fn run(board: &Board, session: &Session<'_>, asked: &Asked, known: &str) -> Result<(), Stop> {
+    let Asked { draft, at, as_of } = asked;
     if let Some(of) = of_a_look(board, session.token(), &draft.to_string()).map_err(|refusal| match refusal {
         Refusal::Halt(halt) => halt,
         refusal => Halt::face("whether the draft is one of a look was not read", refusal.to_string(), "nothing was written; run the same line again"),
@@ -161,11 +186,30 @@ fn run(board: &Board, session: &Session<'_>, asked: &Asked) -> Result<(), Stop> 
         return Err(in_a_look(draft, &of).into());
     }
     talk(format!("restoring {draft} to how it stood at position {at}, at {}", board.dialed()));
-    let p = past(board, session.token(), draft, *at).map_err(|r| not_put_back(board, session, r))?;
+    let mut p = past(board, session.token(), draft, *at).map_err(|r| not_put_back(board, session, r))?;
+    let read_at = p.as_of;
+    if let Some(ahead) = as_of.filter(|as_of| *as_of > read_at) {
+        return Err(not_reached(draft, ahead, read_at));
+    }
     say_past(&p);
-    let restored = make_current(board, session.token(), &p).map_err(|r| not_put_back(board, session, r))?;
-    say_restored(&p, &restored);
-    data_verbatim(report(&p, &restored)?.to_string().as_bytes())?;
+    if as_of.is_none() {
+        talk(format!("no --as-of was given, so this goes by {draft} as it stands now, at position {read_at}: whatever was written in it since position {at} is taken back, whether you have seen it or not. With `--as-of <n>`, the position you read it at, nothing is written where it has changed since"));
+    }
+    // The write is typed at the caller's state. The way back goes to the read's,
+    // where the draft stands as it did there if the write lands.
+    let typed = as_of.unwrap_or(read_at);
+    p.as_of = typed;
+    let made = make_current(board, session.token(), &p);
+    p.as_of = read_at;
+    let restored = made.map_err(|refusal| match refusal {
+        Refused::Halt(Halt::Refused(verdict)) if verdict.code == "arrangement_moved" => moved(board, session, asked, typed, known, verdict),
+        refusal => not_put_back(board, session, refusal),
+    })?;
+    let back = format!("skep restore {draft} --at {read_at} --as-of {} {known}", restored.position);
+    say_restored(&restored, &back);
+    let mut report = report(&p, &restored)?;
+    report["restore"] = json!(back);
+    data_verbatim(report.to_string().as_bytes())?;
     Ok(())
 }
 
@@ -179,6 +223,45 @@ fn not_put_back(board: &Board, session: &Session<'_>, refusal: Refused) -> Stop 
         detail.push_str(&format!(". And {gone}"));
     }
     Stop::Halt(Halt::Refused(skep_client::halt::Refused { status: 200, code: "published_target".to_string(), detail: Some(detail), op: None, body: Value::Null }))
+}
+
+/// Returns the refusal of an `--as-of` past the board's head: nobody read the
+/// draft there, and the board would take the write.
+fn not_reached(draft: &Address, as_of: u64, head: u64) -> Stop {
+    let detail = format!("--as-of {as_of} names a position that the board has not reached, and it stands at {head}: nobody has read {draft} there. Give the position that you read it at. Nothing was written");
+    Stop::Halt(Halt::Refused(skep_client::halt::Refused { status: 200, code: "beyond_head".to_string(), detail: Some(detail), op: None, body: Value::Null }))
+}
+
+/// Returns the refusal of a draft that has changed since the position `typed`:
+/// how to see it as it stands, and the line that takes back what was written since too.
+///
+/// That line is held in its turn to the change that the board named, so what is
+/// written after it is not taken back unseen either.
+fn moved(board: &Board, session: &Session<'_>, asked: &Asked, typed: u64, known: &str, mut verdict: skep_client::halt::Refused) -> Stop {
+    let Asked { draft, at, .. } = asked;
+    let current = verdict.body["site"]["current"].as_u64();
+    let changed = current.map(|current| format!(", at position {current}")).unwrap_or_default();
+    let mut detail = format!("{draft} has changed since position {typed}{changed}. Nothing was written, and the draft stands as it is. {}", how_to_look(board, session, draft, known));
+    if let Some(current) = current {
+        detail.push_str(&format!(". Once you have seen it, `skep restore {draft} --at {at} --as-of {current} {known}` takes back what was written since as well"));
+    }
+    verdict.detail = Some(detail);
+    Stop::Halt(Halt::Refused(verdict))
+}
+
+/// Says what shows `draft` as it stands: `skep diff`, which needs to be told what
+/// to compare with where the draft was made from no version.
+fn how_to_look(board: &Board, session: &Session<'_>, draft: &Address, known: &str) -> String {
+    let base = match board.op(Some(session.token()), &frames::doc_metadata(&[draft.to_string()])) {
+        Ok(Answer::Document(answer)) => sole_entry(&answer).and_then(|entry| entry["base"].as_str().map(str::to_string)),
+        _ => None,
+    };
+    // A document's own address is no version: it stands for whichever is newest.
+    if base.is_some_and(|base| document_of(&base).is_some_and(|document| document != base)) {
+        format!("To see what it holds now beside the version it was made from, type `skep diff {draft} {known}`")
+    } else {
+        format!("To see what it holds now, name what to compare it with, a version, a mark or a draft: `skep diff {draft} --since <address> {known}`")
+    }
 }
 
 /// Returns the refusal of a write in a look's own draft, which names the look
@@ -239,16 +322,17 @@ fn say_past(p: &Past) {
     }
 }
 
-/// Says the talk after the write: the draft holds what it held, and the
-/// position that puts the restore back.
-fn say_restored(p: &Past, r: &Restored) {
+/// Says the talk after the write: the draft holds what it held, and `back`, the
+/// line that puts the restore back.
+fn say_restored(r: &Restored, back: &str) {
     talk(format!(
-        "restored {} at position {}: it holds what it held at position {}; to put it back as it stood before this restore, run `skep restore --draft {} --at {}`",
-        r.draft, r.position, r.at, r.draft, p.as_of
+        "restored {} at position {}: it holds what it held at position {}; to put it back as it stood before this restore, run `{back}`, which writes nothing once the draft has changed again",
+        r.draft, r.position, r.at
     ));
 }
 
-/// Returns the restore as the report carries it (the module's doc).
+/// Returns the restore as the report carries it (the module's doc), but for the
+/// line that puts it back.
 ///
 /// Its `ispans` are the write's own, spelled by the library's one speller of
 /// them (`written_ispans`).

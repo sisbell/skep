@@ -93,7 +93,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change), "`{}`", row.command);
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::Restore), "`{}`", row.command);
         if let Some(name) = row.operands.first() {
             let opening = format!("  {}:", row.command);
             let line = HELP.lines().find(|line| line.starts_with(&opening)).unwrap_or_else(|| panic!("HELP has a flags line for `{}`", row.command));

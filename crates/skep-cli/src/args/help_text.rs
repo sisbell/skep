@@ -79,11 +79,14 @@ usage: skep <command> [flags]
   restore      put a draft back as it stood at an earlier position: the
                state read as of --at is set as the draft's whole
                arrangement in one write, words a publication since made
-               public coming back as the published words they became;
-               refused where the draft changed between the read and the
-               write; a merge the draft carries stands, and is said; one
-               JSON document on stdout, naming the position that puts the
-               restore back; no person door
+               public coming back as the published words they became.
+               With --as-of, the position you read the draft at, nothing
+               is written where it has changed since, and the refusal says
+               how to look; without it, whatever was written since --at is
+               taken back, seen by you or not, and that is said. A merge
+               the draft carries stands, and is said; one JSON document on
+               stdout, with the line that puts the restore back; no
+               person door
   hint         print a registry's root hint, read off its board as a
                guest (no key, no session): the line a reader is given to
                find this registry; it is a setting the reader can change;
@@ -754,9 +757,10 @@ flags (a flag beats its env variable; a variable set empty is unset):
             or --doc <D> --privash; or --revoke <grant>; or --list; and
             [--yes] at a share, a privash or a revoke, required where
             stdin and stderr are not both a terminal
-  restore:  --draft <S>  --at <n> (a commit position before the draft's
-            current one, as the change feed and the acknowledgments
-            number them)
+  restore:  <draft> (its address), or --draft <S>
+            --at <n> (a commit position before the draft's current one, as
+            the change feed and the acknowledgments number them)
+            [--as-of <n>] (the later position, at which you read the draft)
   hint:     --board <origin>  [--also <origin>]... (a further origin of
             the same registry, tried after those before it: written as
             given, and never dialed)  [--fork <address>] (the address of

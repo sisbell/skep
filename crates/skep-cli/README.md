@@ -72,17 +72,22 @@ and a lost key leaves it standing, the custody note for an agent — then a
 typed confirmation at a terminal, or `--yes` off one, required there; the
 grant, the revocation or the lists come back as one JSON document on
 stdout. And `restore`, over the library's `history` module (B3-S7): a
-draft put back as it stood at an earlier position (`--draft`, `--at`),
-its state read as of that position and set as the draft's whole
-arrangement in one write, words a publication since made public coming
-back as the published words they became, a merge the draft carries left
-standing and said beside the withdrawal that takes it out; refused where
-the draft changed between the read and the write; the statement before
-the act on stderr, then one JSON document on stdout naming the position
-that puts the restore back. And `hint`, over the library's `resolve`
-module (REG-3.2): a registry's root hint printed as one line on stdout —
-the line a reader is given to find this registry, a setting the reader
-can change — its origins in the order given (`--board`, then each
+draft put back as it stood at an earlier position (`skep restore <draft>
+--at <n>`, or with the draft behind `--draft`), its state read as of
+that position and set as the draft's whole arrangement in one write,
+words a publication since made public coming back as the published words
+they became, a merge the draft carries left standing and said beside the
+withdrawal that takes it out; held by `--as-of`, the position its caller
+read the draft at, to that state (SOURCE-CLIENT-1225): where the draft
+has changed since, nothing is written, and the refusal gives the line
+that shows the draft and the one that takes back what was written since
+too; without `--as-of` it goes by the draft as it stands, and says so
+before it writes; the statement before the act on stderr, then one JSON
+document on stdout, its `restore` the whole line that puts the restore
+back, held to the restore's own position. And `hint`, over the library's
+`resolve` module (REG-3.2): a registry's root hint printed as one line on
+stdout — the line a reader is given to find this registry, a setting the
+reader can change — its origins in the order given (`--board`, then each
 `--also`, a further origin written as given and never dialed), then
 `realm:` and the fingerprint of the key set the board's claimant enrolled
 at its genesis, never the set the account holds now, read off the board

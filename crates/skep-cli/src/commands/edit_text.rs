@@ -239,7 +239,9 @@ fn quoted(words: &str) -> String {
 /// same, and that is said.
 fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, draft: &str, answer: Value) -> Result<(), Unread> {
     let is_in = answer["at"].as_u64().map_or_else(|| "at a position that the board's lost answer would have said".to_string(), |at| format!("at position {at}"));
-    let back = format!("skep restore --draft {draft} --at {}{}", answer["as_of"], reading.settings.words());
+    // Held to the edit's own position: what is written after it is not taken back.
+    let held = answer["at"].as_u64().map(|at| format!(" --as-of {at}")).unwrap_or_default();
+    let back = format!("skep restore {draft} --at {}{held}{}", answer["as_of"], reading.settings.words());
     let (rows, otherwise) = rows_of(&answer["rows"]);
     let mut said = vec![format!("To put {draft} back as it stood: `{back}`, while the board keeps that state.")];
     said.extend((answer["masked"] == true).then(|| MASKED.to_string()));

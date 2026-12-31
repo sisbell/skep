@@ -158,8 +158,12 @@ fn the_command_and_the_shells_call_do_the_same_to_like_drafts() {
 
     // The line that the answer hands on puts the draft back.
     let back = by_command.err.split('`').find(|words| words.starts_with("skep restore ")).unwrap_or_else(|| panic!("{by_command:?}"));
-    let back = skep(&back.split(' ').skip(1).collect::<Vec<_>>(), &[], None);
+    let line: Vec<&str> = back.split(' ').skip(1).collect();
+    let back = skep(&line, &[], None);
     assert_eq!((back.code, text(&rig.board, &rig.bare, &one)), (0, TEXT.to_string()), "{back:?}");
+    // It takes back that edit, and nothing that was written after it.
+    let again = skep(&line, &[], None);
+    assert!(again.code == 1 && again.err.contains("arrangement_moved"), "{again:?}");
 }
 
 /// The words go where they stand exactly once, or nowhere: whatever is refused

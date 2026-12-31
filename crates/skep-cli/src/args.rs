@@ -457,10 +457,12 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// names a file or `-`, and is a switch at `keygen` and `fingerprint`, where it
 /// prints. `--yes` is in `share`'s row alone, standing for the typed answer
 /// where no terminal stands; a retirement's confirmation is a typed answer at
-/// the terminal, never a flag (AUTH-5.46). `restore`'s row is its two flags,
-/// `--draft` and `--at`, each once, in the one form the command has; `hint`'s
-/// is `--also`, which repeats, each value a further origin of the registry in
-/// the order given, and `--fork`, once, in the one form the command has;
+/// the terminal, never a flag (AUTH-5.46). `restore`'s row is its operand, the
+/// draft, or `--draft` in its place, `--at`, the position it is put back to, and
+/// `--as-of`, the one its caller read it at (SOURCE-CLIENT-1164,
+/// SOURCE-CLIENT-1225), each once; `hint`'s is `--also`, which repeats, each
+/// value a further origin of the registry in the order given, and `--fork`,
+/// once, in the one form the command has;
 /// `resolve`'s is `--address`, the cross-board address, and `--root-hint`, the
 /// registry's root-hint line, a setting (`Line::root_hint`), each once, in the
 /// one form the command has; `deposit`'s is `--account`, the node account,
@@ -501,7 +503,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// `--hidden`. An operand is the one argument
 /// a command takes with no flag before it: the thing its verb acts on, read
 /// where a row names one and refused a second. That a side and `--doc` are
-/// required at `merge`, a reader at `share`, both flags at `restore`, the board
+/// required at `merge`, a reader at `share`, the draft and `--at` at `restore`, the board
 /// at `hint`, the address and the root hint at `resolve`, the account and an
 /// origin at `deposit`, the payload at `hire`, the door at `register`, a
 /// request or `--auto` at `approve`, the request and the clause at `deny`, the
@@ -636,7 +638,8 @@ const GRAMMAR: [Row<Command>; 35] = [
             Form::Apart("--yes", "--list"),
         ],
     },
-    Row { command: Command::Restore, operands: &[], once: &["--draft", "--at"], repeated: &[], switches: &[], forms: &[] },
+    // The draft is typed first, or behind `--draft`: once, one way or the other.
+    Row { command: Command::Restore, operands: &["<draft>"], once: &["--draft", "--at", "--as-of"], repeated: &[], switches: &[], forms: &[Form::NoOperand("--draft")] },
     Row { command: Command::Hint, operands: &[], once: &["--fork"], repeated: &["--also"], switches: &[], forms: &[] },
     Row { command: Command::Resolve, operands: &[], once: &["--address", "--root-hint"], repeated: &[], switches: &[], forms: &[] },
     Row { command: Command::Deposit, operands: &[], once: &["--account"], repeated: &["--origin"], switches: &[], forms: &[] },

@@ -14,6 +14,11 @@
 //! project already: that folder is in the change from then on, and the line alone
 //! writes it again (TREE-RECORD-1885).
 //!
+//! **A sealed change** is written by `--seal` and the seal's address into a new or an empty
+//! folder, which the line has to name; its project is told by the seal, so none is typed
+//! (SOURCE-CLIENT-1722). Anybody may type it. What the folder will hold is said on stderr
+//! ahead of the first file.
+//!
 //! **Which tree, which board and as whom.** What the line says holds first;
 //! then what the folder's own record says; then the variables, and of the
 //! principal last the store's one binding (SOURCE-CLIENT-1002 to
@@ -28,7 +33,7 @@
 //! the line named: the board is asked as a guest then too, and that is said.
 //!
 //! **What it prints.** On stdout one line, the ending's word and the state's
-//! address, with the change's behind it where one is laid over the state, and beneath it a row for each path that was set aside, left,
+//! address, with the change's or the seal's behind it where one is laid over the state, and beneath it a row for each path that was set aside, left,
 //! removed or written, spelled from where the line was typed
 //! (SOURCE-CLIENT-1590); or with `--json` the one document, at every ending. On
 //! stderr what is said, the files set aside and left first; and a count while
@@ -44,7 +49,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
-use skep_client::address::document_of;
+use skep_client::address::{document_of, is_address_text};
 use skep_client::board::Board;
 use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
 use skep_client::halt::Halt;
@@ -79,8 +84,17 @@ enum Line {
     Ends(Box<Answer>, Wanted),
 }
 
-/// Returns the tree and the folder that the line names.
+/// Returns the tree and the folder that the line names: at a seal the folder alone.
 fn operands(c: &CommandLine) -> Result<(Option<String>, Option<PathBuf>), Usage> {
+    if c.value("--seal").is_some() {
+        const FORM: &str = "`skep export --seal <seal> <folder>`";
+        return match c.operands() {
+            [] => Err(Usage(format!("a folder is required: a sealed change is written into a new or an empty one, by {FORM}"))),
+            [folder] if is_address_text(folder) => Err(Usage(format!("'{folder}' is an address, and what is asked for is a folder: {FORM}. The seal says itself of which project it is. A folder called so is typed ./{folder}"))),
+            [folder] => Ok((None, Some(PathBuf::from(folder)))),
+            _ => Err(Usage(format!("a seal says itself of which project it is, so the folder alone is typed: {FORM}"))),
+        };
+    }
     let tree = c.operands().first();
     if let Some(tree) = tree.filter(|tree| document_of(tree).as_ref() != Some(tree)) {
         return Err(Usage(format!("'{}' is no tree's address: `skep export <tree> [<folder>]`, or in a working folder `skep export` alone", clipped(tree))));
@@ -90,6 +104,13 @@ fn operands(c: &CommandLine) -> Result<(Option<String>, Option<PathBuf>), Usage>
 
 /// Returns the state that the line names.
 fn state(c: &CommandLine) -> Result<At, Usage> {
+    if let Some(seal) = c.value("--seal") {
+        // Which of the two it is, the edition's own or a version's, the library tells.
+        if !is_address_text(seal) || seal.contains(".0.2.") || document_of(seal).is_none() {
+            return Err(Usage(format!("--seal: '{}' is no seal's address: it has the form 1.0.1.0.72.1, and `skep seal` gave it to whoever handed the change in", clipped(seal))));
+        }
+        return Ok(At::Seal(seal.to_string()));
+    }
     Ok(match (c.value("--at"), c.value("--commit")) {
         (Some(at), _) if at.bytes().all(|b| b.is_ascii_digit()) => At::Position(at.parse().map_err(|_| Usage(format!("--at: '{}' is no position of a board", clipped(at))))?),
         (Some(at), _) if at.contains(".0.2.") && document_of(at).is_some() => At::Snapshot(at.to_string()),
@@ -181,8 +202,10 @@ impl Asked {
                 settings.principal = who;
             }
         }
-        let variable = c.tree_named()?;
+        let variable = if matches!(at, At::Seal(_)) { None } else { c.tree_named()? };
         let named = match (&tree, &own) {
+            // The seal says which.
+            _ if matches!(at, At::Seal(_)) => None,
             (Some(tree), _) => Some(tree.clone()),
             (None, Some((_, config))) => {
                 if variable.is_some_and(|tree| tree != config.tree) {
@@ -242,7 +265,7 @@ pub fn export(c: &CommandLine) -> Result<(), Stop> {
         Ok(session) => {
             let reads = session.as_ref().map(|session| Reads { token: session.token().clone(), principal: session.principal(), account: session.account().to_string() });
             let mut answer = write_out(&asking.board, reads.as_ref(), &wanted, &mut Counts { said: None }, &System);
-            if wanted.tree.is_none() {
+            if wanted.tree.is_none() && !matches!(wanted.at, At::Seal(_)) {
                 let account = session.as_ref().map(|session| session.account().to_string());
                 answer.said.extend(listed(&asking.board, reads.as_ref(), account.as_deref()));
             }
@@ -277,7 +300,8 @@ fn prints(c: &CommandLine, answer: &Answer, next: Option<&str>) -> Result<(), Ha
     data(match &answer.snapshot {
         Some(state) if answer.exit_code() == 0 => {
             let change = answer.change.as_ref().map_or_else(String::new, |change| format!(" {}", change.address));
-            format!("{} {}{change}", answer.ending.word(), state.snapshot)
+            let seal = answer.seal.as_ref().map_or_else(String::new, |seal| format!(" {}", seal.address));
+            format!("{} {}{change}{seal}", answer.ending.word(), state.snapshot)
         }
         _ => answer.ending.word().to_string(),
     })?;
@@ -318,7 +342,10 @@ pub(super) fn spelled(from: &[String], path: &str) -> String {
 /// that it came to, the state, and each setting that a flag gave.
 fn line(c: &CommandLine, answer: &Answer, wanted: &Wanted) -> String {
     let mut words = vec!["skep".to_string(), "export".to_string()];
-    if let Some(tree) = answer.tree.as_ref().or(wanted.tree.as_ref()) {
+    if let At::Seal(seal) = &wanted.at {
+        words.extend(["--seal".to_string(), shell_word(seal)]);
+        words.extend(answer.folder.as_deref().map(shell_path));
+    } else if let Some(tree) = answer.tree.as_ref().or(wanted.tree.as_ref()) {
         words.push(shell_word(tree));
         words.extend(answer.folder.as_deref().map(shell_path));
     }
@@ -353,6 +380,10 @@ impl Counts {
 }
 
 impl Seat for Counts {
+    fn foretold(&mut self, said: &[String]) {
+        said.iter().for_each(talk);
+    }
+
     fn waiting(&mut self) {
         talk("Another run holds this folder. This one waits until it has ended, and then looks again.");
     }

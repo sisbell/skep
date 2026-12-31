@@ -46,6 +46,7 @@
 //! member, a kind or a word that is not in the tables, or a spelling that is another than
 //! this module's: a [`Fault`] names it, with the build that wrote it where that reads.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::{json, Value};
@@ -317,7 +318,12 @@ impl Says {
         if account_of(&maker).as_deref() != Some(maker.as_str()) || home_of_link(&state).and_then(own_document).is_none() {
             return Err(unknown("a maker or a state that is named by no address".to_string()));
         }
-        let files = files.iter().map(File::of).collect::<Result<_, _>>().map_err(unknown)?;
+        let files: Vec<File> = files.iter().map(File::of).collect::<Result<_, _>>().map_err(unknown)?;
+        // Of two texts for one file a reader could show the one and write the other.
+        let (mut paths, mut documents) = (BTreeSet::new(), BTreeSet::new());
+        if !files.iter().all(|file| paths.insert(&file.path) && documents.insert(&file.file)) {
+            return Err(unknown("a file that it names twice".to_string()));
+        }
         let says = Says { maker, state, read_at, title, summary, files, by: by_whom };
         // A member that is given twice, or another order of them.
         if says.value().as_bytes() == bytes { Ok(says) } else { Err(unknown("it is spelled in another way".to_string())) }

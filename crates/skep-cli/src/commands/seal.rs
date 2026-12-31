@@ -95,7 +95,7 @@ fn seals(c: &CommandLine) -> Result<(), Unread> {
     let tree = c.value("--tree").map(a_tree).transpose()?;
     let change = asked(c)?;
     let reading = Reading::of(c, On::Project(tree), if c.switch("--dry-run") { UNTOLD } else { UNDONE })?;
-    let change = change.or_else(|| of_the_folder(&reading)).ok_or_else(|| none(&reading, "what is sealed is one"))?;
+    let change = change.map_or_else(|| of_the_folder(&reading), |change| Ok(Some(change)))?.ok_or_else(|| none(&reading, "what is sealed is one"))?;
     let _patiently = reading.board().patiently();
     let (session, signer) = reading.signed_in_with_its_key()?;
     let own = store_of(c)?.own_secrets();

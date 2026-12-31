@@ -37,6 +37,11 @@
 //! folder is in that change only once the run has ended
 //! (SOURCE-CLIENT-1044): a stopped one leaves a record that says so of neither text.
 //!
+//! **So is one that holds a sealed change** ([`Config::sealed`], [`File::sealed`],
+//! CHANGE-SETS-1127). `config` names the seal from its first writing on, since such a
+//! folder never holds anything else; whether it holds all of it is told by the state that
+//! the folder is still going to.
+//!
 //! **A look's folder has [`CONFIG`] alone** ([`Held::write_alone`]), with no
 //! base in it and no list. The folder a look was made of stays the person's
 //! own, who works on in it: a list of it would only grow untrue, and with no
@@ -165,7 +170,8 @@ pub struct Config {
     /// address of its document; `None` where it holds none, and while a run is
     /// still bringing it into one.
     pub change: Option<String>,
-    /// The sealed change laid over the tree there, by its seal.
+    /// The sealed change laid over the tree there, by its seal; also while a run is still
+    /// writing it, and `going` stands.
     pub sealed: Option<String>,
     /// The one snapshot the folder was last brought to; `None` while its first
     /// export has not ended, and in a folder that a look was made of.
@@ -229,6 +235,9 @@ pub struct File {
     /// The change whose text it is, where it is a change's: `document` is then the
     /// change's draft of the file.
     pub change: Option<String>,
+    /// The seal whose text it is, where it is one that a sealed change makes: `version` is
+    /// then the version that the change was laid over (SOURCE-CLIENT-1050).
+    pub sealed: Option<String>,
     /// What it is.
     pub kind: Kind,
     /// The size and the times it had, and the moment they were looked at;
@@ -798,11 +807,20 @@ fn is_a_document(address: &str) -> bool {
     is_address_text(address) && document_of(address).as_deref() == Some(address)
 }
 
+/// Returns whether `address` is one version of a document, as a seal's is.
+fn is_a_version(address: &str) -> bool {
+    is_address_text(address) && document_of(address).and_then(|document| address.strip_prefix(&document)?.strip_prefix('.')?.parse::<u64>().ok()).is_some()
+}
+
 /// Returns `value` with the member that names `change`, where there is one: what is in
 /// no change is spelled as if there were no such member.
-fn with_change(mut value: Value, change: Option<&String>) -> Value {
-    if let Some(change) = change {
-        value["change"] = json!(change);
+fn with_change(value: Value, change: Option<&String>) -> Value {
+    with_member(value, "change", change)
+}
+
+fn with_member(mut value: Value, name: &str, text: Option<&String>) -> Value {
+    if let Some(text) = text {
+        value[name] = json!(text);
     }
     value
 }
@@ -813,6 +831,14 @@ fn change_of(members: &Map<String, Value>) -> Option<Option<String>> {
     match members.get("change") {
         None => Some(None),
         Some(change) => change.as_str().filter(|change| is_a_document(change)).map(|change| Some(change.to_string())),
+    }
+}
+
+/// Reads the member of a file that names a seal, as [`change_of`] reads that of a change.
+fn seal_of(members: &Map<String, Value>) -> Option<Option<String>> {
+    match members.get("sealed") {
+        None => Some(None),
+        Some(seal) => seal.as_str().filter(|seal| is_a_version(seal)).map(|seal| Some(seal.to_string())),
     }
 }
 
@@ -913,7 +939,7 @@ impl Config {
             tree: text("tree").and_then(|tree| if is_address_text(&tree) && document_of(&tree).as_ref() == Some(&tree) { Ok(tree) } else { Err(bad("tree")) })?,
             principal: natural(&object["principal"]).ok_or_else(|| bad("principal"))?,
             change: either("change").and_then(|change| if change.as_deref().is_none_or(is_a_document) { Ok(change) } else { Err(bad("change")) })?,
-            sealed: either("sealed")?,
+            sealed: either("sealed").and_then(|seal| if seal.as_deref().is_none_or(is_a_version) { Ok(seal) } else { Err(bad("sealed")) })?,
             base: state("base")?,
             going: state("going")?,
             passed: object["passed"].as_array().and_then(|passed| passed.iter().map(|state| Base::of(state)?).collect()).ok_or_else(|| bad("passed"))?,
@@ -948,8 +974,8 @@ impl File {
     pub(in crate::tree) fn of(value: &Value) -> Option<File> {
         const MEMBERS: [&str; 12] = ["path", "document", "version", "at", "executable", "target_hex", "size", "modified", "changed", "looked", "hash", "unknown"];
         let object = value.as_object()?;
-        let change = change_of(object)?;
-        if object.len() != MEMBERS.len() + usize::from(change.is_some()) || !MEMBERS.iter().all(|name| object.contains_key(*name)) {
+        let (change, sealed) = (change_of(object)?, seal_of(object)?);
+        if object.len() != MEMBERS.len() + usize::from(change.is_some()) + usize::from(sealed.is_some()) || !MEMBERS.iter().all(|name| object.contains_key(*name)) {
             return None;
         }
         let path = object["path"].as_str().filter(|path| is_a_trees(path))?.to_string();
@@ -967,7 +993,7 @@ impl File {
             [(function, digest)] => Hash { function: function.clone(), digest: digest.as_str()?.to_string() },
             _ => return None,
         };
-        Some(File { path, document: maybe(&object["document"])?, version: maybe(&object["version"])?, at: natural(&object["at"])?, change, kind, stat, hash, unknown: object["unknown"].as_bool()? })
+        Some(File { path, document: maybe(&object["document"])?, version: maybe(&object["version"])?, at: natural(&object["at"])?, change, sealed, kind, stat, hash, unknown: object["unknown"].as_bool()? })
     }
 
     /// Returns it as an object.
@@ -991,7 +1017,7 @@ impl File {
             "hash": {(self.hash.function.as_str()): self.hash.digest},
             "unknown": self.unknown,
         });
-        with_change(value, self.change.as_ref())
+        with_member(with_change(value, self.change.as_ref()), "sealed", self.sealed.as_ref())
     }
 }
 

@@ -718,13 +718,16 @@ const GRAMMAR: [Row<Command>; 35] = [
     Row {
         command: Command::Export,
         operands: &["<tree>", "<folder>"],
-        once: &["--at", "--commit", "--change"],
+        once: &["--at", "--commit", "--change", "--seal"],
         repeated: &[],
         switches: &[],
         forms: &[
             Form::Apart("--at", "--commit"),
             Form::Apart("--change", "--at"),
             Form::Apart("--change", "--commit"),
+            Form::Apart("--seal", "--at"),
+            Form::Apart("--seal", "--commit"),
+            Form::Apart("--seal", "--change"),
             Form::Instead("--git", "`--commit <id>` names a state by the commit it came from"),
             Form::Instead("--tree", "the tree is typed as the first argument"),
             Form::Instead("--label", "a label is a key's byline, and the folder's name is typed as the second argument"),

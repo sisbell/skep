@@ -150,7 +150,7 @@ mod tests {
     use super::*;
 
     fn file(path: &str, words: &str) -> File {
-        File { path: path.to_string(), document: None, version: None, at: None, change: None, kind: Kind::File { executable: false }, stat: None, hash: Hash::of(words.as_bytes()), unknown: false }
+        File { path: path.to_string(), document: None, version: None, at: None, change: None, sealed: None, kind: Kind::File { executable: false }, stat: None, hash: Hash::of(words.as_bytes()), unknown: false }
     }
 
     fn made(path: &str, words: &str) -> Made {

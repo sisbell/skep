@@ -218,7 +218,7 @@ impl Told<'_> {
             format!("  - No signature was checked by this build: not that {maker} signed the seal, nor that anybody signed what was said of it. For who wrote each of them you have the board's word alone."),
         ];
         said.extend((!self.standing.said.is_empty()).then(|| "  - Whether a judgment was given to what you are shown here, and not to something else at this address, was not looked at either.".to_string()));
-        said.push("What is left to you: read each line below; build it and run its tests yourself, and only where that can read no key of yours, for what runs there is what its maker wrote; and make up your own mind. This build has no command that writes a sealed change into a folder, and none that gives a yes or a no.".to_string());
+        said.push(format!("What is left to you: read each line below; build it and run its tests yourself, in a new folder that `skep export --seal {} <a new folder>{}` writes, and only where that can read no key of yours, for what runs there is what its maker wrote; and make up your own mind. This build has no command that gives a yes or a no.", self.sealed.version, self.reading.settings.words()));
         said
     }
 

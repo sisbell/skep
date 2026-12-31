@@ -83,8 +83,14 @@ pub(super) fn asked(c: &CommandLine) -> Result<Option<String>, Usage> {
 /// Returns the change that the folder is in by its record, where the line is typed in it;
 /// or the one that an export which has not ended was bringing it into, so that nobody is
 /// sent to begin another.
-pub(super) fn of_the_folder(reading: &Reading) -> Option<String> {
-    reading.inside.as_ref()?.config.in_change().map(str::to_string)
+///
+/// # Errors
+///
+/// In the folder of a sealed change, which is no change that a line goes on with
+/// ([`Reading::is_no_seals_folder`]).
+pub(super) fn of_the_folder(reading: &Reading) -> Result<Option<String>, Unread> {
+    reading.is_no_seals_folder()?;
+    Ok(reading.inside.as_ref().and_then(|inside| inside.config.in_change()).map(str::to_string))
 }
 
 /// Returns the refusal of a path with no change named: what is `done` in one alone, and
@@ -325,7 +331,7 @@ pub(super) fn edits(c: &CommandLine, what: &str, pairs: &[(String, String)]) -> 
     let tree = c.value("--tree").map(a_tree).transpose()?;
     let (change, names) = (asked(c)?, parts(what)?);
     let reading = Reading::of(c, On::Project(tree), NOT_IN)?;
-    let change = change.or_else(|| of_the_folder(&reading)).ok_or_else(|| none(&reading, "a file of a project is edited in one, the project itself staying as it is"))?;
+    let change = change.map_or_else(|| of_the_folder(&reading), |change| Ok(Some(change)))?.ok_or_else(|| none(&reading, "a file of a project is edited in one, the project itself staying as it is"))?;
     let path = resolved(&names, reading.inside.as_ref())?;
     let _patiently = reading.board().patiently();
     let under = Under::open(&reading)?;
@@ -504,7 +510,7 @@ pub(super) fn compares(c: &CommandLine, what: Option<&str>) -> Result<(), Unread
     let tree = c.value("--tree").map(a_tree).transpose()?;
     let (change, names) = (asked(c)?, what.map(parts).transpose()?);
     let reading = Reading::of(c, On::Project(tree), "nothing was compared")?;
-    let change = change.or_else(|| of_the_folder(&reading)).ok_or_else(|| none(&reading, "without a draft's address what is compared is what a change did. Files that were edited in a folder are not compared by this build"))?;
+    let change = change.map_or_else(|| of_the_folder(&reading), |change| Ok(Some(change)))?.ok_or_else(|| none(&reading, "without a draft's address what is compared is what a change did. Files that were edited in a folder are not compared by this build"))?;
     let path = names.map(|names| resolved(&names, reading.inside.as_ref())).transpose()?;
     let _patiently = reading.board().patiently();
     let under = Under::open(&reading)?;

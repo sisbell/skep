@@ -32,6 +32,18 @@ fn a_name_is_found_by_its_path_its_document_and_each_of_its_links() {
     assert!(Names::default().is_empty());
 }
 
+/// A sealed change says of each of its files whether it may be run, whatever the state
+/// has, and of no other.
+#[test]
+fn a_sealed_change_gives_its_own_files_their_modes() {
+    const SEAL: &str = "1.0.1.0.72.1";
+    let (made, kept) = (Some("1.0.1.0.9.0.2.2"), Some("1.0.1.0.9.0.2.4"));
+    let names = Names::over([file("a", "1.0.1.0.5", "1.0.1.0.9.0.2.1", made), file("b", "1.0.1.0.6", "1.0.1.0.9.0.2.3", None), file("c", "1.0.1.0.7", "1.0.1.0.9.0.2.5", kept), file("d", "1.0.1.0.8", "1.0.1.0.9.0.2.6", kept)]);
+    let names = names.with_modes(&[("a", false), ("b", true), ("c", true)].map(|(path, may_run)| (path.to_string(), may_run)).into(), SEAL);
+    let modes: Vec<Option<&str>> = names.iter().map(|entry| if let Entry::File(file) = entry { file.executable.as_deref() } else { None }).collect();
+    assert_eq!(modes, [None, Some(SEAL), kept, kept]);
+}
+
 #[test]
 fn only_words_in_an_honored_record_are_offered_again() {
     let link = |from: Vec<LinkSpan>, to: Vec<LinkSpan>, ty: &str| LinkValue { from, to, ty: vec![span(ty, 1)], at: Some(1), retracted_at: None };

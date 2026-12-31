@@ -90,7 +90,11 @@ pub fn change(c: &CommandLine) -> Result<(), Stop> {
 fn begins(c: &CommandLine) -> Result<(), Unread> {
     let title = asked(c)?;
     let tree = c.value("--tree").map(a_tree).transpose()?;
+    let is_named = tree.is_some();
     let reading = Reading::of(c, On::Project(tree), UNDONE)?;
+    if !is_named {
+        reading.is_no_seals_folder()?;
+    }
     let tree = reading.tree(&format!("{FORM} --tree <project>"))?;
     let _patiently = reading.board().patiently();
     let session = reading.signed_in()?;

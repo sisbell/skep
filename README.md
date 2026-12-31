@@ -76,7 +76,8 @@ and `skep diff --change <change>` shows what it did so far; both take a private 
 by its address too; `skep change mend` settles what a stop left half done in one; `skep seal -m <summary>` hands the change in, public for good: it
 shows first all that this makes public, and waits for a yes to exactly that; `skep change
 show <seal>` shows anybody what a change does that was handed in, and where it stands; and `skep export <tree> <folder>` writes a tree's files out again, for a build or
-a test, and later brings the folder up to date. `skep help` lists every
+a test, and later brings the folder up to date; `skep export --seal <seal> <folder>`
+writes a change that was handed in, for whoever judges it to build and to test. `skep help` lists every
 command, and `skep help <command>` says what one does and which flags it has.
 
 ## Publishing a project

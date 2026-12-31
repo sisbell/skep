@@ -39,7 +39,7 @@ use crate::hex;
 use crate::leak_gate::{Own, OwnSecrets};
 use crate::media::upload::{deposits, end, ActFault, Deposits, Why as UploadWhy};
 use crate::share::{issued, GrantState, Grantee};
-use crate::tree::export::kept_in;
+use crate::tree::export::{kept_in, what_it_holds};
 use crate::tree::home::{newest_writes, stated, trees, with_their_folders, Came, Listed, Unstated};
 use crate::tree::plan::editions::EditionBound;
 use crate::tree::plan::said::{clock, day, goes_on_with, unfinished, who_reads};
@@ -434,6 +434,9 @@ fn published(reader: &Reader<'_>, at: &Path, config: &Config) -> Result<bool, St
 /// folder's files, and nowhere else: of any other it would be refused.
 pub(super) fn into_a_tree(at: &Path, config: &Config, typed: &Typed) -> Stop {
     let tree = &config.tree;
+    if let Some(holds) = what_it_holds(at, config, &typed.settings) {
+        return Stop::refused(format!("{holds} Nothing was brought in from it, and nothing was sent or written. For a project or a look of these files, import a copy of the folder at another path, without its `{}`.", record::FOLDER));
+    }
     let exports = if config.base.is_some() || config.going.is_some() {
         let to = config.in_change().map_or_else(|| "the tree's state".to_string(), |change| format!("the change {change}, which it is in"));
         format!(" `{}` brings the folder to {to}, and loses nothing that was edited here.", typed.exports(tree, at, None))

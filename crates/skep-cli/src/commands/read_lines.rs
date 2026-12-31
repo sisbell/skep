@@ -162,7 +162,8 @@ fn at_a_path(c: &CommandLine, what: &str, asked: Option<(u64, u64)>) -> Result<(
     let change = in_change::asked(c)?;
     let reading = Reading::of(c, On::Project(named_tree), UNDONE)?;
     // A state that the line names is read as it is, in a change's folder too.
-    if let Some(change) = change.or_else(|| in_change::of_the_folder(&reading).filter(|_| c.value("--at").is_none())) {
+    let of_the_folder = || reading.inside.as_ref().and_then(|inside| inside.config.in_change()).filter(|_| c.value("--at").is_none()).map(str::to_string);
+    if let Some(change) = change.or_else(of_the_folder) {
         return in_change::reads(c, &reading, &change, &parts, asked).map_err(|unread| unread.after(&reading.said));
     }
     file_at(c, &reading, &at, &parts, asked).map_err(|unread| unread.after(&reading.said))

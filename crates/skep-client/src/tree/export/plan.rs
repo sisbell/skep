@@ -567,6 +567,7 @@ pub(super) fn brought(file: &Named, at: Option<u64>, hash: Hash, change: Option<
         version: file.version.clone(),
         at,
         change: change.filter(|_| file.version.is_none()).map(str::to_string),
+        sealed: None,
         kind: Kind::File { executable: file.executable.is_some() },
         stat: None,
         hash,

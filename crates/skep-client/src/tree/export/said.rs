@@ -20,6 +20,10 @@
 //! brought. What an answer says of no change, and its document, are as if there were
 //! none in skep.
 //!
+//! **Of a sealed change** what the folder holds is said ahead of its first file
+//! (`sealed`), and at the end what became of it, with the digest and where the code may
+//! be run once more: a row for each path stands between the two.
+//!
 //! **A base of another board is none here.** What a copy was made from is told
 //! by an address, which can name another thing on each board
 //! (SOURCE-CLIENT-1655). So the base is held to the first value of the board's
@@ -229,6 +233,9 @@ impl Row {
                     (_, None, Some(document)) => format!(". It was made from {}{}{}", word(document), made.entry.at.map_or_else(String::new, |at| format!(" as it was at position {at}")), made.entry.change.as_ref().map_or_else(String::new, |change| format!(", the text of the change {}", word(change)))),
                     (_, None, None) => String::new(),
                 };
+                if let Some(seal) = &made.entry.sealed {
+                    from += &format!(", as the sealed change {} makes it", word(seal));
+                }
                 if self.of_this_board.is_none() && !from.is_empty() {
                     from += &format!(", on the board {}", board_of(made));
                 }
@@ -255,6 +262,9 @@ impl Row {
             let mut base = json!({"document": made.entry.document, "version": made.entry.version, "position": made.entry.at, "target": target, "origin": made.board.0, "chain": made.board.1, "of_this_board": self.of_this_board});
             if let Some(change) = &made.entry.change {
                 base["change"] = json!(change);
+            }
+            if let Some(seal) = &made.entry.sealed {
+                base["sealed"] = json!(seal);
             }
             base
         });
@@ -470,21 +480,46 @@ impl Answer {
         said.extend(self.left_out_lines(first));
         if !self.not_applied.is_empty() {
             let n = several(self.not_applied.len(), "`.gitattributes` file", "`.gitattributes` files");
-            said.push(if first {
-                format!(
-                    "Not applied: {}. Every file stands here as it is stored, where a `git checkout` converts line ends and runs filters by {}.",
-                    self.not_applied.iter().map(|path| shown(path.as_bytes())).collect::<Vec<String>>().join(", "),
-                    if self.not_applied.len() == 1 { "it" } else { "them" }
-                )
-            } else {
-                format!("{n} not applied.")
-            });
+            said.push(if first { self.not_applied_line() } else { format!("{n} not applied.") });
         }
         if first && !look {
             let files = found.state.names().iter().filter(|entry| matches!(entry, Entry::File(_)));
             said.extend(self.too_large(files.map(Entry::path)));
         }
         self.said = said;
+    }
+
+    /// Fills in what a run that wrote a sealed change whole says; what the folder holds was
+    /// said ahead of the first file.
+    pub(super) fn say_sealed(&mut self, first: bool) {
+        let mut said = self.kept_lines();
+        let folder = self.folder.as_ref().map_or_else(String::new, |folder| shown(folder.as_os_str().as_encoded_bytes()));
+        let (seal, state) = (self.seal.as_ref().map(|seal| seal.named()).unwrap_or_default(), self.snapshot.as_ref().map_or("", |state| state.snapshot.as_str()));
+        let but = if self.left.is_empty() && self.not_rendered.is_empty() { "" } else { ", but for what is named here" };
+        let goes_on = if first { "" } else { " An export that was stopped here is finished by this." };
+        said.push(format!("{folder} holds {seal}, laid over the state {state} of the project {}{but}. Written: {}.{goes_on}", self.tree.as_deref().unwrap_or_default(), several(self.written.len(), "path", "paths")));
+        said.extend(self.left.iter().map(|left| format!("{} was altered while this run was at work, and is left as it stands.", shown(left.path.as_bytes()))));
+        said.extend(self.not_rendered.iter().map(|file| format!("Left out: {} holds {}, which this build of skep does not know, so it is not written here. A newer build can write it.", shown(file.path.as_bytes()), kinds_of(file))));
+        said.push("The folder is there to look at, to build and to test. It is no folder of the project to work in: an edit made in it is kept nowhere, and no later export brings it on.".to_string());
+        said.extend(self.left_out_lines(true));
+        if !self.not_applied.is_empty() {
+            said.push(self.not_applied_line());
+        }
+        // A row for each path stands between these lines and what was said ahead.
+        if let Some(read) = self.seal.as_ref().and_then(|seal| seal.read.as_ref()) {
+            let runs = if read.is_own == Some(true) { "" } else { " Build it and run it only where it can read no key of yours, as was said ahead of the first file." };
+            said.push(format!("The digest of what was read of the seal: {}.{runs}", read.digest));
+        }
+        self.said = said;
+    }
+
+    /// Names the `.gitattributes` files, by which nothing here was converted.
+    fn not_applied_line(&self) -> String {
+        format!(
+            "Not applied: {}. Every file stands here as it is stored, where a `git checkout` converts line ends and runs filters by {}.",
+            self.not_applied.iter().map(|path| shown(path.as_bytes())).collect::<Vec<String>>().join(", "),
+            if self.not_applied.len() == 1 { "it" } else { "them" }
+        )
     }
 
     /// Says which state the folder holds, what was done for it, and what of the
@@ -680,6 +715,13 @@ impl Answer {
                 document["change"]["others_in_the_current_state"] = behind.as_ref().map_or(Value::Null, |others| others.iter().map(|(path, now)| json!({"path": path, "there": now})).collect());
             }
         }
+        if let Some(seal) = &self.seal {
+            document["seal"] = json!({"address": seal.address});
+            if let Some(read) = &seal.read {
+                document["seal"] = json!({"address": seal.address, "change": read.edition, "maker": read.maker, "own": read.is_own, "title": text_or_hex(&read.title), "digest": read.digest, "changes": read.changes, "current": read.current});
+            }
+            document["foretold"] = json!(self.foretold);
+        }
         document
     }
 }
@@ -731,7 +773,7 @@ fn kinds_of(file: &NotRendered) -> String {
 
 /// Returns the words of a fact about the state (SOURCE-CLIENT-1303 to
 /// SOURCE-CLIENT-1306).
-fn notice_line(notice: &Notice, tree: &str) -> Option<String> {
+pub(super) fn notice_line(notice: &Notice, tree: &str) -> Option<String> {
     Some(match notice {
         Notice::NotCurrent { current: Some(current) } => format!("This is an older state of {tree}. The current one is {current}."),
         Notice::NotCurrent { current: None } => format!("The tree {tree} has no current state."),

@@ -54,6 +54,8 @@ fn what_is_not_known_in_a_seal_is_named_with_the_build_that_wrote_it() {
         let fault = of(from, to);
         assert!(matches!(&fault, Fault::Unknown { by: Some(by), .. } if by.starts_with("skep-client")) && fault.to_string().contains(words) && fault.to_string().contains("It was written by skep-client"), "{words}: {fault}");
     }
+    let two = Says { files: [a_seal().files, a_seal().files].concat(), ..a_seal() };
+    assert!(matches!(Says::of(two.value().as_bytes()), Err(Fault::Unknown { met, .. }) if met == "a file that it names twice"));
     assert_eq!(of(r#""type":"seal""#, r#""type":"note""#), Fault::NoSeal);
     assert_eq!(Says::of(b"a page of words"), Err(Fault::NoSeal));
 }

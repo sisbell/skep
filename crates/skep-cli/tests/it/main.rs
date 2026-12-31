@@ -87,6 +87,9 @@
 //! keeps it out, judgments by the maker, their agents, the person and a stranger, words
 //! that try to pass for skep's own, and what is no seal, a hidden change of somebody
 //! else's among it;
+//! `sealed_out` drives `skep export --seal` — what was handed in held to its maker's folder,
+//! what is said ahead of the first file, each folder that is refused, each line typed in
+//! the one that was written, and a stop at each step;
 //! `unsealed` drives the lines that would
 //! let out something of a change by hand — a share of the draft of its new
 //! words, a merge that would publish a passage of it — and types the lines that are
@@ -122,6 +125,7 @@ mod reading;
 mod register;
 mod resolve;
 mod restore;
+mod sealed_out;
 mod sealing;
 mod serve;
 mod share;

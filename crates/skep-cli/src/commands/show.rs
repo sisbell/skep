@@ -67,10 +67,22 @@ fn looks(c: &CommandLine) -> Result<(), Unread> {
     let reading = Reading::of(c, if what.is_some() { On::Address } else { On::Project(None) }, UNDONE)?;
     let address = match what {
         Some(what) => what.to_string(),
-        None => in_change::of_the_folder(&reading).ok_or_else(|| Usage(format!("no seal is named, and this line is typed in the folder of no change: `{FORM}` takes one by its address, as `skep seal` gave it")))?,
+        None => open_in(&reading)?.ok_or_else(|| Usage(format!("no seal is named, and this line is typed in the folder of no change: `{FORM}` takes one by its address, as `skep seal` gave it")))?,
     };
     let made = goes(c, &reading, &address);
     made.map_err(|unread| unread.knowing(json!({"address": address})).after(&reading.said))
+}
+
+/// Returns the change that the folder is in, where the line is typed in one's.
+///
+/// # Errors
+///
+/// In the folder of a sealed change, which is in none: what it holds, and the line that
+/// shows that seal, since a seal is named (SOURCE-CLIENT-1722).
+fn open_in(reading: &Reading) -> Result<Option<String>, Unread> {
+    let Some((holds, seal)) = reading.holds_a_seal().zip(reading.inside.as_ref().and_then(|inside| inside.config.sealed.as_deref())) else { return in_change::of_the_folder(reading) };
+    let line = format!("skep change show {seal}{}", reading.settings.words());
+    Err(Unread::refused(format!("{UNDONE}: {holds} What the seal does is shown by `{line}`.")).knowing(json!({"is": "a_sealed_changes_folder", "command": line})))
 }
 
 /// Returns the address that the line names; `None` where it names none.
@@ -159,7 +171,7 @@ fn own(reading: &Reading, reader: &mut Reader<'_>, account: &str, address: &str)
 /// Reads all of the seal `sealed` and gives the answer.
 fn gives(c: &CommandLine, reading: &Reading, reader: &mut Reader<'_>, sealed: &Sealed) -> Result<(), Unread> {
     let look = match sealed::look(reader, sealed).map_err(|refusal| reading.refused(reader, refusal))? {
-        Ok(look) => look,
+        Ok((_, look)) => look,
         Err(NoSeal::Unknown(met)) => return Err(not_known(&sealed.version, &sealed.version, &met.to_string())),
         Err(_) => return Err(not_known(&sealed.version, &sealed.version, "it reads otherwise than it did a moment ago")),
     };

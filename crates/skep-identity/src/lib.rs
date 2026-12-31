@@ -103,7 +103,7 @@
 //! [`NODE_HELLO_TAG`] for bebe (AUTH-2.118); the tables and constants the
 //! spec declares as this crate's surface — [`ALGS`] and its [`AlgRow`]
 //! (AUTH-1.5), [`TAGS`], [`KEY_TAG`], [`ENTRY_TAG`], [`REALM_TAG`] and
-//! [`REGISTRATION_TAG`], [`ALLOW_LINE_TAG`], [`STATEMENT_TAG`] (AUTH-1.11, AUTH-1.17),
+//! [`REGISTRATION_TAG`], [`ALLOW_LINE_TAG`], [`STATEMENT_TAG`], [`SEAL_READ_TAG`] (AUTH-1.11, AUTH-1.17),
 //! [`ENROLL_TYPE`] and [`RETIRE_TYPE`] (AUTH-1.18); and the five `*_KEY_LEN`
 //! constants the design record declares beside them (AUTH-1.5's cite). One
 //! item the spec declares crate-private is published too: [`doc_1_of`]
@@ -265,7 +265,7 @@ pub use entry::{
     StoredLink, StoredPiece, StoredVersion, UnknownForm,
 };
 pub use framing::{
-    framed, Tag, ALLOW_LINE_TAG, ENTRY_TAG, KEY_TAG, NODE_HELLO_TAG, REALM_TAG, REGISTRATION_TAG, SESSION_TAG, STATEMENT_TAG,
+    framed, Tag, ALLOW_LINE_TAG, ENTRY_TAG, KEY_TAG, NODE_HELLO_TAG, REALM_TAG, REGISTRATION_TAG, SEAL_READ_TAG, SESSION_TAG, STATEMENT_TAG,
     SESSION_TAG_V2, TAGS,
 };
 pub use key::{

@@ -55,6 +55,13 @@ fn shown(run: &Run) -> String {
     run.out.clone()
 }
 
+/// The answer but for what stands behind the line that writes the change out, which says
+/// how whoever typed this one reached the board.
+fn for_anybody(text: &str) -> String {
+    let (ahead, behind) = text.split_once(" <a new folder>").unwrap_or_else(|| panic!("{text}"));
+    format!("{ahead}{}", behind.split_once('`').unwrap().1)
+}
+
 #[track_caller]
 fn told(run: &Run) -> Value {
     assert_eq!(run.code, 0, "{run:?}");
@@ -185,7 +192,7 @@ fn anybody_is_shown_what_the_maker_sees_and_what_git_shows() {
     let text = shown(&as_a_guest(stand, &[&seal]));
     let document = told(&as_a_guest(stand, &[&seal, "--json"]));
     assert_eq!((head(stand), &document["outcome"], &document["ending"]), (stood, &json!("shown"), &json!("done")));
-    assert_eq!(shown(&as_its_maker(stand, &[&seal])).replace(" --dir ", ""), text.replace(" --dir ", ""), "the maker is told the same");
+    assert_eq!(for_anybody(&shown(&as_its_maker(stand, &[&seal]))), for_anybody(&text), "the maker is told the same");
     for words in ["title:\n  | Mend the door\nsummary:\n  | It stuck in winter.\nmaker:    1.0.1\nsealed:   2", "  - Nothing was run over it: no build and no test.", "  - The seal does not say whether anything in it was flagged", "  - No signature was checked by this build", "They are listed so: those that have no new line, or that may now be run or no longer; then the largest change first, by the lines that come and go"] {
         assert!(text.contains(words), "`{words}`: {text}");
     }
@@ -202,6 +209,8 @@ fn anybody_is_shown_what_the_maker_sees_and_what_git_shows() {
         let (come, gone) = crate::sealing::gits(stand.dir.path(), before, &after);
         assert_eq!((count["in"].as_u64(), count["out"].as_u64(), &file["seal_gives_these_figures"]), (Some(come), Some(gone), &json!(true)), "{path}");
     }
+    let line = text.split('`').find(|line| line.starts_with("skep export --seal ")).expect("the line that writes it out").replace("<a new folder>", "judged");
+    assert_eq!(crate::import::typed(&line, stand.dir.path(), &[]).code, 0, "{line}");
     let a = rows(&text, "a.txt");
     assert!(a.contains(&"+1\ttwo grey walls") && a.contains(&"-2\ttwo grey walls") && a.contains(&">5\tthree green trees") && a.iter().any(|row| row.starts_with("<\t(")), "{a:?}");
     assert!(text.contains("Moved, the same words at another place: ") && text.contains("Typed again word for word: "), "{text}");
@@ -305,7 +314,7 @@ fn a_file_of_any_bytes_is_shown_and_an_answer_cut_short_says_so() {
     assert_eq!((&run_sh["executable_before"], &run_sh["executable"]), (&json!(true), &json!(true)));
     assert!(!text.contains("MAY NOW BE RUN"), "{text}");
     let here = skep_in(&folder, &["change", "show", &seal, "--dir", s(&stand.store)], &[], None);
-    assert_eq!((here.code, here.out), (0, text));
+    assert_eq!((here.code, for_anybody(&here.out)), (0, for_anybody(&text)));
     let closed = skep_stdout_closed(&["change", "show", &seal, "--board", &stand.at, "--dir", s(&stand.store)], b"");
     assert!(closed.code == 3 && closed.err.contains("not the whole answer"), "{closed:?}");
 }

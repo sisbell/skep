@@ -1082,7 +1082,7 @@ fn a_folder_that_is_not_this_trees_is_refused_with_the_way_on() {
     fs::write(&config, as_it_was.replace(&chain, &other).replace(&origin, "x\\n  next: y")).expect("it is written");
     forged("a board with a line of its own");
     with("\"sealed\":null", "\"sealed\":\"x\\n  next: y\"");
-    forged("a sealed change with a line of its own");
+    says("a sealed change by no address", &folder, &["its `sealed` does not read"]);
     with("\"change\":null", "\"change\":\"x\\n  next: y\"");
     says("a change by no address", &folder, &["its `change` does not read"]);
     with("\"change\":null", "\"change\":null,\"x\\n  next: y\":1");
@@ -1092,7 +1092,7 @@ fn a_folder_that_is_not_this_trees_is_refused_with_the_way_on() {
     with("\"change\":null", "\"change\":\"1.0.1.0.99\"");
     says("a change, and another state than its own", &folder, &["This folder is in the change 1.0.1.0.99", "into a new folder"]);
     with("\"sealed\":null", "\"sealed\":\"1.0.1.0.99.1\"");
-    says("a sealed change", &folder, &["1.0.1.0.99.1", "this build writes no sealed change into a folder"]);
+    says("a sealed change", &folder, &["holds the sealed change 1.0.1.0.99.1, laid over the state", "no change is made in it", "is written into a new folder"]);
     with("\"going\":null,", "");
     says("an older form", &folder, &["older form", "holds no `going`", "into a new folder"]);
     fs::write(&config, "{").expect("it is written");

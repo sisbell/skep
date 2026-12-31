@@ -26,7 +26,7 @@ fn config() -> Config {
 /// target is not text.
 fn files() -> Vec<File> {
     let stat = Stat { size: 3, modified: (1_700_000_000, 5), changed: (1_700_000_001, 999_999_999) };
-    let file = |path: &str, kind: Kind, stat| File { path: path.into(), document: matches!(kind, Kind::File { .. }).then(|| "1.0.1.0.11".into()), version: None, at: Some(410), change: None, kind, stat, hash: Hash::of(path.as_bytes()), unknown: false };
+    let file = |path: &str, kind: Kind, stat| File { path: path.into(), document: matches!(kind, Kind::File { .. }).then(|| "1.0.1.0.11".into()), version: None, at: Some(410), change: None, sealed: None, kind, stat, hash: Hash::of(path.as_bytes()), unknown: false };
     vec![
         file("a b/é.txt", Kind::File { executable: true }, Some((stat, (1_700_000_002, 0)))),
         file("b", Kind::File { executable: false }, None),
@@ -343,6 +343,32 @@ fn a_change_is_recorded_beside_what_it_is_laid_over_and_nowhere_else() {
         match name {
             CONFIG => assert!(matches!(look(tmp.path()), Err(Fault::Config { .. }))),
             _ => assert_eq!(record_of(tmp.path()).files, None, "it is made again"),
+        }
+        fs::write(&at, text).expect("as it was");
+    }
+}
+
+/// A folder of a sealed change names the seal from the first writing on, and holds all of
+/// it once nothing is under way; each file of the change names it too.
+#[test]
+fn a_sealed_change_is_recorded_by_its_seal() {
+    const SEAL: &str = "1.0.1.0.72.1";
+    let tmp = recorded();
+    let going = Config { sealed: Some(SEAL.into()), base: None, going: config().base, passed: Vec::new(), ..config() };
+    let arrived = going.arrived();
+    assert_eq!((arrived.sealed.as_deref(), &arrived.base, &arrived.going, arrived.in_change()), (Some(SEAL), &config().base, &None, None));
+    let entries: Vec<File> = files().into_iter().map(|file| File { sealed: Some(SEAL.into()), ..file }).collect();
+    for config in [going, arrived] {
+        take(tmp.path(), &mut || panic!("nobody holds it")).expect("the lock").write(&config, &entries).expect("it is written");
+        assert_eq!(record_of(tmp.path()), Record { config, files: Some(entries.clone()) });
+    }
+    for (name, other) in [(CONFIG, "1.0.1.0.72"), (CONFIG, "a door"), (FILES, "1.0.1.0.72")] {
+        let at = tmp.path().join(FOLDER).join(name);
+        let text = fs::read_to_string(&at).expect("it reads");
+        fs::write(&at, text.replace(&format!("\"{SEAL}\""), &format!("\"{other}\""))).expect("another's");
+        match name {
+            CONFIG => assert!(matches!(look(tmp.path()), Err(Fault::Config { .. })), "{other}"),
+            _ => assert_eq!(record_of(tmp.path()).files, None, "{other}"),
         }
         fs::write(&at, text).expect("as it was");
     }

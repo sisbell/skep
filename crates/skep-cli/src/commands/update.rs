@@ -70,7 +70,7 @@ pub(super) fn updates(c: &CommandLine) -> Result<(), Unread> {
     let tree = c.value("--tree").map(a_tree).transpose()?;
     let change = asked(c)?;
     let reading = Reading::of(c, On::Project(tree), UNDONE)?;
-    let change = change.or_else(|| of_the_folder(&reading)).ok_or_else(|| none(&reading, "what is moved is one"))?;
+    let change = change.map_or_else(|| of_the_folder(&reading), |change| Ok(Some(change)))?.ok_or_else(|| none(&reading, "what is moved is one"))?;
     let _patiently = reading.board().patiently();
     let under = Under::open(&reading)?;
     let made = moves(c, &reading, &under, &change);

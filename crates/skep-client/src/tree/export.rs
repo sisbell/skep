@@ -27,6 +27,9 @@
 //! CODE-ORGANIZATION-1120): the files that it edits are then read from its drafts, and
 //! the folder's record names it (`change`).
 //!
+//! **A sealed change is written into a folder of its own** ([`At::Seal`], `sealed`): the
+//! state is the one that it was made over, and what it changes is what was handed in.
+//!
 //! **The order of the act.** Whatever can stop it is met while the folder is
 //! still as it was (TREE-RECORD-1603, TREE-RECORD-1604):
 //!
@@ -82,6 +85,7 @@ mod install;
 mod keeps;
 mod plan;
 mod said;
+mod sealed;
 mod spell;
 mod stage;
 
@@ -120,11 +124,13 @@ use change::Laid;
 use disk::Seen;
 use install::Installer;
 use plan::{brought, Plan, Recorded, Want};
+use sealed::{is_as_left, Lay};
 use stage::{whole, Staged, Staging};
 
 pub use aside::{Kept, Made};
 pub use change::Change;
 pub use said::{Act, Pair, Row};
+pub use sealed::{what_it_holds, Seal, SealRead};
 
 /// Returns the row of each file set aside in the folder at `folder`, for an act
 /// that brings no state into it. `chain` is the first value of the board's.
@@ -162,6 +168,9 @@ pub enum At {
     /// The one that came from this git commit, by its id or the first digits of
     /// it.
     Commit(String),
+    /// The one that the seal at this address is over, with the sealed change laid over it:
+    /// into a new or an empty folder alone, whose record names the seal.
+    Seal(String),
 }
 
 /// Which folder is written.
@@ -205,6 +214,12 @@ pub struct Reads {
 pub trait Seat {
     /// Is told that another run holds the folder, and that this one waits.
     fn waiting(&mut self) {}
+
+    /// Is told what the folder will hold, a sentence or a few to a line, where a sealed
+    /// change is to be written: ahead of the first file (CHANGE-SETS-1456).
+    fn foretold(&mut self, said: &[String]) {
+        let _ = said;
+    }
 
     /// Is told how many of the files that are to be written are read of the
     /// board, of how many.
@@ -316,6 +331,9 @@ pub struct Answer {
     /// What it says, a sentence or a few to a line: what was set aside and what
     /// was left first.
     pub said: Vec<String>,
+    /// What was said of a sealed change ahead of the first file; empty at any other
+    /// export, and where the run ended before that.
+    pub foretold: Vec<String>,
     /// What comes next.
     pub next: Option<Next>,
     /// The tree.
@@ -332,8 +350,11 @@ pub struct Answer {
     pub change: Option<Change>,
     /// Where the project has another state by now than the one that the change is over,
     /// which of the change's files are another there. The inner error is that this was
-    /// not read.
+    /// not read. `None` for a sealed change, whose [`SealRead::current`] tells of such a
+    /// state.
     pub behind: Option<Result<Others, String>>,
+    /// The sealed change that the line names, laid over the state.
+    pub seal: Option<Seal>,
     /// Every path written, those of `again` among them.
     pub written: Vec<String>,
     /// Every path removed.
@@ -382,6 +403,7 @@ impl Answer {
         Answer {
             ending: Ending::Stopped,
             said: Vec::new(),
+            foretold: Vec::new(),
             next: None,
             tree: None,
             published: None,
@@ -390,6 +412,7 @@ impl Answer {
             before: None,
             change: None,
             behind: None,
+            seal: None,
             written: Vec::new(),
             removed: Vec::new(),
             again: Vec::new(),
@@ -522,7 +545,7 @@ struct Run<'r> {
 /// the folder's record says was written there, and of no other, the reads of
 /// [`Reader::each_file`], with one fetch for each that the board keeps whole.
 pub fn export(board: &Board, reads: Option<&Reads>, wanted: &Wanted, seat: &mut dyn Seat, filesystem: &dyn Filesystem) -> Answer {
-    let mut answer = Answer { typed: wanted.typed(), ..Answer::new() };
+    let mut answer = Answer { typed: wanted.typed(), seal: wanted.seal(), ..Answer::new() };
     answer.typed.dials(board.dialed());
     let mut run = Run { board, token: reads.map(|reads| &reads.token), principal: reads.map(|reads| reads.principal), account: reads.map(|reads| reads.account.as_str()), filesystem, seat, answer, chain: None, began: false };
     let came_to = run.exported(wanted).map_err(|stop| run.with_its_ways(stop));
@@ -607,7 +630,7 @@ pub fn turned_away(said: Vec<String>, wanted: &Wanted) -> Answer {
 
 /// Ends a run that did nothing, with what the line itself says.
 fn stopped_early(wanted: &Wanted, came_to: Result<Ending, Stop>) -> Answer {
-    let mut answer = Answer { tree: wanted.tree.clone(), folder: wanted.folder(), typed: wanted.typed(), ..Answer::new() };
+    let mut answer = Answer { tree: wanted.tree.clone(), folder: wanted.folder(), typed: wanted.typed(), seal: wanted.seal(), ..Answer::new() };
     let kept = answer.folder.iter().flat_map(|folder| {
         let chain = chain_of_the_record(folder);
         aside::every(folder).into_iter().map(move |copy| Row::with_no_state(copy, chain.as_deref()))
@@ -630,6 +653,11 @@ impl Wanted {
     /// Returns the lines that its answer gives, each by its settings.
     fn typed(&self) -> Typed {
         Typed::over(Path::new(""), None, self.settings.clone())
+    }
+
+    /// Returns the seal that the line names, of which nothing was read yet.
+    fn seal(&self) -> Option<Seal> {
+        if let At::Seal(address) = &self.at { Some(Seal { address: address.clone(), read: None }) } else { None }
     }
 
     /// Returns the folder that the line names, by its whole path; `None` where
@@ -717,12 +745,25 @@ struct Wants<'w> {
     commit: Option<String>,
     /// The change that is laid over it.
     laid: Option<&'w Laid>,
+    /// The sealed change that is.
+    sealed: Option<&'w Lay>,
 }
 
 impl Wants<'_> {
     /// Returns the address of the change that is laid over the state.
     fn change(&self) -> Option<&str> {
         self.laid.map(|laid| laid.kept.address())
+    }
+
+    /// Returns the seal and the bytes of the file at `path`, where the sealed change makes it.
+    fn sealed_text(&self, path: &str) -> Option<(&str, &[u8])> {
+        self.sealed.and_then(|lay| Some((lay.seal.as_str(), lay.texts.get(path)?.as_slice())))
+    }
+
+    /// Returns the entry of that file, with no figures yet, and its bytes.
+    fn brings_sealed(&self, file: &Named) -> Option<(File, &[u8])> {
+        let (seal, bytes) = self.sealed_text(&file.path)?;
+        Some((File { sealed: Some(seal.to_string()), ..brought(file, None, Hash::of(bytes), None) }, bytes))
     }
 }
 
@@ -829,6 +870,9 @@ impl Run<'_> {
             let holds = if own == FOLDER { "where skep keeps things of its own" } else { "as the one is that a person's keys stand in, and no export writes there" };
             return Err(Stop::refused(format!("{at} stands in a folder called `{own}`, {holds}. Name a folder elsewhere.")));
         }
+        if self.answer.seal.is_some() && !matches!(record::look(folder), Ok(Standing::Record(_))) {
+            self.stands_by_itself(folder, &at)?;
+        }
         match fs::metadata(folder) {
             Err(e) if e.kind() == ErrorKind::NotFound && fs::symlink_metadata(folder).is_err() => return Ok(Standing::Nothing),
             // Another run made it between the two looks.
@@ -845,7 +889,11 @@ impl Run<'_> {
         match (&standing, chain) {
             (Standing::Others { holds }, _) => Err(Stop::refused(format!("The `{FOLDER}` in {at} is no record of a working folder: it holds {holds}. It is left as it is. Export into a new folder, or an empty one."))),
             (Standing::Record(record), Some(chain)) => {
-                let Config { origin, chain: theirs, tree: own, sealed, base, going, .. } = &record.config;
+                let Config { origin, chain: theirs, tree: own, base, going, .. } = &record.config;
+                if let Some(seal) = &self.answer.seal {
+                    self.goes_on_with(&seal.address, &record.config, chain, folder, &at)?;
+                    return Ok(standing);
+                }
                 // A folder whose files git writes: a project that follows a branch was
                 // made of it, and that is what the record of no state says here too
                 // (TREE-RECORD-1948).
@@ -873,11 +921,11 @@ impl Run<'_> {
                         opening(chain)
                     )));
                 }
+                if let Some(holds) = what_it_holds(&whole, &record.config, &self.answer.typed.settings) {
+                    return Err(Stop::refused(format!("{holds} Nothing was written. The project itself is written into a new folder: `{}`.", self.answer.typed.exports_anew(own, ""))));
+                }
                 if let Some(tree) = tree.filter(|tree| tree != own) {
                     return Err(Stop::refused(format!("{at} is the working folder of the tree {own}, and the line names {tree}. One folder is one tree's: export {tree} into a new folder.")));
-                }
-                if let Some(sealed) = sealed {
-                    return Err(Stop::refused(format!("{at} holds the sealed change {}, laid over the tree, and this build writes no sealed change into a folder. Export the tree into a new folder.", shown(sealed.as_bytes()))));
                 }
                 Ok(standing)
             }
@@ -941,6 +989,8 @@ impl Run<'_> {
             At::Snapshot(address) => format!(" --at {}", shell_word(address)),
             At::Position(position) => format!(" --at {position}"),
             At::Commit(commit) => format!(" --git {}", shell_word(commit)),
+            // Its folder is always named.
+            At::Seal(seal) => format!(" --seal {}", shell_word(seal)),
         };
         let has = if label.is_empty() { "has no name to call a folder by".to_string() } else { format!("is called {}, which is no name for a new folder here", shown(&label)) };
         Err(Stop::refused(format!("The tree {tree} {has}. Name the folder: `{}`.", self.answer.typed.exports_anew(tree, &which))))
@@ -955,6 +1005,9 @@ impl Run<'_> {
         self.answer.folder = wanted.folder();
         let chain = self.chain()?;
         self.chain = Some(chain.clone());
+        if let At::Seal(seal) = &wanted.at {
+            return self.exported_seal(seal, wanted, &chain);
+        }
         if wanted.tree.is_none() && matches!(wanted.into, Where::NamedIn(_)) {
             // Where nothing names a project either, a change is what the line is of.
             self.change_of(wanted, None, None)?;
@@ -999,6 +1052,8 @@ impl Run<'_> {
             At::Snapshot(address) => reader.at_address(address),
             At::Position(position) => reader.at_position(tree, *position),
             At::Commit(commit) => reader.at_commit(tree, commit),
+            // It is found by itself (`exported_seal`).
+            At::Seal(seal) => return Err(Stop::refused(format!("{seal} is a seal, and no state of the tree {tree}."))),
         };
         Ok(found.map_err(|refusal| (not_found(&refusal, self.token.is_none()), refusal)))
     }
@@ -1061,7 +1116,7 @@ impl Run<'_> {
             passed,
             made_by: old.map_or(MadeBy::Export, |old| old.made_by),
         };
-        let wants = Wants { state: &found.state, commit: statement.and_then(|statement| statement.commit), laid: laid.as_ref() };
+        let wants = Wants { state: &found.state, commit: statement.and_then(|statement| statement.commit), laid: laid.as_ref(), sealed: None };
         let ended = self.written(&wants, taken, Some(&config), &drafts, &mut reader);
         self.tells_of_every_copy(Some((found.state.names(), !found.acted.tree.published)));
         let ending = ended?;
@@ -1080,7 +1135,7 @@ impl Run<'_> {
         let taken = self.taken(folder, Some(tree), None)?;
         let ended = read_back(&mut reader, &home, names).map_err(Stop::from).and_then(|state| {
             let drafts = self.drafts(state.names())?;
-            self.written(&Wants { state: &state, commit: None, laid: None }, &taken, None, &drafts, &mut reader)
+            self.written(&Wants { state: &state, commit: None, laid: None, sealed: None }, &taken, None, &drafts, &mut reader)
         });
         if ended.is_ok() {
             // No record is left, so nothing of the folder says that it is one
@@ -1108,7 +1163,8 @@ impl Run<'_> {
         let mut aside = Aside::read(held)?;
         let judged = stage::judge(held, self.filesystem, own, &mut aside)?;
         let finishes = judged.met || own.is_some_and(|own| own.going.is_some());
-        let look = !wants.state.tree().published;
+        // No act of a project's brings in what stands beside a sealed change.
+        let look = !wants.state.tree().published || wants.sealed.is_some();
         self.answer.wrote |= judged.changed;
         self.answer.kept_files = judged.kept.iter().filter(|kept| !kept.is_finders()).map(|kept| Row::of(kept, names, folder, look, chain.as_deref())).collect();
         self.answer.respelled = judged.respelled;
@@ -1125,6 +1181,7 @@ impl Run<'_> {
         let now = held.moment()?;
         let mut entries = match listed {
             Some(entries) => entries,
+            None if wants.sealed.is_some() => return Err(Stop::refused("An export of this sealed change was stopped here, and skep's own list of what it wrote is lost. So it is not gone on with here. Export the change into a new folder: what stands in this one stays as it is.")),
             None => self.listed_again(wants, own, taken, reader, now)?,
         };
         // What a stopped run took out, and what of skep's stands at its path all
@@ -1159,8 +1216,12 @@ impl Run<'_> {
             )));
         }
 
+        if wants.sealed.is_some() {
+            is_as_left(held, &recorded.edited(), |path| names.at(path).is_some())?;
+        }
+
         // The plan, and everything that keeps it from being carried out.
-        let same_text = |own: &File, entry: &Entry| names_text(own, entry, drafts);
+        let same_text = |own: &File, entry: &Entry| own.sealed.as_deref() == wants.sealed_text(entry.path()).map(|(seal, _)| seal) && names_text(own, entry, drafts);
         let mut plan = plan::plan(names, &recorded, &same_text, held)?;
         plan.empties.extend(judged.folders);
         let mut staging = Staging::open(held, self.filesystem)?;
@@ -1304,7 +1365,11 @@ impl Run<'_> {
             match want.entry {
                 Entry::Symlink(symlink) if stands_already(folder, want, &of_symlink(symlink), now)?.is_none() => moved.push(symlink.path.clone()),
                 Entry::Symlink(_) => {}
-                Entry::File(file) => files.push((want, file)),
+                Entry::File(file) => match wants_of.brings_sealed(file) {
+                    Some((brings, _)) if stands_already(folder, want, &brings, now)?.is_none() => moved.push(file.path.clone()),
+                    Some(_) => {}
+                    None => files.push((want, file)),
+                },
             }
         }
         let named: Vec<&Named> = files.iter().map(|(_, file)| *file).collect();
@@ -1435,7 +1500,7 @@ impl Run<'_> {
         // The drafts that went on changing.
         let mut moving: Vec<RefusedPath> = Vec::new();
         let held = |want: &Want<'_>, brings: &File| stands_already(folder, want, brings, now);
-        let files: Vec<(usize, &Named)> = plan.wants.iter().enumerate().filter_map(|(k, want)| Some((k, file_of(want.entry)?))).collect();
+        let files: Vec<(usize, &Named)> = plan.wants.iter().enumerate().filter_map(|(k, want)| Some((k, file_of(want.entry).filter(|file| wants.sealed_text(&file.path).is_none())?))).collect();
         let named: Vec<&Named> = files.iter().map(|(_, file)| *file).collect();
         let mut done = 0u64;
         for want in &plan.wants {
@@ -1446,6 +1511,18 @@ impl Run<'_> {
                 None => {
                     let number = staging.write(brings.clone(), want.takes.clone(), |_| Ok(()))?;
                     staged.push(Staged { number, path: symlink.path.clone(), brings: Some(brings), takes: want.takes.clone() });
+                }
+            }
+            done += 1;
+        }
+        // What was handed in is in hand already, of the read that its digest is of.
+        for want in &plan.wants {
+            let Some((file, (brings, bytes))) = file_of(want.entry).and_then(|file| Some((file, wants.brings_sealed(file)?))) else { continue };
+            match held(want, &brings)? {
+                Some(entry) => stands.push(entry),
+                None => {
+                    let number = staging.write(brings.clone(), want.takes.clone(), whole(bytes))?;
+                    staged.push(Staged { number, path: file.path.clone(), brings: Some(brings), takes: want.takes.clone() });
                 }
             }
             done += 1;
@@ -1796,6 +1873,8 @@ fn ended(mut answer: Answer, ended: Result<Ending, Stop>, began: bool) -> Answer
     answer.said = said.into_iter().chain(answer.refused_lines()).chain(kept).collect();
     answer.said.push(
         match (answer.halfway, began) {
+            (true, _) if answer.seal.is_some() && answer.next.is_some() => "The folder does not hold all of the sealed change, and its record says so. The same line goes on with it from here.",
+            (true, _) if answer.seal.is_some() => "The folder does not hold all of the sealed change, and its record says so. This run changed no file there.",
             (true, true) => "The folder may hold files of two states until the same line has ended well.",
             (true, false) => "This run changed no file of the tree here. An earlier export had not ended, so the folder may hold files of two states until one ends well.",
             (false, true) => "The folder holds the state, and what is left to do is among skep's own files there.",
@@ -1870,7 +1949,7 @@ fn file_of(entry: &Entry) -> Option<&Named> {
 
 /// Returns the entry of a symlink of the state, with no figures yet.
 fn of_symlink(symlink: &crate::tree::names::Symlink) -> File {
-    File { path: symlink.path.clone(), document: None, version: None, at: None, change: None, kind: Kind::Symlink { target: symlink.target.clone() }, stat: None, hash: Hash::of(&symlink.target), unknown: false }
+    File { path: symlink.path.clone(), document: None, version: None, at: None, change: None, sealed: None, kind: Kind::Symlink { target: symlink.target.clone() }, stat: None, hash: Hash::of(&symlink.target), unknown: false }
 }
 
 /// Returns whether a path's entry names the text that a state gives the path

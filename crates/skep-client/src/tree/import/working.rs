@@ -411,7 +411,7 @@ pub(super) enum Look {
 /// (SOURCE-CLIENT-1108).
 fn entered(path: &str, kind: Kind, hash: Hash, version: Option<String>) -> File {
     let document = version.as_deref().and_then(document_of);
-    File { path: path.to_string(), document, version, at: None, change: None, kind, stat: None, hash, unknown: false }
+    File { path: path.to_string(), document, version, at: None, change: None, sealed: None, kind, stat: None, hash, unknown: false }
 }
 
 /// Names what a folder holds otherwise than its project, each kind of difference by

@@ -10,9 +10,9 @@
 //! value there, the statement among them; and each file as it was and as it would be. No
 //! signature is in it.
 //!
-//! **How it is spelled** (CHANGE-SETS-1480). SHA-256 over the bytes of [`TAG`], and behind
-//! them fields, each with its length in four bytes ahead of it, the highest first. A number
-//! that is a field fills eight. The fields in their order:
+//! **How it is spelled** (CHANGE-SETS-1480). SHA-256 over the bytes of
+//! [`SEAL_READ_TAG`], and behind them fields, each with its length in four bytes ahead of
+//! it, the highest first. A number that is a field fills eight. The fields in their order:
 //!
 //! 1. the seal's address;
 //! 2. the base's address and its extent, both empty where there is none;
@@ -22,13 +22,10 @@
 //!    empty for the side on which the file is not there.
 
 use sha2::{Digest, Sha256};
+use skep_identity::SEAL_READ_TAG;
 
 use crate::board::Image;
 use crate::hex;
-
-/// The words ahead of all fields, which name the form. Another form takes another tag, and
-/// another number of the judgment's statement with it.
-pub const TAG: &[u8] = b"skep-seal-read-v1";
 
 /// One side of a file.
 #[derive(Debug, Clone, Copy)]
@@ -69,7 +66,7 @@ pub(super) fn of(read: &Read<'_>) -> String {
 /// Hands `put` the tag, and then each field behind its length.
 fn spell(read: &Read<'_>, put: &mut dyn FnMut(&[u8])) {
     let Read { seal, base, places, statement, page, files } = read;
-    put(TAG);
+    put(SEAL_READ_TAG.as_bytes());
     field(put, seal.as_bytes());
     of_the_base(put, *base);
     number(put, places.extent());
@@ -85,10 +82,15 @@ fn spell(read: &Read<'_>, put: &mut dyn FnMut(&[u8])) {
     files.iter().for_each(|file| of_a_file(put, file));
 }
 
-/// Puts one field.
+/// Puts one field, as [`framed`](skep_identity::framed) spells one. They are not gathered
+/// for that, since each word of the page is three of them.
+///
+/// # Panics
+///
+/// Where it is 4 GiB or longer: a cut length would let two seals have one digest. A value
+/// and a file each have a bound far beneath.
 fn field(put: &mut dyn FnMut(&[u8]), bytes: &[u8]) {
-    // No field comes near four gigabytes: a value and a file each have a bound far beneath.
-    put(&(bytes.len() as u32).to_be_bytes());
+    put(&u32::try_from(bytes.len()).expect("a field shorter than 4 GiB").to_be_bytes());
     put(bytes);
 }
 

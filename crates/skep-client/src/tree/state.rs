@@ -705,6 +705,12 @@ impl State {
         State { names: self.names.laid_over(drafts), ..self }
     }
 
+    /// Returns the same state with the modes that the sealed change at `seal` gives
+    /// ([`Names::with_modes`]).
+    pub(super) fn with_modes(self, may_run: &BTreeMap<String, bool>, seal: &str) -> State {
+        State { names: self.names.with_modes(may_run, seal), ..self }
+    }
+
     /// Returns the address of the snapshot the state is named by.
     pub fn snapshot(&self) -> &str {
         &self.snapshot

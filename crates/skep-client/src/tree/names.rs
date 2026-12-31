@@ -120,6 +120,18 @@ impl Names {
         names
     }
 
+    /// Returns the same names with the modes that the sealed change at `seal` gives: each
+    /// file at a path of `may_run` may be run, or not, as that says. One that no link of
+    /// the state makes so has the seal in the link's place.
+    pub(super) fn with_modes(mut self, may_run: &BTreeMap<String, bool>, seal: &str) -> Names {
+        for (path, may_run) in may_run {
+            if let Some(Entry::File(file)) = self.entries.get_mut(path) {
+                file.executable = may_run.then(|| file.executable.take().unwrap_or_else(|| seal.to_string()));
+            }
+        }
+        self
+    }
+
     /// Returns what stands at `path`, or `None` where the state names nothing
     /// so.
     pub fn at(&self, path: &str) -> Option<&Entry> {

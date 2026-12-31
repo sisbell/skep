@@ -564,13 +564,44 @@ something which this build does not know. An edit made in the folder by hand is 
 at any other export. A folder is in one change: another one, another state, or the
 project without the change goes into a new folder, which is written out first.
 
+`skep export --seal <seal> <folder>` writes a change that was handed in, for whoever
+judges it to look at, to build and to test, with nothing of its maker's folder
+(CHANGE-SETS-1110). The seal is named by its version's address, as `skep seal` gave it;
+the address of the change's page is refused with the newest seal's (SOURCE-CLIENT-1722).
+Anybody may type it, with no account too. The folder gets the state that the change was
+made over, whatever the project has come to, and over it what was handed in, whatever
+its maker did since. It has to be a new or an empty one, and to stand in no folder that
+has a record of skep's. Ahead of the first file it is said on stderr, with `--json` too:
+
+- whose change it is, by its maker, its title and its seal;
+- where it is not your own, that the code is another's, and is to be built and run only
+  where it can read no key (CHANGE-SETS-1253, CHANGE-SETS-1456). This build starts no
+  such run;
+- the state beneath, and a later one of the project where there is one;
+- the digest of what was read of the seal (CHANGE-SETS-1479), which is over the seal and
+  over each file that the change changes, as it was and as it is now, and is the one that
+  `change show` gives;
+- that every other file is there on the board's word alone, and that nothing was held to
+  a signature.
+
+The digest, and where another's code may be run, are said once more at the end, behind
+the row for each path.
+
+The folder's record names the seal (CHANGE-SETS-1127). `edit-text`, `diff`, `change`,
+`seal` and a plain `export` typed there say what the folder holds and write nothing, but
+where the line itself names a change of the project. A folder that a stop left half
+written is known for one, and the same line goes on with it; where a file was altered or
+put there meanwhile a new folder is asked for. Once it is whole no line writes there.
+With `--json` the document has `seal`, what was read of it, and `foretold`, what was said
+ahead.
+
 A board that is busy is asked again; how often and for how long the command's
 help says. A file that goes on changing on the board, and a stored file that does
 not come in the time that its fetch is given, end the run as `stopped`, the file
 named, and the same line may bring them.
 
 Stdout opens with `done` or `unchanged` and the state's address, behind it that of the
-change where the folder is in one, exit 0, and a
+change where the folder is in one, or of the seal, exit 0, and a
 row for each path set aside, left, removed or written, spelled from where the
 line was typed; or with `refused`, exit 3, and `stopped`, exit 3, but for the
 board's own refusal, exit 1, and a board out of reach before the folder was
@@ -750,9 +781,10 @@ any account or with none. All of it goes to stdout, and it writes nothing. In th
   and every account beneath, and of whom the project's record names. Of strangers' words only
   the number is given, and that it is so (CHANGE-SETS-1252);
 - what nobody has looked at: that nothing was run, what the seal does not speak of, and that
-  no signature was checked (CHANGE-SETS-1108), with what is left to the reader;
+  no signature was checked (CHANGE-SETS-1108), with what is left to the reader, and the line
+  of `export --seal` that writes the change into a folder to be built and tested;
 - the digest of all that was read (CHANGE-SETS-1481): of the seal, and of each file as it was
-  and as it would be. Two who read the same get the same;
+  and as it would be. Two who read the same get the same, and `export --seal` gives it too;
 - the list of its files, which says how it is ordered (CHANGE-SETS-1106, CHANGE-SETS-1107):
   what waits for the person's own yes; what has no new line, or may now be run; and then the
   largest change first, a line that only moved not counted. The figures are counted here,
@@ -769,7 +801,8 @@ written by its number.
 What is no seal ends 3. The address of a change, of its page or of an older version there
 that is no seal is refused with the newest seal's (SOURCE-CLIENT-1722); and a seal that holds
 something this build does not know is named with what was met, and nothing of it is shown.
-With no address it is the change that the folder is in. A change of one's own that is not
+With no address it is the change that the folder is in; in a folder that `export --seal`
+wrote the line that shows its seal is given. A change of one's own that is not
 handed in is shown to its maker alone; to anybody else the answer is the one for an address
 where nothing stands. With `--json` it is one document, whose `outcome` is `shown`,
 `unsealed` or `refused`; `causes` has for each `is` and `said`, `turn` says whose act comes

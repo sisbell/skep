@@ -350,7 +350,16 @@ usage: skep <command> [flags]
                change that are another there; a change of which an edit was
                stopped, or is at work, is not written, and the file is named; a
                folder is in one change, and another one, or the project without
-               it, goes into a new folder; a run that was stopped is finished by the same
+               it, goes into a new folder; with --seal <seal> <folder> it writes
+               a change that was handed in, by the address of its seal, as it
+               was handed in and over the state that it was made over, for
+               whoever judges it to build and to test: anybody may, with no
+               account too; into a new or an empty folder alone, in which no
+               change is made and which no later export brings on; it says
+               first whose the change is, the digest of what was read of it,
+               that every other file is there on the board's word alone, and
+               that another's code is to be run only where it can read no key;
+               a run that was stopped is finished by the same
                line; a board that is busy, which it says by a 503 of any name
                but index_failed, is asked again at every read of the tree,
                three times, after 200, 500 and 1000 milliseconds; at a stored
@@ -598,35 +607,35 @@ usage: skep <command> [flags]
                at: nothing was run over it, and no signature is checked; the
                digest of all that was read; its files, the largest change first;
                and then each line that it changes, a moved one as moved, as skep
-               diff shows them. What somebody else wrote stands behind a | on
-               every line, and a line of a file behind its sign and its number
-               With no address it is the change that the folder is in. One of
-               yours that is not handed in is shown to you alone. The address of
-               a change, or an older one of its page, is refused with that of
-               its newest seal. What it reads: some thirty requests, two or
-               three for each file, and two for each account that said something
-               of it; a guest opens no session. It is asked again where the
-               board is busy, as above. It writes nothing
+               diff shows them; and the line of skep export that writes it into
+               a folder, to be built and tested. What somebody else wrote stands
+               behind a | on every line, and a line of a file behind its sign
+               and its number. With no address it is the change that the folder
+               is in. One of yours that is not handed in is shown to you alone.
+               The address of a change, or an older one of its page, is refused
+               with that of its newest seal. What it reads: some thirty
+               requests, two or three for each file, and two for each account
+               that said something of it; a guest opens no session. It is asked
+               again where the board is busy, as above. It writes nothing
                skep change mend, in the folder of the change or with --change
                <change>, shows what keeps a change of yours from being whole,
                and writes nothing: each file in which something was written that
                the change does not count, by an edit that was stopped or by a
                run still at work; what was written, as diff shows it; when; and
                the lines that settle it. A change that is not whole is neither
-               written out, moved nor sealed
-               One of the two keeps the file as it stands: skep change mend
-               --keep <path> --as-of <position>. The other is a skep restore,
-               which puts the file's draft back as the change had it; skep
-               change mend then gives the line that counts that. Each line
-               settles one file, holds the position at which you were shown it,
-               and writes nothing where the file has changed since: it is then
-               shown again. Where the board no longer keeps the file as the
-               change had it, it says so, and shows all that the change did
-               there. In the place of the restore stands --anew <path> --as-of
-               <position>, by which the file is made again as the project's
-               state has it, with no edit of the change's; what was edited stays
-               in a private draft, which is named. Where the board still keeps
-               it, --anew is refused
+               written out, moved nor sealed. One of the two keeps the file as
+               it stands: skep change mend --keep <path> --as-of <position>. The
+               other is a skep restore, which puts the file's draft back as the
+               change had it; skep change mend then gives the line that counts
+               that. Each line settles one file, holds the position at which you
+               were shown it, and writes nothing where the file has changed
+               since: it is then shown again. Where the board no longer keeps
+               the file as the change had it, it says so, and shows all that the
+               change did there. In the place of the restore stands --anew
+               <path> --as-of <position>, by which the file is made again as the
+               project's state has it, with no edit of the change's; what was
+               edited stays in a private draft, which is named. Where the board
+               still keeps it, --anew is refused
                Where a move left something out of the change it names each file,
                with the draft that still holds what was left out, and the line
                that takes the move back. It settles none of it, and no --keep
@@ -947,6 +956,9 @@ flags (a flag beats its env variable; a variable set empty is unset):
             as change new gives it; in a folder of its project, over its own
             state; else the one that the folder is in)  [--board <origin>] (in a
             working folder the board its record names)  [--principal <n>]  [--key
+            <path>]; or  --seal <seal> <folder> (a seal's address, as seal gave
+            it, which is one version of the change's page; a new or an empty
+            folder, always named)  [--board <origin>]  [--principal <n>]  [--key
             <path>]
   list-tree: <project> (its address, as trees lists it; in its folder the
             folder's own; else env SKEP_TREE)  [--at <state>] (a state's

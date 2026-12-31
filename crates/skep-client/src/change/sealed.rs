@@ -14,7 +14,7 @@
 //! **What was read has a digest** ([`look`], CHANGE-SETS-1481). A judge says yes to a seal
 //! as they read it, and the board could show it to somebody else otherwise. So one read
 //! gives each file as it was and as it would be, and with them the digest of those very
-//! bytes, which the module [`digest`] spells. Every reader who shows a seal, writes it out
+//! bytes, which the module `digest` spells. Every reader who shows a seal, writes it out
 //! or judges it goes by that one read.
 //!
 //! **What is not known stops it** (CODE-ORGANIZATION-1128): [`NoSeal::Unknown`] names
@@ -25,8 +25,6 @@
 //! wrote it, in a public document of theirs (CHANGE-SETS-1376), so a stranger's link leads
 //! nobody to a change.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 
 use crate::address::{account_of, document_of};
@@ -36,11 +34,11 @@ use crate::board::parts::{cut, positions, read_parts};
 use crate::halt::Halt;
 use crate::media::MAX_FILE_BYTES;
 use crate::publication::StoredIspan;
-use crate::tree::read::{home_of, too_large, Asked, FileRead, Reader, Refusal};
+use crate::tree::read::{home_of, too_large, Asked, FileRead, Found, Reader, Refusal};
 use crate::tree::state::order;
 use crate::unsealed::one_document;
 
-pub mod digest;
+mod digest;
 pub mod says;
 
 #[cfg(test)]
@@ -350,11 +348,12 @@ pub(crate) fn published(part: &Part) -> Option<StoredIspan> {
 /// state; the outer one what fails of a read.
 pub fn files(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Vec<Laid>, NoSeal>, Refusal> {
     let laid = |Both { path, file, after: Side { bytes, executable }, .. }| Laid { path, file, bytes, executable };
-    Ok(both(reader, sealed)?.map(|files| files.into_iter().map(laid).collect()))
+    Ok(both(reader, sealed)?.map(|(_, files)| files.into_iter().map(laid).collect()))
 }
 
-/// Gives each file that `sealed` changes as it was and as the change would make it, with
-/// the digest of all that was read (CHANGE-SETS-1018, CHANGE-SETS-1481).
+/// Gives the state beneath `sealed`, and each file that it changes, as it was and as the
+/// change would make it, with the digest of all that was read (CHANGE-SETS-1018,
+/// CHANGE-SETS-1481).
 ///
 /// The digest is made of the bytes that are handed back, and of no second read. Where any
 /// of it is not read there is none (CHANGE-SETS-1482).
@@ -364,7 +363,7 @@ pub fn files(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Vec<Laid
 /// # Errors
 ///
 /// As [`files`]'.
-pub fn look(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Look, NoSeal>, Refusal> {
+pub fn look(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<(Found, Look), NoSeal>, Refusal> {
     let unread = |met: &str| Ok(Err(NoSeal::unknown(met, &sealed.says)));
     let count = sealed.page.len() as u64 + STATEMENT;
     let answer = paged_image(&frames::image(&sealed.version, 1, count), |frame, at| match at {
@@ -372,8 +371,8 @@ pub fn look(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Look, NoS
         Some(at) => at_document(reader.op_at(at, frame)?).map_err(|refused| Refusal::Halt(Halt::Refused(refused)))?.ok_or(Refusal::SessionEnded),
     })?;
     let Some(places) = whole_image(&answer).filter(|image| image.extent() == count) else { return unread("a place of its own that has no address") };
-    let files = match both(reader, sealed)? {
-        Ok(files) => files,
+    let (found, files) = match both(reader, sealed)? {
+        Ok(both) => both,
         Err(no) => return Ok(Err(no)),
     };
     // A seal of this form names no file that it brings in or takes out.
@@ -389,23 +388,20 @@ pub fn look(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Look, NoS
         files: files.iter().map(|file| digest::File { path: &file.path, before: side(&file.before), after: side(&file.after) }).collect(),
     };
     let digest = digest::of(&read);
-    Ok(Ok(Look { files, digest, places }))
+    Ok(Ok((found, Look { files, digest, places })))
 }
 
-/// Reads each file that `sealed` changes, as it was and as it would be.
-fn both(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Vec<Both>, NoSeal>, Refusal> {
+/// Reads the state beneath `sealed`, and each file that it changes, as it was and as it
+/// would be.
+fn both(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<(Found, Vec<Both>), NoSeal>, Refusal> {
     let says = &sealed.says;
     let found = reader.at_address(&says.state)?;
     let names = found.state.names();
-    let mut met = BTreeSet::new();
     let mut files = Vec::with_capacity(says.files.len());
     for file in &says.files {
         let Some(named) = names.of(&file.file).filter(|named| named.path == file.path && named.version.as_deref() == Some(file.version.as_str())) else {
             return Ok(Err(NoSeal::unknown("a file that the state beneath does not have so", says)));
         };
-        if !met.insert(&file.file) {
-            return Ok(Err(NoSeal::unknown("a file that it names twice", says)));
-        }
         let FileRead::Whole(beneath) = reader.text_at(&file.version, MAX_FILE_BYTES)?.came.read else {
             return Ok(Err(NoSeal::unknown("a file whose version beneath is no text", says)));
         };
@@ -422,7 +418,7 @@ fn both(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Vec<Both>, No
         let before = Side { bytes: beneath, executable: named.executable.is_some() };
         files.push(Both { path: file.path.clone(), file: file.file.clone(), before, after: Side { bytes, executable: file.executable } });
     }
-    Ok(Ok(files))
+    Ok(Ok((found, files)))
 }
 
 /// Finds the changes of the project `tree` that were handed in: the edition of each, in

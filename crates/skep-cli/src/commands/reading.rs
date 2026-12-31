@@ -44,6 +44,7 @@ use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
 use skep_client::halt::Halt;
 use skep_client::sheet::{by_its_bytes, shell_word};
 use skep_client::sign::Signer;
+use skep_client::tree::export::what_it_holds;
 use skep_client::tree::read::{Found, Notice, Reader, Refusal};
 use skep_client::tree::record::{self, Config};
 use skep_client::tree::source::shown;
@@ -340,6 +341,12 @@ impl Reading {
             talk(&line);
             said.push(line);
         }
+        // A read goes on there, of the project, whose files are not the folder's.
+        if let (Command::ListTree | Command::ReadLines, Some(holds)) = (c.command, inside.as_ref().and_then(|inside| what_it_holds(&inside.root, &inside.config, &settled.settings))) {
+            let line = format!("{holds} This line reads the board, and nothing of the sealed change is in its answer.");
+            talk(&line);
+            said.push(line);
+        }
         let store = store_of(c)?;
         let unknown = settled.unknown_board(Some(&store))?.is_some();
         let mut settings = settled.settings;
@@ -373,6 +380,23 @@ impl Reading {
     /// listed.
     pub(super) fn tree(&self, form: &str) -> Result<String, Usage> {
         self.tree.clone().ok_or_else(|| Usage(format!("no project is named, and none is picked: name one by its address, `{form}`, or type the line in the project's folder, or set {TREE_VARIABLE}. `skep trees{}` lists your projects", self.settings.words())))
+    }
+
+    /// Returns what the folder holds that the line is typed in, where that is a sealed
+    /// change.
+    pub(super) fn holds_a_seal(&self) -> Option<String> {
+        self.inside.as_ref().and_then(|inside| what_it_holds(&inside.root, &inside.config, &self.settings))
+    }
+
+    /// Asks that the line is not typed in the folder of a sealed change, whose files a line
+    /// that names no change would else be taken to mean.
+    ///
+    /// # Errors
+    ///
+    /// What the folder holds, and where the project is worked on.
+    pub(super) fn is_no_seals_folder(&self) -> Result<(), Unread> {
+        let Some(holds) = self.holds_a_seal() else { return Ok(()) };
+        Err(Unread::refused(format!("{}: {holds} Nothing was written. A change of the project is named by `--change <change>`; for a folder to work in: `skep export {} <a new folder>{}`.", self.undone, self.tree_named().unwrap_or("<project>"), self.settings.words())).knowing(json!({"is": "a_sealed_changes_folder"})))
     }
 
     /// Returns the project that the line is on, where anything names one.

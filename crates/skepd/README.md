@@ -9,11 +9,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   framework, no async runtime: the kernel's single applier already
   serializes writes, so worker threads are the whole concurrency
   story, and the commit stream needs flush-at-commit semantics
-  pull-based servers cannot give. Six permit pools bound the surfaces
+  pull-based servers cannot give. Seven permit pools bound the surfaces
   that hold a worker long — the reconstruction, the class scan, the
   region reads of one page (the per-document pool, under a ceiling
-  across pages), the fetch, the upload and the write — each refusing
-  retry-class past its count, never queueing, the per-document pool
+  across pages), the fetch, the upload, the write and the word on what a
+  landing would make — each refusing retry-class past its count, never queueing, the per-document pool
   after a wait of two milliseconds at most for one of its page's
   permits; the worker count's minimum is one above their slots together,
   the ceiling and the two waiting slots among them, refused below it at

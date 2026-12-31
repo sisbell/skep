@@ -149,7 +149,7 @@ pub mod tools;
 // the door and the PUT's routes read the blob store through; the index, the
 // pruner and the fetch — generic over the world; the two cells it reads by
 // are `skep-cell`'s, a leaf beneath it; and two more leaves — the permit pool
-// the five bounded pools are built on and the operator's notice line — and
+// the seven bounded pools are built on and the operator's notice line — and
 // the codec's determinism helpers are `skep-util`'s, the support crate below
 // all three.
 mod history;
@@ -334,12 +334,12 @@ pub use skep_kernel::{DamagedTail, DamagedTailTell};
 /// far takes from that crate.
 pub use skep_registry::SeedingRefusal;
 
-/// The permit the daemon's five test hooks hand out.
+/// The permit six of the daemon's test hooks hand out.
 ///
 /// It is one slot of the reconstruction pool, of the class-scan pool (wire
-/// v7.9), of the fetch pool or of the upload pool (wire.md §Media), or of
-/// the write pool (`operations.md` §4 rows 25, 27), the same guard type for
-/// all five — `skep-util`'s, the one type every pool mints. Public only
+/// v7.9), of the fetch pool or of the upload pool (wire.md §Media), of the
+/// write pool (`operations.md` §4 rows 25, 27) or of the landing pool
+/// (wire.md §Landings), the same guard type for all six — `skep-util`'s, the one type every pool mints. Public only
 /// because those hooks' return type must be nameable; not a stable API.
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]

@@ -1785,7 +1785,8 @@ fn doc_states_the_feed_walk_behind_the_listener_and_its_token() {
 /// THE WRITE PERMIT POOL: §HTTP status codes carries the token at 503;
 /// and §Media's pins state `MIN_WORKERS` and `DEFAULT_WORKERS`, each read
 /// through its constant.
-/// The vector set pins the same two, and its note counts the write pool
+/// The vector set pins the same two, and its note counts the write and the
+/// landing pool
 /// into the minimum. The write pool's figure in §The model is read back in
 /// the pools' sum, by
 /// `doc_states_the_pools_widths_and_the_root_routes_row`.
@@ -1815,8 +1816,8 @@ fn doc_states_the_write_permit_pool_and_its_token() {
     assert_eq!(fixture["pins"]["min_workers"].as_u64(), Some(skepd::MIN_WORKERS as u64));
     assert_eq!(fixture["pins"]["default_workers"].as_u64(), Some(skepd::DEFAULT_WORKERS as u64));
     assert!(
-        fixture["note"].as_str().is_some_and(|note| note.contains("fetch and write pools")),
-        "the set's note counts the write pool into the minimum"
+        fixture["note"].as_str().is_some_and(|note| note.contains("fetch, write and landing pools")),
+        "the set's note counts the write and the landing pool into the minimum"
     );
 }
 

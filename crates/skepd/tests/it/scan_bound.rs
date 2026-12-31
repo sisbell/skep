@@ -896,6 +896,74 @@ fn the_guest_and_the_claimant_draw_on_one_pool() {
     sd.shutdown();
 }
 
+/// Checks every text that says how many permit pools the daemon has, or how
+/// many edge pairs, against the pools that its source makes.
+///
+/// Whoever adds up a list one pool short sets a worker count that the start
+/// refuses. The texts are the comments and the READMEs of the crates that
+/// hold a pool or its type, each read joined, so that a count which wraps
+/// over a line is read too. A pool is a `Permits::new` outside the tests.
+/// Each has an edge pair of its own but the class-scan bound's two, which
+/// share one, and five more bounds have a pair.
+#[test]
+fn every_text_that_counts_the_pools_counts_the_ones_there_are() {
+    const NUMBERS: [&str; 13] = [
+        "none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+    ];
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = vec![crates.join("skep-core/src/limits.rs")];
+    for name in ["skepd", "skep-media", "skep-util"] {
+        files.push(crates.join(name).join("README.md"));
+        let mut open = vec![crates.join(name).join("src")];
+        while let Some(dir) = open.pop() {
+            for entry in std::fs::read_dir(dir).expect("a source folder lists") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    open.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("tests.rs") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    let texts: Vec<(String, String)> =
+        files.iter().map(|f| (f.display().to_string(), std::fs::read_to_string(f).expect("a text"))).collect();
+    let code = |text: &str| text.lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| l.matches("Permits::new(").count()).sum::<usize>();
+    let pools: usize = texts.iter().map(|(_, text)| code(text)).sum();
+    assert!((3..8).contains(&pools), "the source makes {pools} pools: this reader sees them");
+
+    let (mut read, mut faults) = (0, Vec::new());
+    for (file, text) in &texts {
+        // The words alone: no comment marks, no punctuation, no possessive.
+        let words: Vec<String> = text
+            .split_whitespace()
+            .map(|w| w.trim_end_matches("'s").trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let word = |at: usize| words.get(at).map_or("", String::as_str);
+        for at in 0..words.len() {
+            // Two and three name a part of the pools, as the media's two.
+            let Some(said) = NUMBERS.iter().position(|n| *n == word(at)).filter(|n| *n > 3) else { continue };
+            let owed = match (word(at + 1), word(at + 2)) {
+                ("pools", _) | ("permit" | "bounded", "pools") => pools,
+                ("other", "pools") => pools - 1,
+                // "the pools' six pairs": theirs alone.
+                ("pairs", _) if at > 0 && word(at - 1) == "pools" => pools - 1,
+                ("pairs", _) | ("edge", "pairs") => pools + 4,
+                _ if at > 2 && [word(at - 3), word(at - 2), word(at - 1)] == ["permit", "of", "all"] => pools,
+                _ => continue,
+            };
+            read += 1;
+            if said != owed {
+                let near = words[at.saturating_sub(4)..(at + 4).min(words.len())].join(" ");
+                faults.push(format!("{file}: \"{near}\": {} is owed", NUMBERS[owed]));
+            }
+        }
+    }
+    assert!(read > 20, "{read} counts read: this reader sees them");
+    assert!(faults.is_empty(), "{pools} pools stand, and these texts say otherwise:\n{}", faults.join("\n"));
+}
+
 /// [`skepd::MIN_WORKERS`] is the caller's half of the obligation [`serve`]
 /// states and deliberately does not re-check: leave a worker free of the
 /// seven permit pools, or a caller INSIDE every bound occupies the whole pool

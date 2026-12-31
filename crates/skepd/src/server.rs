@@ -159,7 +159,7 @@
 //! first act, and the credential and registry sequences' after the pre-lock
 //! refusals they answer, which cost none — the fifth instance of
 //! [`skep_util::permits::Permits`], of width [`MAX_CONCURRENT_WRITES`],
-//! disjoint from the reconstruction, class-scan, fetch and upload pools,
+//! disjoint from the reconstruction, class-scan, fetch, upload and landing pools,
 //! held through `commit_under`'s return; a write that finds none is refused
 //! `503 write_busy`, retry-class, before any lock, nothing committed. The
 //! head writer's own commits take none: they run in the turn of the write
@@ -2566,10 +2566,11 @@ impl Daemon {
     /// queue because they hold no door: `History` and `ClassScans` know
     /// nothing of the daemon, and the challenge store is the session layer's.
     /// The write pool's door is the daemon's own (`op.rs`'s
-    /// `Daemon::take_write_permit`), the live-stream budget, the live
+    /// `Daemon::take_write_permit`), and so is the landing pool's
+    /// (`landing.rs`), the live-stream budget, the live
     /// streams' threads, the accept loop and the worker pool hold the daemon
     /// (`listen.rs`), and the two media pools hold the media gate's door:
-    /// those seven say their edges at the edge. A routing that crossed no
+    /// those eight say their edges at the edge. A routing that crossed no
     /// edge costs three atomic loads here.
     fn say_the_edges_crossed(&self) {
         self.history

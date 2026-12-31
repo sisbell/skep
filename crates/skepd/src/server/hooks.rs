@@ -912,7 +912,7 @@ impl Daemon {
     /// Advances the edge clock by `ms`.
     ///
     /// **Test hook** (the same standing). The clock is the one reading the
-    /// ten edge pairs judge their hold-down against
+    /// eleven edge pairs judge their hold-down against
     /// (`skep_util::permits::edge_clock_now`;
     /// `skep_core::limits::EDGE_HOLD_DOWN`) — so a suite drives a pair's
     /// second line through a seam rather than a `sleep`, as

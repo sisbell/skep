@@ -376,7 +376,7 @@ pub fn bind(at: impl Into<ListenAt>) -> io::Result<Listener> {
 ///
 /// **Precondition.** `workers >= `[`MIN_WORKERS`] is the obligation the
 /// count carries, which leaves a worker free of the seven permit pools. A
-/// caller holding every permit of all six is inside every bound, so below
+/// caller holding every permit of all seven is inside every bound, so below
 /// that count they occupy the whole pool and the daemon answers nothing,
 /// `/health` and `/session` included. [`DEFAULT_WORKERS`] satisfies it and
 /// carries the assertion that holds it; an embedder naming its own count

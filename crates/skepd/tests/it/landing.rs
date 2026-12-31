@@ -487,6 +487,25 @@ fn a_record_is_taken_wherever_its_words_stand_in_the_draft_now() {
     assert!(rises[0] < rises[1], "{rises:?}");
 }
 
+/// Checks that a record whose words are taken from a public document has the
+/// link that this writes there told whole: only a private draft's links are
+/// counted and not shown (CHANGE-SETS-1343).
+#[test]
+fn a_link_into_a_public_draft_is_told_whole() {
+    let ready = Ready::new();
+    let public = edition_with(ready.port, &ready.signed, RECORD);
+    let v = ready.ask_with(|p| {
+        p[0]["draft"] = json!(public);
+        p[0]["ispans"][0]["origin"] = json!(public);
+        p[0]["ispans"][0]["i_start"] = json!(format!("{public}.0.1.1"));
+    });
+    expect_resp(&v, "land_preview");
+    assert_eq!(v["draft"], json!({"doc": public, "links": 0}));
+    let there: Vec<&Value> = list(&v["links"]).iter().filter(|link| link["home"] == json!(public)).collect();
+    assert_eq!(there.len(), 1, "{v}");
+    assert_eq!((&there[0]["part"], &there[0]["ty"]), (&json!(0), &unit(T_CORRESPONDENCE)));
+}
+
 /// Checks that all that has moved is told, each alone, each two and all three
 /// (CHANGE-SETS-1347), and ahead of a part that is bad in itself.
 #[test]

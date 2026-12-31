@@ -5,8 +5,8 @@
 //! the class-scan pool and the per-document pool's ceiling
 //! (`server/scan.rs`; the per-document widths are a keyed table inside
 //! that ceiling, whose permit returns both its slots on drop), the fetch
-//! pool and the upload pool (`skep-media`'s `pools.rs`) and the write pool
-//! (the daemon's `server.rs`). A permit is a slot of the pool that minted
+//! pool and the upload pool (`skep-media`'s `pools.rs`), the write pool (the
+//! daemon's `server.rs`) and the landing pool (`server/landing.rs`). A permit is a slot of the pool that minted
 //! it, so no bound can spend another's.
 //!
 //! Beside it, THE EDGE TRACKER ([`EdgeTracker`]; `operations.md` §1.1 m12):
@@ -37,8 +37,9 @@ use crate::notice::Class;
 /// as further, separate instances — behind `server/scan.rs`'s
 /// `MAX_CONCURRENT_CLASS_SCANS` (wire v7.9) and `MAX_CONCURRENT_REGION_READS`
 /// (the per-document pool's ceiling, its widths a table inside it), the
-/// fetch pool and the upload pool of `skep-media`'s `pools.rs` and the write
-/// pool of the daemon's `server.rs` (`MAX_CONCURRENT_WRITES`): one
+/// fetch pool and the upload pool of `skep-media`'s `pools.rs`, the write
+/// pool of the daemon's `server.rs` (`MAX_CONCURRENT_WRITES`) and the landing
+/// pool of its `landing.rs` (`MAX_CONCURRENT_LANDING_PREVIEWS`): one
 /// mechanism, seven pools. A permit belongs to the pool it came from, so no
 /// bound can spend another's slots.
 #[derive(Debug)]
@@ -51,7 +52,7 @@ pub struct Permits {
 /// can store it, borrow it, and read what it is — the standing every guard
 /// in `std` has, `#[must_use]` included: a permit taken and dropped in one
 /// statement licenses nothing. `#[doc(hidden)]` because the one surface
-/// beyond the pools that names it is the daemon's five test hooks, whose
+/// beyond the pools that names it is six of the daemon's test hooks, whose
 /// return type it is; not a stable API.
 #[doc(hidden)]
 #[derive(Debug)]

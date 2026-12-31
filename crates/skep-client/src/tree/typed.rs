@@ -357,6 +357,20 @@ impl Typed {
         format!("skep change mend --change {} --tree {}{}", shell_word(change), shell_word(tree), self.settings.words())
     }
 
+    /// Returns the line that begins a change in the project's folder, its title to be
+    /// filled in.
+    pub fn begins_a_change(&self) -> String {
+        format!("skep change new --hidden -m <title>{}", self.settings.words())
+    }
+
+    /// Returns the line that edits the file at `path`, as a shell takes it, in the
+    /// change `change`, or with `None` in that of the folder that it is typed in; the words
+    /// are to be filled in.
+    pub fn edits(&self, path: &str, change: Option<&str>) -> String {
+        let change = change.map_or_else(String::new, |change| format!(" --change {change}"));
+        format!("skep edit-text {path}{change} --old <words> --new <words>{}", self.settings.words())
+    }
+
     /// Returns the line that exports `tree` into the folder at `into`, at the
     /// snapshot `at` where one is named.
     pub fn exports(&self, tree: &str, into: &Path, at: Option<&str>) -> String {

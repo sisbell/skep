@@ -39,6 +39,7 @@ use super::aside::{Kept, Made};
 use super::disk::{self as looks, above, cut, place, Seen, Way};
 use super::plan::{Plan, Recorded};
 use super::{Answer, Ending, Left, Next, NotRendered, RefusedPath};
+use crate::address::is_address_text;
 use crate::hex;
 use crate::sheet::shell_word;
 use crate::store::STORE_NAME;
@@ -390,7 +391,9 @@ impl Answer {
         self.kept_files.iter().map(Row::line).collect()
     }
 
-    fn left_lines(&self) -> Vec<String> {
+    /// Says what is edited in the folder of a published project, `follows` whether that
+    /// follows a git branch, whose files are git's to change.
+    fn left_lines(&self, follows: bool) -> Vec<String> {
         let line = |left: &Left| {
             if left.apart {
                 return format!("{} is left as it stands. This state has no file there, and whether it is an edit of the tree's older one or another file is not known.", shown(left.path.as_bytes()));
@@ -398,8 +401,21 @@ impl Answer {
             let what = if left.unknown { "is not as the state has it, and whether it was edited here is not known, since the folder's list had been lost" } else { "was edited here, and is left as it stands: skep does not hold the edit" };
             let acts = self.acts_of(left);
             let opens = if acts.len() == 1 { "To take it back: " } else { "To take it back, or to bring it in: " };
-            let meanwhile = if self.published == Some(true) { "Until it does, move the file out of this folder, and the next `skep export` writes the tree's there again; what yours holds goes out as another project alone, made of a copy of the folder." } else { "Until it does, move the file out of this folder, and the next `skep export` writes the tree's there again." };
-            format!("{} {what}.{}", shown(left.path.as_bytes()), named(&acts, opens, meanwhile))
+            let mut meanwhile = "Until it does, move the file out of this folder, and the next `skep export` writes the tree's there again".to_string();
+            let at = self.folder.as_ref().map(|folder| place(folder, &left.path));
+            let is_text = at.is_some_and(|at| fs::symlink_metadata(&at).is_ok_and(|seen| seen.is_file()) && opens_as_text(&at));
+            if self.published == Some(true) && !follows && !is_text {
+                meanwhile += "; what yours holds is no text, and this build puts no such file into a change of the project";
+            } else if self.published == Some(true) {
+                let path = if left.path.starts_with('-') || is_address_text(&left.path) { format!("./{}", left.path) } else { left.path.clone() };
+                let edits = |change| self.typed.edits(&shell_word(&path), change);
+                meanwhile += &match &self.change {
+                    Some(change) => format!(". What yours holds is put into the change a passage at a time, at the root of this folder: `{}`", edits(Some(&change.address))),
+                    None if follows => "; what yours holds goes out as another project alone, made of a copy of the folder".to_string(),
+                    None => format!(". What yours holds is put into a change of the project: `{}` begins one, and `{}` puts a passage into it, at the root of this folder", self.typed.begins_a_change(), edits(Some("<change>"))),
+                };
+            }
+            format!("{} {what}.{}", shown(left.path.as_bytes()), named(&acts, opens, &meanwhile))
         };
         self.left.iter().map(line).collect()
     }
@@ -422,7 +438,7 @@ impl Answer {
     /// Fills in what a run that ended well says.
     pub(super) fn say(&mut self, found: &Found, first: bool, follows: bool) {
         let mut said = self.kept_lines();
-        said.extend(self.left_lines());
+        said.extend(self.left_lines(follows));
         let look = !found.acted.tree.published;
         for Pair { gone, new } in &self.renamed {
             let (gone, new) = (shown(gone.as_bytes()), shown(new.as_bytes()));
@@ -537,7 +553,11 @@ impl Answer {
         } else if follows {
             lines.push("The tree is published, and follows a branch of a git repository: what is committed there comes in by `skep sync`, which this build does not have yet. Until it does, nothing changes the tree.".to_string());
         } else {
-            lines.push("The tree is published, and this build of skep can change nothing of it. What will is a change of the whole project, made in skep: by `skep edit-text`, on the page, and with a new file by `skep import <path>`, none of which stands yet.".to_string());
+            lines.push(format!(
+                "The tree is published. It is changed by a change of the project, which is worked on in private: `{}` begins one, and `{}` edits a file in it. This build can neither hand a change in nor put one into the tree, and brings no new file into one, so until a later build does the tree stays as it is.",
+                self.typed.begins_a_change(),
+                self.typed.edits("<path>", Some("<change>"))
+            ));
         }
         lines
     }

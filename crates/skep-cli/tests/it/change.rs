@@ -720,3 +720,47 @@ fn an_import_of_a_folder_half_way_into_a_change_names_the_line_that_finishes_it(
     let run = typed(next, stand.dir.path(), &[]);
     assert!(run.code == 0 && run.out.contains(&change), "{run:?}");
 }
+
+/// What `skep export` says of a published project leads into a change of it, by lines that
+/// stand: of the project at its first export, and of a file that was edited by hand, in a
+/// folder that is in no change and in one that is.
+#[test]
+fn an_export_leads_into_a_change_by_lines_that_work() {
+    let (stand, _, project) = project();
+    let folder = stand.dir.path().join("out");
+    let first = stand.export(&[&project, s(&folder)]);
+    assert!(first.code == 0 && !first.err.contains("none of which stands yet") && !first.err.contains("can change nothing of it"), "{first:?}");
+    // A line with its places filled in, typed in the folder.
+    let fills = |said: &str, opens: &str, places: &[(&str, &str)]| {
+        let line = said.split('`').find(|line| line.starts_with(opens) && line.contains(" --")).unwrap_or_else(|| panic!("`{opens}`: {said}"));
+        let line = places.iter().fold(line.to_string(), |line, (place, word)| line.replace(place, word));
+        assert!(!line.contains('<'), "{line}");
+        let run = typed(&line, &folder, &[]);
+        assert_eq!(run.code, 0, "{line}: {run:?}");
+        run
+    };
+    let change = begun(&fills(&first.err, "skep change new", &[("<title>", "'One'")]));
+    let edited = fills(&first.err, "skep edit-text", &[("<path>", "a.txt"), ("<change>", &change), ("--old <words>", "--old one"), ("--new <words>", "--new 1")]);
+    assert!(edited.out.contains("+1\t1\n"), "{edited:?}");
+
+    // Edited by hand, in a folder that is in no change.
+    fs::write(folder.join("src/b.txt"), "by hand\n").unwrap();
+    fs::write(folder.join("a.txt"), b"\0\xff").unwrap();
+    let within = |args: &[&str]| skep_in(&folder, &[args, &["--dir", s(&stand.store)]].concat(), &[], None);
+    let left = within(&["export"]);
+    let of = |run: &Run, path: &str| run.err.lines().find(|line| line.trim().starts_with(&format!("{path} was edited here"))).unwrap_or_else(|| panic!("{run:?}")).to_string();
+    assert!(!left.err.contains("as another project alone") && of(&left, "a.txt").contains("what yours holds is no text"), "{left:?}");
+    let other = begun(&fills(&of(&left, "src/b.txt"), "skep change new", &[("<title>", "'Two'")]));
+    let words = [("<change>", other.as_str()), ("--old <words>", "--old two"), ("--new <words>", "--new 'by hand'")];
+    fills(&of(&left, "src/b.txt"), "skep edit-text", &words);
+
+    // In one that is in a change the line names that change.
+    fs::write(folder.join("a.txt"), "one\n").unwrap();
+    let entered = within(&["export", "--change", &change]);
+    let line = of(&entered, "src/b.txt");
+    assert!(entered.code == 0 && !line.contains("as another project alone") && !line.contains("skep change new") && line.contains(&format!("--change {change}")), "{entered:?}");
+    fills(&line, "skep edit-text", &words[1..]);
+    let level = within(&["export"]);
+    assert!(level.code == 0 && !level.err.contains("was edited here"), "{level:?}");
+    assert_eq!(fs::read_to_string(folder.join("src/b.txt")).unwrap(), "by hand\n");
+}

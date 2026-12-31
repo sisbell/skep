@@ -693,6 +693,15 @@ struct Journaled<W> {
     /// up or asked for, a landing or none, and read lock-free; `None` before
     /// the first landing of this uptime.
     last_held_back: ArcSwapOption<HeldBack>,
+    /// Whether the last landing held back a segment that it would have reclaimed.
+    ///
+    /// The oldest is then one of them, the one that begins at genesis where
+    /// that stands. A landing alone says it: a call ahead of its own base
+    /// finds such a segment too where the first was closed only since, and
+    /// that one nobody held. `false` before the first landing of this uptime,
+    /// which cannot tell the two apart. Changed and read only under the
+    /// checkpoint mutex.
+    segment_held_back: AtomicBool,
     /// What the last call of [`Kernel::checkpoint`] gave up ahead of its base.
     ///
     /// It is [`Kernel::last_made_room`]'s: emptied as a call begins and set
@@ -1250,6 +1259,7 @@ impl<W: WorldState> Kernel<W> {
                         last_reclaimed: AtomicU64::new(NO_LANDING),
                         last_removed: ArcSwap::from_pointee(Vec::new()),
                         last_held_back: ArcSwapOption::empty(),
+                        segment_held_back: AtomicBool::new(false),
                         last_made_room: ArcSwap::default(),
                         unsure_bases: Mutex::new(recovered.unsure),
                         seen_to_open: Mutex::new(None),
@@ -2138,6 +2148,11 @@ impl<W: WorldState> Kernel<W> {
     /// without the room for one base more fails the call. With no such
     /// question set nothing goes ahead of a landing at all.
     ///
+    /// **Nor does the journal back to genesis**, while it reaches there and
+    /// fewer than two bases would stay whose names the disk holds: the board
+    /// opens from it where a lone base is damaged. It stays until a base has
+    /// landed, unless the last landing of this uptime had itself held it back.
+    ///
     /// **Precondition.** `needed_above` runs under the checkpoint mutex and
     /// may block for as long as the embedder's own files take; it must not
     /// call [`Kernel::checkpoint`], nor take a lock that a caller of either
@@ -2240,6 +2255,7 @@ impl<W: WorldState> Kernel<W> {
             reaches_genesis: journal::list_segments(&journaled.dir)
                 .map(|segs| journal::reaches_genesis(&segs))
                 .map_err(retention)?,
+            segment_held_back: journaled.segment_held_back.load(Ordering::Relaxed),
             landed,
         };
         let ask = |of: Seq| match &*self.needed_above.load() {
@@ -2324,7 +2340,8 @@ impl<W: WorldState> Kernel<W> {
             // pass over at the next landing.
             journaled.skipped_bases.lock().clear();
         }
-        let (Some(floor), Some(by_count)) = (retained.floor, retained.by_count) else {
+        let checkpoint::Retained { floor, needed, by_count, .. } = retained;
+        let (Some(floor), Some(needed), Some(by_count)) = (floor, needed, by_count) else {
             return Err(retention(io::Error::new(
                 io::ErrorKind::NotFound,
                 "the checkpoint this call wrote was gone before retention listed it: something \
@@ -2341,11 +2358,14 @@ impl<W: WorldState> Kernel<W> {
         } else {
             0
         };
-        let held_bytes = if reclaims && floor < by_count {
+        let held_bytes = if reclaims && needed < by_count {
             journal::closed_bytes_below(&journaled.dir, by_count).map_err(reclamation)?
         } else {
             0
         };
+        if by.landed {
+            journaled.segment_held_back.store(held_bytes > 0, Ordering::Relaxed);
+        }
         let held_back = (retained.older.is_some() || held_bytes > 0).then(|| {
             Arc::new(HeldBack {
                 needed_above: Seq(by.needed_above),
@@ -2685,7 +2705,8 @@ impl<W: WorldState> Kernel<W> {
     /// with something still needed so does a base of the count's, so that the
     /// new one finds its room ([`Kernel::last_made_room`], which a failed
     /// call answers too). Nothing goes ahead that a base which stays was not
-    /// just seen to stand in for at an open. Where `retain_checkpoints` is one
+    /// just seen to stand in for at an open, nor the journal back to genesis
+    /// while one base alone would stay. Where `retain_checkpoints` is one
     /// that can be an older base alone until the new one lands, and an open in
     /// that moment replays the journal above it. With nothing past the
     /// policies, or no question set, nothing goes ahead.

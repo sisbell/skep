@@ -35,6 +35,7 @@ fn landed(count: usize, skipped: &[u64]) -> Retention {
         unsure: vec![],
         needed_above: u64::MAX,
         reaches_genesis: false,
+        segment_held_back: false,
         landed: true,
     }
 }
@@ -629,14 +630,17 @@ fn retain_passes_over_the_skipped_names_and_keeps_the_newest_bases_that_load() {
 /// the older base goes ahead of a landing or between two, but only past the
 /// count: as many stand as are kept, where so many do. A base that was
 /// skipped, or that landed above the newest sure one, is counted for nothing
-/// until a landing, and left alone.
+/// until a landing, and left alone. The journal back to genesis stays ahead of
+/// a landing while fewer than two sure bases would, unless it was held back.
 #[test]
 fn retain_keeps_one_older_base_where_one_is_needed_and_makes_room_ahead_of_a_landing() {
     let ahead = |count| Retention { most: count, landed: false, ..landed(count, &[]) };
     let between = |count| Retention { landed: false, ..landed(count, &[]) };
     let needs = |needed_above, by| Retention { needed_above, ..by };
     let unsure = |seqs: &[u64], by| Retention { unsure: seqs.to_vec(), ..by };
-    let cases: [(&str, &[u64], Retention, &[u64], Option<u64>); 19] = [
+    let whole = |by| Retention { reaches_genesis: true, ..by };
+    let held = |by| Retention { segment_held_back: true, ..whole(by) };
+    let cases: [(&str, &[u64], Retention, &[u64], Option<u64>); 28] = [
         ("landed, needed", &[1, 2, 3, 4], needs(1, landed(2, &[])), &[1, 3, 4], Some(1)),
         ("landed, newest at or below", &[1, 2, 4, 5], needs(3, landed(1, &[])), &[2, 5], Some(2)),
         ("landed, below all of them", &[2, 3, 4], needs(1, landed(1, &[])), &[2, 4], Some(2)),
@@ -686,6 +690,15 @@ fn retain_keeps_one_older_base_where_one_is_needed_and_makes_room_ahead_of_a_lan
         ("between, needed", &[1, 3, 4], needs(1, between(2)), &[1, 3, 4], Some(1)),
         ("between, nothing needed", &[1, 3, 4], between(2), &[3, 4], Some(3)),
         ("between, the count short", &[1, 4], between(2), &[1, 4], Some(1)),
+        ("ahead, a lone base and genesis", &[4], whole(ahead(2)), &[4], Some(0)),
+        ("between, a lone base and genesis", &[4], whole(between(2)), &[4], Some(0)),
+        ("ahead, one kept, and genesis", &[3, 4], whole(ahead(1)), &[4], Some(0)),
+        ("ahead, genesis, 4 not sure", &[3, 4], unsure(&[4], whole(ahead(2))), &[3, 4], Some(0)),
+        ("ahead, genesis and two sure", &[3, 4], whole(ahead(2)), &[3, 4], Some(3)),
+        ("ahead, genesis held back", &[4], held(ahead(2)), &[4], Some(4)),
+        ("between, genesis held back", &[4], held(between(1)), &[4], Some(4)),
+        ("landed, a lone base and genesis", &[4], whole(landed(2, &[])), &[4], Some(4)),
+        ("landed, two and genesis", &[3, 4], whole(landed(2, &[])), &[3, 4], Some(3)),
     ];
     for (name, standing, by, left, floor) in cases {
         let dir = tempdir().unwrap();

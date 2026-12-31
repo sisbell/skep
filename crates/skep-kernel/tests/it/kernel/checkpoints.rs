@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::*;
-use crate::mutilate::{append_bytes, ckpt_file, flip_last_byte, seg_file};
+use crate::mutilate::{append_bytes, ckpt_file, copy_dir, flip_last_byte, seg_file};
 use sha2::{Digest, Sha256};
 use skep_kernel::{CheckpointError, HistoryError, LandedStep, Reclaim};
 use tempfile::tempdir;
@@ -1243,6 +1243,297 @@ fn a_loss_of_power_takes_no_name_that_room_was_made_on_the_strength_of() {
         }
         let k = reopen_under(dir.path(), last);
         assert_eq!(items(&k).len(), commits, "{case}: every commit is there");
+    }
+}
+
+/// A closed board whose one base embodies its first segment to the last commit.
+///
+/// That base is the one at 4. The commit at 5 closed the segment after it had
+/// landed, so its landing gave nothing up, and nobody held anything back.
+fn young_board(count: usize) -> TempDir {
+    let (dir, k) = board_under(count, CheckpointPolicy::Manual);
+    commit_blobs(&k, 4);
+    assert_eq!(k.checkpoint().unwrap(), Seq(4));
+    commit_blobs(&k, 1);
+    assert!(seg_file(dir.path(), 5).exists(), "the first segment is closed");
+    dir
+}
+
+/// The files of the closed board in `dir`, in a directory of their own.
+fn copy_of(dir: &Path) -> TempDir {
+    let copy = tempdir().unwrap();
+    copy_dir(dir, copy.path());
+    copy
+}
+
+/// Checks that the board in `dir` opens with every one of `commits`.
+#[track_caller]
+fn opens_with(dir: &Path, count: usize, commits: usize, case: &str) {
+    let opened = Kernel::open(cfg_under(dir, count, CheckpointPolicy::Manual), genesis());
+    let k = opened.unwrap_or_else(|e| panic!("{case}: does not open: {e}"));
+    assert_eq!(items(&k).len(), commits, "{case}: every commit");
+}
+
+/// Checks that a young board outlives its one base until a second one stands.
+///
+/// The second landing finds no room, in the run of the first or a later one,
+/// and as often as it is tried. Its embedder needs nothing, or needed
+/// something at the first try alone and says so at once, as the daemon does
+/// after each try: that try found the first segment closed below the base and
+/// kept it for the need, which makes it nothing that a landing held back.
+/// Then the base is damaged, and the board opens from genesis.
+#[test]
+fn a_young_board_outlives_its_one_base_until_a_second_stands() {
+    for count in [1, 2, 3] {
+        for (a_later_run, needed_at_first) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let case =
+                format!("{count} kept, a later run: {a_later_run}, needed: {needed_at_first}");
+            let needed = Arc::new(AtomicU64::new(u64::MAX));
+            let answer = Arc::clone(&needed);
+            let ask = move |_| Seq(answer.load(Ordering::Relaxed));
+            let (dir, k) = if a_later_run {
+                let dir = young_board(count);
+                let k = reopen_under(dir.path(), count);
+                k.ask_before_giving_up(ask);
+                (dir, k)
+            } else {
+                let (dir, k) = board_under(count, CheckpointPolicy::Manual);
+                k.ask_before_giving_up(ask);
+                commit_blobs(&k, 4);
+                assert_eq!(k.checkpoint().unwrap(), Seq(4));
+                commit_blobs(&k, 1);
+                (dir, k)
+            };
+            if needed_at_first {
+                needed.store(0, Ordering::Relaxed);
+            }
+            no_room(&k);
+            needed.store(u64::MAX, Ordering::Relaxed);
+            assert!(k.give_up_what_was_held().unwrap().is_empty(), "{case}");
+            no_room(&k);
+            assert!(k.last_made_room().is_empty(), "{case}: nothing went");
+            assert!(!k.last_made_room().kept_to_open, "{case}: and nothing was to go");
+            assert_eq!(k.last_held_back(), None, "{case}: nor is it held for the embedder");
+            drop(k);
+            flip_last_byte(&ckpt_file(dir.path(), 4));
+            opens_with(dir.path(), count, 5, &case);
+        }
+    }
+}
+
+/// Checks a young board whose one base is damaged before the second landing.
+///
+/// The call that finds no room gives nothing up and says so, as it does of any
+/// base that opens no board, and the board opens from genesis.
+#[test]
+fn a_young_boards_damaged_base_gives_nothing_up() {
+    for count in [1, 2] {
+        let dir = young_board(count);
+        let k = reopen_under(dir.path(), count);
+        k.ask_before_giving_up(|_| Seq(u64::MAX));
+        flip_last_byte(&ckpt_file(dir.path(), 4));
+        no_room(&k);
+        assert!(k.last_made_room().is_empty() && k.last_made_room().kept_to_open);
+        drop(k);
+        opens_with(dir.path(), count, 5, &format!("{count} kept"));
+    }
+}
+
+/// Checks that a first segment that a landing held back goes with the need.
+///
+/// The base at 2 lies within it, so it is no more than the journal above the
+/// older base that the landing at 9 kept. Once nothing is needed both go, at
+/// the embedder's word or ahead of the next landing, as that landing would
+/// have had it.
+#[test]
+fn a_first_segment_held_back_goes_once_nothing_needs_it() {
+    for at_its_word in [true, false] {
+        let (dir, k) = board_under(1, CheckpointPolicy::Manual);
+        let needed = Arc::new(AtomicU64::new(u64::MAX));
+        let answer = Arc::clone(&needed);
+        k.ask_before_giving_up(move |_| Seq(answer.load(Ordering::Relaxed)));
+        commit_blobs(&k, 2);
+        assert_eq!(k.checkpoint().unwrap(), Seq(2));
+        commit_blobs(&k, 7);
+        needed.store(8, Ordering::Relaxed);
+        assert_eq!(k.checkpoint().unwrap(), Seq(9));
+        assert_eq!(bases_in(dir.path()), [2, 9]);
+        assert!(seg_file(dir.path(), 1).exists() && seg_file(dir.path(), 5).exists());
+        needed.store(u64::MAX, Ordering::Relaxed);
+        if at_its_word {
+            assert!(k.give_up_what_was_held().unwrap().journal_bytes > 0);
+        } else {
+            no_room(&k);
+        }
+        assert_eq!(bases_in(dir.path()), [9], "at its word: {at_its_word}");
+        assert!(!seg_file(dir.path(), 1).exists() && !seg_file(dir.path(), 5).exists());
+        assert_eq!(k.last_held_back(), None);
+    }
+}
+
+/// Where the second landing of a young board finds the volume full.
+#[derive(Clone, Copy, Debug)]
+enum Full {
+    /// At this step of the seam's.
+    At(Step),
+    /// As the note beside the new base is made, its name taken.
+    AtTheNote,
+}
+
+/// Checks a young board whose second landing is cut at each of its writes.
+///
+/// A kill leaves the temp file with none of its bytes, some or all, then the
+/// note beside it, then the base with and without its note, then the first
+/// base gone where one is kept, and then the segment; a full volume leaves
+/// what the call that failed left. At each the board opens with every commit
+/// though a bit of its oldest base has turned, or of its newest where two
+/// stand. It does so too where another run has tried again and found no room.
+/// `asks` is whether the program sets a question.
+#[track_caller]
+fn opens_wherever_its_second_landing_is_cut(count: usize, asks: bool) {
+    let open = |dir: &Path| {
+        let k = reopen_under(dir, count);
+        if asks {
+            k.ask_before_giving_up(|_| Seq(u64::MAX));
+        }
+        k
+    };
+    let young = young_board(count);
+    let whole = copy_of(young.path());
+    assert_eq!(open(whole.path()).checkpoint().unwrap(), Seq(5));
+    let base = fs::read(ckpt_file(whole.path(), 5)).unwrap();
+    // What the call has given up by the time that it writes.
+    let begun = copy_of(young.path());
+    let k = open(begun.path());
+    k.panic_at_the_next(Step::CheckpointCreate);
+    assert!(catch_unwind(AssertUnwindSafe(|| k.checkpoint())).is_err());
+    drop(k);
+
+    let mut cuts: Vec<(String, TempDir)> = Vec::new();
+    let tmp = |dir: &Path| dir.join("checkpoint.tmp");
+    let note = |dir: &Path| dir.join("checkpoint.5.unsafe");
+    for len in [0, 40, 88, base.len() / 2, base.len()] {
+        let cut = copy_of(begun.path());
+        fs::write(tmp(cut.path()), &base[..len]).unwrap();
+        cuts.push((format!("killed with {len} bytes written"), cut));
+    }
+    let cut = copy_of(begun.path());
+    fs::write(tmp(cut.path()), &base).unwrap();
+    fs::write(note(cut.path()), b"").unwrap();
+    cuts.push(("killed before the rename".into(), cut));
+    let cut = copy_of(begun.path());
+    fs::write(ckpt_file(cut.path(), 5), &base).unwrap();
+    cuts.push(("killed before the first base goes".into(), copy_of(cut.path())));
+    fs::write(note(cut.path()), b"").unwrap();
+    cuts.push(("killed before the directory's sync".into(), cut));
+    for full in [
+        Full::At(Step::CheckpointCreate),
+        Full::At(Step::CheckpointSync),
+        Full::At(Step::CheckpointDirSync),
+        Full::AtTheNote,
+    ] {
+        let cut = copy_of(young.path());
+        let k = open(cut.path());
+        match full {
+            Full::At(step) => k.fail_the_next(step, io::ErrorKind::StorageFull),
+            Full::AtTheNote => fs::create_dir(note(cut.path())).unwrap(),
+        }
+        assert!(k.checkpoint().is_err(), "{full:?}");
+        drop(k);
+        if let Full::AtTheNote = full {
+            fs::remove_dir(note(cut.path())).unwrap();
+        }
+        cuts.push((format!("full, {full:?}"), cut));
+    }
+
+    for (cut, dir) in cuts {
+        let again = copy_of(dir.path());
+        let k = open(again.path());
+        commit(&k, 1);
+        no_room(&k);
+        drop(k);
+        for (dir, commits, when) in [(dir, 5, "as it was cut"), (again, 6, "tried again")] {
+            let stand = bases_in(dir.path());
+            for damaged in [stand[0], stand[stand.len() - 1]] {
+                let case =
+                    format!("{count} kept, asks: {asks}: {cut}, {when}, {damaged} of {stand:?}");
+                flip_last_byte(&ckpt_file(dir.path(), damaged));
+                opens_with(dir.path(), count, commits, &case);
+                flip_last_byte(&ckpt_file(dir.path(), damaged)); // and back
+            }
+        }
+    }
+
+    // Past its own base the landing gives up what its count does not keep.
+    let left = if count == 1 { vec![5] } else { vec![4, 5] };
+    assert_eq!(bases_in(whole.path()), left, "{count} kept");
+    assert!(!seg_file(whole.path(), 1).exists(), "{count} kept: and the first segment");
+    if count == 1 {
+        let cut = copy_of(whole.path());
+        fs::copy(seg_file(young.path(), 1), seg_file(cut.path(), 1)).unwrap();
+        opens_with(cut.path(), count, 5, "killed before the segment goes");
+    }
+    opens_with(whole.path(), count, 5, "landed");
+}
+
+#[test]
+fn a_young_board_with_one_kept_opens_wherever_its_second_landing_is_cut() {
+    opens_wherever_its_second_landing_is_cut(1, true);
+}
+
+#[test]
+fn a_young_board_with_two_kept_opens_wherever_its_second_landing_is_cut() {
+    opens_wherever_its_second_landing_is_cut(2, true);
+}
+
+#[test]
+fn a_young_board_with_three_kept_opens_wherever_its_second_landing_is_cut() {
+    opens_wherever_its_second_landing_is_cut(3, true);
+}
+
+#[test]
+fn a_young_board_with_one_kept_and_nobody_asking_opens_wherever_its_second_landing_is_cut() {
+    opens_wherever_its_second_landing_is_cut(1, false);
+}
+
+#[test]
+fn a_young_board_with_two_kept_and_nobody_asking_opens_wherever_its_second_landing_is_cut() {
+    opens_wherever_its_second_landing_is_cut(2, false);
+}
+
+/// Checks that a board that lives on keeps no more for its first segment.
+///
+/// It is given up by the second landing, after one that failed too, and from
+/// then on there stand the bases of the count and the segments above the
+/// oldest of them, landing after landing.
+#[test]
+fn a_young_boards_first_segment_goes_with_its_second_landing() {
+    for (count, asks) in [(1, true), (2, true), (3, true), (2, false)] {
+        let dir = young_board(count);
+        let k = reopen_under(dir.path(), count);
+        if asks {
+            k.ask_before_giving_up(|_| Seq(u64::MAX));
+        }
+        no_room(&k);
+        assert!(seg_file(dir.path(), 1).exists());
+        let len = fs::metadata(seg_file(dir.path(), 1)).unwrap().len();
+        assert_eq!(k.checkpoint().unwrap(), Seq(5));
+        assert_eq!(k.last_reclaimed_bytes(), Some(len), "{count} kept");
+        let mut landed = vec![4, 5];
+        for _ in 0..8 {
+            commit_blobs(&k, 4);
+            landed.push(k.checkpoint().unwrap().0);
+            let kept = &landed[landed.len().saturating_sub(count)..];
+            assert_eq!(bases_in(dir.path()), kept, "{count} kept");
+            let segments = (1..=60).filter(|&seq| seg_file(dir.path(), seq).exists());
+            let above = (0..15).map(|n| 1 + 4 * n).filter(|&first| {
+                first + 3 > kept[0] && first <= landed[landed.len() - 1]
+            });
+            assert!(segments.eq(above), "{count} kept: the segments above {}", kept[0]);
+            assert_eq!(k.last_held_back(), None);
+        }
     }
 }
 

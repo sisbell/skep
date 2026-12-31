@@ -54,12 +54,14 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   it, until nothing needs it: the next landing lets it go before it
   writes its own base, or the embedder does (`give_up_what_was_held`).
   Before its own base stands a landing gives up no base that an open
-  could need: as many stay as are kept, and another that stays has just
-  been read whole, with the journal up to the newest that goes. Where
-  none has, all stays, and a volume without the room fails the
-  checkpoint. An empty `checkpoint.<n>.unsafe` beside a base says that
-  the disk may not hold its name, and nothing goes on the strength of
-  that one.
+  could need: as many stay as are kept, and another that stays has
+  just been read whole, with the journal up to the newest that goes.
+  Where none has, all stays, and a volume without the room fails the
+  checkpoint. The journal back to genesis stays as well until that
+  base stands, where one base alone would be left beside it and the
+  last landing had not held it back. An empty `checkpoint.<n>.unsafe`
+  beside a base says that the disk may not hold its name, and nothing
+  goes on the strength of that one.
 - **The journal's tail, decided once** — the bytes after the last
   committed marker are a crash's where they are one interrupted
   append's, at most `MAX_CRASH_TAIL_BYTES`, and every open cuts those;

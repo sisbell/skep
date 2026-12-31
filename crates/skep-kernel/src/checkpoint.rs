@@ -731,6 +731,11 @@ pub(crate) struct Retention {
     pub(crate) needed_above: u64,
     /// Whether the journal reaches back to genesis.
     pub(crate) reaches_genesis: bool,
+    /// Whether the last landing held its oldest segment back for the embedder.
+    ///
+    /// It would have given that up otherwise. Of one that merely stands,
+    /// closed since or left by a landing cut short, this is `false`.
+    pub(crate) segment_held_back: bool,
     /// Whether a base has just landed, whose name the disk holds.
     ///
     /// Only then does everything go that is not kept. Without it what stands
@@ -813,7 +818,17 @@ impl Retention {
         let (stays, goes): (Vec<u64>, Vec<u64>) = standing.iter().partition(|seq| {
             counted.contains(seq) || older == Some(**seq) || self.left_alone(standing, seq)
         });
-        Plan { stays, goes, by_count: counted.first().copied().or(older), older, genesis_stands_in }
+        let sure = stays.iter().filter(|seq| !self.doubtful(seq)).count();
+        let genesis_is_a_start =
+            self.reaches_genesis && !self.landed && !self.segment_held_back && sure < 2;
+        Plan {
+            stays,
+            goes,
+            by_count: counted.first().copied().or(older),
+            older,
+            genesis_stands_in,
+            genesis_is_a_start,
+        }
     }
 }
 
@@ -829,6 +844,8 @@ pub(crate) struct Plan {
     pub(crate) older: Option<u64>,
     /// Whether genesis is what an embedder's need stands on.
     genesis_stands_in: bool,
+    /// Whether genesis stays as a start of the board's own ([`retain`]).
+    genesis_is_a_start: bool,
 }
 
 /// Keeps the newest bases, and one older where one is needed; deletes the rest.
@@ -871,6 +888,14 @@ pub(crate) struct Plan {
 /// only where neither another at or below it does nor genesis: a loss of
 /// power can take it.
 ///
+/// **Genesis is a start too.** While the journal reaches back to it the board
+/// opens from it with no base at all. So ahead of a landing and between two
+/// the floor is 0 as well where fewer than two bases would stay whose names
+/// the disk holds: one bit turned in a lone base would lose the board, were
+/// the next one cut short. The next landing gives that journal up, once its
+/// own base stands. Only what the last landing itself had held back goes
+/// before that ([`Retention::segment_held_back`]).
+///
 /// The note beside a checkpoint ([`note_name`]) goes with it, and one that
 /// an end before the rename left beside none.
 ///
@@ -881,7 +906,8 @@ pub(crate) struct Plan {
 /// `checkpoint.{seq}: remove`, or a directory that cannot be synced.
 pub(crate) fn retain(dir: &Path, by: &Retention) -> io::Result<Retained> {
     let standing: Vec<u64> = list(dir)?.iter().map(|cp| cp.seq).collect();
-    let Plan { stays, goes, by_count, older, genesis_stands_in } = by.plan(&standing);
+    let Plan { stays, goes, by_count, older, genesis_stands_in, genesis_is_a_start } =
+        by.plan(&standing);
     let mut removed = Vec::new();
     for seq in goes {
         let cp = named_at(dir, seq);
@@ -894,8 +920,9 @@ pub(crate) fn retain(dir: &Path, by: &Retention) -> io::Result<Retained> {
         let _ = fs::remove_file(dir.join(note_name(seq)));
     }
     fsync_dir(dir)?;
-    let floor = if genesis_stands_in { Some(0) } else { stays.first().copied() };
-    Ok(Retained { floor, by_count, older, removed })
+    let needed = if genesis_stands_in { Some(0) } else { stays.first().copied() };
+    let floor = if genesis_is_a_start { Some(0) } else { needed };
+    Ok(Retained { floor, needed, by_count, older, removed })
 }
 
 /// What [`retain`] answers: the floor, what it was held to, and what it removed.
@@ -903,9 +930,14 @@ pub(crate) struct Retained {
     /// The position nothing at or above which is given up.
     ///
     /// It is the oldest standing seq, or 0 where genesis stands in for an
-    /// older base; `None` when no checkpoint remains. It is the
-    /// journal-reclamation floor, where the journal is reclaimed.
+    /// older base or is a start of the board's own; `None` when no checkpoint
+    /// remains. It is the journal-reclamation floor, where the journal is
+    /// reclaimed.
     pub(crate) floor: Option<u64>,
+    /// The floor as it is where genesis is no start of the board's own.
+    ///
+    /// Between it and `by_count` lies what is kept for the embedder.
+    pub(crate) needed: Option<u64>,
     /// The oldest of the bases the count keeps: the floor with nothing needed.
     pub(crate) by_count: Option<u64>,
     /// The one base kept past the count, where one was needed.

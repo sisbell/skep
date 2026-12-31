@@ -27,11 +27,13 @@
 use std::borrow::Cow;
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use skep_client::board::Board;
 use skep_client::derive::Mode;
 use skep_client::dial::{DialError, PlainHttp, CONNECT_TIMEOUT, IO_TIMEOUT};
 use skep_client::halt::Halt;
+use skep_client::sent::{Sent, Watched};
 use skep_client::sheet::render_inert;
 use skep_client::store::{
     arm4_face, Binding, FileStore, KeyFacts, KeySelector, Purpose, StoreError,
@@ -66,12 +68,6 @@ pub enum Stop {
     ///
     /// The codes are 3 halt and surface, 1 the board refused, 4 transport.
     Halt(Halt),
-    /// The command's own refusal, its lines as written: exit 1 (§2.3), the
-    /// board never asked. A library refusal that names the parts and the
-    /// answers a person gives, each in the command's own words (SP-10),
-    /// and no halt's face of its own: the first line is what the person
-    /// reads.
-    Refusal(String),
     /// An act that the client itself ended: what the library says of it, its
     /// lines as written, and the exit status of that ending. It is an act on a
     /// tree that did not end well (SOURCE-CLIENT-1273 to 1290), or one that the
@@ -81,6 +77,72 @@ pub enum Stop {
         said: String,
         code: i32,
     },
+    /// The end of an act of which it is not known whether it was done, its lines as
+    /// written: exit 3 (CLIENT-2960).
+    NotKnown(String),
+}
+
+/// What the run of this process has sent to a board.
+///
+/// One process is one run, so there is one. Each board that a command asks is dialed
+/// through it ([`dialer`]).
+pub fn sent() -> &'static Arc<Sent> {
+    static SENT: OnceLock<Arc<Sent>> = OnceLock::new();
+    SENT.get_or_init(Arc::default)
+}
+
+/// Returns the dialer of every board that a command asks: what it writes is kept
+/// ([`sent`]), and the run's exit goes by it.
+pub fn dialer() -> Watched<PlainHttp> {
+    sent().watches(PlainHttp::new())
+}
+
+/// How a run ends that stopped: what is said of it, its exit, and that in one word.
+#[derive(Debug)]
+pub struct End {
+    pub said: String,
+    pub code: i32,
+    /// `refused`, `stopped` or `unknown` (SOURCE-CLIENT-1279).
+    pub outcome: &'static str,
+}
+
+/// Returns how a run ends that `stop` stopped, once it has sent what `sent` keeps.
+///
+/// It is the one place where that is decided. The exit is the stop's own while
+/// nothing was written ([`Halt::exit_code`]), and 3 once anything was, or may have
+/// been ([`Sent::status`]); what then stands, and what may, is said beneath it, but
+/// under the lines of a command that ends 3 by itself, which say it in their own way.
+pub fn end_of(stop: Stop, sent: &Sent) -> End {
+    let after_a_write = !sent.is_nothing();
+    let (mut said, stopped, tells_it, unknown) = match stop {
+        Stop::Usage(usage) => return End { said: usage.to_string(), code: 2, outcome: "refused" },
+        Stop::NotKnown(said) => (said, 3, true, true),
+        Stop::Ended { said, code } => (said, code, code == 3, false),
+        Stop::Halt(halt) => {
+            let act = match &halt {
+                Halt::Dial(_) if after_a_write => Some(AFTER_A_WRITE.to_string()),
+                halt => act_beside(halt),
+            };
+            let (code, halted) = (halt.exit_code(), matches!(&halt, Halt::Refused(refused) if refused.is_halted()));
+            let mut said = act.map_or_else(|| halt.to_string(), |act| format!("{halt}\n  act: {act}"));
+            if after_a_write {
+                // A face says it of its own step alone.
+                said = said.replace("nothing was written", "this step wrote nothing");
+            }
+            (said, code, false, halted)
+        }
+    };
+    let code = sent.status(stopped);
+    if !tells_it {
+        sent.lines().iter().for_each(|line| said.push_str(&format!("\n  {line}")));
+    }
+    let outcome = match code {
+        3 if unknown || (!tells_it && sent.is_in_doubt()) => "unknown",
+        3 if after_a_write => "stopped",
+        4 => "stopped",
+        _ => "refused",
+    };
+    End { said, code, outcome }
 }
 
 impl From<Usage> for Stop {
@@ -107,25 +169,24 @@ impl From<StoreError> for Stop {
 /// A stop's one block is said on stderr, opening with the program's name,
 /// the program's help beneath a usage refusal, a halt's act beneath it
 /// where the library's rendering names none ([`act_beside`]); the exit
-/// code is 0, or the stop's.
+/// code is 0, or the one that the stop and what the run has `sent` come to
+/// ([`end_of`]).
 ///
 /// A usage refusal is said again beneath the help, the last line of all: a terminal
 /// shows the end of what was printed, and the help is longer than it.
-pub fn finish(program: Program, outcome: Result<(), Stop>) -> i32 {
-    finish_with(program.name, program.help, outcome)
+pub fn finish(program: Program, outcome: Result<(), Stop>, sent: &Sent) -> i32 {
+    finish_with(program.name, program.help, outcome, sent)
 }
 
 /// Finishes it so, a usage refusal with `help` beneath it.
-pub fn finish_with(name: &str, help: &str, outcome: Result<(), Stop>) -> i32 {
+pub fn finish_with(name: &str, help: &str, outcome: Result<(), Stop>, sent: &Sent) -> i32 {
     let (block, code) = match outcome {
         Ok(()) => return 0,
         Err(Stop::Usage(u)) => (format!("{u}\n\n{}\n{name}: {u}", help.trim_end_matches('\n')), 2),
-        Err(Stop::Halt(h)) => match act_beside(&h) {
-            Some(act) => (format!("{h}\n  act: {act}"), h.exit_code()),
-            None => (h.to_string(), h.exit_code()),
-        },
-        Err(Stop::Refusal(block)) => (block, 1),
-        Err(Stop::Ended { said, code }) => (said, code),
+        Err(stop) => {
+            let End { said, code, .. } = end_of(stop, sent);
+            (said, code)
+        }
     };
     talk(format!("{name}: {block}"));
     code
@@ -151,7 +212,7 @@ pub fn act_beside(h: &Halt) -> Option<String> {
              command again in a moment — a ceremony reads what landed before it acts again (client.md §4.4)"
                 .to_string(),
         ),
-        Halt::Refused(r) if r.status == 200 && r.code == "poisoned" => Some(POISONED_ACT.to_string()),
+        Halt::Refused(r) if r.is_halted() => Some(POISONED_ACT.to_string()),
         Halt::Refused(r) if r.status == 200 && r.code == "durability" => Some(DURABILITY_ACT.to_string()),
         _ => None,
     }
@@ -181,6 +242,10 @@ const POISONED_ACT: &str = "the board refuses every write until its daemon resta
 const DURABILITY_ACT: &str = "the write did nothing (wire.md §Rejection codes): at a full volume no write lands until room is freed \
      there, and the next one then lands by itself, no restart owed (RUNBOOK.md §1, step 5) — on a board you run, make room, never by \
      deleting, moving or truncating a file of its data directory (step 2); on another's, tell its operator; then run this again";
+
+/// The act beneath a board that was lost once the run had sent a write to it.
+const AFTER_A_WRITE: &str = "part of this act was sent to the board before it was lost, as is said below: check that a daemon serves that \
+     origin, and read what stands before the same line is typed again";
 
 /// The board a transport halt's origin came from, named for the act.
 ///
@@ -366,7 +431,7 @@ pub fn key_named(key: &KeyFacts) -> String {
 /// Returns `Line::origin`'s usage refusals.
 pub fn board_of<C>(c: &Line<C>) -> Result<Board, Usage> {
     let origin = c.origin()?;
-    Ok(Board::new(origin, PlainHttp::new()))
+    Ok(Board::new(origin, dialer()))
 }
 
 /// Returns the key store the line names.

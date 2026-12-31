@@ -75,7 +75,8 @@
 //! arm above; every other `attestation_*` token, `attestation_required` at a
 //! signed frame among them → the library's own fault;
 //! `unparseable` on a request carrying an optional member → the older-board
-//! arm; `base_superseded` → the board's refusal of a request naming NO base
+//! arm; `poisoned`, a board that has halted → the landed test, as after a lost
+//! answer, and else that halt; `base_superseded` → the board's refusal of a request naming NO base
 //! while `doc` holds a member — a shape this library never sends at the
 //! document form, where the request's base is the one `draft_base` read (a
 //! draft begun from the bare document lands as the first member's daughter,
@@ -92,7 +93,7 @@ use skep_identity::{entry_frame, BoardTerm, DocTerm};
 use crate::address::parse_address;
 use crate::board::frames;
 use crate::board::{acked_addr, acked_at, Answer, BoardHead, ChangesAnswer, ChangesQuery, Rejection, Site, T_RETRACTION};
-use crate::halt::Halt;
+use crate::halt::{Halt, HALTED};
 use crate::allow::Lines;
 use crate::leak_gate::{Out, Stopped};
 use crate::sign::sig_hex;
@@ -584,6 +585,13 @@ pub(crate) fn send_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, req
         let site = r.site().clone();
         let detail = r.detail().map(str::to_string);
         let refusal = match r.key() {
+            // The board has halted, and has judged nothing: where the publication
+            // does not show, it can stand once the board is started again, so it
+            // is never told as one that did not land.
+            HALTED => match lost(door, p, inputs, request)? {
+                Sent::NotLanded => Refusal::Other(r.refused(&v)),
+                known => return Ok(known),
+            },
             "already_published" => {
                 let Some(member) = site.addr.as_deref().and_then(parse_address) else { return Err(super::shape(&frame, &v)) };
                 match landed_with(door, p, inputs, request, Base::Member(member.clone()))? {

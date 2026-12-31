@@ -1325,10 +1325,19 @@ fn closed(during: &str) -> Halt {
 
 /// Faces a lost acknowledgement whose read-back found nothing standing.
 ///
-/// The face is the transport halt, with the read's finding and the one act
-/// — run it again, which reads first.
+/// Where the request never left, it is the transport halt. Else the face says what the
+/// read found, and that it is no proof (CLIENT-2961): the board carries out a request
+/// that it has read, whatever becomes of the connection. The one act is to run it
+/// again, which reads first.
 fn nothing_landed(dial: Halt, what: &str) -> Refusal {
-    Refusal::Halt(Halt::face(format!("the board's answer to {what} was lost, and {what} is not standing"), format!("{dial}; the record was read back from the doc 1 and is not there — the write never landed, and it was not re-sent"), "run this again: it reads what stands before it writes, so nothing is written twice"))
+    if matches!(&dial, Halt::Dial(fault) if !fault.reached()) {
+        return Refusal::Halt(dial);
+    }
+    Refusal::Halt(Halt::face(
+        format!("whether {what} stands is not known: the board's answer to it was lost"),
+        format!("{dial}; the record was looked for in the doc 1 and is not there yet, which is no proof that it will not be: a request that was on its way may still come in. It was not sent again"),
+        "run this again: it reads what stands before it writes, so nothing is written twice",
+    ))
 }
 
 /// Faces an answer without the shape the wire promises.

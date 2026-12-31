@@ -60,7 +60,7 @@ use super::{shared, MAX_DRAFT_POSITIONS};
 use crate::board::parts::{self, cut, positions, read_parts};
 use crate::board::{frames, sole_entry, ListFault, Rejection};
 use crate::dial::DialError;
-use crate::halt::{Halt, Refused};
+use crate::halt::{Halt, Refused, HALTED};
 use crate::hex;
 
 /// The most bytes of new text one edit inserts, every change of it counted.
@@ -142,7 +142,7 @@ impl Fault for Halt {
     fn may_have_landed(&self) -> bool {
         match self {
             Halt::Dial(fault) => fault.reached(),
-            Halt::Refused(refused) => refused.code == "poisoned" || (refused.status >= 500 && !(refused.is_busy() && refused.is_the_boards())),
+            Halt::Refused(refused) => refused.is_halted() || (refused.status >= 500 && !(refused.is_busy() && refused.is_the_boards())),
             Halt::Halt(_) | Halt::Blocked(_) => false,
         }
     }
@@ -814,7 +814,7 @@ fn verdict(refusal: &impl Fault) -> Option<&Value> {
 /// out under an `id` drawn fresh for the call; an answer
 /// that leaves the write possibly landed (`may_have_landed`) has the same
 /// frame asked again once; and where that settles nothing — its answer lost
-/// too, the frame refused as typed against an older state, or the caller
+/// too, the board halted, the frame refused as typed against an older state, or the caller
 /// refusing to send it — the draft's first row past `as_of` is read off the
 /// change feed, an `edit` under the caller's own key being the frame's own
 /// commit.
@@ -841,8 +841,9 @@ pub fn send_edit<C: Calls>(calls: &C, doc: &str, changes: &[Value], as_of: u64) 
     };
     // A verdict on the re-ask is the frame's — the first ask landed nothing
     // the board would not have refused it for — but one: typed against an
-    // older state, the draft moved, perhaps by the frame's own commit.
-    if let Some(verdict) = verdict(&again).filter(|verdict| verdict["code"] != "arrangement_moved") {
+    // older state, the draft moved, perhaps by the frame's own commit. And a
+    // board that has halted has given none.
+    if let Some(verdict) = verdict(&again).filter(|verdict| verdict["code"] != "arrangement_moved" && verdict["code"] != HALTED) {
         return Ok(Landing::Refused(verdict.clone()));
     }
     Ok(match own_commit(calls, doc, as_of) {

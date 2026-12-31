@@ -47,7 +47,7 @@ use super::edit::Asks;
 use super::foreseen::composed::spelled;
 use super::foreseen::{cause_of, edition_of};
 use super::whole::{whole, NotWhole};
-use super::{acked_addr, acked_at, id, not_halted, read, sealed, write, Kept, NoTitle, NotEntered, Unread, Unwritten, TRIES};
+use super::{acked_addr, acked_at, id, read, sealed, write, Kept, NoTitle, NotEntered, Unread, Unwritten, TRIES};
 use crate::address::{account_of, document_of};
 use crate::board::frames::{self, T_SEALED_FOR};
 use crate::board::{Board, Token};
@@ -618,13 +618,13 @@ impl Run<'_> {
         }
         let [_, change, project] = &file.sides;
         let unread = |what: &str| Unwritten::Unknown(format!("its answer names no {what}"));
-        let answer = write(self.board, self.token, &frames::stage(&file.own.draft, Some(&id()))).map_err(not_halted)?;
+        let answer = write(self.board, self.token, &frames::stage(&file.own.draft, Some(&id())))?;
         self.wrote = true;
         let (draft, at) = acked_addr(&answer).map(str::to_string).zip(acked_at(&answer)).ok_or_else(|| unread("address"))?;
         let spans = file.spans();
         let changes: Vec<Value> = if change.bytes.is_empty() && spans.is_empty() { Vec::new() } else { vec![frames::placed(1, change.bytes.len() as u64, &spelled(&spans))] };
         let frame = frames::set_arrangement(&draft, &changes, at, None, Some((file.versions[1], project.bytes.len() as u64)), None, Some(&id()));
-        let answer = write(self.board, self.token, &frame).map_err(not_halted)?;
+        let answer = write(self.board, self.token, &frame)?;
         let made = (draft, acked_at(&answer).ok_or_else(|| unread("position"))?);
         self.made.insert(key, made.clone());
         Ok(made)

@@ -31,7 +31,7 @@
 //! are the old ones. A refusal says that nothing was written. Where no answer came
 //! to the write, the same request goes out once more, which is said, and then the
 //! draft is read: it is told as in only where the draft reads so. Else it is said
-//! not to be known, exit 4. A line that is typed again puts nothing in twice: the
+//! not to be known, exit 3. A line that is typed again puts nothing in twice: the
 //! old words are gone, or stand more than once by the edit itself, or the draft
 //! reads as the edit leaves it, and that is said.
 

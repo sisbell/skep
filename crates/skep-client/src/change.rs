@@ -82,7 +82,7 @@ use crate::board::frames::{self, Content, T_STAGES_FOR, T_WORKS_ON};
 use crate::board::frames::MAX_WIRE_LIST;
 use crate::board::{acked_addr, acked_at, send_write, Answer, Board, Rejection, Token};
 use crate::derive::{agent_space_of, hirer_of};
-use crate::halt::Halt;
+use crate::halt::{Halt, HALTED};
 use crate::hex;
 use crate::meta::{self, own_document, End, Form, FormFault};
 use crate::publication::StoredIspan;
@@ -399,22 +399,12 @@ impl Kept {
             stretches = vec![(1, self.document.files.len() as u64 + 1, values)];
         }
         let changes: Vec<Value> = stretches.iter().map(|(at, width, values)| frames::minted_atoms(*at, *width, values)).collect();
-        let answer = write(board, token, &frames::edit(&self.address, &changes, self.as_of, Some(&id()))).map_err(|unwritten| match not_halted(unwritten) {
+        let answer = write(board, token, &frames::edit(&self.address, &changes, self.as_of, Some(&id()))).map_err(|unwritten| match unwritten {
             Unwritten::Refused(rejection, _) if rejection.code() == "arrangement_moved" => NotEntered::Moved,
             unwritten => NotEntered::Unwritten(unwritten),
         })?;
         let as_of = acked_at(&answer).ok_or_else(|| NotEntered::Unwritten(Unwritten::Unknown("its answer names no position".to_string())))?;
         Ok(Kept { address: self.address.clone(), as_of, document: next })
-    }
-}
-
-/// Takes the answer of a board that has halted for no refusal: what it was sent may stand
-/// once it is started again.
-#[cfg(feature = "merge")]
-fn not_halted(unwritten: Unwritten) -> Unwritten {
-    match unwritten {
-        Unwritten::Refused(rejection, _) if rejection.code() == "poisoned" => Unwritten::Unknown("the board has halted (`poisoned`): it takes no write until whoever runs it starts it again, and what it was sent before may stand then".to_string()),
-        unwritten => unwritten,
     }
 }
 
@@ -803,6 +793,8 @@ fn write(board: &Board, token: &Token, frame: &Value) -> Result<Value, Unwritten
             None => Ok(answer),
             // It may be typed against the state before its own first asking.
             Some(rejection) if taken && rejection.code() == "arrangement_moved" => Err(Unwritten::Unknown("no answer came, and asked again the board says that the draft has changed".to_string())),
+            // It has refused nothing: what it was sent may stand once it is started again.
+            Some(rejection) if rejection.code() == HALTED => Err(Unwritten::Unknown("the board has halted (`poisoned`): it takes no write until whoever runs it starts it again, and what it was sent before may stand then".to_string())),
             Some(rejection) => {
                 let halt = rejection.refused(&answer);
                 Err(Unwritten::Refused(rejection, halt))

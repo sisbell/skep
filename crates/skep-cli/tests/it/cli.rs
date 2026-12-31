@@ -146,17 +146,17 @@ fn a_non_canonical_board_exits_2_before_any_socket_and_a_dead_one_exits_4() {
 
 /// A RETRY-CLASS REFUSAL NAMES THE RETRY AS ITS ACT (wire.md §HTTP status
 /// codes: a `503` other than `index_failed` took nothing, "retry
-/// shortly"): the board's busy answer is exit 1, its token verbatim, the act
+/// shortly"): the board has refused nothing, so it is exit 3, its token verbatim, the act
 /// beneath it the person's own run again — never the client's retry
 /// (AUTH-5.66); `index_failed`, the one 503 no retry clears, names none.
 #[test]
 fn a_busy_board_s_refusal_names_the_retry_as_its_act() {
     let r = skep(&["health", "--board", &canned(503, br#"{"error":"write_busy","op":"insert"}"#)], &[], None);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.err.contains("the board refused: write_busy (op insert) (HTTP 503)\n  act: the board was busy and took nothing of this request"), "{}", r.err);
+    assert_eq!(r.code, 3, "{r:?}");
+    assert!(r.err.contains("the board is busy: write_busy (op insert) (HTTP 503)\n  act: the board was busy and took nothing of this request"), "{}", r.err);
     let r = skep(&["health", "--board", &canned(503, br#"{"error":"index_failed"}"#)], &[], None);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.err.contains("the board refused: index_failed (HTTP 503)") && !r.err.contains("act:"), "{}", r.err);
+    assert_eq!(r.code, 4, "{r:?}");
+    assert!(r.err.contains("the board failed on the request: index_failed (HTTP 503)") && !r.err.contains("act:"), "{}", r.err);
 }
 
 /// A WRITE REFUSED FOR THE BOARD'S OWN STATE NAMES THE ACT THAT CLEARS IT
@@ -166,9 +166,9 @@ fn a_busy_board_s_refusal_names_the_retry_as_its_act() {
 /// barrier. Its truncation repairing it, the write is refused `durability`,
 /// exit 1, its act the room and no restart, and the next `bind` lands it by
 /// itself. The repair failing too, the kernel halts and the write is
-/// refused `poisoned`, its act the restart with room before it; `skep
+/// answered `poisoned`, exit 3 since it may stand after a restart, its act the restart with room before it; `skep
 /// health` says the halt on stderr, where the mode alone reads a healthy
-/// board; and a second `bind` meets the same refusal — it stands until a
+/// board; and a second `bind` meets the same — it stands until a
 /// restart.
 #[test]
 fn a_write_refused_poisoned_or_durability_names_the_act_that_clears_it() {
@@ -206,9 +206,9 @@ fn a_write_refused_poisoned_or_durability_names_the_act_that_clears_it() {
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalBarrier, ErrorKind::StorageFull);
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalRepair, ErrorKind::StorageFull);
     let r = skep(&bind, &[], None);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(
-        r.err.contains("the board refused: poisoned (op delegate)\n  act: the board refuses every write until its daemon restarts")
+        r.err.contains("the board has halted its writes: poisoned (op delegate)\n  act: the board refuses every write until its daemon restarts")
             && r.err.contains("make room BEFORE the restart"),
         "the refusal and its act: {}",
         r.err
@@ -217,8 +217,8 @@ fn a_write_refused_poisoned_or_durability_names_the_act_that_clears_it() {
     assert_eq!(r.code, 0, "{r:?}");
     assert!(r.err.contains(&format!("writes HALTED at {board}: every write is refused `poisoned` until the daemon restarts")), "the halt said beside the mode: {}", r.err);
     let r = skep(&bind, &[], None);
-    assert_eq!(r.code, 1, "the halt stands until a restart: {r:?}");
-    assert!(r.err.contains("the board refused: poisoned (op delegate)"), "{}", r.err);
+    assert_eq!(r.code, 3, "the halt stands until a restart: {r:?}");
+    assert!(r.err.contains("the board has halted its writes: poisoned (op delegate)"), "{}", r.err);
 }
 
 /// NO PRINCIPAL CHOSEN NAMES THE STORE AND THE ORIGIN (§3.5's one-binding

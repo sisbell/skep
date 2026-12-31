@@ -32,7 +32,7 @@
 //! a first edit among it (`in_change`). A refusal
 //! says that nothing was written, and ends 1 where it is the board's and 3 where it is
 //! skep's. Where the last write got no answer and the look for it does not find it,
-//! whether the change stands is said not to be known: exit 4.
+//! whether the change stands is said not to be known: exit 3.
 
 use serde_json::{json, Value};
 use skep_client::board::Token;
@@ -373,7 +373,7 @@ fn stopped_at(reading: &Reading, stopped: Stopped) -> Unread {
         ))
         .knowing(json!({"change": address, "outcome": "not_known"}));
     }
-    let stands = if left { "What was written before is private, is listed nowhere and leads nowhere" } else { "Nothing was written" };
+    let stands = if matches!(why, Unwritten::Unknown(_)) { "What that write may have left is private, is listed nowhere and leads nowhere" } else if left { "What was written before is private, is listed nowhere and leads nowhere" } else { "Nothing was written" };
     let again = format!("{UNDONE}. {stands}. The same line can be typed again.");
     match why {
         Unwritten::Refused(rejection, _) => Unread::by_the_board(format!("the board refused a write ({}{}): {again}", named(rejection.code().as_bytes()), rejection.detail().map(|detail| format!(", {}", named(clipped(detail).as_bytes()))).unwrap_or_default())),

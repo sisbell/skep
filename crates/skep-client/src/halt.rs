@@ -97,6 +97,12 @@ pub struct Refused {
     pub body: Value,
 }
 
+/// The code by which a board says that it has halted its writes.
+///
+/// It is no refusal: the write at which the board halted can stand once it is started
+/// again (SOURCE-CLIENT-1270).
+pub const HALTED: &str = "poisoned";
+
 /// The code of a refusal that names none.
 pub(crate) const UNNAMED: &str = "http_error";
 
@@ -113,6 +119,11 @@ impl Refused {
     /// what the board did.
     pub fn is_the_boards(&self) -> bool {
         self.code != UNNAMED
+    }
+
+    /// Returns whether it says that the board has halted ([`HALTED`]).
+    pub fn is_halted(&self) -> bool {
+        self.status == 200 && self.code == HALTED
     }
 
     /// Returns the token in the `code:detail` convention.
@@ -201,10 +212,18 @@ impl Halt {
     /// Returns §2.3's exit code for this member of the family.
     ///
     /// The code is 3 for a halt and for the block, 1 for the board's
-    /// refusal, 4 for transport.
+    /// refusal, 4 for transport. A board that has halted, or is busy, has refused
+    /// nothing, which is 3; and neither has one that failed on the request, or whose
+    /// answer is another's between the two, which is no answer, 4 (CLIENT-2230,
+    /// CLIENT-2233). It is the code of this one stop: what a run had sent before it
+    /// is [`Sent::status`](crate::sent::Sent::status)'s to say.
     pub fn exit_code(&self) -> i32 {
         match self {
             Halt::Halt(_) | Halt::Blocked(_) => 3,
+            Halt::Refused(refused) if refused.is_halted() => 3,
+            Halt::Refused(refused) if !refused.is_the_boards() => 4,
+            Halt::Refused(refused) if refused.is_busy() => 3,
+            Halt::Refused(refused) if refused.status >= 500 => 4,
             Halt::Refused(_) => 1,
             Halt::Dial(_) => 4,
         }
@@ -224,7 +243,15 @@ impl fmt::Display for Face {
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the board refused: {}", self.token())?;
+        // What is no refusal of the board's is not called one.
+        let what = match self {
+            _ if self.is_halted() => "the board has halted its writes",
+            _ if !self.is_the_boards() => "what answered is no answer of a board's",
+            _ if self.is_busy() => "the board is busy",
+            _ if self.status >= 500 => "the board failed on the request",
+            _ => "the board refused",
+        };
+        write!(f, "{what}: {}", self.token())?;
         if let Some(op) = &self.op {
             write!(f, " (op {op})")?;
         }

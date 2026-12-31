@@ -97,7 +97,9 @@
 //! state of its project, written out there and handed in; a place where both sides met, as it
 //! is shown and as each command then speaks of it; the way back by its printed line, at once
 //! and after an edit that the change counts or does not; and a move that is stopped at each
-//! of its writes, or that a second program edits into; `tidy` reads the crate's own source for the
+//! of its writes, or that a second program edits into; `ending` breaks the connection at
+//! every request of each command that writes, one after the other, and halts the board at
+//! every write: how the run then ends is held to what the board has; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
 mod allow;
@@ -110,6 +112,7 @@ mod console;
 mod deposit;
 mod dev;
 mod editing;
+mod ending;
 mod export;
 mod handing_in;
 mod hint;

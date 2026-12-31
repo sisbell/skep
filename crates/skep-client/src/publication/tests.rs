@@ -4978,6 +4978,21 @@ fn a_lost_acknowledgment_is_read_back_from_the_records_and_never_re_sent() {
     assert_eq!(dialer.frames("publish").len(), 2, "the one re-ask, then the read");
 }
 
+/// A BOARD THAT HAS HALTED has refused nothing: the publication is looked for, and where
+/// it does not show it is told by the halt, never as one that did not land.
+#[test]
+fn a_halted_boards_answer_is_never_a_publication_that_did_not_land() {
+    let (world, _) = World::base();
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
+    dialer.world().refuse_next = Some(json!({"resp": "rejected", "code": "poisoned", "disposition": "halt", "op": "publish"}));
+    dialer.clear();
+    let sent = send(&p, &inputs(), &mut request).unwrap();
+    assert!(matches!(&sent, Sent::Refused(Refusal::Other(crate::halt::Halt::Refused(refused))) if refused.is_halted()), "{sent:?}");
+    assert_eq!(dialer.frames("publish").len(), 1, "it is not sent again");
+    assert!(dialer.ops().last().is_some_and(|op| !op.contains("publish")), "it is looked for: {:?}", dialer.ops());
+}
+
 /// THE LANDED TEST's three answers at a member that holds the ispans: pass;
 /// a copy missing — another's commit with fewer sets on; a mark still
 /// standing — another's commit without this request's take-offs; and the

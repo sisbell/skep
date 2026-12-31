@@ -33,7 +33,7 @@
 //! it is open — every window part of the
 //! merged text answered by name first (`--window`, `--leave-out`,
 //! `--keep-private`), this command answering none for the person: with a
-//! part unanswered it publishes nothing and refuses, exit 1, every part and
+//! part unanswered it publishes nothing and refuses, exit 3, every part and
 //! the answers it admits said (`owed_block`; the merge record's §1.5
 //! and §6) — and a `--draft` side's own words taken from the draft in the
 //! same commit, so it reads them as published, words a record already names
@@ -45,8 +45,9 @@
 //! nothing (`stopped_at_secrets`) —
 //! and where the head already holds the merged list and the daughter a claim
 //! of the merger's own already names, as at a run made again with no
-//! `--head` after the version landed, it publishes nothing and refuses
-//! `head_holds`, exit 1, no second version identical to the head minted; a
+//! `--head` after the version landed, it publishes nothing, says so, and
+//! ends 0, the report's `outcome` `unchanged`, no second version identical
+//! to the head minted; a
 //! stop after the composition at `--publish` says the run that finds a
 //! version the shot may have landed, `--head` naming the head this merge was
 //! composed on; with `--into` it sets a draft's whole text to the merged list
@@ -76,13 +77,13 @@
 //! that is as it was — and where the merge landed in a draft of
 //! the merger's that no record of theirs names — a landing cut off before
 //! its record — lands nothing and stages nothing, refused `landing_begun`
-//! naming the draft, exit 1, for `--into` that draft in place of `--new` to
+//! naming the draft, exit 3, for `--into` that draft in place of `--new` to
 //! land it with its record, or `--undo` it; and the report then carries the
 //! landing, naming a newer version published since where the board tells
 //! one. `--journal`
 //! names the merge journal (decision 7), `--kind` the record kind's type
 //! address (decision 9's row is interim and unpinned, so the caller names
-//! it). The board's refusal is exit 1; a halt, and a merge stopped at an open
+//! it). The board's refusal is exit 1; a refusal of the library's own, a halt, and a merge stopped at an open
 //! gap or at a choice that is not taken, exit 3 (SOURCE-CLIENT-1273). A `withheld` refusal —
 //! a document the merger may not read; a window onto one in the text the
 //! composition reads, under every switch, to tell whether two sides'
@@ -131,7 +132,7 @@
 //! written: one the merger may not read, one the board does not register or
 //! another account's as the library's halt naming the journal and the
 //! check it fails, exit 3; a published one as the board's refusal under
-//! `published_target`, exit 1 — "⟨J⟩ is published, and a merge record is
+//! `published_target`, exit 3 — "⟨J⟩ is published, and a merge record is
 //! kept only in a private document — nothing was merged and nothing was
 //! written. Name a private document of yours with --journal, or leave
 //! --journal out to use your private journal.", the take-backs saying
@@ -161,8 +162,9 @@
 //! replacing record's link and the case, the undo's with the base restored
 //! and the marker the draft carries again — null on a draft with no
 //! recorded base whatever its rows leave standing, which the talk alone
-//! names; where there is nothing to undo or take out the library's reason
-//! is the refusal, exit 1, and nothing was sent — an inherited marker's
+//! names. An undo of what was taken back before writes nothing, says so and
+//! ends 0; else where there is nothing to undo or take out the library's reason
+//! is the refusal, exit 3, and nothing was sent — an inherited marker's
 //! said naming `--withdraw`, which takes it out, and a withdrawal's of a
 //! draft carrying no marker naming `--undo`, which takes back a landing in
 //! a draft with no recorded base, a draft that never carries one.
@@ -266,7 +268,7 @@ use skep_client::address::parse_address;
 use skep_client::board::{Board, MergeMarker, Scope, Token};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
-use skep_client::halt::{Halt, Refused};
+use skep_client::halt::Halt;
 use skep_client::leak_gate::{checked_json, OwnSecrets, Said};
 use skep_client::merge::gate::{self, Came, Open};
 use skep_client::merge::settle::{is_the_head, Reading, Recorded, State};
@@ -283,10 +285,7 @@ use skep_client::sheet::render_inert;
 use skep_client::sign::Signer;
 use skep_client::store::{KeySelector, KeyStore, Purpose};
 
-use super::{
-    board_of, data_verbatim, has_terminal, journal_published, key_named, principal_or_bound,
-    refused, say_checked, select_key, store_of, talk, Step, Stop,
-};
+use super::{board_of, closed, data_verbatim, has_terminal, journal_published, key_named, principal_or_bound, refused, refused_under, say_checked, select_key, store_of, talk, Step, Stop};
 use crate::args::{CommandLine, Usage};
 
 mod gaps;
@@ -385,15 +384,8 @@ pub fn merge(c: &CommandLine) -> Result<(), Stop> {
     let typed = Typed::of(c, &board, principal, &asked.kind);
     let outcome = run(&board, &session, &*signer, &own, &asked, &typed, &by);
     // The session is closed on every exit (`skep session` alone leaves its
-    // open, on purpose); a close the board refuses speaks only where the
-    // run itself passed — the run's own stop is the one that matters.
-    match session.close() {
-        Ok(_) => outcome,
-        Err(h) => {
-            outcome?;
-            Err(h.into())
-        }
-    }
+    // open, on purpose).
+    closed(session, outcome)
 }
 
 /// Runs the act under the session: the head, the composition and the
@@ -422,8 +414,15 @@ fn run(
         let report = match &asked.act {
             Act::Undo(draft) => {
                 talk(format!("taking the merge back out of {draft} at {}", board.dialed()));
-                let undone = undo(board, merger, draft, &asked.kind, None, asked.journal.as_ref())
-                    .map_err(|r| refused_taking_out(draft, r, Step::Undo))?;
+                let undone = match undo(board, merger, draft, &asked.kind, None, asked.journal.as_ref()) {
+                    // It was done before: there is nothing to do.
+                    Err(done @ Refusal::NothingToUndo { why: NoUndo::TakenBack, .. }) => {
+                        talk(done.to_string());
+                        let unchanged = json!({"act": "undo", "draft": draft.to_string(), "outcome": "unchanged"});
+                        return Ok(data_verbatim(unchanged.to_string().as_bytes())?);
+                    }
+                    undone => undone.map_err(|r| refused_taking_out(draft, r, Step::Undo))?,
+                };
                 // A draft with no recorded base carries no marker: the landing
                 // its rows leave standing is read after the undo, a refusal of
                 // that read stopping nothing, the undo standing (skep #914).
@@ -649,7 +648,17 @@ fn run(
             Land::Publish(answers) => Landing::Shot { merger, draft: None, answers: (**answers).clone(), journal },
             Land::Into(_) | Land::New => Landing::Draft { merger, into, journal },
         };
-        let landed = land(board, &merged, landing).map_err(|r| {
+        let landed = match land(board, &merged, landing) {
+            // Every word of the merge is public already: there is nothing to do.
+            Err(Refusal::HeadHolds { head }) => {
+                talk(head_holds(&head, !given.is_empty()));
+                report["landed"] = Value::Null;
+                report["outcome"] = json!("unchanged");
+                return Ok(data_verbatim(report.to_string().as_bytes())?);
+            }
+            landed => landed,
+        };
+        let landed = landed.map_err(|r| {
             if matches!(r, Refusal::Halt(_) | Refusal::SessionEnded(_)) {
                 talk(&way_on);
             }
@@ -658,7 +667,7 @@ fn run(
                 // never asked, and the parts' words are this command's to
                 // say (SP-10).
                 Refusal::WindowPartsOwed { parts, misfits, given } => {
-                    Stop::Refusal(owed_block(&merged, &parts, &misfits, &given))
+                    Stop::Ended { said: owed_block(&merged, &parts, &misfits, &given), code: 3 }
                 }
                 // A side of this merge brings a gap of its own.
                 Refusal::UnsettledGaps { brought, .. } if !brought.is_empty() => match stopped_at_a_side(&telling, &merged, &brought, typed) {
@@ -1220,19 +1229,13 @@ fn side_named(side: &Side, base: Option<&Address>) -> String {
     }
 }
 
-/// Returns the board's refusal under `code`, its detail `detail`.
+/// Returns the refusal under `code`, its detail `detail`.
 ///
-/// It is the stop [`refused`] makes of a typed refusal, §2.3's exit 1, its
+/// It is the stop [`refused`] makes of a typed refusal ([`refused_under`]), its
 /// detail in this command's own words where the library's would name an
 /// act this command has none of (SP-10).
 fn said(code: &str, detail: String) -> Stop {
-    Stop::Halt(Halt::Refused(Refused {
-        status: 200,
-        code: code.to_string(),
-        detail: Some(detail),
-        op: None,
-        body: Value::Null,
-    }))
+    refused_under(code, detail)
 }
 
 /// Returns the stop of a merge that would publish something of a change that is not
@@ -1253,7 +1256,7 @@ fn of_a_change(r: Refusal, answers: &Answers) -> Stop {
     }
 }
 
-/// Returns the stop a landing's refusal comes to (§2.3's exit 1).
+/// Returns the stop a landing's refusal comes to.
 ///
 /// It is [`refused`]'s, but three refusals whose library words name acts
 /// this command has none of — a `resume`, a draft discarded, a fork made
@@ -1293,21 +1296,12 @@ fn refused_landing(r: Refusal, step: Step, resolved: bool) -> Stop {
         );
     }
     match r {
-        // The merger chose, by a report of this very head, what the head has.
-        Refusal::HeadHolds { head } if resolved => said("head_holds", format!("by the choices of this line the page stays as it is: {head} reads so already — nothing was published, and there is nothing to publish; what was merged in stands where it is")),
         Refusal::LandingBegun { draft, position } => said(
             "landing_begun",
             format!(
                 "this merge already landed in {draft} at position {position}, and its record is not written — nothing was staged or written now, so the merge does not land twice; to keep it, run this again with --into {draft} in place of --new, which lands the merged list there again and writes its record, replacing any edit made in {draft} since; to give it up, --undo {draft} puts {draft} back as it stood before the merge (refused where it was edited since), or, where {draft} records a base, --withdraw {draft} takes the merge out and keeps the words"
             ),
         ),
-        Refusal::HeadHolds { head } => {
-            let earlier = version_before(&head).map(|before| format!("; where an earlier run of this merge published {head} and its record is not written, run this again with --head {before}, the head that run composed on: it finds {head} and writes its record, publishing nothing")).unwrap_or_default();
-            said(
-                "head_holds",
-                format!("{head} already holds this merge, and the merge supersedes no daughter left: publishing it would mint a version identical to {head} — nothing was published{earlier}"),
-            )
-        }
         Refusal::ForkBaseMoved { fork, source, head } => said(
             "fork_base_moved",
             format!(
@@ -1316,6 +1310,17 @@ fn refused_landing(r: Refusal, step: Step, resolved: bool) -> Stop {
         ),
         other => refused(other, step),
     }
+}
+
+/// Says that the head `head` holds the merge already, so that there is nothing to
+/// publish: by the choices of this line where it `resolved` a gap, which the merger made
+/// by a report of this very head.
+fn head_holds(head: &Address, resolved: bool) -> String {
+    if resolved {
+        return format!("by the choices of this line the page stays as it is: {head} reads so already — nothing was published, and there is nothing to publish; what was merged in stands where it is");
+    }
+    let earlier = version_before(head).map(|before| format!("; where an earlier run of this merge published {head} and its record is not written, run this again with --head {before}, the head that run composed on: it finds {head} and writes its record, publishing nothing")).unwrap_or_default();
+    format!("{head} already holds this merge, and the merge supersedes no daughter left: publishing it would mint a version identical to {head} — nothing was published{earlier}")
 }
 
 /// Returns the trunk member before the trunk member `member`: its version
@@ -1327,7 +1332,7 @@ fn version_before(member: &Address) -> Option<String> {
     Some(format!("{doc}.{}", version - 1))
 }
 
-/// Returns the stop a take-back's refusal comes to (§2.3's exit 1).
+/// Returns the stop a take-back's refusal comes to.
 ///
 /// It is [`refused`]'s, but a pre-landing position the board has reclaimed
 /// — `history_reclaimed` at the undo's read of the state before the merge —
@@ -1362,7 +1367,7 @@ fn refused_taking_out(draft: &Address, r: Refusal, step: Step) -> Stop {
     }
 }
 
-/// Returns the stop a withdrawal's undo's refusal comes to (§2.3's exit 1).
+/// Returns the stop a withdrawal's undo's refusal comes to.
 ///
 /// It is [`refused`]'s at [`Step::Undo`], but a position the board has
 /// reclaimed — `history_reclaimed` at the read of the draft at the
@@ -1371,16 +1376,13 @@ fn refused_taking_out(draft: &Address, r: Refusal, step: Step) -> Stop {
 /// sent (skep #870).
 fn refused_unwithdrawing(draft: &Address, withdrawal: u64, r: Refusal) -> Stop {
     match r {
-        Refusal::HistoryReclaimed { at, floor } => Stop::Halt(Halt::Refused(Refused {
-            status: 200,
-            code: "history_reclaimed".to_string(),
-            detail: Some(format!(
+        Refusal::HistoryReclaimed { at, floor } => said(
+            "history_reclaimed",
+            format!(
                 "the state before the withdrawal at position {withdrawal} is no longer on this board: {draft} as of position {at} is reclaimed{} — nothing was sent; the merge stays out of the draft, its words kept",
                 floor.map(|f| format!(" (the oldest position it answers is {f})")).unwrap_or_default()
-            )),
-            op: None,
-            body: Value::Null,
-        })),
+            ),
+        ),
         other => refused(other, Step::Undo),
     }
 }

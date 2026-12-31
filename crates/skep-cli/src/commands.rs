@@ -143,6 +143,7 @@ use std::path::Path;
 use serde_json::Value;
 use skep_address::Address;
 use skep_client::board::Board;
+use skep_client::ceremony::handshake::Session;
 use skep_client::derive::records::{compare_whole_set, credential_records, Difference, Held};
 use skep_client::derive::{principal_of, Walk};
 use skep_client::halt::{Halt, Refused};
@@ -154,8 +155,8 @@ use skep_identity::{Fingerprint, LabelError, PublicKey, MAX_RECORD_BYTES};
 
 use crate::args::{help_of, Command, CommandLine, HELP};
 use crate::shared::{
-    self, act_beside, board_of, clipped, data, data_verbatim, key_named, principal_or_bound,
-    require_no_key_file, select_key, store_of, Program, Stop,
+    self, act_beside, board_of, clipped, data, data_verbatim, dialer, end_of, key_named, principal_or_bound,
+    require_no_key_file, select_key, sent, store_of, End, Program, Stop,
 };
 use crate::terminal::{has_terminal, talk};
 
@@ -170,13 +171,39 @@ const SKEP: Program = Program { name: "skep", help: HELP };
 /// A stop's one block is said on stderr, and the exit code answered — 0,
 /// or the stop's.
 pub fn finish(outcome: Result<(), Stop>) -> i32 {
-    shared::finish(SKEP, outcome)
+    shared::finish(SKEP, outcome, shared::sent())
 }
 
 /// Finishes the outcome of `command` so: a usage refusal has that command's own help
 /// beneath it, and no other's.
 pub fn finish_of(command: Command, outcome: Result<(), Stop>) -> i32 {
-    shared::finish_with(SKEP.name, &help_of(command), outcome)
+    shared::finish_with(SKEP.name, &help_of(command), outcome, shared::sent())
+}
+
+/// Closes the session that a command opened for its act, and returns the act's outcome.
+///
+/// The close is no part of the act, so one that fails changes no exit (CLIENT-2228): by
+/// another a script would take an act that stands for one that was never done. It is
+/// said where nothing else is.
+fn closed(session: Session<'_>, outcome: Result<(), Stop>) -> Result<(), Stop> {
+    if let (Err(halt), Ok(())) = (session.close(), &outcome) {
+        talk(format!("the session that this run opened could not be closed ({}): what it did is done all the same", halt.in_a_line()));
+    }
+    outcome
+}
+
+/// Returns the stop of an act that the library refused under `code`, in the words of
+/// `detail`.
+///
+/// It is the board's refusal, exit 1, where the board gave that code in this run. Else
+/// this client refused it by what it had read, the board having refused nothing, and it
+/// ends 3 (SOURCE-CLIENT-1273).
+fn refused_under(code: &str, detail: String) -> Stop {
+    if sent().board_said(code) {
+        return Stop::Halt(Halt::Refused(Refused { status: 200, code: code.to_string(), detail: Some(detail), op: None, body: Value::Null }));
+    }
+    let and_what_stands = sent().lines().into_iter().map(|line| format!("\n  {line}")).collect::<String>();
+    Stop::Ended { said: format!("refused: {code}:{detail}{and_what_stands}"), code: 3 }
 }
 
 /// Prints `HELP` on stdout for `--help`, the data the run asked for.
@@ -640,11 +667,12 @@ fn say_checked(said: Option<&Said>) {
     said.into_iter().flat_map(Said::told).for_each(talk);
 }
 
-/// Returns the stop a merge library refusal comes to (§2.3's exit 1).
+/// Returns the stop a merge library refusal comes to.
 ///
-/// The exit is "the board refused": a halt the library faced keeps its own
-/// code; every typed refusal is the board's verdict under the wire code the
-/// refusal is named for, its detail the refusal's own words — the side
+/// A halt the library faced keeps its own code; every typed refusal is told
+/// under the wire code it is named for, as the board's, exit 1, where the board
+/// gave that code, and else as this client's own, exit 3 ([`refused_under`]),
+/// its detail the refusal's own words — the side
 /// whose base cannot be read, a fork of the document owner's own account,
 /// whose draft is the draft side (`fork_of_owner`), the second draft, a
 /// side begun before the document's first version on a board serving no
@@ -751,13 +779,7 @@ fn refused(r: Refusal, step: Step) -> Stop {
                 }
                 _ => other.to_string(),
             };
-            Stop::Halt(Halt::Refused(Refused {
-                status: 200,
-                code: code.to_string(),
-                detail: Some(detail),
-                op: None,
-                body: Value::Null,
-            }))
+            refused_under(code, detail)
         }
     }
 }

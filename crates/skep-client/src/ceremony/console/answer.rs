@@ -820,7 +820,7 @@ fn run_approval(console: &Console<'_>, person: &mut dyn Person, session: &Sessio
                 }
                 Err(other) => {
                     let h = Halt::from(other);
-                    return Err(Halt::face(format!("the node account {account} is delegated and its first key record was not written: {h}"), "the approval stopped between its `delegate` and its genesis", resume));
+                    return Err(Halt::face(format!("the node account {account} is delegated, and the approval stopped at its first key record: {h}"), "the approval stopped behind its `delegate`, and whether its genesis stands is read by the next run", resume));
                 }
             };
             say(person, "REG-4.95 step 2", format!("the first key record of {account} is written in {}: the request's node enrolment, verbatim, under this console's hand", door.home));

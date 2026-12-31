@@ -1,5 +1,13 @@
 use super::*;
 
+/// The code and the detail of a refusal that skep makes itself: the board gave no such
+/// code in this process, so it ends 3 and is not told as the board's.
+fn own_refusal(stop: Stop) -> (String, String) {
+    let Stop::Ended { said, code: 3 } = stop else { panic!("a refusal of skep's own: {stop:?}") };
+    let (code, detail) = said.strip_prefix("refused: ").and_then(|said| said.split_once(':')).unwrap_or_else(|| panic!("{said}"));
+    (code.to_string(), detail.to_string())
+}
+
 /// `retire`'s door, as `commands/retire.rs` names it.
 const RETIRE: Door = Door { form: "retire", moments: "the preview's typed confirmation" };
 
@@ -59,7 +67,7 @@ fn the_commands_own_stops_finish_with_their_exit_codes() {
 ///
 /// The library's `SessionEnded` comes to its face itself — the step the
 /// death signal met, its cause, the way on — exit 3, at every step: never
-/// the board's refusal, exit 1, and never with a step's words of what was
+/// the board's refusal, exit 3, and never with a step's words of what was
 /// not done beside it, which a landing that stands makes false.
 #[test]
 fn a_merges_session_end_keeps_its_face_and_finishes_with_exit_three() {
@@ -75,30 +83,30 @@ fn a_merges_session_end_keeps_its_face_and_finishes_with_exit_three() {
     assert_eq!(finish(Err(refused(Refusal::SessionEnded(face), Step::Publish))), 3);
 }
 
-/// Checks that a published journal is the board's refusal in the
+/// Checks that a published journal is a refusal in the
 /// command's words.
 ///
-/// The refusal is exit 1 under `published_target` at every step a
+/// The refusal is exit 3 under `published_target` at every step a
 /// journal is checked at, its detail the journal and why it takes no
 /// record, what the step left undone, and the two ways on — never the
 /// library's own fault.
 #[test]
-fn a_published_journal_is_the_boards_refusal_in_the_commands_words() {
+fn a_published_journal_is_a_refusal_in_the_commands_words() {
     let journal = skep_client::address::parse_address("1.0.1.0.1").expect("an address");
     let steps = [(Step::Publish, "nothing was merged"), (Step::Draft, "nothing was merged"), (Step::Undo, "nothing was taken back"), (Step::Withdraw, "nothing was taken out")];
     for (step, undone) in steps {
-        let Stop::Halt(Halt::Refused(r)) = refused(Refusal::PublishedJournal { journal: journal.clone() }, step) else { panic!("the board's refusal") };
-        assert_eq!(r.code, "published_target");
+        let (code, detail) = own_refusal(refused(Refusal::PublishedJournal { journal: journal.clone() }, step));
+        assert_eq!(code, "published_target");
         assert_eq!(
-            r.detail.as_deref(),
-            Some(format!("1.0.1.0.1 is published, and a merge record is kept only in a private document — {undone} and nothing was written. Name a private document of yours with --journal, or leave --journal out to use your private journal.").as_str())
+            detail,
+            format!("1.0.1.0.1 is published, and a merge record is kept only in a private document — {undone} and nothing was written. Name a private document of yours with --journal, or leave --journal out to use your private journal.")
         );
-        assert_eq!(finish(Err(refused(Refusal::PublishedJournal { journal: journal.clone() }, step))), 1);
+        assert_eq!(finish(Err(refused(Refusal::PublishedJournal { journal: journal.clone() }, step))), 3);
     }
 }
 
-/// Checks that a shot the check for secrets stopped ends 3, and that a moved
-/// head ends 1 as every verdict of the board's does.
+/// Checks that a shot the check for secrets stopped ends 3, and so does a moved
+/// head that the board itself told nothing of.
 ///
 /// The lines are the library's, each match by its kind and its place, and no
 /// code of the board's among them: it was sent nothing.
@@ -115,33 +123,33 @@ fn a_shot_the_check_for_secrets_stops_ends_three() {
     }
     assert_eq!(finish(Err(refused(Refusal::LeakGate(stopped), Step::Publish))), 3);
     let moved = Refusal::SupersedeRefused { index: 0, cause: SupersedeCause::HeadMoved { head: None } };
-    assert_eq!(finish(Err(refused(moved, Step::Publish))), 1);
+    assert_eq!(finish(Err(refused(moved, Step::Publish))), 3);
 }
 
-/// Checks that a shot too large for one request is the board's refusal
-/// `payload_too_large`, exit 1, its detail the library's words naming
+/// Checks that a shot too large for one request is a refusal
+/// `payload_too_large`, exit 3, its detail the library's words naming
 /// the body's size and the most — never a halt of this library's own.
 #[test]
 fn a_shot_too_large_for_one_request_is_payload_too_large() {
     let refusal = Refusal::BodyOverBudget { bytes: 9 << 20, budget: 8 << 20 };
     let words = refusal.to_string();
-    let Stop::Halt(Halt::Refused(r)) = refused(refusal.clone(), Step::Publish) else { panic!("the board's refusal") };
-    assert_eq!((r.code.as_str(), r.detail.as_deref()), ("payload_too_large", Some(words.as_str())));
+    let (code, detail) = own_refusal(refused(refusal.clone(), Step::Publish));
+    assert_eq!((code.as_str(), detail), ("payload_too_large", words.clone()));
     assert!(words.contains("9437184 bytes") && words.contains("8388608"), "{words}");
-    assert_eq!(finish(Err(refused(refusal, Step::Publish))), 1);
+    assert_eq!(finish(Err(refused(refusal, Step::Publish))), 3);
 }
 
 /// Checks that the refusals of a side and of its line of recorded bases
-/// are the board's refusals under their own codes (skep #1113, #1107).
+/// are refusals under their own codes (skep #1113, #1107).
 ///
 /// A fork of the document owner's own account is `fork_of_owner`, a hop
 /// the board records no base for `hop_unrecorded`, a named base the
 /// recorded bases do not derive `base_disagrees`, and a side begun
 /// before the document's first version on a board serving no count of
-/// its words before it `bare_source`, each exit 1, its detail the
+/// its words before it `bare_source`, each exit 3, its detail the
 /// library's own words.
 #[test]
-fn the_refusals_of_a_sides_line_are_the_boards_under_their_own_codes() {
+fn the_refusals_of_a_sides_line_are_told_under_their_own_codes() {
     let a = |text: &str| skep_client::address::parse_address(text).expect("an address");
     let side = skep_client::merge::Side::Member(a("1.0.1.0.64.1.1"));
     for (refusal, code) in [
@@ -151,20 +159,20 @@ fn the_refusals_of_a_sides_line_are_the_boards_under_their_own_codes() {
         (Refusal::BareSource { side: side.clone(), source: a("1.0.1.0.64"), hop: Some(a("1.0.1.0.64.1.1")) }, "bare_source"),
     ] {
         let words = refusal.to_string();
-        let Stop::Halt(Halt::Refused(r)) = refused(refusal.clone(), Step::Compose) else { panic!("the board's refusal") };
-        assert_eq!((r.code.as_str(), r.detail.as_deref()), (code, Some(words.as_str())));
-        assert_eq!(finish(Err(refused(refusal, Step::Compose))), 1);
+        let (told, detail) = own_refusal(refused(refusal.clone(), Step::Compose));
+        assert_eq!((told.as_str(), detail), (code, words.clone()));
+        assert_eq!(finish(Err(refused(refusal, Step::Compose))), 3);
     }
 }
 
-/// Checks that a window withheld is the board's refusal naming the words.
+/// Checks that a window withheld is a refusal naming the words.
 ///
 /// A write's run windowing a document the person may not read is
-/// `withheld`, exit 1, its detail the library's words — the document and
+/// `withheld`, exit 3, its detail the library's words — the document and
 /// the positions of its words in the state the write sends — with the
 /// step's outcome beside them, at the restore and at the undo alike.
 #[test]
-fn a_window_withheld_is_the_boards_refusal_naming_the_words_and_the_steps_outcome() {
+fn a_window_withheld_is_a_refusal_naming_the_words_and_the_steps_outcome() {
     let origin = skep_client::address::parse_address("1.0.2.0.65").expect("an address");
     let refusal = Refusal::WindowWithheld { origin, positions: vec![(4, 6), (20, 1)] };
     let words = refusal.to_string();
@@ -172,27 +180,25 @@ fn a_window_withheld_is_the_boards_refusal_naming_the_words_and_the_steps_outcom
     for (step, outcome) in
         [(Step::Restore, "nothing was restored"), (Step::Undo, "nothing was taken back")]
     {
-        let Stop::Halt(Halt::Refused(r)) = refused(refusal.clone(), step) else {
-            panic!("the board's refusal")
-        };
+        let (code, detail) = own_refusal(refused(refusal.clone(), step));
         assert_eq!(
-            (r.code.as_str(), r.detail),
-            ("withheld", Some(format!("{words}; {outcome}")))
+            (code.as_str(), detail),
+            ("withheld", format!("{words}; {outcome}"))
         );
-        assert_eq!(finish(Err(refused(refusal.clone(), step))), 1);
+        assert_eq!(finish(Err(refused(refusal.clone(), step))), 3);
     }
 }
 
-/// Checks that a window withheld in the text the line rule reads is the
-/// board's refusal naming the window, its place and the ways on.
+/// Checks that a window withheld in the text the line rule reads is a
+/// refusal naming the window, its place and the ways on.
 ///
-/// The composition's `LineTextWithheld` is `withheld`, exit 1, its detail
+/// The composition's `LineTextWithheld` is `withheld`, exit 3, its detail
 /// the library's words — the document, the pair's anchors or the
 /// document's edge, the line rule read whatever the switches, a share of
 /// the document or its words published — with "nothing was composed"
 /// beside them, the composition the one step that meets it (skep #1174).
 #[test]
-fn a_line_text_withheld_is_the_boards_refusal_naming_the_window_its_place_and_the_ways_on() {
+fn a_line_text_withheld_is_a_refusal_naming_the_window_its_place_and_the_ways_on() {
     let a = |text: &str| skep_client::address::parse_address(text).expect("an address");
     for (after, before, place) in [
         (None, Some(a("1.0.1.0.64.0.1.1")), "the first at the document's start, the second before 1.0.1.0.64.0.1.1"),
@@ -203,48 +209,48 @@ fn a_line_text_withheld_is_the_boards_refusal_naming_the_window_its_place_and_th
         for said in ["1.0.1.3.0.64 is not readable to this reader (withheld)", place, "whatever its switches", "at a line's edge", "once 1.0.1.3.0.64 is shared with this reader or its words are published"] {
             assert!(words.contains(said), "the detail says {said:?}: {words}");
         }
-        let Stop::Halt(Halt::Refused(r)) = refused(refusal.clone(), Step::Compose) else { panic!("the board's refusal") };
-        assert_eq!((r.code.as_str(), r.detail), ("withheld", Some(format!("{words}; nothing was composed"))));
-        assert_eq!(finish(Err(refused(refusal, Step::Compose))), 1);
+        let (code, detail) = own_refusal(refused(refusal.clone(), Step::Compose));
+        assert_eq!((code.as_str(), detail), ("withheld", format!("{words}; nothing was composed")));
+        assert_eq!(finish(Err(refused(refusal, Step::Compose))), 3);
     }
 }
 
-/// Checks that a landing begun is the board's refusal naming its draft.
+/// Checks that a landing begun is a refusal naming its draft.
 ///
 /// A `--new` landing that found the merge landed in a draft of the
-/// merger's with no record is `landing_begun`, exit 1, its detail the
+/// merger's with no record is `landing_begun`, exit 3, its detail the
 /// library's own words: the draft, the position, and the command's
 /// `--into` and `--undo` naming the draft (skep #1103).
 #[test]
-fn a_landing_begun_is_the_boards_refusal_naming_the_draft_and_the_ways_on() {
+fn a_landing_begun_is_a_refusal_naming_the_draft_and_the_ways_on() {
     let draft = skep_client::address::parse_address("1.0.1.0.72").expect("an address");
     let refusal = Refusal::LandingBegun { draft, position: 21 };
     let words = refusal.to_string();
-    let Stop::Halt(Halt::Refused(r)) = refused(refusal.clone(), Step::Draft) else { panic!("the board's refusal") };
-    assert_eq!((r.code.as_str(), r.detail.as_deref()), ("landing_begun", Some(words.as_str())));
+    let (code, detail) = own_refusal(refused(refusal.clone(), Step::Draft));
+    assert_eq!((code.as_str(), detail), ("landing_begun", words.clone()));
     for said in ["1.0.1.0.72 at position 21", "--into 1.0.1.0.72", "--undo 1.0.1.0.72"] {
         assert!(words.contains(said), "the detail says {said:?}: {words}");
     }
-    assert_eq!(finish(Err(refused(refusal, Step::Draft))), 1);
+    assert_eq!(finish(Err(refused(refusal, Step::Draft))), 3);
 }
 
-/// Checks that a side that moved is the board's refusal naming the side.
+/// Checks that a side that moved is a refusal naming the side.
 ///
 /// A side that changed while the composition read it, or after the
-/// position it stands at, is `side_moved`, exit 1, its detail the
+/// position it stands at, is `side_moved`, exit 3, its detail the
 /// library's own words: the side, that nothing was merged, and that the
 /// merge is run again (skep #1144).
 #[test]
-fn a_side_moved_is_the_boards_refusal_naming_the_side_and_the_way_on() {
+fn a_side_moved_is_a_refusal_naming_the_side_and_the_way_on() {
     let side = skep_client::address::parse_address("1.0.1.0.66").expect("an address");
     let refusal = Refusal::SideMoved { side, at: 13, before: Some(13), after: Some(14) };
     let words = refusal.to_string();
-    let Stop::Halt(Halt::Refused(r)) = refused(refusal.clone(), Step::Draft) else { panic!("the board's refusal") };
-    assert_eq!((r.code.as_str(), r.detail.as_deref()), ("side_moved", Some(words.as_str())));
+    let (code, detail) = own_refusal(refused(refusal.clone(), Step::Draft));
+    assert_eq!((code.as_str(), detail), ("side_moved", words.clone()));
     for said in ["1.0.1.0.66 changed while this merge was reading it", "nothing was merged", "compose the merge again"] {
         assert!(words.contains(said), "the detail says {said:?}: {words}");
     }
-    assert_eq!(finish(Err(refused(refusal, Step::Draft))), 1);
+    assert_eq!(finish(Err(refused(refusal, Step::Draft))), 3);
 }
 
 /// Checks that a person door's refusal is a halt naming its own moments.

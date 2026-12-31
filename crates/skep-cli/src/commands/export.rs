@@ -51,7 +51,7 @@ use std::time::Instant;
 
 use skep_client::address::{document_of, is_address_text};
 use skep_client::board::Board;
-use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
+use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::sheet::{shell_path, shell_word};
 use skep_client::tree::export::{export as write_out, halted, record_refused, turned_away, Answer, At, Next, Reads, Seat, Wanted, Where};
@@ -64,7 +64,7 @@ use skep_client::Origin;
 
 use super::import::{Asking, EVERY};
 use super::settled::{behind, told_apart};
-use super::{clipped, data, data_verbatim, has_terminal, talk, Stop};
+use super::{clipped, data, data_verbatim, dialer, has_terminal, talk, Stop};
 use crate::args::{CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE, TREE_VARIABLE};
 
 /// What the line asks, with what the folder's record says beside it.
@@ -170,7 +170,7 @@ impl Asked {
         if let (Some((at, config)), None, Some(_), Some(origin)) = (&own, &folder, c.value("--board"), &given) {
             let same = match config.origin == origin.to_string() {
                 true => Ok(true),
-                false => same_board(&Board::new(origin.clone(), PlainHttp::new()), config),
+                false => same_board(&Board::new(origin.clone(), dialer()), config),
             };
             let same = match same {
                 Ok(same) => same,
@@ -224,7 +224,7 @@ impl Asked {
             (None, Some((at, _))) => Where::Folder(at.clone()),
             (None, None) => Where::NamedIn(here),
         };
-        let asking = Asking::at(c, Board::new(origin, PlainHttp::new()), who)?;
+        let asking = Asking::at(c, Board::new(origin, dialer()), who)?;
         Ok(Line::Asks(Box::new(Asked { wanted: Wanted { tree: named, at, change, into, settings }, asking, recorded })))
     }
 }

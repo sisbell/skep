@@ -357,7 +357,7 @@ use skep_address::{content_subspace, document_of, Address};
 use crate::address::parse_address;
 use crate::board::answers::{ArrangedAt, Metadata};
 use crate::board::{acked_at, frames, send_write, Answer, Asked, Board, Image, Rejection};
-use crate::halt::{Halt, Refused};
+use crate::halt::{Halt, Refused, HALTED};
 use crate::publication;
 
 use super::land::{
@@ -1559,7 +1559,11 @@ fn send(writer: &Writer<'_>, frame: &Value, wanted: &[Value], draft: &Address, a
     let unconfirmed = OnEnd::Unconfirmed(act.lost());
     let Asked { answer, again, .. } = send_write(writer.board, writer.merger.token, frame);
     let lost = match answer {
-        Ok(Answer::Document(v)) => return judge(&v, frame, draft, as_of, act),
+        // A board that has halted has judged nothing: the write may stand.
+        Ok(Answer::Document(v)) => match Rejection::of(&v) {
+            Some(rejection) if rejection.code() == HALTED => rejection.refused(&v),
+            _ => return judge(&v, frame, draft, as_of, act),
+        },
         // A dead token's write ispans as a guest's: the first ask landed
         // nothing, its re-ask may follow one that did.
         Ok(Answer::Closed) if !again => {

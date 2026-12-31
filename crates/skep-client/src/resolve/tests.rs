@@ -336,10 +336,10 @@ fn every_refusal_of_a_mirror_comes_to_its_member_of_the_halt_family() {
         assert_eq!(halt, Halt::Dial(ours), "{theirs:?}");
     }
     let refused = unreachable(vec![(first.clone(), BoardError::Status { status: 404, body: "not found".into() }), (second.clone(), busy())]);
-    assert_eq!(refused.exit_code(), 1, "the first root answered and refused: {refused}");
-    assert_eq!(refused.to_string(), format!("the board refused: http_error:not found{also} (HTTP 404)"));
+    assert_eq!(refused.exit_code(), 4, "the first root answered, and as no board does: {refused}");
+    assert_eq!(refused.to_string(), format!("what answered is no answer of a board's: http_error:not found{also} (HTTP 404)"));
     let named = unreachable(vec![(first.clone(), BoardError::Status { status: 503, body: "{\"error\":\"index_failed\"}".into() }), (second.clone(), down())]);
-    assert_eq!(named.to_string(), "the board refused: index_failed:the hint's further roots did not answer either — https://second.example: connect: skepd at http://127.0.0.1:1: connect: refused (HTTP 503)");
+    assert_eq!(named.to_string(), "the board failed on the request: index_failed:the hint's further roots did not answer either — https://second.example: connect: skepd at http://127.0.0.1:1: connect: refused (HTTP 503)");
 
     // A read the board refused past `/health`.
     let reclaimed = mirror_halt(&two, dir, MirrorError::Board(BoardError::Reclaimed { floor: Some(40) }));

@@ -153,7 +153,7 @@ fn resolve_refuses_by_name_and_prints_nothing() {
     // A root that answered as no board, and one that answered reclaimed.
     let no_board = format!("{} realm:{realm}", canned(404, b"not found"));
     let r = skep(&["resolve", "--address", address, "--root-hint", &no_board, "--dir", s(&store)], &[], None);
-    refused(&r, 1, "skep: the board refused: http_error:not found (HTTP 404)");
+    refused(&r, 4, "skep: what answered is no answer of a board's: http_error:not found (HTTP 404)");
     assert!(r.err.contains("no answer is given from the copy held (REG-3.10)") && !r.err.contains("reclaimed"), "{}", r.err);
     let reclaimed = format!("{} realm:{}", canned(410, br#"{"error":"history_reclaimed","floor":40}"#), "ef".repeat(32));
     let r = skep(&["resolve", "--address", address, "--root-hint", &reclaimed, "--dir", s(&store)], &[], None);

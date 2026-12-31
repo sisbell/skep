@@ -57,7 +57,7 @@ use skep_client::sheet::render_inert;
 use skep_client::store::{FileStore, KeySelector, KeyStore, Purpose};
 use skep_registry::{AdmissionPolicy, ApprovalHand};
 
-use super::{board_of, clipped, data, key_named, registrar_principal, require_terminal, say_checked, select_key, stopped_at_secrets, store_of, talk, Door, Stop};
+use super::{board_of, clipped, closed, data, key_named, registrar_principal, require_terminal, say_checked, select_key, stopped_at_secrets, store_of, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -141,15 +141,8 @@ pub fn set_policy(c: &CommandLine) -> Result<(), Stop> {
         data(format!("policy {}", set.version))?;
         Ok(())
     })();
-    // The session is closed on every exit; a close the board refuses speaks
-    // only where the run itself passed.
-    match session.close() {
-        Ok(_) => outcome,
-        Err(h) => {
-            outcome?;
-            Err(h.into())
-        }
-    }
+    // The session is closed on every exit.
+    closed(session, outcome)
 }
 
 /// Judges a file that the check stopped by the owner's lines, which a board gives
@@ -165,7 +158,7 @@ fn judged_by_the_board(board: &Board, store: &FileStore, given: Option<u64>, key
         let why = match why {
             Stop::Halt(halt) => clipped(&halt.to_string()),
             Stop::Usage(usage) => usage.to_string(),
-            Stop::Refusal(said) | Stop::Ended { said, .. } => clipped(said),
+            Stop::NotKnown(said) | Stop::Ended { said, .. } => clipped(said),
         };
         let lines = LinesRead { unread: Some(why.clone()), ..LinesRead::default() };
         stopped_at_secrets(&in_the_file(path, own, Stopped { lines, out: Out::NotKnown(why), ..met.clone() }))
@@ -178,7 +171,8 @@ fn judged_by_the_board(board: &Board, store: &FileStore, given: Option<u64>, key
         let lines = || Lines::read_for(board, session.token(), session.account());
         let stopped = look_through(text, own, Some(session.token()), lines).err();
         let stopped = stopped.map(|stopped| Stopped { out: public_already(board, Some(session.token()), session.account(), text), ..stopped });
-        session.close()?;
+        // What the board said of the file stands, whether or not its session closes.
+        let _ = session.close();
         Ok(stopped)
     };
     match judged() {

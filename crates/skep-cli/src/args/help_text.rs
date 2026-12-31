@@ -504,8 +504,10 @@ usage: skep <command> [flags]
                one that changed meanwhile; 2 where the line is wrong; 3 where it
                is refused by skep, where the edit is in and whoever reads the
                output goes away, and where it is in a file's draft and the
-               change does not count it yet; 4 where no answer came: it says that nothing
-               was written, or that this is not known. The same line can be
+               change does not count it yet, and where something was written, or
+               may have been, and no answer says that the edit is in: it says
+               what is not known; 4 where no answer came and nothing was
+               written. The same line can be
                typed again: where its edit is in, nothing is written, it says
                so and ends 3
                It publishes nothing and asks for no yes; no person door
@@ -675,13 +677,13 @@ usage: skep <command> [flags]
                Each of the four ends 0 where it did its work, or found it done,
                and change mend also where it shows a change that is not whole;
                1 where the board refuses; 2 where the line is wrong or, at
-               change new, names no project; 3 where skep refuses; 4 where no
-               answer came, and one that writes then says whether it did, or
-               that this is not known. It ends 3 too where change new waits for
-               a yes; where what change show is given is no seal, or holds
-               something that this build does not know; where a file that
-               change mend is to settle has changed since; and where change
-               update left an edit out
+               change new, names no project; 3 where skep refuses, or a write
+               stands or may stand and the act is not done: it says which; 4
+               where no answer came and nothing was written. It ends 3 too
+               where change new waits for a yes; where what change show is
+               given is no seal, or holds something that this build does not
+               know; where a file that change mend is to settle has changed
+               since; and where change update left an edit out
                None of the four publishes anything; no person door
   seal         hand in a change: publish it, whole and for good, for somebody
                else to read and judge: skep seal -m <summary>, in the folder of
@@ -729,9 +731,11 @@ usage: skep <command> [flags]
                It ends 0 where the change is handed in, or its seal stands; with
                --dry-run, where a seal would take it; 1 where the board refuses;
                2 where the line is wrong; 3 where skep refuses, for a secret too,
-               where it waits for a yes, and where the statement is another by
-               now; 4 where no answer came, or the board has halted: it says
-               whether the change is not handed in, or that this is not known
+               where it waits for a yes, where the statement is another by
+               now, and where it was stopped behind a write, or got no answer
+               to one, or the board has halted: it says whether the change is
+               not handed in, or that this is not known; 4 where no answer
+               came and nothing was written
                It publishes, for good, once you have said yes; no person door
   allow        let ONE exact value past the check for secrets, where it is
                no secret or is a dead one (a person door): skep allow
@@ -856,7 +860,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
             merge already keeps what was written in it), or --new];
             with none it composes and prints; at --publish each window
             part of the merged text is answered by name, none for you
-            (the refusal lists them and exits 1, publishing nothing):
+            (the refusal lists them and exits 3, publishing nothing):
             [--window <E.j>]... windows words a record names as
             published in <E.j>, [--leave-out <E.j or origin>]... leaves
             words out, [--keep-private <origin>]... keeps words behind a
@@ -1027,7 +1031,14 @@ git's words beside skep's, at an import and at an export:
   a tag        a release
 
 exit codes: 0 done, 1 the board refused, 2 usage, 3 halt and surface,
-4 transport. 3 is also the end of an act that the check for secrets
+4 transport. At 1 and at 4 nothing was written, and at 4 the same line
+can be typed again. At 3 somebody has to look: skep itself refused, a
+person is needed, or something was written, or may have been, before the
+act was done, and what stands is said. A board that has halted its writes
+has refused nothing: a write to it ends 3, since it may stand once the
+board is started again. 0 is also the end where there was nothing left to
+do, and where only the closing of the session failed.
+3 is also the end of an act that the check for secrets
 stopped: it found one in what the act would publish, or could not judge
 all of it, and nothing was published. stdout carries data; stderr carries
 talk. A retirement's confirmation is typed at the terminal, and allow's

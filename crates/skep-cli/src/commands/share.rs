@@ -66,8 +66,9 @@
 //! `replaces`; the revocation with the grant it revokes; or, for `--list`,
 //! `{issued, held, privashed}`, the last the board's privashed set. The
 //! grantee is echoed by address: this client holds no read of an account's
-//! display name. The board's refusal and the library's are exit 1 with the
-//! message, a halt exit 3.
+//! display name. A share that stands already, and a revoke of what was revoked
+//! before, write nothing, answer what stands with `outcome` `unchanged`, and end
+//! 0. The board's refusal is exit 1; the library's own, and a halt, 3.
 
 use serde_json::{json, Value};
 use skep_address::Address;
@@ -75,7 +76,7 @@ use skep_client::address::{account_of, parse_address};
 use skep_client::board::{Board, Scope, Token};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
-use skep_client::halt::{Halt, Refused};
+use skep_client::halt::Halt;
 use skep_client::person::{Confirmation, Consent, Person};
 use skep_client::share::{self, agent_space_of, Grant, GrantState, Grantee, Issuer, KeyState, Privashed, Refusal, Revocation};
 use skep_client::sign::Signer;
@@ -83,7 +84,7 @@ use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_client::tree::home;
 use skep_client::tree::read::{Reader, Refusal as Unread};
 
-use super::{board_of, data_verbatim, has_terminal, key_named, known_flags, principal_or_bound, select_key, store_of, talk, Stop};
+use super::{board_of, closed, data_verbatim, has_terminal, key_named, known_flags, principal_or_bound, refused_under, select_key, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -146,15 +147,8 @@ pub fn share(c: &CommandLine) -> Result<(), Stop> {
     talk(format!("acting as principal {principal} at account {} with key {}", session.account(), key_named(&key)));
     let known = known_flags(c, &board, principal);
     let outcome = run(&board, &session, &*signer, &asked, &known);
-    // The session is closed on every exit; a close the board refuses speaks
-    // only where the run itself passed.
-    match session.close() {
-        Ok(_) => outcome,
-        Err(h) => {
-            outcome?;
-            Err(h.into())
-        }
-    }
+    // The session is closed on every exit.
+    closed(session, outcome)
 }
 
 impl Asked {
@@ -271,7 +265,7 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked,
             };
             let before = share::key_state(board, Some(token), session.account(), &prefix, &Grantee::Account(grantee.clone()))?;
             if let KeyState::Live(g) = before {
-                return Err(refused(Refusal::AlreadyShared(Box::new(g))));
+                return stands_already(&g);
             }
             if let Reach::Document(document) = reach {
                 may_be_shared(document, &format!("--to {grantee}"))?;
@@ -279,7 +273,11 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked,
             }
             say_share(reach, &prefix, grantee, &before);
             confirm(asked.consent, &format!("the share of {} with {grantee}", reach_named(reach, &prefix)), &grantee.to_string(), "share")?;
-            let grant = share::share(board, &issuer, &prefix, grantee).map_err(refused)?;
+            let grant = match share::share(board, &issuer, &prefix, grantee) {
+                // Another run shared it since the look.
+                Err(Refusal::AlreadyShared(standing)) => return stands_already(&standing),
+                made => made.map_err(refused)?,
+            };
             talk(format!("shared: {grantee} reads {} from now on; the grant is {}", reach_named(reach, &prefix), grant.at));
             data_verbatim(grant_json(&grant).to_string().as_bytes())?;
             Ok(())
@@ -287,13 +285,16 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked,
         Act::Privash { document } => {
             let before = share::key_state(board, Some(token), session.account(), document, &Grantee::Privashed)?;
             if let KeyState::Live(g) = before {
-                return Err(refused(Refusal::AlreadyShared(Box::new(g))));
+                return stands_already(&g);
             }
             may_be_shared(document, "--privash")?;
             say_where_its_words_stand(board, token, document)?;
             say_privash(document, &before);
             confirm(asked.consent, &format!("the privash of {document}"), &document.to_string(), "privash")?;
-            let grant = share::privash(board, &issuer, document).map_err(refused)?;
+            let grant = match share::privash(board, &issuer, document) {
+                Err(Refusal::AlreadyShared(standing)) => return stands_already(&standing),
+                made => made.map_err(refused)?,
+            };
             talk(format!("the draft is now privashed: every account on this board reads {document}, never a guest; the grant is {}", grant.at));
             data_verbatim(grant_json(&grant).to_string().as_bytes())?;
             Ok(())
@@ -304,18 +305,38 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked,
                 return Err(refused(Refusal::NotYours { grant: at.clone(), issuer: Some(grant.issuer) }));
             }
             match state {
-                GrantState::Revoked { by } => return Err(refused(Refusal::AlreadyRevoked { grant: at.clone(), by })),
+                GrantState::Revoked { by } => return revoked_already(&Revocation { at: by, revokes: at.clone(), issuer: account }, &grant),
                 GrantState::Inert => return Err(refused(Refusal::NotStanding(at.clone()))),
                 GrantState::Live => {}
             }
             say_revoke(&grant);
             confirm(asked.consent, &format!("the revocation of the grant {at}"), &at.to_string(), "revoke")?;
-            let revocation = share::revoke(board, &issuer, at).map_err(refused)?;
+            let revocation = match share::revoke(board, &issuer, at) {
+                Err(Refusal::AlreadyRevoked { grant: of, by }) => return revoked_already(&Revocation { at: by, revokes: of, issuer: account }, &grant),
+                made => made.map_err(refused)?,
+            };
             talk(keep_clause(&grant));
             data_verbatim(revocation_json(&revocation, &grant).to_string().as_bytes())?;
             Ok(())
         }
     }
+}
+
+/// Answers a share of what is shared so already: nothing was written, and the grant
+/// that stands is the answer (CLIENT-2228).
+fn stands_already(standing: &Grant) -> Result<(), Stop> {
+    talk(Refusal::AlreadyShared(Box::new(standing.clone())).to_string());
+    let mut document = grant_json(standing);
+    document["outcome"] = json!("unchanged");
+    Ok(data_verbatim(document.to_string().as_bytes())?)
+}
+
+/// Answers a revoke of what was revoked before, as [`stands_already`] does.
+fn revoked_already(standing: &Revocation, grant: &Grant) -> Result<(), Stop> {
+    talk(Refusal::AlreadyRevoked { grant: standing.revokes.clone(), by: standing.at.clone() }.to_string());
+    let mut document = revocation_json(standing, grant);
+    document["outcome"] = json!("unchanged");
+    Ok(data_verbatim(document.to_string().as_bytes())?)
 }
 
 /// Answers `--list`: what the account shared, and what is shared with it.
@@ -542,11 +563,11 @@ fn of_a_change(said: String) -> Stop {
     Stop::Ended { said, code: 3 }
 }
 
-/// Returns the stop a library refusal comes to (§2.3's exit 1).
+/// Returns the stop a library refusal comes to.
 ///
-/// The exit is "the board refused": a halt the library faced keeps its own
-/// code; every typed refusal is a verdict under a code named for it, its
-/// detail the refusal's own words, the act that would help among them.
+/// A halt the library faced keeps its own code; every typed refusal is told under
+/// a code named for it, the act that would help among its words, and ends 1 only
+/// where the board gave it ([`refused_under`]).
 fn refused(r: Refusal) -> Stop {
     let code = match &r {
         Refusal::Halt(_) => "",
@@ -566,7 +587,7 @@ fn refused(r: Refusal) -> Stop {
     };
     match r {
         Refusal::Halt(h) => Stop::Halt(h),
-        other => Stop::Halt(Halt::Refused(Refused { status: 200, code: code.to_string(), detail: Some(other.to_string()), op: None, body: Value::Null })),
+        other => refused_under(code, other.to_string()),
     }
 }
 

@@ -79,11 +79,11 @@ fn spots_apart() -> Vec<Spot> {
     ]
 }
 
-/// Returns the code and the detail a stop says as the board's refusal.
-fn board_said(stop: Stop) -> (String, String) {
+/// Returns the code and the detail of a refusal that skep makes itself.
+fn own_refusal(stop: Stop) -> (String, String) {
     match stop {
-        Stop::Halt(Halt::Refused(r)) => (r.code, r.detail.unwrap_or_default()),
-        other => panic!("the board's refusal: {other:?}"),
+        Stop::Ended { said, code: 3 } => said.strip_prefix("refused: ").and_then(|said| said.split_once(':')).map(|(code, words)| (code.to_string(), words.to_string())).unwrap_or_else(|| panic!("{said}")),
+        other => panic!("a refusal of skep's own: {other:?}"),
     }
 }
 
@@ -204,7 +204,7 @@ fn a_line_gap_beside_a_removal_names_the_words_removed_and_that_they_stand() {
 }
 
 /// A landing's refusals whose library words name acts this command has
-/// none of are said naming its own flags (SP-10), each exit 1 under its
+/// none of are said naming its own flags (SP-10), each exit 3 under its
 /// code: `landing_begun` names `--into` the draft in place of `--new` —
 /// and that it replaces any edit made there since — `--undo` and
 /// `--withdraw`; `head_holds` the `--head` before the head, and none at
@@ -216,7 +216,7 @@ fn a_line_gap_beside_a_removal_names_the_words_removed_and_that_they_stand() {
 fn a_landings_refusals_name_this_commands_own_ways_on() {
     let library = ["resume", "discard", "afresh"];
     let begun = Refusal::LandingBegun { draft: a("1.0.1.0.72"), position: 21 };
-    let (code, words) = board_said(refused_landing(begun.clone(), Step::Draft, false));
+    let (code, words) = own_refusal(refused_landing(begun.clone(), Step::Draft, false));
     assert_eq!(code, "landing_begun");
     for said in [
         "this merge already landed in 1.0.1.0.72 at position 21",
@@ -227,13 +227,8 @@ fn a_landings_refusals_name_this_commands_own_ways_on() {
         assert!(words.contains(said), "the words say {said:?}: {words}");
     }
     assert!(library.iter().all(|act| !words.contains(act)), "no act this command lacks: {words}");
-    assert_eq!(crate::commands::finish(Err(refused_landing(begun, Step::Draft, false))), 1);
-    let (code, words) = board_said(refused_landing(
-        Refusal::HeadHolds { head: a("1.0.1.0.64.3") },
-        Step::Publish,
-        false,
-    ));
-    assert_eq!(code, "head_holds");
+    assert_eq!(crate::commands::finish(Err(refused_landing(begun, Step::Draft, false))), 3);
+    let words = head_holds(&a("1.0.1.0.64.3"), false);
     for said in [
         "1.0.1.0.64.3 already holds this merge",
         "nothing was published",
@@ -242,18 +237,14 @@ fn a_landings_refusals_name_this_commands_own_ways_on() {
         assert!(words.contains(said), "the words say {said:?}: {words}");
     }
     assert!(library.iter().all(|act| !words.contains(act)), "no act this command lacks: {words}");
-    let (_, words) = board_said(refused_landing(
-        Refusal::HeadHolds { head: a("1.0.1.0.64.1") },
-        Step::Publish,
-        false,
-    ));
+    let words = head_holds(&a("1.0.1.0.64.1"), false);
     assert!(!words.contains("--head"), "no merge's shot minted version 1: {words}");
     let moved = Refusal::ForkBaseMoved {
         fork: a("1.0.1.2.0.70"),
         source: a("1.0.1.0.64.1"),
         head: a("1.0.1.0.64.2"),
     };
-    let (code, words) = board_said(refused_landing(moved, Step::Draft, false));
+    let (code, words) = own_refusal(refused_landing(moved, Step::Draft, false));
     assert_eq!(code, "fork_base_moved");
     assert!(
         words.contains("run this again with --new in place of --into 1.0.1.2.0.70: it stages a fresh draft of yours from 1.0.1.0.64.2 and lands the merge there"),
@@ -277,7 +268,7 @@ fn a_moved_head_after_a_resolve_asks_for_the_new_reports_numbers() {
         cause: SupersedeCause::HeadMoved { head: head.map(a) },
     };
     let (code, words) =
-        board_said(refused_landing(moved(Some("1.0.1.0.64.3")), Step::Publish, true));
+        own_refusal(refused_landing(moved(Some("1.0.1.0.64.3")), Step::Publish, true));
     assert_eq!(code, "supersede_refused");
     for said in [
         "nothing was published",
@@ -288,7 +279,7 @@ fn a_moved_head_after_a_resolve_asks_for_the_new_reports_numbers() {
         assert!(words.contains(said), "the words say {said:?}: {words}");
     }
     assert!(!words.contains("to merge against it"), "never the same line again: {words}");
-    let (_, words) = board_said(refused_landing(moved(None), Step::Publish, true));
+    let (_, words) = own_refusal(refused_landing(moved(None), Step::Publish, true));
     assert!(
         words.contains("run this again with no --publish and no --resolve")
             && words.contains("on the new head the same number can name another gap")
@@ -296,14 +287,14 @@ fn a_moved_head_after_a_resolve_asks_for_the_new_reports_numbers() {
         "no head named: {words}"
     );
     let (code, words) =
-        board_said(refused_landing(moved(Some("1.0.1.0.64.3")), Step::Publish, false));
+        own_refusal(refused_landing(moved(Some("1.0.1.0.64.3")), Step::Publish, false));
     assert_eq!(code, "supersede_refused");
     assert!(
         words.contains("run this again with --head 1.0.1.0.64.3, or with no --head to take the feed's, to merge against it")
             && !words.contains("report's numbers"),
         "no --resolve: {words}"
     );
-    assert_eq!(crate::commands::finish(Err(refused_landing(moved(None), Step::Publish, true))), 1);
+    assert_eq!(crate::commands::finish(Err(refused_landing(moved(None), Step::Publish, true))), 3);
 }
 
 /// A daughter's way on names the run that merges it with the new head
@@ -370,7 +361,7 @@ fn a_retyped_ispan_names_the_side_whose_copy_stays() {
 }
 
 /// A take-back's refusals whose library words name no act of this
-/// command's are said naming its own (SP-10), each exit 1 under its
+/// command's are said naming its own (SP-10), each exit 3 under its
 /// code: an inherited marker's `nothing_to_undo` names `--withdraw`,
 /// never a draft discarded; at a withdrawal, `no_merge` names `--undo`,
 /// which takes back a landing in a draft with no recorded base, and
@@ -381,7 +372,7 @@ fn a_retyped_ispan_names_the_side_whose_copy_stays() {
 fn a_take_backs_refusals_name_this_commands_own_ways_on() {
     let draft = a("1.0.1.0.72");
     let inherited = Refusal::NothingToUndo { draft: draft.clone(), why: NoUndo::Inherited };
-    let (code, words) = board_said(refused_taking_out(&draft, inherited.clone(), Step::Undo));
+    let (code, words) = own_refusal(refused_taking_out(&draft, inherited.clone(), Step::Undo));
     assert_eq!(code, "nothing_to_undo");
     for said in [
         "1.0.1.0.72 inherited the merge when it was staged",
@@ -391,9 +382,9 @@ fn a_take_backs_refusals_name_this_commands_own_ways_on() {
         assert!(words.contains(said), "the words say {said:?}: {words}");
     }
     assert!(!words.contains("discard"), "{words}");
-    assert_eq!(crate::commands::finish(Err(refused_taking_out(&draft, inherited, Step::Undo))), 1);
+    assert_eq!(crate::commands::finish(Err(refused_taking_out(&draft, inherited, Step::Undo))), 3);
     let no_merge = Refusal::NoMerge { draft: draft.clone() };
-    let (code, words) = board_said(refused_taking_out(&draft, no_merge.clone(), Step::Withdraw));
+    let (code, words) = own_refusal(refused_taking_out(&draft, no_merge.clone(), Step::Withdraw));
     assert_eq!(code, "no_merge");
     for said in [
         "1.0.1.0.72 carries no merge marker",
@@ -404,7 +395,7 @@ fn a_take_backs_refusals_name_this_commands_own_ways_on() {
     }
     assert!(!words.contains("nothing to undo"), "a withdrawal says nothing of an undo: {words}");
     assert_eq!(
-        board_said(refused_taking_out(&draft, no_merge.clone(), Step::Undo)),
+        own_refusal(refused_taking_out(&draft, no_merge.clone(), Step::Undo)),
         ("no_merge".to_string(), no_merge.to_string()),
         "an undo keeps the library's words"
     );

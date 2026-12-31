@@ -11,12 +11,11 @@ use std::path::PathBuf;
 
 use skep_client::board::Board;
 use skep_client::ceremony::accept::{self as accept_walk, AcceptOptions};
-use skep_client::dial::PlainHttp;
 use skep_client::halt::Halt;
 use skep_client::person::{Person, Public, Question};
 use skep_client::Origin;
 
-use super::{data, host_name_and_date, require_terminal, store_of, BoxDefault, Door, Stop};
+use super::{data, dialer, host_name_and_date, require_terminal, store_of, BoxDefault, Door, Stop};
 use crate::args::CommandLine;
 use crate::terminal::Terminal;
 
@@ -58,12 +57,12 @@ pub fn accept(c: &CommandLine) -> Result<(), Stop> {
     // `--board` and `--account` required: a run missing either asks for it,
     // and generates nothing until it holds both (AUTH RES-162).
     let board = match given_origin {
-        Some(o) => Board::new(o, PlainHttp::new()),
+        Some(o) => Board::new(o, dialer()),
         None => {
             let Ok(text) = person.ask(Public(Question { text: "the board the account is on (a canonical origin, from the giver): ".into() })) else {
                 return Err(Halt::face("no board was named", "the beat asks and generates nothing", "re-run with --board").into());
             };
-            Board::new(answered_origin(&text)?, PlainHttp::new())
+            Board::new(answered_origin(&text)?, dialer())
         }
     };
     let account = match c.value("--account") {

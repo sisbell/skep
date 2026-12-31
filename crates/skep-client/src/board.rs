@@ -78,6 +78,8 @@ use serde_json::{json, Value};
 use skep_identity::{BoardTerm, Fingerprint, PublicKey};
 
 use crate::dial::{DialError, Dialer, Method, Request, RequestHead, Response, StreamedResponse};
+#[cfg(feature = "acting")]
+use crate::halt::HALTED;
 use crate::halt::{Halt, Refused, UNNAMED};
 use crate::origin::Origin;
 
@@ -1032,14 +1034,25 @@ pub(crate) struct Asked {
 impl Asked {
     /// Returns whether the board may have done the write though no verdict of its
     /// own says so: a request reached it, and what it answered was lost or was no
-    /// verdict.
+    /// verdict, as where the board has halted.
     pub(crate) fn may_stand(&self) -> bool {
         self.taken
             || match &self.answer {
+                Ok(Answer::Document(answer)) => Rejection::of(answer).is_some_and(|rejection| rejection.code() == HALTED),
                 Err(Halt::Dial(fault)) => fault.reached(),
                 Err(Halt::Refused(refused)) => refused.status >= 500 && !refused.is_busy(),
                 _ => false,
             }
+    }
+}
+
+#[cfg(feature = "acting")]
+impl Asked {
+    /// Returns whether it is still not known what became of the write: it may stand
+    /// ([`Asked::may_stand`]), and the last asking was given no verdict either.
+    pub(crate) fn is_in_doubt(&self) -> bool {
+        let judged = matches!(&self.answer, Ok(Answer::Document(answer)) if Rejection::of(answer).is_none_or(|rejection| rejection.code() != HALTED));
+        !judged && self.may_stand()
     }
 }
 

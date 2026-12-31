@@ -431,7 +431,7 @@ fn a_start_cut_off_at_any_write_lists_nothing_that_cannot_be_read() {
                 }
                 let run = new(&stand, &["--hidden", "-m", &format!("{starts} {cut}"), "--tree", &project]);
                 stand.under(|_, _| Passing::On);
-                assert!(run.code == 4 && run.out.is_empty(), "{starts}, {cut}, {lost_answer}: {run:?}");
+                assert!(run.code == 3 && run.out.is_empty() && !run.err.contains("othing was written"), "{starts}, {cut}, {lost_answer}: {run:?}");
                 let now = opened(&stand, &project);
                 assert!(now.iter().all(|change| change.title.is_ok()), "{now:?}");
                 // The last write alone lists it.

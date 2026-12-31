@@ -441,7 +441,7 @@ fn a_change_that_needs_more_than_one_publication_is_refused() {
         let line = || made.here(&["seal", "-m", "It stuck in winter.", &yes]);
         let mut handed_in = line();
         for _ in 0..5 {
-            if handed_in.code == 4 {
+            if handed_in.code == 3 {
                 handed_in = line();
             }
         }

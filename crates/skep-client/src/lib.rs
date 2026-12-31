@@ -209,6 +209,10 @@
 //!   an embedder calls — the shell, skep-shell, is its embedder — and
 //!   nothing in it assumes a page or a webview.
 //!
+//! * `sent` — what one run has written on its board, or may have: it stands between a
+//!   run and its dialer, and makes the exit of a run that stopped by it. A command
+//!   line goes by it; the shell, whose session is no one run, does not.
+//!
 //! Behind any of `search`, `merge` and `tree` — `board::parts`, a content read made
 //! in parts by what a refusal says fits, the one such reader of this crate
 //! and the shell.
@@ -300,6 +304,7 @@ pub mod derive;
 pub mod dial;
 pub mod halt;
 pub mod origin;
+pub mod sent;
 pub mod text;
 
 mod hex;

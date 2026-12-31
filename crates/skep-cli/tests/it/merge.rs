@@ -11,7 +11,7 @@
 //! one JSON document with nothing else on stdout, then `--publish` landing
 //! the next version whose image is the report's ispans and whose record is
 //! found from the daughter, the same `--publish` again landing nothing
-//! twice with the prior named, and with no `--head` refused `head_holds`,
+//! twice with the prior named, and with no `--head` told that there is nothing to do,
 //! the feed's head already holding the list, a gap both sides added at reported
 //! unsettled with its default and then `--resolve`d the other way round as
 //! the AGENT's choice (the runner has no terminal), a resolution naming no
@@ -541,7 +541,7 @@ impl Rig {
     /// `D.1` "the cat sat", the head `D.2` adding "big " at `D·4|D·5` (fresh
     /// at `D·12`), and the daughter `D.1.1` removing " sat" — answered as
     /// `(D, base, head, daughter)`.
-    fn race(&self, session: &Session<'_>) -> (Address, Address, Address, Address) {
+    pub(crate) fn race(&self, session: &Session<'_>) -> (Address, Address, Address, Address) {
         let d = self.document(session);
         let base = self.shot(session, &d, None, &[Staged::Fresh { text: "the cat sat" }]);
         assert_eq!(base.to_string(), format!("{d}.1"), "the birth version");
@@ -649,7 +649,7 @@ fn the_usage_forms_are_refused_before_any_socket() {
 
 /// THE WHOLE WALK: composed and printed, published once with its record,
 /// published again without landing twice — the head named, the member
-/// read first; no head named, refused `head_holds` — a gap both sides added at
+/// read first; no head named, told that there is nothing to do — a gap both sides added at
 /// resolved as the agent's choice, a resolution naming no gap not applied,
 /// the same words added by both kept once, said and reported, and the
 /// merged list landed in a draft; `--new` landing once and found standing
@@ -739,12 +739,11 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
 
     // THE SAME PUBLISH AGAIN, no head named: the feed's head is the merge,
     // which holds the list, and the daughter is claimed already, so the
-    // shot would mint a version identical to it: refused head_holds, exit
-    // 1, nothing on stdout, nothing landed (P13).
+    // shot would mint a version identical to it: there is nothing to
+    // do, exit 0, and nothing landed (P13).
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--publish"]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
-    assert!(r.err.contains("head_holds"), "{}", r.err);
+    let v = report(&r);
+    assert!(r.code == 0 && v["outcome"] == "unchanged" && v["landed"].is_null(), "{r:?}");
     assert!(r.err.contains(&format!("{member} already holds this merge")), "{}", r.err);
     assert!(r.err.contains(&format!("run this again with --head {head}, the head that run composed on")) && !r.err.contains("resume"), "the way on in this command's flags: {}", r.err);
     assert_eq!(position(), before, "nothing landed");
@@ -1348,7 +1347,7 @@ fn a_draft_side_landed_as_a_daughter_names_the_daughter_to_merge_next() {
 /// names `--into S`, S marked, no record linked to it; let go, `--into S`
 /// again lands the merged list there and writes its record. `--publish`:
 /// the talk names `--head` the head it composed on; run again with no
-/// `--head`, refused `head_holds` naming that head, never a `resume`; with
+/// `--head`, told that there is nothing to do naming that head, never a `resume`; with
 /// it, the version found and its record written, nothing published, the
 /// talk saying the version already holds the merge (the mutants that drop
 /// either talk line, word `head_holds` in the library's `resume`, or say a
@@ -1399,8 +1398,8 @@ fn a_stopped_landing_names_this_commands_way_on_and_the_ispan_that_takes_it_on_s
     drop(permits);
     // No --head: the feed's head is the version, which holds the merge.
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--publish"]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.err.contains("head_holds") && r.err.contains(&format!("{d}.3 already holds this merge")), "{}", r.err);
+    assert!(r.code == 0 && report(&r)["outcome"] == "unchanged", "{r:?}");
+    assert!(r.err.contains(&format!("{d}.3 already holds this merge")), "{}", r.err);
     assert!(r.err.contains(&format!("run this again with --head {head}, the head that run composed on: it finds {d}.3 and writes its record")) && !r.err.contains("resume"), "{}", r.err);
     // --head named: the version found and its record written.
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--head", &head_s, "--publish"]);
@@ -1463,9 +1462,9 @@ fn a_fresh_landing_stopped_before_its_record_is_named_by_new_and_landed_again_by
     // --NEW AGAIN: the landing begun named, nothing staged or written.
     let before = position();
     let r = rig.merge(&new);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
-    assert!(r.err.contains(&format!("the board refused: landing_begun:this merge already landed in {f_s} at position")), "{}", r.err);
+    assert!(r.err.contains(&format!("refused: landing_begun:this merge already landed in {f_s} at position")), "{}", r.err);
     assert!(
         r.err.contains(&format!("run this again with --into {f_s} in place of --new, which lands the merged list there again and writes its record, replacing any edit made in {f_s} since")),
         "{}",
@@ -1963,10 +1962,10 @@ fn a_withdrawal_of_a_draft_with_no_recorded_base_names_the_undo_that_takes_its_l
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "the premise: no base, no marker: {meta}");
     let before = position();
     let r = rig.merge(&["--withdraw", &f_s, "--kind", &kind_s]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
     assert!(
-        r.err.contains(&format!("the board refused: no_merge:{f} carries no merge marker, so this withdrawal has nothing to take out — nothing was taken out; a draft with no recorded base carries none even where a merge landed in it, and --undo {f} takes such a landing back")),
+        r.err.contains(&format!("refused: no_merge:{f} carries no merge marker, so this withdrawal has nothing to take out — nothing was taken out; a draft with no recorded base carries none even where a merge landed in it, and --undo {f} takes such a landing back")),
         "{}",
         r.err
     );
@@ -2040,10 +2039,10 @@ fn an_undo_in_a_draft_with_no_recorded_base_names_the_landing_standing_again() {
     let width = content.map_or(0, |s| s["width"].as_str().and_then(|w| w.strip_prefix("0.")).and_then(|w| w.parse::<u64>().ok()).expect("a content width"));
     assert_eq!(width, 0, "F as minted, empty: {set}");
 
-    // A THIRD: nothing to undo.
+    // A THIRD: it is done.
     let r = rig.merge(&["--undo", &f_s, "--kind", &kind_s]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.err.contains(&format!("nothing_to_undo:nothing to undo: the merge in {f} was already taken back")), "{}", r.err);
+    assert_eq!(report(&r)["outcome"], "unchanged", "{r:?}");
+    assert!(r.err.contains(&format!("nothing to undo: the merge in {f} was already taken back")), "{}", r.err);
     session.close().expect("close");
 }
 
@@ -2115,10 +2114,10 @@ fn the_owners_own_draft_given_as_a_fork_is_refused_and_composes_as_a_draft() {
     let (d_s, staged_s) = (d.to_string(), staged.to_string());
     let before = rig.board.health().unwrap().log_position();
     let r = rig.merge(&["--doc", &d_s, "--fork", &staged_s, "--kind", &kind]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
     assert!(
-        r.err.contains(&format!("the board refused: fork_of_owner:{staged} is of the document owner's own account, not another account's fork: name the owner's draft as the draft side; nothing was merged")),
+        r.err.contains(&format!("refused: fork_of_owner:{staged} is of the document owner's own account, not another account's fork: name the owner's draft as the draft side; nothing was merged")),
         "{}",
         r.err
     );
@@ -2188,9 +2187,9 @@ fn a_draft_is_merged_over_the_base_the_board_records_and_a_disagreeing_base_is_r
     // --BASE naming the head is refused by name: exit 1, nothing on stdout,
     // nothing written.
     let r = rig.merge(&["--doc", &d_s, "--draft", &staged_s, "--base", &head_s, "--kind", &kind]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
-    assert!(r.err.contains(&format!("the board refused: draft_base_disagrees:the base {head} was named for the draft {staged}, whose recorded base (doc_metadata's base) derives the base {base}")), "{}", r.err);
+    assert!(r.err.contains(&format!("refused: draft_base_disagrees:the base {head} was named for the draft {staged}, whose recorded base (doc_metadata's base) derives the base {base}")), "{}", r.err);
     assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing written");
     session.close().expect("close");
 }
@@ -2202,7 +2201,7 @@ fn a_draft_is_merged_over_the_base_the_board_records_and_a_disagreeing_base_is_r
 /// `--publish` again — the draft staged from the head and the head named, so
 /// the merge composes what it composed — finds the member and lands nothing;
 /// with no head named it composes on the member, which holds the list, and is
-/// refused `head_holds`.
+/// told that there is nothing to do.
 #[test]
 fn a_draft_published_by_a_merge_reads_as_the_members_words_and_the_same_publish_lands_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -2236,10 +2235,10 @@ fn a_draft_published_by_a_merge_reads_as_the_members_words_and_the_same_publish_
 
     // The same `--publish` with no head named: composed on the member, the
     // draft's words its own, so the list is the member's and no daughter
-    // is left to supersede: refused head_holds, exit 1, nothing landed.
+    // is left to supersede: nothing to do, exit 0, nothing landed.
     let r = rig.merge(&["--doc", &d_s, "--draft", &s_s, "--kind", &kind, "--publish"]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.err.contains("head_holds") && r.err.contains(&format!("{member} already holds this merge")), "{}", r.err);
+    assert!(r.code == 0 && report(&r)["outcome"] == "unchanged", "{r:?}");
+    assert!(r.err.contains(&format!("{member} already holds this merge")), "{}", r.err);
     assert_eq!(position(), before, "nothing landed");
     assert_eq!(rig.publishes_under(&token, &d), publishes, "no second publish");
     session.close().expect("close");
@@ -2372,7 +2371,7 @@ fn publish_args<'a>(d: &'a str, side: &'a str, kind: &'a str, answers: &[&'a str
 }
 
 /// THE WINDOW PARTS at `--publish`, unnamed (skep #932): the command
-/// publishes nothing and refuses, exit 1, every part and its answers said in
+/// publishes nothing and refuses, exit 3, every part and its answers said in
 /// the command's own words, nothing on stdout, and the merge lands only under
 /// an answer given by name: `--keep-private` publishes the placeholder,
 /// `left_out` at its origin leaves the words out, a window onto a PUBLISHED
@@ -2389,7 +2388,7 @@ fn a_window_part_no_record_names_is_refused_and_lands_under_each_answer() {
     let (d_s, daughter_s, o_s) = (d.to_string(), daughter.to_string(), o.to_string());
     let before = rig.board.health().unwrap().log_position();
     let r = rig.merge(&publish_args(&d_s, &daughter_s, &kind, &[]));
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
     let block = format!("nothing was published — 1 passage in this merge needs your answer, and this command never answers for you:\n“quote” — words of {o_s}, which is private; version 1.1 shows a placeholder here — answer --keep-private {o_s}, and readers of version 3 meet a placeholder here: they see that a private passage of {o_s} stands here, whose it is, how long it is and where in {o_s} it was written, never what it says; version 3 keeps it so for good, and only a later version fills it, once those words of {o_s} are published — or --leave-out {o_s}; or publish those words of {o_s} first, then run this again");
     assert!(r.err.contains(&block), "the command's lines, in order: {}", r.err);
@@ -2398,13 +2397,13 @@ fn a_window_part_no_record_names_is_refused_and_lands_under_each_answer() {
     // An answer that fits nothing is refused, nothing published.
     let stray = format!("{o_s}.99");
     let r = rig.merge(&publish_args(&d_s, &daughter_s, &kind, &["--window", &stray]));
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains(&format!("--window {stray} answers nothing here — no words in this merge are published in {stray}")), "{}", r.err);
     assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing written");
 
     // Two answers for one part.
     let r = rig.merge(&publish_args(&d_s, &daughter_s, &kind, &["--keep-private", &o_s, "--leave-out", &o_s]));
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains(&format!("--keep-private {o_s} and --leave-out {o_s} both answer the same words — give one")), "{}", r.err);
     assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing written");
 
@@ -2461,20 +2460,20 @@ fn a_window_part_a_record_names_is_refused_naming_its_pair_and_windowed_from_its
     let (d_s, daughter_s, o_s, e_s, e1_s) = (d.to_string(), daughter.to_string(), o.to_string(), e.to_string(), e1.to_string());
     let before = rig.board.health().unwrap().log_position();
     let r = rig.merge(&publish_args(&d_s, &daughter_s, &kind, &[]));
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains(&format!("“quote” — already published in {e1_s}; version 1.1 shows a placeholder here — here: after “the big cat”; published: {e1_s} {e_s}.0.1.")), "{}", r.err);
     assert!(r.err.contains(&format!("— answer --window {e1_s} to window them from version 1, or --leave-out {e1_s} to leave them out")), "{}", r.err);
     assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing written");
 
     // Keep-private at words a record names is no answer: the two the part admits.
     let r = rig.merge(&publish_args(&d_s, &daughter_s, &kind, &["--keep-private", &o_s]));
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains(&format!("--keep-private {o_s} answers nothing here — {o_s}’s words in this merge are already published in {e1_s}; answer --window {e1_s} or --leave-out {e1_s}")), "{}", r.err);
     assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing written");
 
     // A version named twice, the same words.
     let r = rig.merge(&publish_args(&d_s, &daughter_s, &kind, &["--window", &e1_s, "--leave-out", &e1_s]));
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains(&format!("--window {e1_s} and --leave-out {e1_s} both answer the same words — give one")), "{}", r.err);
 
     let r = rig.merge(&publish_args(&d_s, &daughter_s, &kind, &["--window", &e1_s]));
@@ -2510,7 +2509,7 @@ fn another_accounts_words_are_asked_naming_their_owner_and_a_published_origin_is
     let (d_s, fork_s) = (d.to_string(), fork.to_string());
     let before = rig.board.health().unwrap().log_position();
     let r = rig.merge(&["--doc", &d_s, "--fork", &fork_s, "--kind", &kind, "--publish"]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains(&format!("“!!!” — written by {FORKER_ACCOUNT} in {fork_s}, which readers of {d_s} cannot read; they would see a placeholder here — ask {FORKER_ACCOUNT} to publish those words, then run this again; or answer --leave-out {fork_s}, or --keep-private {fork_s} to publish the placeholder knowingly")), "{}", r.err);
     assert!(!r.err.contains("publish those words of"), "the owner's words are not the merger's to publish: {}", r.err);
     assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing written");
@@ -2593,12 +2592,11 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["merge"].is_null()), (Some(base_s.as_str()), Some("11"), true), "the base restored, the marker cleared: {meta}");
     assert!(r.err.contains(&format!("taking the merge back out of {s} at {}", rig.origin)), "the entry line: {}", r.err);
     assert!(r.err.contains(&format!("took the merge back out of {s} at position {undone_at}: the draft is back to how it stood before the merge, its base is {base} at 11 positions again, and the merge is taken out; the record's link is {replacing}")), "{}", r.err);
-    // Again: nothing to undo, nothing written.
+    // Again: it is done, and nothing is written.
     let before = position();
     let r = rig.merge(&["--undo", &s_s, "--kind", &kind_s]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
-    assert!(r.err.contains(&format!("the board refused: nothing_to_undo:nothing to undo: the merge in {s} was already taken back")), "{}", r.err);
+    assert_eq!(report(&r), json!({"act": "undo", "draft": s_s, "outcome": "unchanged"}), "{r:?}");
+    assert!(r.err.contains(&format!("nothing to undo: the merge in {s} was already taken back")), "{}", r.err);
     assert_eq!(position(), before, "nothing written");
 
     // THE WITHDRAWAL. `T` off the base with "???" typed, the merge landed
@@ -2627,9 +2625,9 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     // Again: no merge, nothing written.
     let before = position();
     let r = rig.merge(&["--withdraw", &t_s, "--kind", &kind_s]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
-    assert!(r.err.contains(&format!("the board refused: no_merge:{t} carries no merge marker, so this withdrawal has nothing to take out — nothing was taken out")), "{}", r.err);
+    assert!(r.err.contains(&format!("refused: no_merge:{t} carries no merge marker, so this withdrawal has nothing to take out — nothing was taken out")), "{}", r.err);
     assert_eq!(position(), before, "nothing written");
 
     // THE WITHDRAWAL TAKEN BACK (skep #870): `--undo T --withdrawal P` puts
@@ -2647,8 +2645,8 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     assert!(r.err.contains(&format!("put the merge back into {t} at position {unwithdrawn_at}: the withdrawal at position {withdrawn_at} is undone, and the draft carries the merge as it did before it; the record's link is {landing_again}")), "{}", r.err);
     let before = position();
     let r = rig.merge(&["--undo", &t_s, "--withdrawal", &withdrawn_at.to_string(), "--kind", &kind_s]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.err.contains(&format!("the board refused: nothing_to_undo:nothing to undo: {t} carries a merge again")), "{}", r.err);
+    assert_eq!(r.code, 3, "{r:?}");
+    assert!(r.err.contains(&format!("refused: nothing_to_undo:nothing to undo: {t} carries a merge again")), "{}", r.err);
     assert_eq!(position(), before, "nothing written");
 
     // THE LANDING TAKEN BACK after it (skep #964): `--undo T`, with no ack
@@ -2993,9 +2991,9 @@ fn a_window_withheld_in_the_text_the_line_rule_reads_is_refused_naming_its_place
         let mut args = merge.to_vec();
         args.extend_from_slice(switch);
         let r = rig.merge_as_forker(&forker_store, &key, &args);
-        assert_eq!(r.code, 1, "{switch:?}: {r:?}");
+        assert_eq!(r.code, 3, "{switch:?}: {r:?}");
         assert!(r.out.is_empty(), "{switch:?}: nothing on stdout: {}", r.out);
-        assert!(r.err.contains(&format!("the board refused: withheld:{words}; nothing was composed")), "{switch:?}: {}", r.err);
+        assert!(r.err.contains(&format!("refused: withheld:{words}; nothing was composed")), "{switch:?}: {}", r.err);
         assert_eq!(position(), at, "{switch:?}: nothing written");
     }
     session.close().expect("close");
@@ -3107,7 +3105,7 @@ fn a_published_journal_is_refused_in_the_commands_words_before_any_write() {
     let doc1 = format!("{ACCOUNT}.0.1");
     let position = || rig.board.health().unwrap().log_position();
     let refusal = |journal: &str, undone: &str| {
-        format!("the board refused: published_target:{journal} is published, and a merge record is kept only in a private document — {undone} and nothing was written. Name a private document of yours with --journal, or leave --journal out to use your private journal.")
+        format!("refused: published_target:{journal} is published, and a merge record is kept only in a private document — {undone} and nothing was written. Name a private document of yours with --journal, or leave --journal out to use your private journal.")
     };
     for journal in [d_s.as_str(), doc1.as_str()] {
         let clause = format!("{journal} is published, and a merge record is kept only in a private document — landing this merge there is refused");
@@ -3121,7 +3119,7 @@ fn a_published_journal_is_refused_in_the_commands_words_before_any_write() {
         for landing in ["--publish", "--new"] {
             let (before, publishes) = (position(), rig.publishes_under(&token, &d));
             let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--head", &head_s, landing, "--journal", journal, "--kind", &kind]);
-            assert_eq!(r.code, 1, "{journal} {landing}: {r:?}");
+            assert_eq!(r.code, 3, "{journal} {landing}: {r:?}");
             assert!(r.out.is_empty(), "{journal} {landing}: no report: {}", r.out);
             let said = r.err.find(&clause).unwrap_or_else(|| panic!("{journal} {landing}: the fact said: {}", r.err));
             let refused = r.err.find(&refusal(journal, "nothing was merged")).unwrap_or_else(|| panic!("{journal} {landing}: the refusal in the command's words: {}", r.err));
@@ -3136,7 +3134,7 @@ fn a_published_journal_is_refused_in_the_commands_words_before_any_write() {
     let draft = v["landed"]["draft"].as_str().expect("the fresh draft").to_string();
     let before = position();
     let r = rig.merge(&["--undo", &draft, "--journal", &d_s, "--kind", &kind]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "no report: {}", r.out);
     assert!(r.err.contains(&refusal(&d_s, "nothing was taken back")), "{}", r.err);
     assert_eq!(position(), before, "nothing taken back, nothing written");

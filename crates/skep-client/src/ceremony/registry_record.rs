@@ -66,6 +66,8 @@
 //! Nothing is erased by a later deposit: the one it replaces stays in the
 //! home, read as replaced.
 
+use std::cell::Cell;
+
 use serde_json::Value;
 use skep_address::Address;
 use skep_identity::{entry_body_make_link, unit_span, BoardTerm, DocTerm, EntrySlot, LinkSlots};
@@ -540,10 +542,15 @@ pub(super) fn unlinked_atom(board: &Board, token: &Token, home: &str, text: &str
 ///
 /// # Errors
 ///
-/// The verified atom's, and [`linked`]'s.
-pub(super) fn deposit_allow_line(board: &Board, token: &Token, home: &str, text: &str, left: Option<&str>, id: &str) -> Result<String, Halt> {
+/// The verified atom's, and [`linked`]'s. `in_doubt` is then set where no answer says
+/// what became of the last write: it may stand all the same.
+pub(super) fn deposit_allow_line(board: &Board, token: &Token, home: &str, text: &str, left: Option<&str>, id: &str, in_doubt: &Cell<bool>) -> Result<String, Halt> {
     let ty = t_allow_line().to_string();
-    let send = |frame: &Value| send_write(board, token, frame).answer;
+    let send = |frame: &Value| {
+        let asked = send_write(board, token, frame);
+        in_doubt.set(asked.is_in_doubt());
+        asked.answer
+    };
     let atom = match left {
         Some(atom) => atom.to_string(),
         None => verified_atom_by(board, token, home, text, &ty, &format!("{id}.insert"), &send)?,

@@ -252,13 +252,12 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     assert_eq!(v["privashed"], Value::Array(vec![]), "{v}");
     assert!(r.err.contains("1 grant record issued from 1.0.1, 1 live; 0 held; 0 prefixes privashed"), "{}", r.err);
     assert!(r.err.contains("a grant to an agent is a grant to whoever controls it"), "the custody note on every surface showing grants: {}", r.err);
-    // A SECOND SHARE while the first stands: refused, nothing on stdout,
-    // nothing written.
+    // A SECOND SHARE while the first stands: the grant that
+    // stands is the answer, nothing written, exit 0.
     let before = rig.position();
     let r = rig.share(&["--doc", &d, "--to", READER, "--yes"]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.out.is_empty(), "{}", r.out);
-    assert!(r.err.contains(&format!("the board refused: already_shared:{d} is already shared with 1.0.1.2: the grant at {g1_at} stands")), "{}", r.err);
+    assert_eq!((r.code, document(&r)["outcome"].as_str(), document(&r)["at"].as_str()), (0, Some("unchanged"), Some(g1_at.as_str())), "{r:?}");
+    assert!(r.err.contains(&format!("{d} is already shared with 1.0.1.2: the grant at {g1_at} stands")), "{}", r.err);
     assert!(r.err.contains("revoke that grant"), "{}", r.err);
     assert!(!r.err.contains("sharing with"), "refused before the statement: {}", r.err);
     assert_eq!(rig.position(), before, "nothing written");
@@ -275,10 +274,10 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     assert!(r.err.contains("revoking deposits a second permanent public record here, naming 1.0.1.2"), "{}", r.err);
     assert!(r.err.contains("it withdraws future delivery alone: 1.0.1.2 keeps what their client has already fetched"), "{}", r.err);
     assert!(r.err.contains(&format!("revoked: 1.0.1.2 reads {d} no further from the next read; they keep what their client already fetched")), "{}", r.err);
-    // Revoked again: refused.
+    // Revoked again: the revocation that stands is the answer.
     let r = rig.share(&["--revoke", &g1_at, "--yes"]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.err.contains(&format!("already_revoked:{g1_at} is revoked already, by the record at {r1_at}")), "{}", r.err);
+    assert_eq!((r.code, document(&r)["outcome"].as_str(), document(&r)["at"].as_str()), (0, Some("unchanged"), Some(r1_at.as_str())), "{r:?}");
+    assert!(r.err.contains(&format!("{g1_at} is revoked already, by the record at {r1_at}")), "{}", r.err);
     // THE RE-SHARE: the statement names the revocation; the JSON names it in
     // `replaces`.
     let r = rig.share(&["--doc", &d, "--to", READER, "--yes"]);
@@ -307,13 +306,13 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     // The refusals the library makes before any write, through the binary.
     let before = rig.position();
     let r = rig.share(&["--doc", &d2, "--to", ACCOUNT, "--yes"]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains("to_yourself:1.0.1 is your own account"), "{}", r.err);
     let r = rig.share(&["--doc", &d2, "--to", "1.0.9", "--yes"]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains("not_an_account:1.0.9 is no account on this board"), "{}", r.err);
     let r = rig.share(&["--revoke", &r1_at, "--yes"]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains(&format!("not_a_grant:no grant of yours stands at {r1_at}")), "{}", r.err);
     assert_eq!(rig.position(), before, "nothing written");
 }
@@ -360,16 +359,16 @@ fn a_privash_states_in_the_tiers_own_words_and_lists_as_privashed() {
     assert_eq!((v["privashed"][0]["prefix"].as_str(), v["privashed"][0]["issuers"].as_array().map(Vec::len)), (Some(d.as_str()), Some(1)));
     assert_eq!(v["privashed"][0]["issuers"][0].as_str(), Some(ACCOUNT));
     assert_eq!((v["issued"][0]["grantee"].as_str(), v["issued"][0]["state"].as_str()), (Some("privashed"), Some("live")));
-    // Privashed already: refused; a published document: refused; nothing
+    // Privashed already: it stands so; a published document: refused; nothing
     // written by either.
     let before = rig.position();
     let r = rig.share(&["--doc", &d, "--privash", "--yes"]);
-    assert_eq!(r.code, 1, "{r:?}");
-    let refused = format!("already_shared:{d} is open already to every account on this board: the grant at {g_at} opened it, and a second one would open nothing more; nothing was written — to withdraw it, revoke that grant");
+    assert_eq!((r.code, document(&r)["outcome"].as_str(), document(&r)["at"].as_str()), (0, Some("unchanged"), Some(g_at.as_str())), "{r:?}");
+    let refused = format!("{d} is open already to every account on this board: the grant at {g_at} opened it, and a second one would open nothing more; nothing was written — to withdraw it, revoke that grant");
     assert!(r.err.contains(&refused), "{}", r.err);
     assert!(!r.err.contains("privashed"), "no reader is named, since there is no one reader: {}", r.err);
     let r = rig.share(&["--doc", "1.0.1.0.1", "--privash", "--yes"]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains("not_a_draft:1.0.1.0.1 is published already"), "{}", r.err);
     assert_eq!(rig.position(), before, "nothing written");
     // THE REVOKE of a privash: the reader is every account on this board.

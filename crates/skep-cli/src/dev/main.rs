@@ -85,18 +85,20 @@ use shared::Program;
 const PROGRAM: Program = Program { name: "skep-dev", help: args::dev::HELP };
 
 fn main() {
+    // A seed keeps its own account of what it wrote, in its manifest, and ends by that.
+    let nothing = skep_client::sent::Sent::default();
     let line = match args::dev::parse(std::env::args_os().skip(1)) {
         // This program has one help for its two verbs.
-        Ok(Parsed::Help | Parsed::HelpOf(_)) => exit(shared::finish(PROGRAM, shared::help(PROGRAM))),
+        Ok(Parsed::Help | Parsed::HelpOf(_)) => exit(shared::finish(PROGRAM, shared::help(PROGRAM), &nothing)),
         Ok(Parsed::Version(line)) => {
-            exit(shared::finish(PROGRAM, shared::data(line).map_err(Into::into)))
+            exit(shared::finish(PROGRAM, shared::data(line).map_err(Into::into), &nothing))
         }
         Ok(Parsed::CommandLine(line)) => line,
-        Err(u) => exit(shared::finish(PROGRAM, Err(u.into()))),
+        Err(u) => exit(shared::finish(PROGRAM, Err(u.into()), &nothing)),
     };
     let outcome = match line.command {
         DevCommand::Seed => seed::seed(&line),
         DevCommand::Serve => serve::serve(&line),
     };
-    exit(shared::finish(PROGRAM, outcome));
+    exit(shared::finish(PROGRAM, outcome, &nothing));
 }

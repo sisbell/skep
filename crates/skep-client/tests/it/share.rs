@@ -343,7 +343,8 @@ impl Dialer for Dropping {
 /// (ix) THE LOST ANSWER: the share lands and its acknowledgement is lost;
 /// the library sends nothing again — it reads the key's state and answers
 /// the grant standing — and the doc 1 holds ONE grant record; the same for
-/// a revocation. A lost answer where nothing landed is a halt naming it.
+/// a revocation. Where the read finds nothing, a write that never left is the transport's
+/// halt, and one whose answer was lost is said not to be known (CLIENT-2961).
 #[test]
 fn a_share_whose_acknowledgement_is_lost_is_read_back_and_never_resent() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -366,14 +367,14 @@ fn a_share_whose_acknowledgement_is_lost_is_read_back_and_never_resent() {
     assert_eq!(dropping.grant_writes.load(Ordering::SeqCst), 2, "one revocation write, never re-sent");
     assert_eq!(rig.records(a.token(), &rig.a).len(), 2, "the grant and its revocation");
     assert!(!rig.reads(Some(b.token()), &d));
-    // A lost answer where nothing landed: the dialer refuses before the
-    // write; the read-back finds no grant and the halt names it.
-    struct Refusing;
+    // The dialer fails at the write, before it left or behind it, and the
+    // read-back finds no grant.
+    struct Refusing(DialError);
     impl Dialer for Refusing {
         fn exchange(&self, origin: &Origin, req: &Request) -> Result<Response, DialError> {
             let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             if req.path == "/op" && body["op"].as_str() == Some("make_link") {
-                return Err(DialError::Connect("refused".into()));
+                return Err(self.0.clone());
             }
             PlainHttp::patient().exchange(origin, req)
         }
@@ -381,14 +382,16 @@ fn a_share_whose_acknowledgement_is_lost_is_read_back_and_never_resent() {
             PlainHttp::patient().stream(origin, head, body, on_interim)
         }
     }
-    let refusing = Board::new(rig.board.dialed().clone(), Refusing);
-    match share(&refusing, &issuer_a, &d, &b_account) {
-        Err(Refusal::Halt(h)) => {
-            let text = h.to_string();
-            assert!(text.contains("the board's answer to the grant was lost, and the grant is not standing") && text.contains("not re-sent"), "{text}");
-            assert_eq!(h.exit_code(), 3);
+    for (fault, code, said) in [(DialError::Connect("refused".into()), 4, "transport: connect: refused"), (DialError::Io("cut".into()), 3, "whether the grant stands is not known: the board's answer to it was lost")] {
+        let refusing = Board::new(rig.board.dialed().clone(), Refusing(fault));
+        match share(&refusing, &issuer_a, &d, &b_account) {
+            Err(Refusal::Halt(h)) => {
+                let text = h.to_string();
+                assert!(text.contains(said) && !text.contains("never landed"), "{text}");
+                assert_eq!(h.exit_code(), code);
+            }
+            other => panic!("{other:?}"),
         }
-        other => panic!("{other:?}"),
     }
     assert_eq!(rig.records(a.token(), &rig.a).len(), 2, "nothing written");
     a.close().expect("close");

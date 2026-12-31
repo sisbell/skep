@@ -1974,7 +1974,10 @@ Transport and lifecycle:
 - `poisoned`: the board has stopped accepting writes. The kernel halted
   its write paths, or the attest store (§The change feed) failed to write
   a signature's line. Disposition halt: every write is refused until a
-  restart. Reads are served throughout.
+  restart. The write at which the board halted can stand after that
+  restart, so this answer does not say that nothing was written: read
+  what stands before the write is sent again. Reads are served
+  throughout.
 
   Undecided: today a write repeated after its acknowledgement was lost can
   get that acknowledgement from a memo, ahead of the halt. A repeat that

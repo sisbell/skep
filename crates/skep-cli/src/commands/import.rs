@@ -78,7 +78,7 @@ use std::time::{Duration, Instant};
 use skep_client::address::account_of;
 use skep_client::board::{Board, Scope};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
-use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
+use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::leak_gate::OwnSecrets;
 use skep_client::media::upload::Upload;
@@ -94,7 +94,7 @@ use skep_client::tree::typed::Settings;
 
 use super::settled::Settled;
 use super::share::confirm_by;
-use super::{data, data_verbatim, has_terminal, principal_or_bound, select_key, store_of, talk, Stop};
+use super::{data, data_verbatim, dialer, has_terminal, principal_or_bound, select_key, store_of, talk, Stop};
 use crate::args::{built_from, CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -231,7 +231,7 @@ impl Asked {
         let board = match settled.origin {
             // Nothing is asked of it, nor of the key store.
             _ if turned_away.is_some() => None,
-            Some(origin) => Some(Asking::at(c, Board::new(origin, PlainHttp::new()), settled.principal)?),
+            Some(origin) => Some(Asking::at(c, Board::new(origin, dialer()), settled.principal)?),
             None if needs_a_board => return Err(Usage("--board (or SKEP_BOARD) is required: neither the line nor the folder that it names says to which board".into()).into()),
             None => None,
         };

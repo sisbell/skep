@@ -58,7 +58,7 @@ use skep_client::halt::Halt;
 use skep_client::resolve::mirror_dialer;
 use skep_client::store::{KeySelector, KeyStore, Purpose};
 
-use super::{board_of, clipped, data, key_named, registrar_principal, require_terminal, select_key, store_of, talk, Door as PersonDoor, Stop};
+use super::{board_of, clipped, data, key_named, registrar_principal, require_terminal, select_key, sent, store_of, talk, Door as PersonDoor, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -178,6 +178,8 @@ fn unattended(board: &Board, console: &Console<'_>) -> Result<(), Stop> {
     while !stopping() {
         match auto_round(console, &mut Terminal, &stopping) {
             Ok(round) => {
+                // Each answer is an act of its own, and all of this round's are done.
+                sent().is_over();
                 for act in &round.acts {
                     said(act, true)?;
                 }
@@ -196,6 +198,13 @@ fn unattended(board: &Board, console: &Console<'_>) -> Result<(), Stop> {
             std::thread::sleep(STOP_POLL);
             waited += STOP_POLL;
         }
+    }
+    if !sent().is_nothing() {
+        return Err(Stop::Halt(Halt::face(
+            "the unattended hand is stopped within an act: the board was lost in the midst of its last one",
+            "no answer came to a request of it, and the hand was stopped before the queue was read again",
+            "start it again, or run `skep approve <request>`: either resumes by reading, and makes no second account, binding or answer",
+        )));
     }
     talk("the unattended hand is stopped, between two requests: nothing is left half done");
     Ok(())

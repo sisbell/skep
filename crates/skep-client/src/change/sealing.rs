@@ -47,7 +47,7 @@ use super::foreseen::composed::{spelled, Composed};
 use super::foreseen::lines::others;
 use super::foreseen::{edition_of, made_by, Foreseen, Ready};
 use super::sealed::{self, Sealed};
-use super::{acked_addr, acked_at, id, not_halted, read, types_all, write, Kept, NotEntered, Unread, Unwritten, TRIES};
+use super::{acked_addr, acked_at, id, read, types_all, write, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::address::{account_of, document_of};
 use crate::allow::Lines as OwnersLines;
 use crate::board::frames::{self, Content, T_FOR_TREE, T_READ_WITH};
@@ -236,11 +236,6 @@ impl From<NotSigned> for Why {
     }
 }
 
-/// Returns why a write was not made ([`not_halted`]).
-fn halted(unwritten: Unwritten) -> Why {
-    Why::Unwritten(not_halted(unwritten))
-}
-
 impl Run<'_, '_> {
     fn hands_in(&mut self) -> Result<HandedIn, Why> {
         let (by, foreseen) = (self.by, self.foreseen);
@@ -253,7 +248,7 @@ impl Run<'_, '_> {
         let mut contents = vec![Content::Text(&ready.composed.typed), Content::Atom(&statement)];
         contents.retain(|content| *content != Content::Text(""));
         let width = ready.composed.typed.len() as u64 + 1;
-        let typed = types_all(by.board, by.token, self.reader, &foreseen.staging, &contents, width, &mut false).map_err(halted)?;
+        let typed = types_all(by.board, by.token, self.reader, &foreseen.staging, &contents, width, &mut false).map_err(Why::Unwritten)?;
 
         self.step = Step::Links;
         // A later seal's edition is linked to since the first (CHANGE-SETS-1273).
@@ -281,7 +276,7 @@ impl Run<'_, '_> {
             // The board has the words, or a newer version: by this run's own request, whose
             // answer was lost, or by another's.
             Err(Unwritten::Refused(rejection, _)) if ["already_published", "head_moved", "base_superseded"].contains(&rejection.code()) => (self.found(ready, Why::Newer(None))?, None, true),
-            Err(unwritten) => match halted(unwritten) {
+            Err(unwritten) => match Why::Unwritten(unwritten) {
                 unknown @ Why::Unwritten(Unwritten::Unknown(_)) => (self.found(ready, unknown)?, None, true),
                 why => return Err(why),
             },
@@ -330,13 +325,13 @@ impl Run<'_, '_> {
         self.still(ready)?;
         let frame = frames::create_document(account, true, Some(&id()));
         let frame = attested(board, Some(signer), account, frame, account, &entry_body_empty(ContentFreeOp::CreateNewDocument))?;
-        let answer = write(board, token, &frame).map_err(halted)?;
+        let answer = write(board, token, &frame).map_err(Why::Unwritten)?;
         let document = acked_addr(&answer).map(str::to_string).ok_or_else(|| Why::Unwritten(Unwritten::Unknown("its answer names no address".to_string())))?;
         self.links = Some(document.clone());
         self.step = Step::LeadingToLinks;
         let link = reads_with(tree, &document);
         let frame = attested(board, Some(signer), account, link.frame, &document, &link.body)?;
-        match write(board, token, &frame).map_err(halted) {
+        match write(board, token, &frame).map_err(Why::Unwritten) {
             Ok(_) => Ok(document),
             // It is looked for: where it stands the run goes on.
             Err(why @ Why::Unwritten(Unwritten::Unknown(_))) => match document_of_links(self.reader, account, tree) {

@@ -388,7 +388,7 @@ fn an_edit_that_is_cut_off_is_told_as_the_draft_stands() {
         let draft = typed(&board, &token, TEXT);
         door(&stand, vec![Passing::Lost, Passing::Lost]);
         let lost = edit(&stand.at, &stand.store, &draft, old, new);
-        assert!(lost.code == 4 && lost.out.is_empty() && lost.err.contains("whether the edit is in is not known") && lost.err.contains("stands as it did"), "{lost:?}");
+        assert!(lost.code == 3 && lost.out.is_empty() && lost.err.contains("whether the edit is in is not known") && lost.err.contains("stands as it did"), "{lost:?}");
         assert_eq!(reads(&draft), TEXT);
         let again = edit(&stand.at, &stand.store, &draft, old, new);
         assert_eq!((again.code, reads(&draft)), (0, after.clone()), "{again:?}");
@@ -414,7 +414,7 @@ fn an_edit_that_is_cut_off_is_told_as_the_draft_stands() {
         Passing::Lost
     });
     let lost = edit(&stand.at, &stand.store, &draft, "red", "blue");
-    assert!(lost.code == 4 && lost.err.contains("is not known") && lost.err.contains("reads otherwise than before"), "{lost:?}");
+    assert!(lost.code == 3 && lost.err.contains("is not known") && lost.err.contains("reads otherwise than before"), "{lost:?}");
     assert_eq!(reads(&draft), format!("zero\n{TEXT}"));
     // The answer that nobody reads does not say that nothing was done.
     stand.under(|_, _| Passing::On);

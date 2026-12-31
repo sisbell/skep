@@ -305,11 +305,11 @@ fn hint_refuses_by_name_and_prints_nothing() {
         _ => (503, json!({ "error": "index_failed", "detail": "the index is down" }).to_string()),
     });
     let r = skep(&["hint", "--board", &failing], &[], None);
-    refused(&r, 1, "skep: the board refused: index_failed:the index is down (HTTP 503)");
+    refused(&r, 4, "skep: the board failed on the request: index_failed:the index is down (HTTP 503)");
     let r = skep(&["hint", "--board", &canned(404, b"not found")], &[], None);
-    refused(&r, 1, "skep: the board refused: http_error:not found (HTTP 404)");
+    refused(&r, 4, "skep: what answered is no answer of a board's: http_error:not found (HTTP 404)");
     let r = skep(&["hint", "--board", &canned(500, &[b'x'; 300])], &[], None);
-    refused(&r, 1, &format!("skep: the board refused: http_error:{} (HTTP 500)", "x".repeat(200)));
+    refused(&r, 4, &format!("skep: what answered is no answer of a board's: http_error:{} (HTTP 500)", "x".repeat(200)));
     // A feed being rebuilt behind the listener is retried, and given up as
     // a busy board: the act is the same command again.
     let rebuilding = answering(|request, _| match request {
@@ -317,7 +317,7 @@ fn hint_refuses_by_name_and_prints_nothing() {
         _ => (503, json!({ "error": "feed_rebuilding" }).to_string()),
     });
     let r = skep(&["hint", "--board", &rebuilding], &[], None);
-    refused(&r, 1, "skep: the board refused: http_error:the board stayed busy past the retries (HTTP 503)");
+    refused(&r, 4, "skep: what answered is no answer of a board's: http_error:the board stayed busy past the retries (HTTP 503)");
     assert!(r.err.contains("\n  act: the board was busy and took nothing of this request"), "{}", r.err);
 
     // A read unanswered, and an answer no board gives.

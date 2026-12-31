@@ -476,7 +476,7 @@ fn stopped_at(met: Met, meeting: bool) {
         }
         assert!(!run.err.contains("the board refused"), "{what}: {run:?}");
         assert_eq!(is_moved, n == 4 && matches!(met, Met::AnswerLost | Met::HaltedAfter), "{what}");
-        assert_eq!((run.code == 4 && run.out.is_empty(), run.code), (!is_moved, if !is_moved { 4 } else if meeting { 3 } else { 0 }), "{what}: {run:?}");
+        assert_eq!((run.out.is_empty(), run.code), (!is_moved, if !is_moved || meeting { 3 } else { 0 }), "{what}: {run:?}");
         if is_moved {
             // The change itself was read, and says it.
             assert!(run.out.contains(&format!("to {state}")), "{what}: {run:?}");

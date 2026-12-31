@@ -9,7 +9,7 @@ touches content: it composes the merge and prints the report as one JSON
 document, `--publish` lands it as the next version with its record, every
 window part of the merged text answered by name first (`--window`,
 `--leave-out`, `--keep-private` — it answers none for you, and refuses,
-exit 1, naming every part where one is owed, publishing nothing), a passage
+exit 3, naming every part where one is owed, publishing nothing), a passage
 of a change published by no answer (exit 3 before
 anything is asked, naming the `--leave-out` that lets the rest go out), the
 draft side's words looked through first for secrets, on this machine: at a
@@ -35,13 +35,14 @@ since, `--undo
 ⟨S⟩` puts a draft back as it stood before the merge landed in it (with
 `--withdrawal ⟨P⟩` a withdrawal taken back) and `--withdraw ⟨S⟩` takes the
 merge out keeping the words — a `--publish` whose head already holds the
-merged list refused `head_holds` and a landing of this merge begun in a
-draft and never recorded refused `landing_begun`, each exit 1, nothing
+merged list has nothing to do, `outcome` `unchanged` in the report and exit
+0, and a landing of this merge begun in a
+draft and never recorded is refused `landing_begun`, exit 3, nothing
 written, its words naming this command's own way on, and a landing
 stopped with its record unwritten naming the run that writes it — the record kept only
 in a private document
 — a published `--journal` said by the composition's talk and refused
-before any write, exit 1 — a daughter is reported and never retried, the
+before any write, exit 3 — a daughter is reported and never retried, the
 talk naming the run that merges that daughter with the new head,
 another account's fork of the document (`--fork`) is merged from where the board records
 it standing — its recorded base, which a landing into it moves, else its source — every
@@ -71,7 +72,8 @@ will not take back, what the reader can disclose, that only you can revoke it
 and a lost key leaves it standing, the custody note for an agent — then a
 typed confirmation at a terminal, or `--yes` off one, required there; the
 grant, the revocation or the lists come back as one JSON document on
-stdout. And `restore`, over the library's `history` module (B3-S7): a
+stdout, and so does a grant that stands already, or a revocation that was made
+before, with `outcome` `unchanged`, nothing written and exit 0. And `restore`, over the library's `history` module (B3-S7): a
 draft put back as it stood at an earlier position (`skep restore <draft>
 --at <n>`, or with the draft behind `--draft`), its state read as of
 that position and set as the draft's whole arrangement in one write,
@@ -270,7 +272,8 @@ refuses to start unless the policy standing is `open` admission approved
 by `auto`, and stops, saying why, when a later version withdraws that. It
 catches both signals itself, and each only sets a flag read between two
 requests: an approval under way runs to its end, and the process then
-exits 0, saying it stopped. A kill inside an act is safe, since every act
+exits 0, saying it stopped, or 3 where the board was lost within its last act.
+A kill inside an act is safe, since every act
 resumes by reading. Stdout carries one line an act — `approved <request>
 <prefix> <account> <principal> <answer>`, `refused <request> <fault>
 <answer>` or `yielded <request>`; a board that does not answer is said
@@ -693,7 +696,7 @@ opened, so a key is needed. A refusal says that nothing was written, and ends 1
 where it is the board's and 3 where it is skep's. Where no answer comes to the
 write, the same request goes out once more under the same `id`, which is said, and
 then the draft is read: the edit is told as in only where the draft reads so, and
-else as not known, exit 4. A line that is typed again puts nothing in twice.
+else as not known, exit 3. A line that is typed again puts nothing in twice.
 
 **In a change of a project** a path stands in the draft's place, for these two and for
 `read-lines`. `--change <change>` names the change by the address that `change new`
@@ -843,10 +846,10 @@ of which a seal has landed; and a project that follows a git branch by now.
 
 Of its writes the last alone moves the change (CODE-ORGANIZATION-1138): a stop leaves it as
 it was, or moved whole, and the same line ends with one move. Where the answer to that
-write is lost, or the board has halted, it says that this is not known, exit 4. An edit
+write is lost, or the board has halted, it says that this is not known, exit 3. An edit
 that another program makes meanwhile goes along, or one of the two says that it is not in
 the change, and which draft holds it. With `--json` it is one document, whose `outcome` is
-`moved`, `there`, `stopped`, `refused`, or `not_known`; `places` has for each its `before`,
+`moved`, `there`, `stopped`, `refused`, or `unknown`; `places` has for each its `before`,
 `change`, `project`, `above` and `below`, line by line, its `acts` and its `addresses`; and
 `files`, `back`, `older_seal` and `next` stand beside them.
 
@@ -869,7 +872,7 @@ import has not ended. Once it is begun it gives the line for a first edit.
 
 Stdout is `begun` and the address of the change, which names it to later commands
 (SOURCE-CLIENT-1721); with `--json` one document, whose `outcome` is `begun`,
-`refused`, `restated` where the digest is of another statement, or `not_known`. Where
+`refused`, `restated` where the digest is of another statement, or `unknown`. Where
 no answer comes to a write it goes out once more under the same `id`, and the last one
 is then looked for; a start that is stopped leaves private words that nothing lists,
 and the same line begins one.
@@ -922,7 +925,7 @@ summary the line prints `stands` and the seal's address, and writes nothing
 **A stop leaves the whole seal or none.** The same line with the same yes finds the seal
 where it went out, asks for no second yes and names what was edited since; and else hands
 the change in. Where no answer came, or the board has halted, it says that this is not
-known and ends 4. An empty public page that a stop left behind is named where the line
+known and ends 3. An empty public page that a stop left behind is named where the line
 knows of it.
 
 What a seal would refuse is refused with exit 3 and its cause: a change that is not
@@ -935,7 +938,7 @@ digest is given, and it ends 3.
 
 With `--json` it is one document, whose `outcome` is `sealed`; `stands`; `foreseen`, at
 `--dry-run`; `waits_for_a_yes`; `restated`; `secret`; `refused`, with `is`, the cause; or
-`not_known`. A statement has `files`, each with its `lines`; `checked`; `digest`;
+`unknown`. A statement has `files`, each with its `lines`; `checked`; `digest`;
 `ends_the_seal`, the seal before it; `folder`, with `edited_by_hand`, `behind_the_change`
 and `level`; and `against`. An answer has `seal`, `edition`, `document_of_links`,
 `in_no_seal`, each file that was edited since with its `lines`, and
@@ -989,8 +992,31 @@ whether they let it pass too; and at several with no terminal `refused`, with
 
 Flag parsing by hand, one file
 per command, a `Person` over the terminal, stdout DATA and stderr TALK,
-§2.3's exit codes (0 done, 1 the board refused, 2 usage, 3 halt and
-surface, 4 transport).
+and an exit that a script can go by.
+
+## Exits
+
+| Exit | What it says |
+|---|---|
+| 0 | Done. Also where there was nothing left to do, and where the session that the command opened for itself could not be closed once the act was done. |
+| 1 | The board itself refused, and nothing was written. |
+| 2 | The line is wrong; no board was asked. |
+| 3 | Stopped, and somebody has to look: skep itself refused, a person is needed, or the run was stopped after it had written, or may have written, something. What stands is said, and what is not known. |
+| 4 | The board gave no answer, and nothing was written: the same line can be typed again. |
+
+So once a run has written anything on the board, or has sent a write that was not
+answered, it ends 0 or 3, whatever stopped it: a refusal of a later write, a board that
+is busy, or a lost connection. A board that has halted its writes (`poisoned`) has
+refused nothing: what it was sent can stand once it is started again, so that ends 3
+too. A file that was uploaded and that nothing names yet is no such write. Where a
+document is printed, its `outcome` is then `stopped`, or `unknown` where a write may have
+reached the board and no answer came; an `ending` beside it has the finer word.
+
+A run that stopped so says on stderr what it wrote before, each thing by its address and
+its position, and what it sent with no answer. That a read does not find such a write is
+no proof that it did not land: the board carries out a request that it has read, whatever
+becomes of the connection. One function decides the exit, `end_of` in `src/shared.rs`,
+from what the run has sent (`skep_client::sent`), and every command ends by it.
 
 `skep --help` lists each command's flags, `skep help <command>` and `skep <command>
 --help` give those of one command alone, and Settings, below, every

@@ -33,7 +33,7 @@
 //! state of the project: both are said before, and again in the answer, since either can
 //! have come between.
 //!
-//! **Where it is not known whether the change is handed in** the line says so and ends 4,
+//! **Where it is not known whether the change is handed in** the line says so and ends 3,
 //! also where the board has halted. It never says of what may be public that it is not.
 //!
 //! **What this build cannot do is named by no command**: it says that it cannot give a

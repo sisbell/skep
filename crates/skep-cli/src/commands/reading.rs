@@ -40,7 +40,7 @@ use serde_json::{json, Map, Value};
 use skep_client::address::{account_of, document_of, is_address_text, parse_address};
 use skep_client::board::{Board, PAUSES};
 use skep_client::ceremony::handshake::Session;
-use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
+use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::sheet::{by_its_bytes, shell_word};
 use skep_client::sign::Signer;
@@ -53,7 +53,7 @@ use skep_client::tree::typed::Settings;
 use super::export::{same_board, spelled};
 use super::import::Asking;
 use super::settled::{told_apart, Settled};
-use super::{clipped, data_verbatim, store_of, talk, Stop};
+use super::{clipped, data_verbatim, dialer, end_of, sent, store_of, talk, End, Stop};
 use crate::args::{Command, CommandLine, Usage, TREE_VARIABLE};
 
 // ── how a read ends that gives nothing, or not all ────────────────────────
@@ -100,9 +100,9 @@ impl Unread {
     }
 
     /// Returns the end of an act that may have been done, and to which no answer
-    /// came: it ends 4.
+    /// came: it ends 3, `unknown` (CLIENT-2960).
     pub(super) fn not_known(said: impl Into<String>) -> Unread {
-        Stop::Ended { said: said.into(), code: 4 }.into()
+        Stop::NotKnown(said.into()).into()
     }
 
     /// Returns the end of an answer that is printed, and lacks something.
@@ -113,7 +113,7 @@ impl Unread {
     /// Returns the same with each of `more` said beneath it, a line each, where
     /// nothing is printed yet that says it.
     pub(super) fn also<'m>(mut self, more: impl IntoIterator<Item = &'m String>) -> Unread {
-        if let (Stop::Ended { said, .. }, false) = (&mut *self.stop, self.printed) {
+        if let (Stop::Ended { said, .. } | Stop::NotKnown(said), false) = (&mut *self.stop, self.printed) {
             more.into_iter().for_each(|more| said.push_str(&format!("\n  {more}")));
         }
         self
@@ -122,7 +122,7 @@ impl Unread {
     /// Returns the same with `ahead` said before it, where nothing is printed yet that says
     /// it.
     pub(super) fn behind(mut self, ahead: &[String]) -> Unread {
-        if let (Stop::Ended { said, .. }, false) = (&mut *self.stop, self.printed) {
+        if let (Stop::Ended { said, .. } | Stop::NotKnown(said), false) = (&mut *self.stop, self.printed) {
             *said = [ahead, std::slice::from_ref(said)].concat().join("\n  ");
         }
         self
@@ -156,20 +156,31 @@ pub(super) fn joined(one: Value, other: Value) -> Value {
 
 /// Ends a command: where nothing was given under `--json`, the document says so
 /// too, by its `ending`.
+///
+/// Once the run has written, or may have, `outcome` is `stopped` or `unknown`, as its
+/// exit is 3 ([`end_of`]), and a finer word that the command has of it is the `ending`.
 pub(super) fn ended(c: &CommandLine, came: Result<(), Unread>) -> Result<(), Stop> {
     let Err(Unread { stop, facts, before, printed }) = came else { return Ok(()) };
     if c.switch("--json") && !printed {
-        let (word, said) = match &*stop {
-            Stop::Usage(usage) => ("usage", usage.to_string()),
-            Stop::Halt(halt) => ("refused", halt.to_string()),
-            Stop::Refusal(said) => ("refused", said.clone()),
-            Stop::Ended { said, code: 4 } => ("no_answer", said.clone()),
-            Stop::Ended { said, .. } => ("refused", said.clone()),
+        let word = match &*stop {
+            Stop::Usage(_) => "usage",
+            Stop::Halt(_) => "refused",
+            Stop::Ended { code: 4, .. } | Stop::NotKnown(_) => "no_answer",
+            Stop::Ended { .. } => "refused",
         };
+        let End { said, code, outcome } = end_of(*stop, sent());
         // An edit and a comparison have an outcome of their own.
-        let outcome = facts["outcome"].as_str().unwrap_or(word).to_string();
-        let document = joined(facts, json!({"outcome": outcome, "ending": word, "said": before.iter().map(String::as_str).chain(said.lines().map(str::trim)).collect::<Vec<&str>>()}));
-        prints(&document_text(&document))?;
+        let own = facts["outcome"].as_str();
+        let (outcome, ending) = match outcome {
+            "refused" => (own.unwrap_or(word), word),
+            "stopped" if code == 4 => (own.unwrap_or(word), word),
+            // Its own word says how to go on, as `restated` does.
+            "stopped" => (own.filter(|own| *own != "refused").unwrap_or(outcome), word),
+            outcome => (outcome, own.unwrap_or(word)),
+        };
+        let own = json!({"outcome": outcome, "ending": ending, "said": before.iter().map(String::as_str).chain(said.lines().map(str::trim)).collect::<Vec<&str>>()});
+        prints(&document_text(&joined(facts, own)))?;
+        return Err(Stop::Ended { said, code });
     }
     Err(*stop)
 }
@@ -182,7 +193,8 @@ pub(super) fn ended(c: &CommandLine, came: Result<(), Unread>) -> Result<(), Sto
 pub(super) fn prints(text: &str) -> Result<(), Stop> {
     data_verbatim(text.as_bytes()).map_err(|halt| {
         let cause = if let Halt::Halt(face) = &halt { face.cause.clone() } else { String::new() };
-        Stop::Ended { said: format!("whoever reads this output took no more of it, so what was printed is not the whole answer ({cause}). Nothing was changed: the same line can be typed again."), code: 3 }
+        let again = if sent().is_nothing() { " Nothing was changed: the same line can be typed again." } else { "" };
+        Stop::Ended { said: format!("whoever reads this output took no more of it, so what was printed is not the whole answer ({cause}).{again}"), code: 3 }
     })
 }
 
@@ -307,7 +319,7 @@ impl Reading {
         let mut said = Vec::new();
         if let (Some((_, config)), Some(_), Some(origin)) = (&folder, c.value("--board"), c.origin_given()?) {
             if config.origin != origin.to_string() {
-                let board = Board::new(origin.clone(), PlainHttp::new());
+                let board = Board::new(origin.clone(), dialer());
                 let _patiently = board.patiently();
                 if !same_board(&board, config).map_err(|halt| no_answer(halt, undone, &origin.to_string()))? {
                     said.push(format!("This folder is that of {}, on another board, {}, so this line is read as outside of it.", config.tree, shown(config.origin.as_bytes())));
@@ -352,7 +364,7 @@ impl Reading {
         let mut settings = settled.settings;
         let Some(origin) = settled.origin else { return Err(Usage("--board (or SKEP_BOARD) is required".into()).into()) };
         let by_the_line = ["--key", "--principal"].iter().any(|flag| c.value(flag).is_some());
-        let asking = Asking::at(c, Board::new(origin, PlainHttp::new()), settled.principal)?;
+        let asking = Asking::at(c, Board::new(origin, dialer()), settled.principal)?;
         let mut more: Vec<String> = plaintext_non_loopback_warning(asking.board.dialed()).into_iter().collect();
         // A person whom the folder or a variable names, and whose key is not
         // here, is none that this line asked to be.
@@ -535,9 +547,10 @@ impl Reading {
 const NO_KEY: &str = "neither the line nor the key store names a key for this board";
 
 /// Returns how a read ends that `halt` stopped, `undone` what did not come of
-/// it: nothing is changed, whatever the board did with the request.
+/// it: by that read nothing is changed, whatever the board did with the request.
 fn no_answer(halt: Halt, undone: &str, origin: &str) -> Unread {
-    const AGAIN: &str = "Nothing was changed: the same line can be typed again.";
+    // A read behind a write says nothing of that one, which is said beneath.
+    let again = if sent().is_nothing() { "Nothing was changed: the same line can be typed again." } else { "That request changed nothing; what this run had sent before it is said here too." };
     let (why, code) = match &halt {
         Halt::Refused(refused) if refused.is_busy() && refused.is_the_boards() => (format!("the board is busy. It was asked again {} times, to the same end", PAUSES.len()), 3),
         Halt::Refused(refused) if refused.status >= 500 => (halt.in_a_line(), 4),
@@ -547,7 +560,7 @@ fn no_answer(halt: Halt, undone: &str, origin: &str) -> Unread {
         Halt::Halt(_) | Halt::Blocked(_) => return halt.into(),
     };
     let is = if code == 3 { json!({"is": "busy"}) } else { json!({}) };
-    Unread::from(Stop::Ended { said: format!("{undone}: {why}. {AGAIN}"), code }).knowing(is)
+    Unread::from(Stop::Ended { said: format!("{undone}: {why}. {again}"), code }).knowing(is)
 }
 
 // ── what an answer says of the state ──────────────────────────────────────

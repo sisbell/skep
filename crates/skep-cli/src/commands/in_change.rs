@@ -396,7 +396,7 @@ fn unput(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, fil
     let name = named(reading.typed(&file.path).as_bytes());
     let shows = within.line(reading, "diff", &name, "");
     let nothing = if wrote { "Nothing of this edit is in the change. What was written before is private: words that no file has, or a draft of the file as the state has it." } else { NOTHING };
-    let again = format!("{NOT_IN}. {} The same line can be typed again.", if wrote { "What was written before is private, and in no file." } else { NOTHING });
+    let again = format!("{NOT_IN}. {} The same line can be typed again.", if matches!(&why, Why::Unwritten(Unwritten::Unknown(_))) { "What that write may have left is private, and in no file." } else if wrote { "What was written before is private, and in no file." } else { NOTHING });
     let not_whole = within.not_whole(reading);
     // An edit closes the way back from a move that left something out, so that is said
     // ahead of the word that the line can be typed again.

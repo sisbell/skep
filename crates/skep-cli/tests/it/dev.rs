@@ -1734,7 +1734,7 @@ fn a_failed_writes_partial_bytes_are_cut_back_at_the_next_record() {
 /// A WRITE ANSWERED `poisoned` IS NAMED IN FLIGHT (`Unsettled::Poisoned`;
 /// wire.md §Rejection codes): the daemon's durability barrier and the
 /// truncation that would repair it both armed to fail, the seed's first
-/// write halts the kernel and is refused `poisoned` — exit 1, its act the
+/// write halts the kernel and is answered `poisoned` — exit 3, its act the
 /// restart with room before it — and the run names that write as in flight,
 /// its frames the restart may land: never "no frame of it in flight", which
 /// would read the resume that makes it again as a clean one.
@@ -1752,7 +1752,7 @@ fn a_write_answered_poisoned_is_named_in_flight() {
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalBarrier, ErrorKind::StorageFull);
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalRepair, ErrorKind::StorageFull);
     let r = skep_dev(&seed_args(&board_origin, s(&store), s(&repo), &pin));
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "no object on a refusal: {}", r.out);
     assert!(
         r.err.contains(
@@ -1764,7 +1764,7 @@ fn a_write_answered_poisoned_is_named_in_flight() {
     );
     assert!(
         r.err.contains(
-            "the board refused: poisoned (op create_new_document)\n  act: the board refuses every write until its daemon restarts"
+            "the board has halted its writes: poisoned (op create_new_document)\n  act: the board refuses every write until its daemon restarts"
         ),
         "{}",
         r.err

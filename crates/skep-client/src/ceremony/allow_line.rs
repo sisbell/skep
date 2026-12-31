@@ -47,6 +47,7 @@
 //!
 //! No value, no fingerprint and no key stands in anything this module answers.
 
+use std::cell::Cell;
 use std::fmt;
 
 use skep_address::Address;
@@ -237,6 +238,9 @@ impl fmt::Display for Unfinished {
 /// What is said of a run that ended with no line.
 const NO_LINE: &str = "No line was written, so nothing is let pass by this. Run the same line again: it goes on from what stands.";
 
+/// What is said of a run whose last write got no answer, and whose line is not found.
+const LINE_NOT_KNOWN: &str = "Whether the line is written is not known: no answer says it. It is not found yet, which is no proof that it will not be. Run the same line again: it reads what stands, and writes no second one.";
+
 impl Unfinished {
     /// Returns the stop of an act that wrote nothing.
     fn unwritten(halt: impl Into<Halt>) -> Unfinished {
@@ -292,7 +296,8 @@ pub fn write(board: &Board, session: &Session<'_>, signer: &dyn Signer, place: &
     // The record, where a stopped run left it with no link, or a new one.
     let text = allow_line_text(term, place.account(), &home, &line, signer).map_err(&stop)?;
     let left = unlinked_atom(board, token, &home, &text).map_err(&stop)?;
-    let deposited = deposit_allow_line(board, token, &home, &text, left.as_deref(), &format!("allow.{run}"));
+    let in_doubt = Cell::new(false);
+    let deposited = deposit_allow_line(board, token, &home, &text, left.as_deref(), &format!("allow.{run}"), &in_doubt);
     // Done is what a reader finds, never what the write answered.
     let now = match place.lines(board, token) {
         Ok(now) => now,
@@ -320,7 +325,7 @@ pub fn write(board: &Board, session: &Session<'_>, signer: &dyn Signer, place: &
         Err(_) => Some(format!("Whether the signed record of a line stands in your public document {home} is not known: it could not be read back.")),
     };
     let stands: Vec<String> = key_stands().into_iter().chain(record).collect();
-    let end = (!stands.is_empty()).then(|| NO_LINE.to_string());
+    let end = if in_doubt.get() { Some(LINE_NOT_KNOWN) } else { (!stands.is_empty()).then_some(NO_LINE) }.map(str::to_string);
     Err(Unfinished::after(halt, stands.into_iter().chain(end)))
 }
 
@@ -372,6 +377,7 @@ fn key_of(board: &Board, token: &Token, place: &Place, lines: &Lines, run: &str)
     bytes.copy_from_slice(&fresh_bytes(32));
     let key = Key::of(bytes);
     let inserted = send_write(board, token, &frames::insert_text(&draft, 1, &key.text(), as_of, Some(&format!("allow.{run}.key"))));
+    let in_doubt = inserted.is_in_doubt();
     let inserted = inserted.answer.and_then(|answer| verdict(answer, "writing the key")).and_then(|v| acked(&v));
     // The key as the board holds it is the one that a line may name, whatever
     // the write answered.
@@ -379,6 +385,7 @@ fn key_of(board: &Board, token: &Token, place: &Place, lines: &Lines, run: &str)
     match keys_at(board, token, [&at]) {
         Ok(read) if read.get(&at) == Some(&key) => Ok(LinesKey { at, key, made: true }),
         Ok(_) => Err(match inserted {
+            Err(halt) if in_doubt => stop(halt, ". Whether the key stands in it is not known: no answer says it, and it is not found there yet. Where it comes to stand, the next run takes it from there."),
             Err(halt) => empty(halt),
             Ok(_) => stop(Halt::face("the key does not read back as it was written", format!("the draft {draft} holds something else"), "this is a fault in this client or the board"), ", and does not hold it."),
         }),
@@ -541,7 +548,9 @@ pub fn take_back(board: &Board, session: &Session<'_>, signer: &dyn Signer, plac
     let stop = |halt: Halt| Unfinished { halt: of_its_own(halt), stands: vec![format!("The line {line} {still}. {}", again(&line))], wrote: false };
     let term = signing_term(board).map_err(stop)?;
     let frame = retraction(session, signer, term, &line).ok_or_else(|| stop(Halt::face("the retraction could not be composed", "an address of it did not parse", "this is this client's frame")))?;
-    let sent = send_write(board, token, &frame).answer.and_then(|answer| verdict(answer, "taking the line back"));
+    let sent = send_write(board, token, &frame);
+    let in_doubt = sent.is_in_doubt();
+    let sent = sent.answer.and_then(|answer| verdict(answer, "taking the line back"));
     let now = match place.lines(board, token) {
         Ok(now) => now,
         Err(unread) => {
@@ -553,6 +562,10 @@ pub fn take_back(board: &Board, session: &Session<'_>, signer: &dyn Signer, plac
         }
     };
     if now.at(&line).is_some_and(|line| !line.taken_back) {
+        if let (true, Err(halt)) = (in_doubt, &sent) {
+            let said = format!("Whether the line {line} is taken back is not known: no answer says it, and it stands as it did, which is no proof that it goes on standing. {}", again(&line));
+            return Err(Unfinished { halt: of_its_own(halt.clone()), stands: vec![said], wrote: true });
+        }
         return Err(stop(sent.err().unwrap_or_else(|| Halt::face("the line stands though the board took its retraction", "it does not read back as taken back", "this is a fault in this client or the board"))));
     }
     // One written since for the same value lets it pass all the same.

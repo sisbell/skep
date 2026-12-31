@@ -385,7 +385,7 @@ fn a_word_that_cannot_be_taken_writes_nothing() {
     cut(&made.stand, 1, false);
     let lost = typed(&keep, made.stand.dir.path(), &[]);
     made.stand.under(|_, _| Passing::On);
-    assert!(lost.code == 4 && !lost.out.contains("kept") && head(&made.stand) == stood && !made.is_whole(&change), "{lost:?}");
+    assert!(lost.code == 3 && !lost.out.contains("kept") && head(&made.stand) == stood && !made.is_whole(&change), "{lost:?}");
     let mut met = 0;
     made.stand.under(move |_, body| {
         let is_one = crate::import::op_of(body) == "edit";

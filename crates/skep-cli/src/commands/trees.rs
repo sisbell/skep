@@ -39,7 +39,7 @@
 use serde_json::{json, Value};
 use skep_client::address::account_of;
 use skep_client::board::{Board, PAUSES};
-use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
+use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::leak_gate::OwnSecrets;
 use skep_client::store::FileStore;
@@ -52,7 +52,7 @@ use skep_client::tree::typed::Settings;
 
 use super::import::Asking;
 use super::settled::Settled;
-use super::{clipped, data, data_verbatim, store_of, talk, Stop};
+use super::{clipped, data, data_verbatim, dialer, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
 
 /// The trees of an account, each with the ways on from it where its import
@@ -93,7 +93,7 @@ pub fn trees(c: &CommandLine) -> Result<(), Stop> {
     let Some(origin) = settled.origin.clone() else { return Err(Usage("--board (or SKEP_BOARD) is required".into()).into()) };
     let store = store_of(c)?;
     let unknown = settled.unknown_board(Some(&store))?.is_some();
-    let asking = Asking::at(c, Board::new(origin, PlainHttp::new()), settled.principal)?;
+    let asking = Asking::at(c, Board::new(origin, dialer()), settled.principal)?;
     let _patiently = asking.board.patiently();
     if let Some(warning) = plaintext_non_loopback_warning(asking.board.dialed()) {
         talk(warning);

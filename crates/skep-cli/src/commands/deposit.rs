@@ -36,7 +36,8 @@
 //! `replaces <link>` where it names one; stderr what was done. A line that
 //! names no account or no origin, or names one that does not read, is a
 //! usage refusal, exit 2, before any socket opens; the board's refusal is
-//! exit 1, a halt exit 3. No person door: the command runs without a
+//! exit 1, a halt exit 3, and so is whatever stops a run that has written the home
+//! or a part of the record. No person door: the command runs without a
 //! terminal.
 
 use skep_client::board::{Board, Scope};
@@ -50,7 +51,7 @@ use skep_client::sign::Signer;
 use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_client::Origin;
 
-use super::{board_of, clipped, data, key_named, select_key, store_of, talk, Stop};
+use super::{board_of, clipped, closed, data, key_named, select_key, sent, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
 
 /// What the line asks: the node account and the board's origins.
@@ -130,15 +131,8 @@ pub fn deposit(c: &CommandLine) -> Result<(), Stop> {
     let session = handshake(&board, Scope::Content, &*signer, principal, Site::Session)?;
     talk(format!("acting as principal {principal} at account {} with key {}", session.account(), key_named(&key)));
     let outcome = run(&board, &session, &*signer, &reads, &origins);
-    // The session is closed on every exit; a close the board refuses speaks
-    // only where the run itself passed.
-    match session.close() {
-        Ok(_) => outcome,
-        Err(h) => {
-            outcome?;
-            Err(h.into())
-        }
-    }
+    // The session is closed on every exit.
+    closed(session, outcome)
 }
 
 /// Mints the home where it is missing, then deposits the endpoint.
@@ -152,7 +146,19 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, reads: &FirstS
         talk(format!("the home {} is minted, born published — this account's first signed session mints it ahead of its first deposit (REG-1.51, REG-1.52)", reads.home));
     }
     let id = format!("deposit.{}", reads.account);
-    let done = deposit_endpoint(board, session.token(), &EndpointDeposit { home: &reads.home, origins, hand: signer, id: &id })?;
+    let deposited = deposit_endpoint(board, session.token(), &EndpointDeposit { home: &reads.home, origins, hand: signer, id: &id });
+    let done = deposited.inspect_err(|_| {
+        // The link makes the endpoint. The same line would deposit a second one, so what
+        // shows the first is said.
+        if sent().is_in_doubt_of("make_link") {
+            talk(format!(
+                "whether the endpoint of {} is deposited is not known. `skep resolve` with your board's address in the registry, and the `--root-hint` that `skep hint --board {}` prints, shows which origins \
+                 stand for it. This same command, typed again, deposits an endpoint a second time, in the place of the one before, so read first; and that it is not there yet is no proof that it will not be",
+                reads.account,
+                board.dialed()
+            ));
+        }
+    })?;
     let standing = match &done.replaces {
         Some(replaced) => format!("it names {replaced} as the deposit it replaces, which stays in the home, read as replaced"),
         None => "it is this account's first, and names none".to_string(),

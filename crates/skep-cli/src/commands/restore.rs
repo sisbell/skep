@@ -10,9 +10,10 @@
 //! back as the published words they became, and the merge marker where the
 //! draft carries one — then sends ONE `set_arrangement` typed against the
 //! read, refused whole where the draft changed since, and prints one JSON
-//! document on stdout, exit 0. The board's refusal is exit 1 under the code
-//! the library's refusal is named for, through the renderer the commands
-//! share (`commands.rs`'s `refused`); a halt is exit 3.
+//! document on stdout, exit 0. A refusal is told under the code that the
+//! library's is named for, through the renderer the commands share
+//! (`commands.rs`'s `refused`): exit 1 where it is the board's, and 3 where it
+//! is the library's own; a halt is exit 3.
 //!
 //! **What it is held to.** `--as-of` names the state its caller decided from,
 //! and the write is typed against it (SOURCE-CLIENT-1225): a draft that has
@@ -95,10 +96,7 @@ use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_client::tree::home::{of_a_look, OfALook};
 use skep_client::tree::read::{Reader, Refusal};
 
-use super::{
-    board_of, data_verbatim, key_named, known_flags, principal_or_bound, refused, select_key, store_of, talk,
-    Step, Stop,
-};
+use super::{board_of, closed, data_verbatim, key_named, known_flags, principal_or_bound, refused, refused_under, select_key, store_of, talk, Step, Stop};
 use super::texting::of_a_change;
 use crate::args::{CommandLine, Usage};
 
@@ -170,15 +168,8 @@ pub fn restore(c: &CommandLine) -> Result<(), Stop> {
         key_named(&key)
     ));
     let outcome = run(&board, &session, &asked, &known_flags(c, &board, principal));
-    // The session is closed on every exit; a close the board refuses speaks
-    // only where the run itself passed.
-    match session.close() {
-        Ok(_) => outcome,
-        Err(h) => {
-            outcome?;
-            Err(h.into())
-        }
-    }
+    // The session is closed on every exit.
+    closed(session, outcome)
 }
 
 /// Runs the act under the session: the reads, the statement, the one write
@@ -308,7 +299,7 @@ fn not_put_back(board: &Board, session: &Session<'_>, refusal: Refused) -> Stop 
 /// draft there, and the board would take the write.
 fn not_reached(draft: &Address, as_of: u64, head: u64) -> Stop {
     let detail = format!("--as-of {as_of} names a position that the board has not reached, and it stands at {head}: nobody has read {draft} there. Give the position that you read it at. Nothing was written");
-    Stop::Halt(Halt::Refused(skep_client::halt::Refused { status: 200, code: "beyond_head".to_string(), detail: Some(detail), op: None, body: Value::Null }))
+    refused_under("beyond_head", detail)
 }
 
 /// Returns the refusal of a draft that has changed since the position `typed`:

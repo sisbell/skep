@@ -19,7 +19,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use skep_client::board::{acked_addr, frames, Answer, Board, Opened, Scope, SessionBody, Token};
@@ -38,14 +38,15 @@ use skep_identity::{encode_enroll, AdmissionFrame, Enrollment};
 use skep_registry::{encode_policy, encode_registration, parse_registration, Admission, AdmissionPolicy, Digits, Fresh, Hex64, HexDigits, RegistrationBody, RegistrationKind};
 use skep_signature::HybridSigner;
 
-use crate::common::{on_a_terminal_typing, origin, s, scrub, shell_word, skep, spawn, Run};
+use crate::common::{on_a_terminal_typing, s, scrub, shell_word, skep, spawn_behind_a_door, Passing, Run};
 
 const T_REQUEST_FRESH: &str = "1.1.0.1.0.1.0.3.54.1.1";
 
 /// A claimed ENFORCING board, its registrar's store, and an intake home.
-struct Rig {
+pub(crate) struct Rig {
     dir: tempfile::TempDir,
     sd: skepd::Skepd,
+    judge: Arc<Mutex<Judge>>,
     origin: String,
     board: Board,
     store: PathBuf,
@@ -75,10 +76,16 @@ fn session(board: &Board, principal: u64, signer: &HybridSigner) -> Token {
     }
 }
 
-fn rig() -> Rig {
+/// What the door in front of the board is told to do with each request.
+type Judge = Box<dyn FnMut(&str, &[u8]) -> Passing + Send>;
+
+pub(crate) fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
-    let origin = origin(sd.port());
+    let judge: Arc<Mutex<Judge>> = Arc::new(Mutex::new(Box::new(|_, _| Passing::On)));
+    let (sd, origin) = spawn_behind_a_door(&dir.path().join("board"), {
+        let judge = Arc::clone(&judge);
+        move |line, body| judge.lock().unwrap()(line, body)
+    });
     let board = Board::new(Origin::parse(&origin).unwrap(), PlainHttp::new());
     let store = dir.path().join("registrar");
     let files = FileStore::open(&store);
@@ -109,10 +116,26 @@ fn rig() -> Rig {
     assert!(mint_home(&board, &reads, &as_intake, &signer).expect("the intake's home"));
     as_intake.close().unwrap();
     let intake = Home { home: reads.home, account, principal, signer };
-    Rig { dir, sd, origin, board, store, device, door, intake }
+    Rig { dir, sd, judge, origin, board, store, device, door, intake }
 }
 
 impl Rig {
+    /// Has the door judge by `judge` from here on.
+    pub(crate) fn under(&self, judge: impl FnMut(&str, &[u8]) -> Passing + Send + 'static) {
+        *self.judge.lock().unwrap() = Box::new(judge);
+    }
+
+    /// A request of applicant `n`'s at a door where an officer approves, and what the
+    /// officer types to do it.
+    pub(crate) fn waits(&self, n: u8) -> (String, String) {
+        self.set_policy(&self.policy(Admission::Open, "officer"));
+        (self.good_request(n), format!("{}\n", row_of(n)))
+    }
+
+    pub(crate) fn port(&self) -> u16 {
+        self.sd.port()
+    }
+
     /// The settings every registrar's command takes: the board and the store.
     fn settings(&self) -> Vec<String> {
         vec!["--board".into(), self.origin.clone(), "--dir".into(), s(&self.store).to_string()]
@@ -127,7 +150,7 @@ impl Rig {
 
     /// `skep <args>` with the settings, at a pseudo-terminal, `typed` typed
     /// at it: the exit code, stdout, and what the terminal showed.
-    fn at_a_terminal(&self, args: &[&str], typed: &str) -> (i32, String, String) {
+    pub(crate) fn at_a_terminal(&self, args: &[&str], typed: &str) -> (i32, String, String) {
         let (out, code) = (self.dir.path().join("stdout"), self.dir.path().join("code"));
         let _ = std::fs::remove_file(&out);
         let _ = std::fs::remove_file(&code);
@@ -201,6 +224,25 @@ impl Rig {
             grounds: vec!["No machine-rate sponsoring.".into(), "One registration a board.".into()],
         })
     }
+}
+
+/// The policy of a door that lets nobody in, with `contact` in it.
+pub(crate) fn closed_policy(contact: &str) -> String {
+    let digits = |n: &str| Digits::new(n).unwrap();
+    encode_policy(&AdmissionPolicy {
+        admission: Admission::InvitationOnly,
+        approval: "officer".into(),
+        intake: Vec::new(),
+        intake_rate: digits("60"),
+        intake_window: digits("3600"),
+        intake_per_device: digits("3"),
+        collection_interval: digits("1209600"),
+        stale_request_interval: digits("2592000"),
+        transcription_interval: digits("3600"),
+        contact: contact.into(),
+        sponsors: None,
+        grounds: vec!["No.".into()],
+    })
 }
 
 /// Applicant `n`'s device key.

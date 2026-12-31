@@ -1,0 +1,94 @@
+use serde_json::json;
+
+use super::*;
+use crate::board::fake::{json as answer, origin, Fake};
+
+/// One request and what comes of it.
+type Asked = (Value, Result<Response, DialError>);
+
+/// What a run is known by that made each of `asked` in turn.
+fn after(asked: Vec<Asked>) -> Arc<Sent> {
+    let sent = Arc::new(Sent::default());
+    for (frame, answered) in asked {
+        let fake = Fake::failing(move |_| answered.clone());
+        let _ = sent.watches(fake).exchange(&origin(), &Request::post("/op", frame.to_string().into_bytes()));
+    }
+    sent
+}
+
+fn write(id: &str) -> Value {
+    json!({"op": "insert", "doc": "1.0.1.0.64", "id": id})
+}
+
+fn acked() -> Result<Response, DialError> {
+    Ok(answer(200, json!({"resp": "ack_addr", "addr": "1.0.1.0.64.0.1.1", "at": 9})))
+}
+
+fn rejected(code: &str) -> Result<Response, DialError> {
+    Ok(answer(200, json!({"resp": "rejected", "op": "insert", "code": code})))
+}
+
+fn lost() -> Result<Response, DialError> {
+    Err(DialError::Io("cut".into()))
+}
+
+/// Each way that a write can be answered, and whether the run may still end as one that
+/// wrote nothing.
+#[test]
+fn a_write_counts_unless_the_board_refused_it_or_never_had_it() {
+    let failed = |status, body: Value| Ok(answer(status, body));
+    for (answered, is_nothing, in_doubt) in [
+        (acked(), false, false),
+        (rejected("not_owner"), true, false),
+        (rejected("durability"), true, false),
+        (rejected("poisoned"), false, true),
+        (lost(), false, true),
+        (Err(DialError::Timeout("read".into())), false, true),
+        (Err(DialError::Response("no answer of a board's".into())), false, true),
+        (Err(DialError::Connect("refused".into())), true, false),
+        (failed(503, json!({"error": "write_busy"})), true, false),
+        (failed(502, json!({})), false, true),
+        (failed(500, json!({"error": "internal_panic"})), false, true),
+        (failed(413, json!({"error": "payload_too_large"})), true, false),
+        (failed(200, json!({"resp": "ack_addr", "addr": "1.0.1.0.64", "at": 3, "committed": false})), true, false),
+        (failed(200, json!("no answer of the wire's")), false, true),
+    ] {
+        let sent = after(vec![(write("a"), answered.clone())]);
+        assert_eq!((sent.is_nothing(), sent.is_in_doubt()), (is_nothing, in_doubt), "{answered:?}");
+        assert_eq!([1, 2, 3, 4].map(|code| sent.status(code)), if is_nothing { [1, 2, 3, 4] } else { [3, 2, 3, 3] }, "{answered:?}");
+        assert_eq!(sent.lines().is_empty(), is_nothing);
+    }
+}
+
+/// The same request, asked again under its id, settles a lost answer once it is answered
+/// itself; another write does not, and neither does an asking that got nowhere.
+#[test]
+fn a_lost_answer_is_settled_by_the_same_request_alone() {
+    let settled = |again: Result<Response, DialError>| after(vec![(write("a"), lost()), (write("a"), again)]);
+    assert!(!settled(acked()).is_in_doubt() && !settled(acked()).is_nothing());
+    assert_eq!(settled(acked()).lines(), ["written by this run before it stopped, and standing: what was written in 1.0.1.0.64, at position 9"]);
+    assert!(settled(rejected("not_owner")).is_nothing());
+    for again in [lost(), Err(DialError::Connect("refused".into())), Ok(answer(503, json!({"error": "write_busy"}))), Ok(answer(401, json!({"error": "session_rejected"})))] {
+        assert!(settled(again.clone()).is_in_doubt(), "{again:?}");
+    }
+    let doubt = after(vec![(write("a"), lost()), (write("b"), rejected("not_owner"))]);
+    assert!(doubt.is_in_doubt() && doubt.is_in_doubt_of("insert") && !doubt.is_in_doubt_of("make_link"));
+}
+
+/// A read is no write, whatever becomes of it; and what the board refused with is known,
+/// in a list's entry too.
+#[test]
+fn a_read_writes_nothing_and_a_refusal_is_the_boards_where_it_said_so() {
+    let read = json!({"op": "doc_metadata", "docs": ["1.0.1.0.64"]});
+    assert!(after(vec![(read.clone(), lost())]).is_nothing());
+    let sent = after(vec![(read, Ok(answer(200, json!({"resp": "doc_metadata", "docs": [{"code": "withheld"}]}))))]);
+    assert!(sent.board_said("withheld") && !sent.board_said("not_owner") && sent.is_nothing());
+}
+
+/// One act that is over leaves nothing to the next.
+#[test]
+fn an_act_that_is_over_is_forgotten() {
+    let sent = after(vec![(write("a"), acked())]);
+    sent.is_over();
+    assert!(sent.is_nothing() && sent.status(4) == 4);
+}

@@ -27,7 +27,7 @@ use serde_json::Value;
 use super::{refusal_of, Run, Stop};
 use crate::board::frames::{T_PIECE, T_SNAPSHOT, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{acked_addr, acked_at, off_the_wire, Answer as Answered, Rejection};
-use crate::halt::{Halt, Refused};
+use crate::halt::{Halt, Refused, HALTED};
 
 /// The refusals of a part that has met its own words, or those of another run of
 /// the same import.
@@ -124,6 +124,8 @@ impl Run<'_> {
                         self.answer.wrote = true;
                         return Ok(Ok(answer));
                     }
+                    // It has refused nothing: the write may stand once it is started again.
+                    Some(rejection) if rejection.code() == HALTED => return unknown(self, "the board has halted (`poisoned`): it takes no write until whoever runs it starts it again, and what it was sent before may stand then"),
                     Some(rejection) if rejection.says_to_wait() => Missed::Busy(refusal_of(&rejection)),
                     Some(rejection) => match &lost {
                         Some(why) if rejection.key() != "arrangement_moved" && !TWINS.contains(&rejection.key()) => return unknown(self, &format!("{why}; asked again, it refused it with {}", refusal_of(&rejection))),

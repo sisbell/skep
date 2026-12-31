@@ -36,7 +36,7 @@ use serde_json::Value;
 use skep_identity::{canonical_record, parse_enroll, Enrollment, Fingerprint};
 
 use crate::board::{acked_addr, answers, frames, off_the_wire, value_read, Answer, Board, KeySetAnswer, Rejection, Token, ValueRead, T_ENROLL, T_RETIRE};
-use crate::halt::Halt;
+use crate::halt::{Halt, HALTED};
 use crate::sign::{sig_hex, RecordFrame, Signer};
 
 /// What the deposit records.
@@ -638,6 +638,9 @@ fn reconcile_or_face(board: &Board, d: &Deposit<'_>, r: &Rejection, v: &Value, w
             "this is this client's frame and never your act; `board_unavailable` is a reorder: retry once the head is written",
         )),
         "already_claimed" | "claimant_keyless" | "claimant_not_top_level" | "claim_residue" => other(r.refused(v)),
+        // A board that has halted has refused nothing: the record may stand once it is
+        // started again.
+        HALTED => other(r.refused(v)),
         _ => other(Halt::face(
             format!("the board refused the deposit: {token}"),
             "a refusal no state of this walk arms — AUTH-5.66's residue is HALT AND SURFACE, never a retry",

@@ -59,7 +59,7 @@ use skep_client::tree::typed::{for_another, Settings, Typed};
 use skep_registry::Day;
 
 use super::settled::Settled;
-use super::{board_of, civil_date, clipped, data_verbatim, has_terminal, key_named, lines_of, principal_or_bound, require_terminal, select_key, store_of, talk, Door, Stop};
+use super::{board_of, civil_date, clipped, closed, data_verbatim, has_terminal, key_named, lines_of, principal_or_bound, require_terminal, select_key, store_of, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::{answer, Terminal};
 
@@ -185,15 +185,8 @@ pub fn allow(c: &CommandLine) -> Result<(), Stop> {
     talk(format!("acting as principal {principal} at account {} with key {}", session.account(), key_named(&key)));
     let act = Act { board: &board, session: &session, signer: &*signer, own: &own, asked: &asked, settings: &settings, reached_at: &reached_at };
     let outcome = if asked.undo { act.undo() } else { act.allow(&key_named(&key)) };
-    // The session is closed on every exit; a close the board refuses speaks
-    // only where the run itself passed.
-    match session.close() {
-        Ok(_) => outcome,
-        Err(h) => {
-            outcome?;
-            Err(h.into())
-        }
-    }
+    // The session is closed on every exit.
+    closed(session, outcome)
 }
 
 /// Returns the refusal at an account whose own lines count for nothing. The board is
@@ -214,8 +207,7 @@ fn no_place(why: NoPlace, asked: &Asked, reached_at: &str) -> Stop {
 
 /// Returns the stop of an act that did not end, with what stands of it.
 ///
-/// A board that refused, or that was out of reach, keeps its own exit code where
-/// nothing was written; after a write either is a stop like any other.
+/// The exit is that of what stopped it, until the run has written ([`end_of`](super::end_of)).
 fn unfinished(Unfinished { halt, stands, wrote }: Unfinished) -> Stop {
     let said = std::iter::once(halt.to_string()).chain(stands).collect::<Vec<_>>().join("\n  ");
     Stop::Ended { said, code: if wrote { 3 } else { halt.exit_code() } }

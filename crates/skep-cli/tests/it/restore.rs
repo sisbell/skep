@@ -117,9 +117,9 @@ fn the_whole_walk_puts_a_draft_back_and_prints_one_report() {
     // AT THE HEAD: no past state lies there.
     let head = position();
     let r = restore(&rig, &["--draft", &d_s, "--at", &head.to_string()]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
-    assert!(r.err.contains(&format!("the board refused: not_past:position {head} is not before the state {d} stands at (position {head})")), "{}", r.err);
+    assert!(r.err.contains(&format!("refused: not_past:position {head} is not before the state {d} stands at (position {head})")), "{}", r.err);
     assert_eq!(position(), head, "nothing written");
     session.close().expect("close");
 }
@@ -226,7 +226,7 @@ fn a_position_that_the_board_has_not_reached_is_refused() {
     let stands = head();
     for ahead in [stands + 1, u64::MAX] {
         let run = restore(&rig, &[&doc, "--at", &first.to_string(), "--as-of", &ahead.to_string()]);
-        assert!(run.code == 1 && run.out.is_empty() && run.err.contains("beyond_head") && run.err.contains(&format!("it stands at {stands}")), "{run:?}");
+        assert!(run.code == 3 && run.out.is_empty() && run.err.contains("beyond_head") && run.err.contains(&format!("it stands at {stands}")), "{run:?}");
         assert_eq!((head(), text(&rig.board, &rig.bare, &doc)), (stands, "two one".to_string()));
     }
     let run = restore(&rig, &[&doc, "--at", &first.to_string(), "--as-of", &stands.to_string()]);

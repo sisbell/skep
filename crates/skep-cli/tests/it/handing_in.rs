@@ -346,7 +346,7 @@ fn stopped_at(n: usize, met: Met, further: bool, edited: bool) {
     if first.code == 0 {
         assert_eq!((said["outcome"].as_str(), seals(&new)), (Some("sealed"), 1), "{what}: {said}");
     } else {
-        assert_eq!((first.code, said["outcome"].as_str()), (4, Some("not_known")), "{what}: {first:?}");
+        assert_eq!((first.code, said["outcome"].as_str()), (3, Some("unknown")), "{what}: {first:?}");
         assert!(!first.err.contains("refused") && !first.err.contains("othing was written"), "{what}: {}", first.err);
         assert_eq!(seals(&new), 0, "{what}: {new:?}");
         for document in new.keys().filter(|at| at.split('.').count() == 5) {

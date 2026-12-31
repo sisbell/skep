@@ -8,13 +8,14 @@ const PROGRAM: Program = Program { name: "skep", help: "" };
 /// halt, and a DATA write stdout refused a halt, 3.
 #[test]
 fn every_stop_finishes_with_its_exit_code() {
-    assert_eq!(finish(PROGRAM, Ok(())), 0);
-    assert_eq!(finish(PROGRAM, Err(Usage("a command is required".into()).into())), 2);
-    assert_eq!(finish(PROGRAM, Err(Stop::Refusal("the library's refusal".into()))), 1);
+    let ends = |outcome| finish(PROGRAM, outcome, &Sent::default());
+    assert_eq!(ends(Ok(())), 0);
+    assert_eq!(ends(Err(Usage("a command is required".into()).into())), 2);
+    assert_eq!(ends(Err(Stop::NotKnown("an act with no answer".into()))), 3);
     for code in [1, 3, 4] {
-        assert_eq!(finish(PROGRAM, Err(Stop::Ended { said: "an act on a tree".into(), code })), code);
+        assert_eq!(ends(Err(Stop::Ended { said: "an act on a tree".into(), code })), code);
     }
-    assert_eq!(finish(PROGRAM, Err(Halt::face("state", "cause", "act").into())), 3);
+    assert_eq!(ends(Err(Halt::face("state", "cause", "act").into())), 3);
     let refused = skep_client::Refused {
         status: 200,
         code: "credential_refused".into(),
@@ -22,13 +23,60 @@ fn every_stop_finishes_with_its_exit_code() {
         op: None,
         body: serde_json::Value::Null,
     };
-    assert_eq!(finish(PROGRAM, Err(Halt::Refused(refused).into())), 1);
+    assert_eq!(ends(Err(Halt::Refused(refused).into())), 1);
     assert_eq!(
-        finish(PROGRAM, Err(Halt::Dial(skep_client::DialError::Connect("refused".into())).into())),
+        ends(Err(Halt::Dial(skep_client::DialError::Connect("refused".into())).into())),
         4
     );
-    assert_eq!(finish(PROGRAM, Err(StoreError::NotFound { select: "zz".into() }.into())), 3);
-    assert_eq!(finish(PROGRAM, Err(data_refused(io::ErrorKind::BrokenPipe.into()).into())), 3);
+    assert_eq!(ends(Err(StoreError::NotFound { select: "zz".into() }.into())), 3);
+    assert_eq!(ends(Err(data_refused(io::ErrorKind::BrokenPipe.into()).into())), 3);
+}
+
+/// Once the board has something of a run, or may have, no stop ends it as if it had
+/// nothing: what stands is said, and a face's own step is told from the run.
+#[test]
+fn a_stop_behind_a_write_ends_three_and_says_what_stands() {
+    use skep_client::dial::{Dialer, Headers, Request, RequestHead, Response, StreamedResponse};
+    use skep_client::Origin;
+    struct Answers(&'static str);
+    impl Dialer for Answers {
+        fn exchange(&self, _: &Origin, _: &Request) -> Result<Response, DialError> {
+            if self.0.is_empty() { Err(DialError::Io("cut".into())) } else { Ok(Response { status: 200, headers: Headers(Vec::new()), body: self.0.as_bytes().to_vec() }) }
+        }
+        fn stream(&self, _: &Origin, _: &RequestHead, _: &mut dyn io::Read, _: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+            unreachable!("no file is sent")
+        }
+    }
+    let after = |answer: &'static str| {
+        let sent = Arc::new(Sent::default());
+        let request = Request::post("/op", br#"{"op":"create_new_document","account":"1.0.1","id":"a"}"#.to_vec());
+        let _ = sent.watches(Answers(answer)).exchange(&Origin::parse("http://127.0.0.1:1").unwrap(), &request);
+        sent
+    };
+    let refused = || Stop::Halt(Halt::Refused(skep_client::Refused { status: 200, code: "not_owner".into(), detail: None, op: None, body: serde_json::Value::Null }));
+    let lost = || Stop::Halt(Halt::Dial(DialError::Connect("refused".into())));
+    let told = |stop: Stop, sent: &Sent| {
+        let End { said, code, outcome } = end_of(stop, sent);
+        (code, outcome, said)
+    };
+    let nothing = Sent::default();
+    assert_eq!((told(refused(), &nothing).0, told(refused(), &nothing).1), (1, "refused"));
+    assert_eq!((told(lost(), &nothing).0, told(lost(), &nothing).1), (4, "stopped"));
+    let stands = after(r#"{"resp":"ack_addr","addr":"1.0.1.0.64","at":7}"#);
+    let in_doubt = after("");
+    for stop in [refused, lost] {
+        let (code, outcome, said) = told(stop(), &stands);
+        assert_eq!((code, outcome), (3, "stopped"), "{said}");
+        assert!(said.contains("standing: a private draft, 1.0.1.0.64, at position 7") && !said.contains("nothing was sent"), "{said}");
+        let (code, outcome, said) = told(stop(), &in_doubt);
+        assert_eq!((code, outcome), (3, "unknown"), "{said}");
+        assert!(said.contains("so it may stand: a private draft, of 1.0.1") && said.contains("no proof"), "{said}");
+    }
+    let face = Halt::face("a state", "a cause", "an act; nothing was written");
+    assert!(told(face.clone().into(), &nothing).2.contains("nothing was written"));
+    assert!(!told(face.into(), &stands).2.contains("nothing was written"));
+    let halted = Stop::Halt(Halt::Refused(skep_client::Refused { status: 200, code: "poisoned".into(), detail: None, op: None, body: serde_json::Value::Null }));
+    assert_eq!((told(halted, &nothing).0, told(Stop::NotKnown("x".into()), &nothing).1), (3, "unknown"));
 }
 
 /// Every transport halt carries an act, by where its exchange broke —

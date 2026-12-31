@@ -74,6 +74,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+use skep_registry::{honored_links, ChainLink, ChainTypes};
 
 use crate::address::{account_of, document_of};
 pub use crate::board::PAUSES;
@@ -90,7 +91,7 @@ use crate::meta::{self, own_document, Link, WordsFault};
 use crate::publication::StoredIspan;
 
 use super::record::Base;
-use super::state::{check, honored, order, walk, Fault, Member, State, Stopped, Text, Tree};
+use super::state::{check, order, walk, Fault, Member, State, Stopped, Text, Tree};
 
 pub use bytes::{ExtentFault, FileBytes, FileCell};
 pub use many::{Came, FileRead, Lacks, Short, TextAt};
@@ -611,19 +612,10 @@ pub(in crate::tree) struct Folded {
 }
 
 impl Folded {
-    /// Folds `links`, all of one kind and one tree in address order, by
-    /// `follows`, the tree's `replaces` links (TREE-RECORD-1319).
-    pub(in crate::tree) fn of(links: Vec<(String, LinkValue)>, follows: &[(String, LinkValue)]) -> Folded {
-        let listed: BTreeSet<&str> = links.iter().map(|(address, _)| address.as_str()).collect();
-        let mut replaces: BTreeMap<&str, &str> = BTreeMap::new();
-        for (_, value) in follows {
-            if let (Some(from), Some(to)) = (one_unit(&value.from), one_unit(&value.to)) {
-                if listed.contains(from) {
-                    replaces.entry(from).or_insert(to);
-                }
-            }
-        }
-        let chain = honored(links.iter().map(|(address, _)| (address.as_str(), replaces.get(address.as_str()).copied())));
+    /// Folds `links`, all of the type `kind` and of one tree in address order,
+    /// by `follows`, the tree's `replaces` links (TREE-RECORD-1319).
+    pub(in crate::tree) fn of(kind: &str, links: Vec<(String, LinkValue)>, follows: &[(String, LinkValue)]) -> Folded {
+        let chain = honored_links(&chain_of(kind), None, links.iter().chain(follows).map(|(address, value)| chain_link(address, value)));
         let honored = chain.into_iter().map(str::to_string).collect();
         Folded { honored, links }
     }
@@ -958,7 +950,7 @@ impl<'a> Reader<'a> {
         let of_kind = |ty: &'static str| move |address: &str, value: &LinkValue| home_of(address) == Some(home) && value.typed_exactly(ty);
         let links = self.every(Asked { home: Some(home), ty: &[kind], ..Asked::default() }, |address, value| home_of(address) == Some(home) && value.typed_exactly(kind) && keep(value))?;
         let follows = self.every(Asked { home: Some(home), ty: &[T_REPLACES], ..Asked::default() }, of_kind(T_REPLACES))?;
-        Ok(Folded::of(links, &follows))
+        Ok(Folded::of(kind, links, &follows))
     }
 
     /// Returns the tree's honored snapshots as they stand now.
@@ -1180,6 +1172,16 @@ fn one_unit(slot: &[LinkSpan]) -> Option<&str> {
         [span] if span.is_unit() => Some(&span.start),
         _ => None,
     }
+}
+
+/// Returns the types the chain of the links typed `kind` is told by.
+fn chain_of(kind: &str) -> ChainTypes<&str> {
+    ChainTypes { kind, replaces: T_REPLACES }
+}
+
+/// Returns a link as the rule of a chain reads it.
+fn chain_link<'l>(address: &'l str, value: &'l LinkValue) -> ChainLink<&'l str> {
+    ChainLink { address, from: one_unit(&value.from), to: one_unit(&value.to), ty: one_unit(&value.ty) }
 }
 
 // ── a kept file ───────────────────────────────────────────────────────────

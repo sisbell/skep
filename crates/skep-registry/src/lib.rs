@@ -11,9 +11,10 @@
 //! DOCUMENT under that same rule, THE SEEDING CHECK's three arms (REG-1.28
 //! to REG-1.32), THE VOCABULARY — every link type the build names in the
 //! commons, the one table the daemon seeds the registry document from at
-//! every open and a client reads a type's name by — and THE VECTOR SETS
-//! every parser of the bodies is held to (`tests/vectors/records.json`,
-//! `registration.json`, `policy.json`).
+//! every open and a client reads a type's name by — THE CHAIN'S RULE, which of
+//! a file tree's states count, told once for the board and its readers — and
+//! THE VECTOR SETS every parser of the bodies is held to
+//! (`tests/vectors/records.json`, `registration.json`, `policy.json`).
 //!
 //! A LEAF: it depends on `skep-address` and `serde_json` and on nothing
 //! else — no engine, no daemon, no signature library — so the daemon's
@@ -57,6 +58,10 @@
 //!   [`parse_allow_line`] answering an [`AllowLineRecord`], the encoder
 //!   [`encode_allow_line`] and the record's `type` string
 //!   [`ALLOW_LINE_TYPE`];
+//! * `chain` — which of a file tree's snapshots count and which is current,
+//!   and of its labels: [`honored_links`] over [`ChainLink`]s and
+//!   [`ChainTypes`], the one rule the board and every reader go by, and a
+//!   snapshot's type [`t_snapshot`];
 //! * `check` — [`seeding_check`] and its refusal [`SeedingRefusal`], run by
 //!   the daemon ahead of every genesis;
 //! * `vocabulary` — THE VOCABULARY, every link type this build names in the
@@ -75,6 +80,7 @@
 
 mod allow_line;
 mod body;
+mod chain;
 mod check;
 mod policy;
 mod registration;
@@ -89,6 +95,7 @@ pub use body::{
     encode, parse, Binding, Body, BodyKind, Endpoint, Member, Origins, ParseRefusal, Record,
     MAX_EXACT_NUMBER, MAX_REGISTRY_RECORD_BYTES,
 };
+pub use chain::{honored_links, t_snapshot, ChainLink, ChainTypes};
 pub use check::{seeding_check, SeedingRefusal};
 pub use policy::{
     encode_policy, parse_policy, Admission, AdmissionPolicy, ApprovalHand, POLICY_TYPE,

@@ -90,6 +90,12 @@
 //!   class (PUB-8.46), composed from M7's own audit reads over a type address
 //!   pinned beside the grants class; M10's `PublicationWorld::edition_claims`
 //!   reaches it and applies the home rule.
+//! * **A file tree's states** ([`World::honored_snapshots`],
+//!   [`World::current_snapshot`]; the `tree_states` module) — which of a
+//!   tree's snapshots count and which is its newest, told by the function
+//!   every reader calls ([`skep_registry::honored_links`]) over the links the
+//!   world holds, so the board and its readers name one state
+//!   (CHANGE-SETS-1346).
 //! * **The commons type pins** (the public [`types`] module) — every commons
 //!   type address the engine or the daemon keys on as a value, in one
 //!   ledger: the credential types the identity slice's fold reads, the grant
@@ -127,6 +133,7 @@ mod readable;
 // home beside a private draft three of them deposit across.
 #[cfg(test)]
 mod testkit;
+mod tree_states;
 pub mod types;
 mod world;
 

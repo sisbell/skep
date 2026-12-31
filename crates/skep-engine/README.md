@@ -38,6 +38,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   audit-view lookup over the edition-claim class, composed from the
   link store's own reads and answered unfiltered, for the operation
   surface to filter by home.
+- **A file tree's states** — `World::honored_snapshots` and
+  `World::current_snapshot`: which of a tree's snapshots count and which
+  is its newest, by the one function every reader calls
+  ([skep-registry](../skep-registry)'s `honored_links`), over the links
+  the world holds.
 - **The commons type pins** — the `types` module: every commons type
   address the engine or the daemon keys on as a value, in one ledger
   — prefix-free but for the registry's own nesting, its rows read off

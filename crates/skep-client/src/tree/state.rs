@@ -4,10 +4,10 @@
 //! cut them (`tree-and-states.md`, *Reading a state*). [`walk`] follows every
 //! piece from the snapshot down and answers what they name; [`check`] asks of
 //! that whether it is well formed and is the one maker of a [`State`], so a
-//! state in hand is one no two readers read as two trees. [`honored`] folds a
-//! chain of links, a tree's snapshots or its labels, into the ones that
-//! count, and [`State::difference`] compares two states. How a writer cuts a
-//! state into pieces is [`divide`]'s, and nothing here depends on it.
+//! state in hand is one no two readers read as two trees. [`State::difference`]
+//! compares two states. Which of a tree's snapshots count is
+//! [`skep_registry::honored_links`]'s to tell, and how a writer cuts a state
+//! into pieces is [`divide`]'s: nothing here depends on either.
 //!
 //! Nothing here reads a board. The walk is handed the links it asks for, by
 //! whatever its caller holds them in, so a reader asks a board and a writer
@@ -675,29 +675,6 @@ fn ntfs_gitmodules(rest: &[u8]) -> bool {
         k += 1;
     }
     ends(k)
-}
-
-// ── a chain, folded ───────────────────────────────────────────────────────
-
-/// Returns the honored links of a chain, in order: the last is the current
-/// one (TREE-RECORD-1256).
-///
-/// `links` are one tree's links of one kind, its snapshots or its labels, in
-/// address order, each with the one it replaces. The first honored is the
-/// earliest that names none. A later one is honored only where it replaces
-/// the one honored just before it, so of two that follow one link the first by
-/// address stands, and the other's writer lost a race and changed nothing
-/// (TREE-RECORD-1258).
-///
-/// **Precondition.** `links` stand in address order.
-pub fn honored<'a>(links: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> Vec<&'a str> {
-    let mut chain: Vec<&str> = Vec::new();
-    for (address, replaces) in links {
-        if replaces == chain.last().copied() {
-            chain.push(address);
-        }
-    }
-    chain
 }
 
 // ── a state ───────────────────────────────────────────────────────────────

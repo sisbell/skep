@@ -295,18 +295,7 @@ fn a_walk_asks_for_each_link_once_a_level_at_a_time_and_counts_each_naming() {
     assert_eq!(read, levels[..1], "what a refused level names is not read");
 }
 
-// ── a chain ───────────────────────────────────────────────────────────────
-
-#[test]
-fn of_two_links_on_one_predecessor_the_first_by_address_is_honored() {
-    let fold = |links: &[(&'static str, Option<&'static str>)]| honored(links.iter().copied());
-    assert_eq!(fold(&[]), Vec::<&str>::new());
-    assert_eq!(fold(&[("a", None), ("b", None)]), ["a"], "two first ones");
-    assert_eq!(fold(&[("a", None), ("b", Some("a")), ("c", Some("a"))]), ["a", "b"], "two on one");
-    assert_eq!(fold(&[("a", None), ("b", Some("a")), ("c", Some("a")), ("d", Some("c"))]), ["a", "b"], "one on the loser");
-    assert_eq!(fold(&[("a", None), ("b", Some("a")), ("c", Some("a")), ("d", Some("c")), ("e", Some("b"))]), ["a", "b", "e"], "and the chain goes on from the winner");
-    assert_eq!(fold(&[("a", Some("x")), ("b", Some("a"))]), Vec::<&str>::new(), "none follows nothing");
-}
+// ── the order ─────────────────────────────────────────────────────────────
 
 #[test]
 fn addresses_stand_in_the_order_they_are_minted() {

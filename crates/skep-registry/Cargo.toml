@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
-description = "The registry's stable core as values: the commons rows the registry allocates (its kinds and their subtype rows) at the addresses commons-map pins, the binding, endpoint and registration bodies and the door's policy document under one canonical rule, the seeding check's three arms, and the vector sets every parser of the bodies is held to. A leaf: it knows no engine, no daemon and no signature library."
+description = "The registry's stable core as values: the commons rows the registry allocates (its kinds and their subtype rows) at the addresses commons-map pins, the binding, endpoint and registration bodies and the door's policy document under one canonical rule, the seeding check's three arms, the rule that tells which of a file tree's states count, and the vector sets every parser of the bodies is held to. A leaf: it knows no engine, no daemon and no signature library."
 readme = "README.md"
 
 [dependencies]

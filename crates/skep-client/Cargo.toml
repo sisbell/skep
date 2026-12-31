@@ -128,7 +128,9 @@ skep-resolve = { path = "../skep-resolve", optional = true }
 # The registry's two bodies under their one canonical rule (REG-1.86 (h)):
 # the record a node account deposits is composed by its `encode` and read
 # back by its `parse`, and no encoder or parser of a body is written here;
-# its rows give each kind's type address. Behind `acting`,
+# its rows give each kind's type address. And the rule that tells which of
+# a file tree's states count (`honored_links`), which the board calls too,
+# so none is written here. Behind `acting`,
 # which signs the record; already in the graph through `skep-resolve`.
 skep-registry = { path = "../skep-registry", optional = true }
 # The search index a client embeds (search.md §1.2) — the engine the

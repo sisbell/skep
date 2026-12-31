@@ -264,8 +264,8 @@ fn described(reader: &Reader<'_>, owner: &str, named: Vec<String>) -> Result<Vec
         let links = links.remove(&address).unwrap_or_default();
         let of = |kind: &str| links.iter().filter(|(_, value)| value.typed_exactly(kind)).cloned().collect::<Vec<(String, LinkValue)>>();
         let follows = of(T_REPLACES);
-        let titles = Folded::of(of(T_TITLE).into_iter().filter(|(_, value)| value.to_exactly(&address)).collect(), &follows);
-        let snapshots = Folded::of(of(T_SNAPSHOT), &follows);
+        let titles = Folded::of(T_TITLE, of(T_TITLE).into_iter().filter(|(_, value)| value.to_exactly(&address)).collect(), &follows);
+        let snapshots = Folded::of(T_SNAPSHOT, of(T_SNAPSHOT), &follows);
         let title = titles.current().and_then(|(_, value)| content(&value.from)).unwrap_or_default();
         let (came, from, named_by) = match snapshots.current() {
             Some((snapshot, value)) => (Came::Finished { snapshot: snapshot.clone(), at: value.at }, content(&value.from).unwrap_or_default(), record_of(value)),

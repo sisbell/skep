@@ -3,8 +3,8 @@
 The registry's stable core as values: the commons rows the registry
 allocates, the bodies the daemon parses and the door's policy document
 under one canonical rule, the seeding check, the vocabulary of every link
-type the build names, and the vector sets every parser of the bodies is
-held to.
+type the build names, the rule that tells a file tree's newest state, and
+the vector sets every parser of the bodies is held to.
 
 Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substrate in the Project Xanadu lineage.
 
@@ -157,6 +157,15 @@ back — is this crate:
   ones on an upgraded or interrupted one — so a client resolves a type's
   name by one `find_links_ftt` constrained in `to` and `ty` and one read
   of the link's `from` span.
+- **The chain's rule** (`honored_links`, `ChainLink`, `ChainTypes`,
+  `t_snapshot`) — which of a file tree's snapshots count, and so which of
+  its states is the newest; its labels are told the same way. The earliest
+  that replaces none is the first, and a later one counts only where it
+  replaces the one that counted just before it, so whoever loses a race
+  changes nothing. A link counts by its exact type alone. The caller reads
+  the links, by whatever it spells an address with, and may go on from the
+  last one it holds. The board and every reader call this one function, so
+  the two cannot come to name two states.
 - **The vector sets**, `tests/vectors/` — the admitted and refused bodies
   in one scheme, with each refused body's cause and each admitted body's
   sig-less canonical projection: `records.json` the binding's and the

@@ -67,7 +67,8 @@
 //! taking the kinds beneath its parent by prefix; no engine index reads
 //! them. They follow those in [`pins_outside_the_registry`], in that order.
 //! No kind of either family is a pin: one would sit under its parent's
-//! prefix.
+//! prefix. The one kind the engine reads, a snapshot's, it takes from
+//! [`skep_registry::t_snapshot`], beside the rule that reads it.
 //!
 //! A judgment's type and a landing's links join as two pins more, each a
 //! parent: [`t_judgment`], beside the code-link family's kinds and a parent

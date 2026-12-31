@@ -56,6 +56,7 @@ mod mailbox;
 mod media;
 mod member_home;
 mod modes;
+mod newest_state;
 mod nullify_class;
 mod open;
 mod ownership;

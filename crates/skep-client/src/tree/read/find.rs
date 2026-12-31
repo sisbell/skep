@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::fmt;
 
 use serde_json::Value;
+use skep_registry::honored_links;
 
 use crate::address::{account_of, doc_1_of, document_of};
 use crate::board::answers::{self, Stretches};
@@ -27,7 +28,7 @@ use crate::tree::source::shown;
 use crate::tree::state::{InOrder, State, Text, Tree};
 use crate::tree::statement;
 
-use super::{bytes, home_of, one_unit, too_large, Asked, Chain, Folded, Reached, Reader, Refusal, Stated};
+use super::{bytes, chain_link, chain_of, home_of, one_unit, too_large, Asked, Chain, Folded, Reached, Reader, Refusal, Stated};
 
 /// The links one page of a walk up asks for. The least address is walked
 /// first, so most of what names a version is never read (TREE-RECORD-1350).
@@ -1421,7 +1422,9 @@ impl Reader<'_> {
         let followers: BTreeSet<InOrder> = rows.iter().filter_map(|(_, value)| one_unit(&value.from)).filter(|from| home_of(from) == Some(home)).map(|from| InOrder(from.to_string())).collect();
         let followers: Vec<String> = followers.into_iter().map(|follower| follower.0).filter(|follower| InOrder(follower.clone()) > InOrder(last.to_string())).collect();
         let values = self.links(home, &followers)?;
-        Ok(followers.into_iter().zip(values).find(|(_, value)| value.as_ref().is_some_and(|value| value.typed_exactly(T_SNAPSHOT))).map(|(follower, _)| follower))
+        let read = followers.iter().zip(&values).filter_map(|(follower, value)| Some(chain_link(follower, value.as_ref()?)));
+        let follows = rows.iter().map(|(link, value)| chain_link(link, value));
+        Ok(honored_links(&chain_of(T_SNAPSHOT), Some(last), read.chain(follows)).first().map(ToString::to_string))
     }
 
     /// Returns the first snapshot of `honored` that reaches `address`, itself

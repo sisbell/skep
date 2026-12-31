@@ -204,10 +204,11 @@ skep-resolve = { path = "../skep-resolve" }
 # reaches an `https` root through `skep_client::resolve`, and the cells that
 # prove it run here, where boards are spawned. `tls` is the dialer's
 # `https://` arm; `test-hooks` its one test root, the fixture certificate the
-# suite's TLS front serves (tests/fixtures/), which no platform trusts. The
-# daemon itself never depends on the client, and a build that compiles no
-# test never reads this table.
-skep-client = { path = "../skep-client", features = ["tls", "test-hooks"] }
+# suite's TLS front serves (tests/fixtures/), which no platform trusts;
+# `tree` the reader of a file tree, which one suite holds the board's own
+# answer to (tests/it/newest_state.rs). The daemon itself never depends on
+# the client, and a build that compiles no test never reads this table.
+skep-client = { path = "../skep-client", features = ["tls", "test-hooks", "tree"] }
 # rustls's server side, for the suite's TLS front (tests/it/common/
 # tls_front.rs): a TLS end on loopback before a spawned daemon, as a hosted
 # board's proxy stands before it. Already in the graph through skep-client's

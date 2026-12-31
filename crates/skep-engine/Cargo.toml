@@ -43,7 +43,8 @@ skep-address = { path = "../skep-address" }
 skep-kernel = { path = "../skep-kernel" }
 # The registry's commons rows, read by the `types` ledger's readers
 # — one table, the crate's — so the ledger names every commons pin and the
-# registry's rows never carry a second spelling here.
+# registry's rows never carry a second spelling here — and the rule that
+# tells a file tree's newest state, which the client calls too.
 skep-registry = { path = "../skep-registry" }
 # M3–M7 — the four state-contributing store crates: one slice, one record
 # variant, one accessor impl, one fold dispatch apiece.

@@ -601,6 +601,18 @@ pub enum Standing {
     },
 }
 
+/// An honored state that a tree has had, and what its record states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Passed {
+    /// The snapshot.
+    pub(crate) snapshot: String,
+    /// Its position.
+    pub(crate) at: u64,
+    /// What its record states, or what is wrong with that; `None` where it names
+    /// no record.
+    pub(crate) said: Option<Result<Statement, StatementFault>>,
+}
+
 /// Who made a state, when, and by what act (TREE-RECORD-1224).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
@@ -982,6 +994,31 @@ impl Reader<'_> {
         };
         let account = account_of(&tree.address).unwrap_or_else(|| tree.owner.clone());
         Ok(Made { acted, at: value.at, time, account, record: record_of(&value), statement })
+    }
+
+    /// Returns the honored states of a tree from its first to the one at
+    /// `snapshot`, in order, each with what its record states, and the position of
+    /// the state that followed that one, where one did. `None` where the snapshot
+    /// is none of the honored ones.
+    ///
+    /// **Cost.** The tree and its chain, and one `retrieve_i` for each 4,096
+    /// statements that the reader does not hold. No state is read.
+    ///
+    /// # Errors
+    ///
+    /// [`Reader::at_address`]'s for the address; [`Refusal::Undated`] where the
+    /// board gives no position for one of them; [`Refusal::TooHeavy`] naming the
+    /// tree, for the weight of the statements; what fails of a read.
+    pub(crate) fn line_to(&mut self, snapshot: &str) -> Result<Option<(Vec<Passed>, Option<u64>)>, Refusal> {
+        let tree = self.tree_of(snapshot)?;
+        let chain = self.chain(&tree)?;
+        let Some(last) = chain.honored.iter().position(|honored| honored == snapshot) else { return Ok(None) };
+        let states = &chain.honored[..=last];
+        let said = self.statements(&tree.address, states)?;
+        let links = &self.kept(&tree.address)?.links;
+        let at = |snapshot: &String| links.get(snapshot).and_then(|value| value.at).ok_or_else(|| Refusal::Undated { snapshot: snapshot.clone() });
+        let passed = states.iter().zip(said).map(|(snapshot, said)| Ok(Passed { snapshot: snapshot.clone(), at: at(snapshot)?, said })).collect::<Result<_, Refusal>>()?;
+        Ok(Some((passed, chain.honored.get(last + 1).map(at).transpose()?)))
     }
 
     /// Returns what the state `found` leaves out, by the records that say it,

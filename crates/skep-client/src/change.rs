@@ -57,6 +57,10 @@
 //! **Who can read it all the same** ([`Plan::read_at_once_by`], CHANGE-SETS-1361) is
 //! read before anything is written: who holds a live grant of the maker's whole
 //! account. The accounts above and beneath the maker's read its drafts anyway.
+//!
+//! **Whose yes would let it in** is a module's of its own, [`whose`]: it reads the
+//! project's record of its judges ([`judges`]), and [`judged`] which judgment of one
+//! account holds. Nothing here asks them yet.
 
 use std::collections::BTreeSet;
 
@@ -85,7 +89,10 @@ pub use crate::unsealed::document;
 pub mod edit;
 #[cfg(feature = "merge")]
 pub mod foreseen;
+pub mod judged;
+pub mod judges;
 pub mod whole;
+pub mod whose;
 
 use document::{Document, Fault, File};
 

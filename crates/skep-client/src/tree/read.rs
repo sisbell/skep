@@ -75,7 +75,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::address::document_of;
+use crate::address::{account_of, document_of};
 pub use crate::board::PAUSES;
 use crate::board::answers::{self, ListFault};
 use crate::board::frames::{self, Slot, MAX_WIRE_LIST, T_REPLACES, T_SNAPSHOT};
@@ -96,6 +96,7 @@ pub use bytes::{ExtentFault, FileBytes, FileCell};
 pub use many::{Came, FileRead, Lacks, Short, TextAt};
 pub(in crate::tree) use bytes::extent;
 pub(in crate::tree) use find::{next_link, record_of};
+pub(crate) use find::Passed;
 pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, LeftOutBy, LeftOutOf, Made, Name, NamesOf, Notice, Options, OutsideKey, PathAt, Standing, Start, Statement, StatementFault, Unheld, Where};
 
 #[cfg(test)]
@@ -129,6 +130,10 @@ pub const MAX_WORDS: u64 = BUDGET * 64;
 /// values no path is made of. Beside it a reader holds one answer of the
 /// board, the dialer's cap at most.
 pub const MAX_WORD_BYTES: u64 = MAX_WORDS;
+
+/// The links that the first page of one account's links asks for: an account
+/// says few things of one thing, and past them stand other accounts' links.
+const FIRST_OF: u64 = 64;
 
 /// Which of a tree's own links or its files' words an import wrote last, or
 /// that a private tree's owner took its snapshot back.
@@ -852,6 +857,34 @@ impl<'a> Reader<'a> {
                 return Ok(rows);
             }
             cur = page.next;
+        }
+    }
+
+    /// Reads every link `asked` matches that stands in a document of `account`'s
+    /// own and that `keep` keeps, in address order.
+    ///
+    /// The read begins at the account's own address and ends with the first link
+    /// of another account, so what anybody else has written of the same thing is
+    /// not read through, and the board is never asked for all of an account's
+    /// homes (CHANGE-SETS-1093). An account's own documents stand ahead of those
+    /// of the accounts beneath it.
+    pub(crate) fn every_of(&self, account: &str, asked: Asked<'_>, mut keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
+        let (mut rows, mut cur, mut n) = (Vec::new(), account.to_string(), FIRST_OF);
+        loop {
+            let page = self.page(asked, Some(&cur), n)?;
+            for (address, value) in page.links {
+                if account_of(&address).as_deref() != Some(account) {
+                    return Ok(rows);
+                }
+                if keep(&address, &value) {
+                    rows.push((address, value));
+                }
+            }
+            match page.next {
+                Some(next) if !page.exhausted => cur = next,
+                _ => return Ok(rows),
+            }
+            n = MAX_WIRE_LIST as u64;
         }
     }
 

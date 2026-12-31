@@ -208,6 +208,37 @@ pub const T_STAGES_FOR: &str = "1.1.0.1.0.1.0.3.65.1";
 /// the tree, each by its own address.
 pub const T_WORKS_ON: &str = "1.1.0.1.0.1.0.3.65.2";
 
+/// The parent of the types of a judgment (the registry's vocabulary, `3.63.8`):
+/// what an account says of a sealed change or of an issue (CHANGE-SETS-1081).
+///
+/// A judgment is typed at one of the three kinds under it, and never at this
+/// parent. A search by it finds all three, and any that a later build adds.
+pub const T_JUDGMENT: &str = "1.1.0.1.0.1.0.3.63.8";
+
+/// The type of a judgment that accepts what it names (the registry's
+/// vocabulary, `3.63.8.1`).
+///
+/// The vocabulary's row: `from` the words that say why, and `to` what is
+/// judged, a sealed change by the address of the version that is its seal, and
+/// beside it each earlier judgment of the same account that this one corrects.
+pub const T_ACCEPTED: &str = "1.1.0.1.0.1.0.3.63.8.1";
+
+/// The type of a judgment that declines what it names (the registry's
+/// vocabulary, `3.63.8.2`), its ends as [`T_ACCEPTED`]'s.
+pub const T_DECLINED: &str = "1.1.0.1.0.1.0.3.63.8.2";
+
+/// The type of a judgment that asks for another seal of a change (the
+/// registry's vocabulary, `3.63.8.3`), its ends as [`T_ACCEPTED`]'s.
+pub const T_ASKED: &str = "1.1.0.1.0.1.0.3.63.8.3";
+
+/// The type of the link from a landing's record to what was sealed for that
+/// landing (the registry's vocabulary, `3.67.1`).
+///
+/// The vocabulary's row: `from` the first position of the landing's record, and
+/// any words there that say why it was made, and `to` the version that was
+/// sealed, by that version's own address.
+pub const T_SEALED_FOR: &str = "1.1.0.1.0.1.0.3.67.1";
+
 /// The registry document the commons types are defined in (wire.md §Link
 /// discovery reads, "The name of a type").
 ///

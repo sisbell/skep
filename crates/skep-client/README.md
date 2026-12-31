@@ -124,6 +124,9 @@ the export asks before it writes one, for the `skep` command's `change new`:
 | `change::foreseen::lines` | how many lines of a file come in, go out and move, `Lines {come, go, moved, is_exact}`: git's figures, by the least number of lines that make the one text into the other |
 | `change::foreseen::beside` | what a project's folder holds beside a change: `beside(root, record, made) → Beside {by_hand, behind, unread}`, the files edited there by hand apart from those that the change went on with after its last export; a look, which writes nothing and takes no lock |
 | `change::document` | the form of a change's document, `Document {state, title, files}`: `values`, what it holds, and `of`, which reads it whole or names the `Fault` (*The document of a change*, below) |
+| `change::judges` | the record in which a project names its judges: `PATH`, `.skep-judges.json`, the one path in every project; `Judges {judges, auditor, person_files, person_folders}`, with `text`, the file as it is written, and `of`, which reads it whole or names what it `Met` (*The record of a project's judges*, below) |
+| `change::whose` | whose word counts on a change: `Whose::read(reader, found)`, by the record as it stands in one state, with how it came there (`Brought`), and that it was not looked at whether that landing put in what its seal held (`AsSealed`); `judges()`, whom it names, or why nobody (`Nobody`); `word_of(board, account, change) → Word {is, yes, no_counts}`, each reason why a yes does not count among it (`WhyNot`); `words_of_the_judges`, the same of each judge, for whether anybody could let the change in; and `person_of(owner)`, the person whose project it is, by the owner's address alone |
+| `change::judged` | what one account says of a seal: `holding(reader, Of {seal, account, is_the_person, before}) → Holding`, the public judgment that nothing corrects, with those beside it and those that were corrected; `Signed`, whether it reads signed, which is not looked at |
 | `tree::typed` | the lines that an import, a list of trees and an export hand on to be typed, each from any folder: `Typed`, over a folder's whole path and a commit's id, with the `Settings` that stand behind each and what else the run goes by (`Besides`), which a line for a folder with no record of skep's names too; `for_another`, a line for somebody else, who is given the board where they reach it and nothing else; `makes`, `goes_on`, `gives_up`, `trees` and the rest; and `pattern_of`, the pattern that leaves one path out |
 
 ## The document of a change
@@ -156,6 +159,48 @@ Behind it stands one entry for each file that the change edits:
 A build that meets another kind, schema, member or value, a file or a draft twice, or
 a value spelled in another way writes nothing in that change and names what it met
 (CODE-ORGANIZATION-1128). An addition is another schema.
+
+## The record of a project's judges
+
+A project names in one file whose yes lets a change in. It stands at
+`.skep-judges.json`, at the root of every project that has one (CHANGE-SETS-1203), and
+is one JSON object, its members in this order and no other:
+
+| member | JSON type | what it says |
+|---|---|---|
+| `type` | string | `judges` |
+| `schema` | number | `1` |
+| `judges` | list of strings | the account of each judge |
+| `auditor` | string or null | the auditor's account, who is none of the judges |
+| `person_files` | list of objects | each file that waits for the person's own yes too: its `path`, and its `document` by its address |
+| `person_folders` | list of strings | each folder whose every file does, by its path |
+
+```json
+{
+  "type": "judges",
+  "schema": 1,
+  "judges": [
+    "1.0.1.1.3",
+    "1.0.1.1.4"
+  ],
+  "auditor": "1.0.1.1.5",
+  "person_files": [
+    {"path": "src/keys.rs", "document": "1.0.1.0.70"}
+  ],
+  "person_folders": [
+    "deploy"
+  ]
+}
+```
+
+A list may be empty, and none names the same twice. The spaces and the line ends between
+the values are free. A build that meets another kind, schema, member or value, or half a
+file, names what it met, and by that record nobody counts (CHANGE-SETS-1246).
+
+The record counts only where a landing brought it on the yes of the person whose project
+it is, and where it is word for word the last one that was (CHANGE-SETS-1206). One that
+came in with an import names nobody. No build lands a change yet, so no project has a
+judge who counts.
 
 ## Features
 

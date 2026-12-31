@@ -9,6 +9,7 @@ mod answers;
 mod checks;
 mod folder;
 mod gate;
+mod judges;
 mod parts;
 mod stands;
 mod told;

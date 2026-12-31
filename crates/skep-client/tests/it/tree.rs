@@ -41,6 +41,7 @@ use crate::common::{claimed_and_signed_in, mint, sole, typed_at, NO_KEYS};
 mod changing;
 mod export;
 mod import;
+mod judging;
 mod reading;
 
 const ACCOUNT: &str = "1.0.1";
@@ -91,21 +92,23 @@ struct Rig {
     bare: Token,
     signer: HybridSigner,
     board: &'static Board,
-    _daemon: Skepd,
+    /// The account that writes: the owner's, or that of one of their agents.
+    account: String,
+    _daemon: Option<Skepd>,
     dir: TempDir,
 }
 
 impl Rig {
     fn new() -> Rig {
         let (dir, daemon, board, signer, session, token, bare) = claimed_and_signed_in(1);
-        Rig { session, token, bare, signer, board, _daemon: daemon, dir }
+        Rig { session, token, bare, signer, board, account: ACCOUNT.to_string(), _daemon: Some(daemon), dir }
     }
 
     /// Sends `frame` signed over `body`, a write into the document `doc`.
     fn signed(&self, mut frame: Value, doc: &str, body: &EntryBody) -> Value {
         let term = self.board.board_term().expect("the term").expect("H.1 stands");
         let alg = Signer::public_key(&self.signer).alg();
-        let bytes = entry_frame(alg, term, &addr(ACCOUNT), DocTerm::One(&addr(doc)), body);
+        let bytes = entry_frame(alg, term, &addr(&self.account), DocTerm::One(&addr(doc)), body);
         frame["attest"] = json!({"alg": alg, "sig": sig_hex(&Signer::sign(&self.signer, &bytes))});
         acked(self.session.op(&frame))
     }
@@ -125,8 +128,8 @@ impl Rig {
 
     /// Publishes a document that holds nothing yet.
     fn document(&self) -> String {
-        let frame = json!({"op": "create_new_document", "account": ACCOUNT, "published": true});
-        address_of(&self.signed(frame, ACCOUNT, &entry_body_empty(ContentFreeOp::CreateNewDocument)))
+        let frame = json!({"op": "create_new_document", "account": self.account, "published": true});
+        address_of(&self.signed(frame, &self.account, &entry_body_empty(ContentFreeOp::CreateNewDocument)))
     }
 
     /// Publishes a version of `doc`: `runs` its whole arrangement, or, with
@@ -143,7 +146,7 @@ impl Rig {
         for run in runs {
             match run {
                 Run::New { atom, text } => {
-                    let staged = mint(self.board, &self.bare, ACCOUNT, false);
+                    let staged = mint(self.board, &self.bare, &self.account, false);
                     self.type_in(&staged, *atom, text);
                     let count = atom.iter().len() + text.len();
                     let image = read(self.board, Some(&self.bare), &frames::image(&staged, 1, count as u64));
@@ -230,9 +233,10 @@ impl Rig {
 
     /// Lists a tree in its owner's doc 1.
     fn designate(&self, tree: &str) {
-        let (from, to, ty) = ([unit_span(&addr(LISTING))], [unit_span(&addr(tree))], [unit_span(&addr(T_TREE_DESIGNATION))]);
+        let listing = skep_client::address::doc_1_of(&self.account);
+        let (from, to, ty) = ([unit_span(&addr(&listing))], [unit_span(&addr(tree))], [unit_span(&addr(T_TREE_DESIGNATION))]);
         let body = entry_body_make_link(LinkSlots { from: EntrySlot(&from), to: EntrySlot(&to), ty: EntrySlot(&ty) });
-        self.signed(frames::make_link(LISTING, &[LISTING], &[tree], T_TREE_DESIGNATION, None), LISTING, &body);
+        self.signed(frames::make_link(&listing, &[&listing], &[tree], T_TREE_DESIGNATION, None), &listing, &body);
     }
 
     /// Lands one value in the head of a published document, `member` its last

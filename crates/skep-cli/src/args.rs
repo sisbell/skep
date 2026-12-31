@@ -765,7 +765,7 @@ const GRAMMAR: [Row<Command>; 35] = [
     // `--for` is taken so that the refusal can say that it is not built.
     Row {
         command: Command::Change,
-        operands: &["<new|mend>"],
+        operands: &["<new|show|mend>", "[<seal>]"],
         once: &["-m", "--tree", "--for", "--yes", "--change", "--keep", "--anew", "--as-of"],
         repeated: &[],
         switches: &["--hidden"],

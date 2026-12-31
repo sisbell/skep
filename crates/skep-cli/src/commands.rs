@@ -27,7 +27,8 @@
 //! thirty-second, exact words of a draft put in the place of others
 //! (SOURCE-CLIENT-1160), `diff`, the thirty-third, what a draft changed
 //! (SOURCE-CLIENT-1154), `change`, the thirty-fourth, a change of a project
-//! begun (SOURCE-CLIENT-1139), or made whole (`mend`, SOURCE-CLIENT-1588), and `seal`,
+//! begun (SOURCE-CLIENT-1139), shown to whoever judges it (`show`, SOURCE-CLIENT-1142) or
+//! made whole (`mend`, SOURCE-CLIENT-1588), and `seal`,
 //! the thirty-fifth, a change handed in, for good (SOURCE-CLIENT-1144) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
@@ -92,6 +93,7 @@ mod session;
 mod settled;
 mod set_policy;
 mod share;
+mod show;
 mod texting;
 mod trees;
 mod verify;

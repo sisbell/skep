@@ -60,6 +60,12 @@ pub fn has_terminal() -> bool {
     io::stdin().is_terminal() && io::stderr().is_terminal()
 }
 
+/// Returns whether what is printed as data goes to a terminal, which begins a line of its
+/// own where one is too long for it.
+pub fn shows_the_data() -> bool {
+    io::stdout().is_terminal()
+}
+
 /// The text the terminal draws, made where nothing else can make it.
 ///
 /// A [`Drawing`]'s buffer is private here, so [`Drawing::draw`] is the one

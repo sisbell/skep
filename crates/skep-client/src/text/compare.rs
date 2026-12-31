@@ -489,11 +489,7 @@ fn compared<C: Calls>(calls: &C, asked: &Asked<'_>, stood: Option<u64>, map: &Ma
     if identity.unchanged() {
         return Ok(Answer::data(json!({"outcome": "unchanged", "doc": doc, "since": since, "as_of": as_of})));
     }
-    let bytes = identity.bytes();
-    let mut value = json!({
-        "outcome": "diffed", "doc": doc, "since": since, "as_of": as_of, "shared": identity.shared().to_string(),
-        "bytes": {"new": bytes.new.to_string(), "gone": bytes.gone.to_string(), "moved": bytes.moved.to_string()},
-    });
+    let mut value = counted(&identity, doc, since, as_of);
     let apart = identity.shared() == 0 && before.extent() > 0 && now.extent() > 0;
     if stat || apart {
         return Ok(Answer::data(value));
@@ -503,12 +499,34 @@ fn compared<C: Calls>(calls: &C, asked: &Asked<'_>, stood: Option<u64>, map: &Ma
         Err(answer) => return Ok(answer),
     };
     let was = text_before(&identity, &text, &gone);
-    let plan = identity.lines(&line_table(&was, false), &line_table(&text, true), ROWS_CONTEXT_LINES);
-    let hunks = plan.hunks.len() as u64;
-    if hunk > hunks.max(1) {
+    if let Err(hunks) = draws(&mut value, &identity, &was, &text, hunk, bounds) {
         return Ok(refused(doc, "no_such_hunk", json!({"hunk": hunk, "count": hunks})));
     }
-    let DiffRows { rows, masked, next_hunk } = diffed_rows(&was, &text, &plan, (hunk - 1) as usize, bounds);
+    Ok(Answer::data(value))
+}
+
+/// Returns what a comparison that found a change answers ahead of its lines.
+fn counted(identity: &Identity, doc: &str, since: &str, as_of: u64) -> Value {
+    let bytes = identity.bytes();
+    json!({
+        "outcome": "diffed", "doc": doc, "since": since, "as_of": as_of, "shared": identity.shared().to_string(),
+        "bytes": {"new": bytes.new.to_string(), "gone": bytes.gone.to_string(), "moved": bytes.moved.to_string()},
+    })
+}
+
+/// Plans the lines of `was` and `text` and writes their counts, their rows from the hunk
+/// `hunk` on and what is told beside them into `value`.
+///
+/// # Errors
+///
+/// How many hunks there are, where `hunk` is past the last.
+fn draws(value: &mut Value, identity: &Identity, was: &Text, text: &Text, hunk: u64, bounds: Bounds) -> Result<(), u64> {
+    let plan = identity.lines(&line_table(was, false), &line_table(text, true), ROWS_CONTEXT_LINES);
+    let hunks = plan.hunks.len() as u64;
+    if hunk > hunks.max(1) {
+        return Err(hunks);
+    }
+    let DiffRows { rows, masked, next_hunk } = diffed_rows(was, text, &plan, (hunk - 1) as usize, bounds);
     value["lines"] = json!({"added": plan.counts.added.to_string(), "removed": plan.counts.removed.to_string(), "moved": plan.counts.moved.to_string()});
     value["rows"] = json!(rows);
     if !plan.notes.is_empty() {
@@ -520,7 +538,38 @@ fn compared<C: Calls>(calls: &C, asked: &Asked<'_>, stood: Option<u64>, map: &Ma
     if let Some(next) = next_hunk {
         value["next_hunk"] = Value::from(next);
     }
-    Ok(Answer::data(value))
+    Ok(())
+}
+
+/// Compares two texts that the caller holds, every hunk, and reads nothing: each is its
+/// bytes with the addresses that they are known by, a position a byte. A caller whose
+/// answer has to be of the very bytes that it read asks here (CHANGE-SETS-1481).
+///
+/// The answer is [`diff`]'s, but that two texts which share no position have rows too,
+/// and that no document and no position is named in it.
+///
+/// `None` where the two images make more pairs than the plan's bound, or an image is not
+/// as long as its text.
+#[cfg(all(feature = "merge", feature = "tree"))]
+pub(crate) fn held(before: (&Image, &[u8]), now: (&Image, &[u8])) -> Option<Value> {
+    if [before, now].iter().any(|(image, bytes)| image.extent() != bytes.len() as u64) {
+        return None;
+    }
+    let identity = Identity::of(before.0, now.0).ok()?;
+    let mut value = if identity.unchanged() {
+        json!({"outcome": "unchanged"})
+    } else {
+        let [mut was, mut text] = [Text::default(), Text::default()];
+        was.text(before.1);
+        text.text(now.1);
+        let mut value = counted(&identity, "", "", 0);
+        draws(&mut value, &identity, &was, &text, 1, Bounds::NONE).ok()?;
+        value
+    };
+    for none in ["doc", "since", "as_of"] {
+        value.as_object_mut()?.remove(none);
+    }
+    Some(value)
 }
 
 #[cfg(test)]

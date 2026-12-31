@@ -11,6 +11,12 @@
 //! those were the board says itself, and nothing past them is read. Nor is anything of an
 //! older seal: each version names its own words, by their places in it.
 //!
+//! **What was read has a digest** ([`look`], CHANGE-SETS-1481). A judge says yes to a seal
+//! as they read it, and the board could show it to somebody else otherwise. So one read
+//! gives each file as it was and as it would be, and with them the digest of those very
+//! bytes, which the module [`digest`] spells. Every reader who shows a seal, writes it out
+//! or judges it goes by that one read.
+//!
 //! **What is not known stops it** (CODE-ORGANIZATION-1128): [`NoSeal::Unknown`] names
 //! what was met, and no file is given.
 //!
@@ -19,16 +25,22 @@
 //! wrote it, in a public document of theirs (CHANGE-SETS-1376), so a stranger's link leads
 //! nobody to a change.
 
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+
 use crate::address::{account_of, document_of};
-use crate::board::answers::delivery_values;
+use crate::board::answers::{at_document, delivery_values, paged_image, testimony, whole_image, Image};
 use crate::board::frames::{self, T_FOR_TREE};
 use crate::board::parts::{cut, positions, read_parts};
+use crate::halt::Halt;
 use crate::media::MAX_FILE_BYTES;
 use crate::publication::StoredIspan;
 use crate::tree::read::{home_of, too_large, Asked, FileRead, Reader, Refusal};
 use crate::tree::state::order;
 use crate::unsealed::one_document;
 
+pub mod digest;
 pub mod says;
 
 #[cfg(test)]
@@ -52,6 +64,15 @@ pub struct Sealed {
     pub title: Vec<u8>,
     /// Its summary.
     pub summary: Vec<u8>,
+    /// The position of the board at which it was published, where the board says it.
+    pub at: Option<u64>,
+    /// When that was, in milliseconds since the Unix epoch, by the board's word.
+    pub time: Option<u64>,
+    /// The version that this one was published over, with how many places of it the board
+    /// says were copied; `None` where the board records none.
+    base: Option<(String, u64)>,
+    /// The statement as the version holds it.
+    statement: Vec<u8>,
     /// Every byte that the seal's own publication put behind its statement.
     page: Vec<u8>,
 }
@@ -84,6 +105,40 @@ pub struct Laid {
     pub bytes: Vec<u8>,
     /// Whether it may be run.
     pub executable: bool,
+}
+
+/// One side of a file: its bytes, and whether it may be run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Side {
+    /// Its bytes.
+    pub bytes: Vec<u8>,
+    /// Whether it may be run.
+    pub executable: bool,
+}
+
+/// A file as it was in the state beneath a sealed change, and as the change would make it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Both {
+    /// Its path, from the project's root.
+    pub path: String,
+    /// Its own document.
+    pub file: String,
+    /// As it was.
+    pub before: Side,
+    /// As the change would make it.
+    pub after: Side,
+}
+
+/// All that was read of a seal, by one read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Look {
+    /// Each file that it changes, in the order of its statement.
+    pub files: Vec<Both>,
+    /// The digest of all of it, in 64 lowercase hexadecimal digits: of the seal, and of
+    /// the very bytes that stand in `files` (CHANGE-SETS-1479).
+    pub digest: String,
+    /// The address at each place of the seal.
+    pub(crate) places: Image,
 }
 
 /// Returns the address of the version number `n` of `edition`.
@@ -136,8 +191,18 @@ pub fn read(reader: &Reader<'_>, address: &str) -> Result<Result<Sealed, NoSeal>
     if account_of(address).as_deref() != Some(says.maker.as_str()) {
         return Ok(Err(NoSeal::unknown("it names another maker than the account that it stands under", &says)));
     }
-    let mut page = Vec::with_capacity(placed as usize);
-    for value in values(reader, address, placed)?.into_iter().skip(STATEMENT as usize) {
+    let base = match (&entry["shot_base"], entry["base_extent"].as_str().and_then(|extent| extent.parse().ok())) {
+        (Value::Null, _) => None,
+        (Value::String(base), Some(extent)) => Some((base.clone(), extent)),
+        _ => return Ok(Err(NoSeal::unknown("a base that does not read", &says))),
+    };
+    let mut all = values(reader, address, placed)?.into_iter();
+    let statement = all.next().unwrap_or_default();
+    if first.first() != Some(&statement) {
+        return Ok(Err(NoSeal::unknown("a statement that the board gave otherwise when it was asked again", &says)));
+    }
+    let mut page = Vec::with_capacity(all.len());
+    for value in all {
         let [byte] = value[..] else { return Ok(Err(NoSeal::unknown("a value among its words that is no word", &says))) };
         page.push(byte);
     }
@@ -147,7 +212,67 @@ pub fn read(reader: &Reader<'_>, address: &str) -> Result<Result<Sealed, NoSeal>
         return Ok(Err(NoSeal::unknown("a place that is none of its own words", &says)));
     }
     let (title, summary) = (on(&page, says.title).to_vec(), on(&page, says.summary).to_vec());
-    Ok(Ok(Sealed { version: address.to_string(), edition, says, title, summary, page }))
+    Ok(Ok(Sealed { version: address.to_string(), edition, says, title, summary, at: entry["at"].as_u64(), time: testimony(&entry).map(|testimony| testimony.time), base, statement, page }))
+}
+
+/// What stands at an address that somebody gave for a seal or for a change.
+#[derive(Debug, Clone, PartialEq)]
+pub enum At {
+    /// A seal.
+    Seal(Box<Sealed>),
+    /// The page of a change, or something on it that is no seal: its newest one, by its
+    /// address (SOURCE-CLIENT-1722).
+    OfAChange {
+        /// The newest seal.
+        newest: String,
+    },
+    /// A version that says that it is a seal, or the newest one of a page that does, by its
+    /// address, and holds something that this build does not know.
+    NotKnown {
+        /// The version.
+        version: String,
+        /// What was met.
+        met: Fault,
+    },
+    /// Something public that belongs to no change.
+    Public,
+    /// A private document that the reader may read, by its own address.
+    Private,
+    /// Nothing that the reader may read. That a private document of somebody else's stands
+    /// there is told by no other answer than this.
+    Nothing,
+}
+
+/// Finds what stands at `address`, whatever it is the address of.
+///
+/// **Cost.** [`read`]'s, and where that gives no seal one `doc_metadata` and the reads of
+/// the page's newest version.
+///
+/// # Errors
+///
+/// What fails of a read. That the board keeps something back is no failure.
+pub fn at(reader: &Reader<'_>, address: &str) -> Result<At, Refusal> {
+    match read(reader, address) {
+        Ok(Ok(sealed)) => return Ok(At::Seal(Box::new(sealed))),
+        Ok(Err(NoSeal::Unknown(met))) => return Ok(At::NotKnown { version: address.to_string(), met }),
+        Ok(Err(NoSeal::NoSeal | NoSeal::NoVersion)) | Err(Refusal::Withheld { .. }) => {}
+        Err(refusal) => return Err(refusal),
+    }
+    let Some(document) = document_of(address) else { return Ok(At::Nothing) };
+    let entry = match reader.metadata(&document) {
+        Ok(Some(entry)) => entry,
+        Ok(None) | Err(Refusal::Withheld { .. }) => return Ok(At::Nothing),
+        Err(refusal) => return Err(refusal),
+    };
+    if entry["published"] != true {
+        return Ok(if document == address { At::Private } else { At::Nothing });
+    }
+    let Some(newest) = entry["head"].as_str() else { return Ok(At::Public) };
+    Ok(match read(reader, newest)? {
+        Ok(sealed) => At::OfAChange { newest: sealed.version },
+        Err(NoSeal::Unknown(met)) => At::NotKnown { version: newest.to_string(), met },
+        Err(NoSeal::NoSeal | NoSeal::NoVersion) => At::Public,
+    })
 }
 
 /// Reads the first `count` values of the version at `address`.
@@ -177,6 +302,13 @@ impl Sealed {
         &self.page
     }
 
+    /// Returns a seal of `says` over `page`, for a test of what goes by one.
+    #[cfg(all(test, feature = "merge"))]
+    pub(crate) fn for_a_test(version: &str, says: Says, page: &[u8]) -> Sealed {
+        let edition = document_of(version).unwrap_or_default();
+        Sealed { version: version.to_string(), edition, title: Vec::new(), summary: Vec::new(), at: None, time: None, base: None, statement: says.value().into_bytes(), says, page: page.to_vec() }
+    }
+
     /// Returns the project that the change is of, by the state that it is over.
     pub fn project(&self) -> Option<&str> {
         home_of(&self.says.state)
@@ -191,7 +323,7 @@ pub(crate) fn put_together(parts: &[Part], beneath: &[u8], page: &[u8], public: 
     let mut public = public.iter();
     for part in parts {
         match part {
-            Part::Kept(place) => bytes.extend_from_slice(beneath.get((place.at - 1) as usize..(place.at - 1 + place.width) as usize)?),
+            Part::Kept(place) => bytes.extend_from_slice(beneath.get(place.at.checked_sub(1)? as usize..place.at.checked_add(place.width)? as usize - 1)?),
             Part::New(place) if place.is_within(STATEMENT + 1, page.len() as u64 + STATEMENT) => bytes.extend_from_slice(on(page, *place)),
             Part::New(_) => return None,
             Part::Public { width, .. } => bytes.extend_from_slice(public.next().filter(|words| words.len() as u64 == *width)?),
@@ -217,26 +349,80 @@ pub(crate) fn published(part: &Part) -> Option<StoredIspan> {
 /// The inner one is [`NoSeal::Unknown`], where what the seal says does not lie over that
 /// state; the outer one what fails of a read.
 pub fn files(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Vec<Laid>, NoSeal>, Refusal> {
+    let laid = |Both { path, file, after: Side { bytes, executable }, .. }| Laid { path, file, bytes, executable };
+    Ok(both(reader, sealed)?.map(|files| files.into_iter().map(laid).collect()))
+}
+
+/// Gives each file that `sealed` changes as it was and as the change would make it, with
+/// the digest of all that was read (CHANGE-SETS-1018, CHANGE-SETS-1481).
+///
+/// The digest is made of the bytes that are handed back, and of no second read. Where any
+/// of it is not read there is none (CHANGE-SETS-1482).
+///
+/// **Cost.** [`files`]', and one `image` for each 4,096 stretches of the seal.
+///
+/// # Errors
+///
+/// As [`files`]'.
+pub fn look(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Look, NoSeal>, Refusal> {
+    let unread = |met: &str| Ok(Err(NoSeal::unknown(met, &sealed.says)));
+    let count = sealed.page.len() as u64 + STATEMENT;
+    let answer = paged_image(&frames::image(&sealed.version, 1, count), |frame, at| match at {
+        None => reader.op(frame),
+        Some(at) => at_document(reader.op_at(at, frame)?).map_err(|refused| Refusal::Halt(Halt::Refused(refused)))?.ok_or(Refusal::SessionEnded),
+    })?;
+    let Some(places) = whole_image(&answer).filter(|image| image.extent() == count) else { return unread("a place of its own that has no address") };
+    let files = match both(reader, sealed)? {
+        Ok(files) => files,
+        Err(no) => return Ok(Err(no)),
+    };
+    // A seal of this form names no file that it brings in or takes out.
+    fn side(side: &Side) -> Option<digest::Side<'_>> {
+        Some(digest::Side { bytes: &side.bytes, executable: side.executable })
+    }
+    let read = digest::Read {
+        seal: &sealed.version,
+        base: sealed.base.as_ref().map(|(base, extent)| (base.as_str(), *extent)),
+        places: &places,
+        statement: &sealed.statement,
+        page: &sealed.page,
+        files: files.iter().map(|file| digest::File { path: &file.path, before: side(&file.before), after: side(&file.after) }).collect(),
+    };
+    let digest = digest::of(&read);
+    Ok(Ok(Look { files, digest, places }))
+}
+
+/// Reads each file that `sealed` changes, as it was and as it would be.
+fn both(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Vec<Both>, NoSeal>, Refusal> {
     let says = &sealed.says;
     let found = reader.at_address(&says.state)?;
     let names = found.state.names();
-    let mut laid = Vec::with_capacity(says.files.len());
+    let mut met = BTreeSet::new();
+    let mut files = Vec::with_capacity(says.files.len());
     for file in &says.files {
-        if names.of(&file.file).is_none_or(|named| named.path != file.path || named.version.as_deref() != Some(file.version.as_str())) {
+        let Some(named) = names.of(&file.file).filter(|named| named.path == file.path && named.version.as_deref() == Some(file.version.as_str())) else {
             return Ok(Err(NoSeal::unknown("a file that the state beneath does not have so", says)));
+        };
+        if !met.insert(&file.file) {
+            return Ok(Err(NoSeal::unknown("a file that it names twice", says)));
         }
         let FileRead::Whole(beneath) = reader.text_at(&file.version, MAX_FILE_BYTES)?.came.read else {
             return Ok(Err(NoSeal::unknown("a file whose version beneath is no text", says)));
         };
+        // A part can be named any number of times over.
+        if file.parts.iter().fold(0u64, |sum, part| sum.saturating_add(part.width())) > MAX_FILE_BYTES {
+            return Ok(Err(NoSeal::unknown("a file that would be longer than any may be", says)));
+        }
         let public: Vec<StoredIspan> = file.parts.iter().filter_map(published).collect();
         let slots: Vec<&[StoredIspan]> = public.iter().map(std::slice::from_ref).collect();
         let public = if slots.is_empty() { Vec::new() } else { reader.words(&sealed.version, 0, &slots)? };
         let Some(bytes) = put_together(&file.parts, &beneath, &sealed.page, &public) else {
             return Ok(Err(NoSeal::unknown("a part of a file that is not there", says)));
         };
-        laid.push(Laid { path: file.path.clone(), file: file.file.clone(), bytes, executable: file.executable });
+        let before = Side { bytes: beneath, executable: named.executable.is_some() };
+        files.push(Both { path: file.path.clone(), file: file.file.clone(), before, after: Side { bytes, executable: file.executable } });
     }
-    Ok(Ok(laid))
+    Ok(Ok(files))
 }
 
 /// Finds the changes of the project `tree` that were handed in: the edition of each, in

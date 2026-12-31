@@ -534,7 +534,8 @@ usage: skep <command> [flags]
                It writes nothing; no person door
   change       begin a change of a project, in private: skep change new
                --hidden -m <title>, in the project's folder or with --tree
-               <project>; or make one whole that a stop left half made: skep
+               <project>; or show one that was handed in, to judge it: skep change
+               show <seal>, below; or make one whole that a stop left half: skep
                change mend, below. A change is one piece of work on the project's files,
                and the place that later edits of them go into. The title says
                what it is for, in one line
@@ -581,6 +582,31 @@ usage: skep <command> [flags]
                2 where the line is wrong or names no project; 3 where skep
                refuses, and where it waits for a yes; 4 where no answer came: it
                says that no change was begun, or that this is not known
+               By skep change show <seal> anybody, with an account or with none,
+               is shown what a change does that was handed in: <seal> is the
+               address that skep seal gave. It says the title, the summary, the
+               maker, when it was sealed and over which state; all that keeps it from
+               landing now, and whose turn it is; each yes and no that was given
+               to it, with its reason, whether it counts and whether it was taken
+               back since, by the maker, the person whose project it is, their
+               agents and the judges whom the project names; of strangers' words
+               only how many there are; what nobody has looked at: nothing was run
+               over it, and no signature is checked; the digest of all that was
+               read; its files, the largest change first; and then each line that
+               it changes, a moved one as moved, as skep diff shows them
+               What somebody else wrote stands behind a | on every line, and a
+               line of a file behind its sign and its number
+               With no address it is the change that the folder is in. One of
+               yours that is not handed in is shown to you alone. The address of a
+               change, or an older one of its page, is refused with that of its
+               newest seal
+               What it reads: some thirty requests, two or three for each file, and
+               two for each account that said something of it; a guest opens no
+               session. It is asked again where the board is busy, as above
+               It ends 0 where it shows the change; 1 where the board refuses;
+               2 where the line is wrong; 3 where what stands there is no seal, or
+               holds something that this build does not know; 4 where no answer
+               came. It writes nothing
                skep change mend, in the folder of the change or with --change
                <change>, shows what keeps a change of yours from being whole,
                and writes nothing: each file in which something was written that
@@ -904,12 +930,13 @@ flags (a flag beats its env variable; a variable set empty is unset):
             else the version that the draft was made from)
             [--board <origin>] (as at edit-text)  [--principal <n>]
             [--key <path>]
-  change:   <new|mend>: new  --hidden  -m <title> (one line)  [--tree <project>] (its address,
-            as trees lists it; in its folder the folder's own; else env
+  change:   <new|show|mend>: new  --hidden  -m <title> (one line)
+            [--tree <project>] (its address, as trees lists it; in its folder the folder's own; else env
             SKEP_TREE)  [--yes=<digest>] (the yes to what is said, where another
             account would read the change at once)  [--for <issue>] (not built
-            yet); or mend  [--change <change>] (its address, as change new
-            gave it; else the one that the folder's record names)  [--tree
+            yet); or show  [<seal>] (its address, as seal gave it; else the
+            change that the folder's record names); or mend
+            [--change <change>] (its address, as change new gave it; else the one that the folder's record names)  [--tree
             <project>]  [--keep <path> or --anew <path> (one file, or its
             document's address), and with either --as-of <position> (the one at
             which you were shown it)]

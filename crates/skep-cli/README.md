@@ -728,6 +728,46 @@ give the line. With `--json` it is one document, whose `outcome` is `whole`, `in
 has for each `why` (`written`, `put_back`, `past_not_kept`, `draft_gone`), `last_written`,
 the members of a comparison, and `lines_to_settle`, with `keep`, `restore` and `anew`.
 
+`change show` shows a change that was handed in, for whoever is to judge it
+(SOURCE-CLIENT-1142). `skep change show <seal>` takes the address that `seal` gave, under
+any account or with none. All of it goes to stdout, and it writes nothing. In this order:
+
+- what it is: the title, the summary, the maker, when it was sealed, the project and the
+  state beneath;
+- where it stands: every cause that keeps it from landing now, and not the first alone
+  (CHANGE-SETS-1404), and whose act comes next (CHANGE-SETS-1048);
+- what was said of it: each yes, no and asking with its reason, whether that word counts and
+  why not (CHANGE-SETS-1187), and one that was corrected marked so (CHANGE-SETS-1091). These
+  are the words of the maker and the accounts above them, of the person whose project it is
+  and every account beneath, and of whom the project's record names. Of strangers' words only
+  the number is given, and that it is so (CHANGE-SETS-1252);
+- what nobody has looked at: that nothing was run, what the seal does not speak of, and that
+  no signature was checked (CHANGE-SETS-1108), with what is left to the reader;
+- the digest of all that was read (CHANGE-SETS-1481): of the seal, and of each file as it was
+  and as it would be. Two who read the same get the same;
+- the list of its files, which says how it is ordered (CHANGE-SETS-1106, CHANGE-SETS-1107):
+  what waits for the person's own yes; what has no new line, or may now be run; and then the
+  largest change first, a line that only moved not counted. The figures are counted here,
+  and where the seal gives others that is said;
+- and each file, line by line, in the rows of `diff`, with the words that it takes in from
+  another document named with that document (CHANGE-SETS-1109).
+
+It shows the seal and nothing else: what is edited in the change later, or added to its
+public page, is in no answer (CHANGE-SETS-1015). What somebody else wrote stands behind `|`
+on each line, and what goes on from a long line behind `:`, as at a terminal the lines of a
+file do too; a sign that a terminal acts on is
+written by its number.
+
+What is no seal ends 3. The address of a change, of its page or of an older version there
+that is no seal is refused with the newest seal's (SOURCE-CLIENT-1722); and a seal that holds
+something this build does not know is named with what was met, and nothing of it is shown.
+With no address it is the change that the folder is in. A change of one's own that is not
+handed in is shown to its maker alone; to anybody else the answer is the one for an address
+where nothing stands. With `--json` it is one document, whose `outcome` is `shown`,
+`unsealed` or `refused`; `causes` has for each `is` and `said`, `turn` says whose act comes
+next, `judged` has the judgments by account, `strangers` the number, and `files` the members
+of a comparison for each file.
+
 `change new` begins a change of a project, in private (SOURCE-CLIENT-1139). `skep
 change new --hidden -m <title>` is typed in the project's folder, or with `--tree
 <project>`; the title is one line. `--hidden` is required: a change that everybody

@@ -81,7 +81,7 @@ pub use crate::board::PAUSES;
 use crate::board::answers::{self, at_document, ListFault};
 use crate::board::frames::{self, Slot, MAX_WIRE_LIST, T_REPLACES, T_SNAPSHOT};
 use crate::board::{
-    answer_too_large, link_value_page_listed, link_values, read_list, sole_entry, Answer, AtAnswer, Board, ChangesQuery, LinkSpan, LinkValue, LinkValuePage, ListAnswer, Rejection, Testimony, Token, Walked,
+    answer_too_large, link_page, link_value_page_listed, link_values, read_list, sole_entry, Answer, AtAnswer, Board, ChangesQuery, LinkSpan, LinkValue, LinkValuePage, ListAnswer, Rejection, Testimony, Token, Walked,
 };
 use crate::dial::DialError;
 use crate::halt::Halt;
@@ -892,6 +892,51 @@ impl<'a> Reader<'a> {
             }
             n = MAX_WIRE_LIST as u64;
         }
+    }
+
+    /// Reads the addresses of the links that `asked` matches, in address order from
+    /// `cur` on, at most `pages` requests: them, and whether those are all.
+    ///
+    /// No link's value is asked, so how heavy somebody made one is no matter here.
+    pub(crate) fn addresses(&self, asked: Asked<'_>, cur: Option<&str>, pages: usize) -> Result<(Vec<String>, bool), Refusal> {
+        let spans = |addresses: &[&str]| addresses.iter().flat_map(|address| unit_spans(address)).collect::<Vec<Value>>();
+        let one = |address: Option<&str>| address.map(|address| spans(&[address]));
+        let (home, from, to, ty) = (one(asked.home), one(asked.from), one(asked.to), spans(asked.ty));
+        let (mut all, mut cur) = (Vec::new(), cur.map(str::to_string));
+        for _ in 0..pages {
+            let answer = self.op(&frames::window_four(slot(&home), slot(&from), slot(&to), Slot::Spans(&ty), cur.as_deref(), MAX_WIRE_LIST as u64))?;
+            if let Some(rejection) = Rejection::of(&answer) {
+                return Err(Refusal::of(&rejection, asked.to.unwrap_or_default(), &answer));
+            }
+            let page = link_page(&answer).ok_or_else(|| Refusal::shape("window_ftt"))?;
+            all.extend(page.batch);
+            if page.exhausted {
+                return Ok((all, true));
+            }
+            // A page that neither ends the read nor moves it on is no page.
+            if !page.next.as_deref().is_some_and(|next| cur.as_deref().is_none_or(|cur| order(cur, next).is_lt())) {
+                return Err(Refusal::shape("window_ftt"));
+            }
+            cur = page.next;
+        }
+        Ok((all, false))
+    }
+
+    /// Reads which version is the newest of each of `documents`: `None` where the board
+    /// holds none there.
+    ///
+    /// **Cost.** One `doc_metadata` for each 4,096.
+    pub(crate) fn heads(&self, documents: &[String]) -> Result<Vec<Option<String>>, Refusal> {
+        let (mut heads, mut refused) = (vec![None; documents.len()], None);
+        read_list(documents, frames::doc_metadata, |frame| self.list(frame), too_large, |index, entry, _| {
+            match Rejection::of_entry(entry, "doc_metadata") {
+                Some(rejection) if rejection.code() == "doc_not_registered" => {}
+                Some(rejection) => drop(refused.get_or_insert_with(|| Refusal::of(&rejection, &documents[index], entry))),
+                None => heads[index] = entry["head"].as_str().map(str::to_string),
+            }
+            true
+        })?;
+        refused.map_or(Ok(heads), Err)
     }
 
     // ── the tree and its links ────────────────────────────────────────

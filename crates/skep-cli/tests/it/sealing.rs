@@ -97,7 +97,7 @@ fn against(run: &Run) -> Vec<String> {
 }
 
 /// The lines that git counts as come and as gone between two texts.
-fn gits(dir: &Path, before: &str, after: &str) -> (u64, u64) {
+pub fn gits(dir: &Path, before: &str, after: &str) -> (u64, u64) {
     fs::write(dir.join("before"), before).unwrap();
     fs::write(dir.join("after"), after).unwrap();
     let out = Command::new("git").args(["diff", "--no-index", "--numstat", "before", "after"]).current_dir(dir).output().unwrap();
@@ -146,7 +146,7 @@ fn what_would_go_out_is_shown_as_git_has_it_and_nothing_is_written() {
         assert!(run.out.contains(words), "`{words}`: {}", run.out);
     }
     // No act that this build lacks is named by a line.
-    for lacks in ["skep land", "skep change", "give-up", "revert", "skep judge", "skep send-back"] {
+    for lacks in ["skep land", "skep change update", "skep change list", "give-up", "revert", "skep judge", "skep send-back"] {
         assert!(!run.out.contains(lacks), "{lacks}: {}", run.out);
     }
     for (file, before) in one["files"].as_array().unwrap().iter().zip([A, B]) {

@@ -82,7 +82,11 @@
 //! can stand in, what the folder holds otherwise, each refusal, and what moves the digest;
 //! `handing_in` drives the act — what goes out read back by somebody with no account, no
 //! yes and one to another statement, each write stopped and the same line typed again, two
-//! programs at one moment, and what a change that was handed in can still do;
+//! programs at one moment, and what a change that was handed in can still do; `showing`
+//! drives `skep change show` — a seal held to what its maker and git see, each cause that
+//! keeps it out, judgments by the maker, their agents, the person and a stranger, words
+//! that try to pass for skep's own, and what is no seal, a hidden change of somebody
+//! else's among it;
 //! `unsealed` drives the lines that would
 //! let out something of a change by hand — a share of the draft of its new
 //! words, a merge that would publish a passage of it — and types the lines that are
@@ -117,6 +121,7 @@ mod restore;
 mod sealing;
 mod serve;
 mod share;
+mod showing;
 mod tidy;
 mod trees;
 mod unsealed;

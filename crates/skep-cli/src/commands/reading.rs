@@ -377,12 +377,22 @@ impl Reading {
     ///
     /// What the session comes to; `act`'s.
     pub(super) fn asks<T>(&self, act: impl FnOnce(&mut Reader<'_>) -> Result<T, Unread>) -> Result<T, Unread> {
+        self.asks_as(|reader, _| act(reader))
+    }
+
+    /// As [`Reading::asks`], `act` given the account too that it reads as: `None` for a
+    /// guest.
+    ///
+    /// # Errors
+    ///
+    /// [`Reading::asks`]'.
+    pub(super) fn asks_as<T>(&self, act: impl FnOnce(&mut Reader<'_>, Option<&str>) -> Result<T, Unread>) -> Result<T, Unread> {
         let _patiently = self.asking.board.patiently();
         let session = match self.guest {
             Some(_) => None,
             None => Some(self.asking.session().map_err(|halt| self.no_answer(halt))?),
         };
-        let read = act(&mut Reader::new(&self.asking.board, session.as_ref().map(|session| session.token())));
+        let read = act(&mut Reader::new(&self.asking.board, session.as_ref().map(|session| session.token())), session.as_ref().map(|session| session.account()));
         // One that the board did not close lapses by itself, and the read stands.
         let _ = session.map(|session| session.close());
         read

@@ -417,6 +417,7 @@ fn every_type_constant_is_the_tables_row_of_its_name() {
         ("T_AUTHOR", frames::T_AUTHOR, "author"),
         ("T_STAGES_FOR", frames::T_STAGES_FOR, "stages-for"),
         ("T_WORKS_ON", frames::T_WORKS_ON, "works-on"),
+        ("T_COMMENT", frames::T_COMMENT, "comment"),
         ("T_JUDGMENT", frames::T_JUDGMENT, "judgment"),
         ("T_ACCEPTED", frames::T_ACCEPTED, "accepted"),
         ("T_DECLINED", frames::T_DECLINED, "declined"),

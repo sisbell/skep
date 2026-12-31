@@ -60,12 +60,12 @@ pub(super) fn level(reading: &Reading, within: &In) -> (String, Option<String>) 
 // ── the statement ─────────────────────────────────────────────────────────
 
 /// Returns `count` of a thing that is called `one` or `many`.
-fn counted(count: u64, one: &str, many: &str) -> String {
+pub(in crate::commands) fn counted(count: u64, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
 /// Returns what is said of a file's lines.
-fn of_lines(lines: &Lines) -> String {
+pub(in crate::commands) fn of_lines(lines: &Lines) -> String {
     let Lines { come, go, moved, is_exact } = *lines;
     let mut said = format!("{} in, {go} out", counted(come, "line comes", "lines come"));
     match moved {
@@ -80,7 +80,7 @@ fn of_lines(lines: &Lines) -> String {
 }
 
 /// Returns the lines that moved, by their numbers before and with the change.
-fn of_moves(moves: &[Moved]) -> String {
+pub(in crate::commands) fn of_moves(moves: &[Moved]) -> String {
     const SHOWN: usize = 8;
     let lines = |at: u64, count: u64| if count == 1 { format!("line {at}") } else { format!("lines {at} to {}", at + count - 1) };
     let mut each: Vec<String> = moves.iter().take(SHOWN).map(|Moved { from, to, count }| format!("{} to {}", lines(*from, *count), lines(*to, *count))).collect();
@@ -121,7 +121,7 @@ pub(super) enum Owed {
 /// (CHANGE-SETS-1047).
 pub(super) fn waits(tree: &str, account: &str) -> String {
     let lander = account_of(tree).unwrap_or_default();
-    format!("Once it is handed in, the change waits: a judge that the project names, or the person whose project it is, has to say yes to it, and then the account {lander}{} has to land it. It is in the project from then on alone. Whose yes would count is not told by this build. No word is sent to you of a yes, a no or a landing. The page can be read by its address, as any public page; no command of this build sets it out file by file.", if lander == account { ", your own," } else { "" })
+    format!("Once it is handed in, the change waits: a judge that the project names, or the person whose project it is, has to say yes to it, and then the account {lander}{} has to land it. It is in the project from then on alone. No word is sent to you of a yes, a no or a landing. `skep change show`, with the address of the seal, tells everybody, with an account or with none, what the change does, whether a yes of whoever gave one counts, and why the change cannot land yet.", if lander == account { ", your own," } else { "" })
 }
 
 /// That a sealed change can be sealed again, and what does not help (CHANGE-SETS-1365).

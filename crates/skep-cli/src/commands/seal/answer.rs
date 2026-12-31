@@ -67,6 +67,11 @@ fn further(run: &Run<'_>) -> String {
     format!("To hand in what is edited later: `skep seal -m <summary> --change {}{}`", run.change, run.reading.settings.words())
 }
 
+/// The line by which anybody is shown the seal, and what became of it.
+fn shows(run: &Run<'_>, seal: &str) -> String {
+    format!("What whoever judges it is shown, and where it stands: `skep change show {seal}{}`", run.reading.settings.words())
+}
+
 /// What is said of a change's document that does not name the edition.
 fn not_named(why: &str) -> String {
     format!("The change's own private document could not be brought to name its public page ({why}). Nothing is lost by it: the page is found all the same, and the same line typed again writes it.")
@@ -122,6 +127,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, foreseen: &Foreseen, handed_
     said.push("This build lands no change. Any other change of the project that lands first leaves this one to be moved to the new state and sealed again.".to_string());
     said.push(STILL.to_string());
     said.push("Nothing was run over it, and the seal says so. This build did not look whether anything of it is signed.".to_string());
+    said.push(shows(run, seal));
     said.push(further(run));
     said.extend(unnamed.as_deref().map(not_named));
     let facts = json!({
@@ -164,6 +170,7 @@ pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: 
     said.extend(edited);
     let unnamed = if run.c.switch("--dry-run") { None } else { run.names(edition) };
     said.push(waits(sealed.project().unwrap_or_default(), run.account).replacen("Once it is handed in, the", "The", 1));
+    said.push(shows(run, version));
     said.push(further(run));
     said.extend(unnamed.as_deref().map(not_named));
     let facts = json!({"outcome": "stands", "is_newest": is_newest, "in_no_seal": in_no_seal, "tree": sealed.project(), "state": sealed.says.state, "signed": "not_looked_at"});

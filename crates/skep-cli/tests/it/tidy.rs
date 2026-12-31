@@ -25,7 +25,8 @@
 //! answers.
 //!
 //! STDOUT CARRIES DATA (§2.4). Every `stdout(` handle under `src/` sits in
-//! one of the [`STDOUT_WRITERS`]: `data` and `data_verbatim`, which every
+//! one of the [`STDOUT_WRITERS`]: `shows_the_data`, which asks whether it is a
+//! terminal and writes nothing; and `data` and `data_verbatim`, which every
 //! command's DATA and the dev binary's one JSON object go through, `--help`'s
 //! text among it, and which answer a write stdout refuses with a halt. What
 //! reaches stdout is then audited at their call sites alone.
@@ -92,9 +93,9 @@ use crate::common::VARIABLES;
 /// binary's, each a `[[bin]]` of the manifest.
 const ROOTS: &[&str] = &["src/main.rs", "src/dev/main.rs"];
 
-/// The writers that may write to stdout: a file under `src/` and the
+/// The functions that may take a stdout handle: a file under `src/` and the
 /// column-0 function in it.
-const STDOUT_WRITERS: &[(&str, &str)] = &[("shared.rs", "data"), ("shared.rs", "data_verbatim")];
+const STDOUT_WRITERS: &[(&str, &str)] = &[("shared.rs", "data"), ("shared.rs", "data_verbatim"), ("terminal.rs", "shows_the_data")];
 
 /// The functions that may take a stderr handle: a file under `src/` and
 /// the column-0 function in it.

@@ -43,7 +43,7 @@ impl Made {
         told["digest"].as_str().unwrap_or_else(|| panic!("no digest: {told}")).to_string()
     }
 
-    fn yes(&self, change: &str, summary: &str) -> Run {
+    pub fn yes(&self, change: &str, summary: &str) -> Run {
         self.seals(change, summary, &[&format!("--yes={}", self.digest_of(change, summary))])
     }
 
@@ -67,7 +67,7 @@ impl Made {
 
 /// The seal that a run names on stdout.
 #[track_caller]
-fn sealed_at(run: &Run) -> String {
+pub fn sealed_at(run: &Run) -> String {
     assert!(run.code == 0 && run.out.lines().count() == 1, "{run:?}");
     run.out.trim_end().strip_prefix("sealed ").unwrap_or_else(|| panic!("{run:?}")).to_string()
 }
@@ -169,7 +169,7 @@ fn a_change_is_handed_in_and_anybody_puts_it_together_from_the_project() {
         let page = &new[&seal];
         let at = |words: &str| page.find(words).unwrap_or_else(|| panic!("`{words}`: {page}"));
         assert!(at("Mend the door") < at(SAYS) && at(SAYS) < at("and more"), "{page}");
-        assert!(run.err.contains("Whose yes would count is not told by this build") && run.err.contains("did not look whether anything of it is signed") && run.err.contains("Nothing was run over it"), "{}", run.err);
+        assert!(run.err.contains(&format!("`skep change show {seal} ")) && run.err.contains("did not look whether anything of it is signed") && run.err.contains("Nothing was run over it"), "{}", run.err);
         assert_eq!(kept.document().edition.as_deref(), Some(sealed.edition.as_str()));
         assert_eq!(run.err.contains("can no longer land"), round > 1, "{}", run.err);
     }

@@ -207,7 +207,7 @@ fn text(member: &Value) -> &str {
 }
 
 /// Returns what a note says.
-fn noted(note: &Value, since: &str) -> Option<String> {
+pub(super) fn noted(note: &Value, since: &str) -> Option<String> {
     let span = |side: &str| match (&note[side][0], &note[side][1]) {
         (first, last) if first == last => format!("line {first}"),
         (first, last) => format!("lines {first} to {last}"),

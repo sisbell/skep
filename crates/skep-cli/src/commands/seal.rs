@@ -37,7 +37,7 @@
 //! also where the board has halted. It never says of what may be public that it is not.
 //!
 //! **What this build cannot do is named by no command**: it says that it cannot give a
-//! change up, move one, land one or show one to anybody, and gives no line for it.
+//! change up, move one or land one, and gives no line for it.
 
 use std::sync::Arc;
 
@@ -59,7 +59,7 @@ use crate::args::{built_from, CommandLine, Usage};
 use crate::terminal::Terminal;
 
 mod answer;
-mod statement;
+pub(super) mod statement;
 
 use statement::{folder_of, prints_it, says_it, Owed};
 

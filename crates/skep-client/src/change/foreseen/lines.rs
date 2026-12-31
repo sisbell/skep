@@ -39,7 +39,7 @@ pub struct Lines {
 
 /// Counts the lines that make `before` into `now`, and says which of them moved: the
 /// first of its like that goes is the first that comes.
-pub(super) fn counted(before: &[u8], now: &[u8]) -> (Lines, Vec<Moved>) {
+pub(in crate::change) fn counted(before: &[u8], now: &[u8]) -> (Lines, Vec<Moved>) {
     let (old, new) = (lines_of(before), lines_of(now));
     let lead = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
     let tail = old[lead..].iter().rev().zip(new[lead..].iter().rev()).take_while(|(a, b)| a == b).count();

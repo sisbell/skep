@@ -125,7 +125,9 @@ the export asks before it writes one, for the `skep` command's `change new`:
 | `change::foreseen` (behind `merge` too) | what the seal of a change would make public, told before anything is: `summary(text)`, a summary's form; `foresee(&Asked {board, token, account, kept, found, current, summary, own, commit}, reader) → Foreseen {account, change, tree, label, state, files, as_beneath, prior, links, last_landed, checked, digest}`, with the seal itself composed, `title_shown` and `summary_shown`, `None` where a secret stands in one, `stops`, what is said where the check stops it, and `made`; `Prior`, the seal that this one would take the place of; or `NotForeseen::{Follows, Nothing, Edition, PublicElsewhere, NotRead, Quotes, TooMuch, Title, Moved, Refused}`, why a seal would refuse the change; `edition_of`, the page on which a change was handed in; and `made_by(…, digest)`, the seal that a yes was given to. It writes nothing |
 | `change::foreseen::lines` | how many lines of a file come in, go out and move, `Lines {come, go, moved, is_exact}`: git's figures, by the least number of lines that make the one text into the other |
 | `change::sealing` (behind `merge` too) | a change handed in: `hand_in(&By {board, token, account, signer}, reader, kept, &Foreseen) → HandedIn {seal, edition, at, links, was_found, not_named}`, which sends what was foreseen and nothing else, once it is proven to give the change back byte for byte; `Stopped {why, step, links}` else, with `may_stand`, whether it is not known; `document_of_links(reader, account, tree)`, the public document in which an account keeps its links for a project; `names_the_edition`; and `edited_since(…, &Sealed) → Vec<Since>`, what is in no seal |
-| `change::sealed` | a change that was handed in, as anybody reads it, with no account too: `of_the_project(reader, tree)`, the page of each change that was handed in there, by its own maker's link alone; `newest(reader, edition)`, the version that counts; `read(reader, version) → Sealed {version, edition, says, title, summary}`, or `NoSeal`; `files(reader, &Sealed) → Vec<Laid {path, file, bytes, executable}>`, each file as the change would make it; and `sealed::says`, the form of what a seal says, `Says` (*What a seal says*, below) |
+| `change::sealed` | a change that was handed in, as anybody reads it, with no account too: `of_the_project(reader, tree)`, the page of each change that was handed in there, by its own maker's link alone; `newest(reader, edition)`, the version that counts; `read(reader, version) → Sealed {version, edition, says, title, summary}`, or `NoSeal`; `files(reader, &Sealed) → Vec<Laid {path, file, bytes, executable}>`, each file as the change would make it; `look(reader, &Sealed) → Look {files: Vec<Both {path, file, before, after}>, digest}`, each file as it was and as it would be, with the digest of those very bytes, by the one function that every reader of a seal goes by (*The digest of what was read of a seal*, below); `at(reader, address) → At`, what stands at an address that somebody gave for a seal, a private document of somebody else's told as nothing; and `sealed::says`, the form of what a seal says, `Says` (*What a seal says*, below) |
+| `change::shown` (behind `merge`) | what a sealed change does to each file, made of a `Look` with nothing read: `files(&Sealed, &Look, waits) → Vec<File>`, in the order in which they are listed (`Rank`), each with its lines counted here and whether the seal has them so, its comparison by identity, and the words that it takes in from another document (`Brought`) |
+| `change::standing` | where a sealed change stands: `read(board, reader, &Sealed, files) → Standing {current, whose, label, causes, turn, said, earlier, others}`, every `Cause` that keeps it out now, whose act comes next (`Turn`), what each account that is no stranger says of it with the reason, what counts still of an earlier seal, and how many links strangers have written on it (`Others`) |
 | `change::foreseen::beside` | what a project's folder holds beside a change: `beside(root, record, made) → Beside {by_hand, behind, unread}`, the files edited there by hand apart from those that the change went on with after its last export; a look, which writes nothing and takes no lock |
 | `change::document` | the form of a change's document, `Document {state, title, edition, files}`: `values`, what it holds, and `of`, which reads it whole or names the `Fault` (*The document of a change*, below) |
 | `change::judges` | the record in which a project names its judges: `PATH`, `.skep-judges.json`, the one path in every project; `Judges {judges, auditor, person_files, person_folders}`, with `text`, the file as it is written, and `of`, which reads it whole or names what it `Met` (*The record of a project's judges*, below) |
@@ -256,6 +258,26 @@ names its tests: of those a seal does not say, which is no "none"
 it, with the build that wrote it, and gives no file. The change is found from its project by
 one public link of the type `3.66.1`, from the edition to the project, which counts only
 where the change's own maker wrote it in a public document of theirs (CHANGE-SETS-1376).
+
+## The digest of what was read of a seal
+
+A judgment says what it was given to by a digest of all that its writer read of the seal
+(CHANGE-SETS-1478). `change::sealed::look` makes it, of the bytes that it hands back. It is
+SHA-256 over the bytes of the tag `skep-seal-read-v1`, and behind them fields, each with its
+length in four bytes ahead of it, the highest first; a number that is a field fills eight
+bytes (CHANGE-SETS-1480). The fields, in this order:
+
+1. the address of the seal;
+2. the address of the version that it was published over, and how many places of that were
+   copied: two empty fields where there is none;
+3. how many places the seal's publication filled, and for each its number from 1, the address
+   there and the value there;
+4. how many files the seal names, and for each, in the seal's order, its path; its bytes as
+   it was and one byte, 1 where it could be run and 0 where not; and the same as it would be.
+   A side on which the file is not there is two empty fields.
+
+No signature is in it. Where any of that cannot be read there is no digest
+(CHANGE-SETS-1482). A test holds it to the design's worked example.
 
 ## Features
 

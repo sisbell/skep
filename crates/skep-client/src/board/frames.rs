@@ -208,6 +208,12 @@ pub const T_STAGES_FOR: &str = "1.1.0.1.0.1.0.3.65.1";
 /// the tree, each by its own address.
 pub const T_WORKS_ON: &str = "1.1.0.1.0.1.0.3.65.2";
 
+/// The type of a comment on what stands anywhere (the registry's vocabulary, `3.5`),
+/// and the parent of its kinds: a search by it finds them all.
+///
+/// The vocabulary's row: `from` the comment's words and `to` what they are on.
+pub const T_COMMENT: &str = "1.1.0.1.0.1.0.3.5";
+
 /// The parent of the types of a judgment (the registry's vocabulary, `3.63.8`):
 /// what an account says of a sealed change or of an issue (CHANGE-SETS-1081).
 ///

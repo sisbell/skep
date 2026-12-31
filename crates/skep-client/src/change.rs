@@ -6,7 +6,8 @@
 //! `foreseen`), and it is handed in (the module `sealing`), which alone publishes
 //! anything of it: what is asked for by hand lets none of it out
 //! ([`unsealed`](crate::unsealed)). What a seal says anybody reads (the module
-//! [`sealed`]).
+//! [`sealed`]), with what it does to each file (`shown`) and where the change stands
+//! ([`standing`]).
 //!
 //! **What a change stands in.** Three things, each a private one of its maker's:
 //!
@@ -64,7 +65,7 @@
 //!
 //! **Whose yes would let it in** is a module's of its own, [`whose`]: it reads the
 //! project's record of its judges ([`judges`]), and [`judged`] which judgment of one
-//! account holds. Nothing here asks them yet.
+//! account holds. [`standing`] asks them.
 
 use std::collections::BTreeSet;
 
@@ -100,6 +101,9 @@ pub mod mend;
 pub mod sealed;
 #[cfg(feature = "merge")]
 pub mod sealing;
+#[cfg(feature = "merge")]
+pub mod shown;
+pub mod standing;
 pub mod whole;
 pub mod whose;
 

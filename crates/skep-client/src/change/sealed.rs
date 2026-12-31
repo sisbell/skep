@@ -274,7 +274,7 @@ pub fn at(reader: &Reader<'_>, address: &str) -> Result<At, Refusal> {
 }
 
 /// Reads the first `count` values of the version at `address`.
-fn values(reader: &Reader<'_>, address: &str, count: u64) -> Result<Vec<Vec<u8>>, Refusal> {
+pub(super) fn values(reader: &Reader<'_>, address: &str, count: u64) -> Result<Vec<Vec<u8>>, Refusal> {
     let mut values = Vec::new();
     read_parts::<Refusal, Refusal>(
         cut(&[count], |_| 0),

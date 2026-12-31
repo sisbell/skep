@@ -126,7 +126,7 @@ impl Run<'_> {
         let places: Vec<Value> = part.places.iter().map(|at| at.map_or(Value::Null, frames::place)).collect();
         let width: u64 = part.words.iter().map(|thing| if let Thing::Text(text) = thing { text.len() as u64 } else { 1 }).sum();
         let onto = match head {
-            None => Onto::New(Rides { home: tree, from: LeadsFrom::Words(2, label), to: tree, ty: T_TITLE }),
+            None => Onto::New(Rides { home: tree, from: LeadsFrom::Words(2, label), to: &[tree], ty: T_TITLE }),
             Some(head) => Onto::Behind { document: &head.record, member: &head.member, extent: head.extent },
         };
         let publication = Publication { account: &self.account, onto, judged: &part.judged, words: &part.words, draft, also: &[], places: &places, keep_base: false, id: &id };

@@ -90,6 +90,10 @@
 //! `sealed_out` drives `skep export --seal` — what was handed in held to its maker's folder,
 //! what is said ahead of the first file, each folder that is refused, each line typed in
 //! the one that was written, and a stop at each step;
+//! `judging` drives the thirty-sixth, `skep judge` — each of the three words read back by
+//! somebody with no account, one given to what was looked at and to nothing else, the
+//! person's typed at a terminal, each write stopped, what comes between the statement and
+//! the word, a change of the file that names the judges, and what a further seal heeds;
 //! `unsealed` drives the lines that would
 //! let out something of a change by hand — a share of the draft of its new
 //! words, a merge that would publish a passage of it — and types the lines that are
@@ -121,6 +125,7 @@ mod hire;
 mod hostile;
 mod import;
 mod interrupts;
+mod judging;
 mod lines;
 mod mending;
 mod merge;

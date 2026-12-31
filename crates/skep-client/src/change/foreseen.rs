@@ -12,7 +12,9 @@
 //! project that follows a git branch, one that changes nothing, one that holds what this
 //! build does not read or words of a draft that is nobody's to publish here
 //! (CHANGE-SETS-1025), one with a merge in it, whose open places no look here would
-//! meet, and one that goes into more than one publication (CHANGE-SETS-1026). Whether the
+//! meet, one that would put in place a record of the judges which nobody could read whole
+//! (CHANGE-SETS-1242), and one that goes into more than one publication
+//! (CHANGE-SETS-1026). Whether the
 //! change is whole and whose it is, its caller has asked; that it is as it was read is
 //! asked once more at the end (TREE-RECORD-1885).
 //!
@@ -82,7 +84,9 @@ use crate::tree::typed::Settings;
 
 use super::edit::Asks;
 use super::sealed::says::{Moved, Part, Says};
+use super::judges::PATH;
 use super::sealed::{self, NoSeal, Sealed};
+use super::standing::new_record;
 use super::{Kept, NoTitle};
 
 pub mod beside;
@@ -316,6 +320,9 @@ pub enum NotForeseen {
     /// Files of it hold words of a document that is not public, and is no draft for the
     /// new words of a change: each file's path with that document.
     Quotes(Vec<(String, String)>),
+    /// It would put in place a record of the judges that this build does not read whole: what
+    /// was met (CHANGE-SETS-1242).
+    Record(String),
     /// It goes into more than one publication.
     TooMuch {
         /// What it has too much of.
@@ -409,7 +416,7 @@ impl Stretch {
 ///
 /// In this order: [`NotForeseen::LeftOut`]; [`NotForeseen::Follows`]; [`NotForeseen::Title`];
 /// [`NotForeseen::Edition`], [`NotForeseen::PublicElsewhere`]; [`NotForeseen::NotRead`]; [`NotForeseen::Quotes`];
-/// [`NotForeseen::Nothing`]; [`NotForeseen::TooMuch`]; [`NotForeseen::Moved`]; and what
+/// [`NotForeseen::Nothing`]; [`NotForeseen::Record`]; [`NotForeseen::TooMuch`]; [`NotForeseen::Moved`]; and what
 /// fails of a read, where it does. A secret is no error: it is told with all the rest
 /// ([`Foreseen::checked`]).
 ///
@@ -433,6 +440,9 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
     let Came { changed: all, as_beneath } = files_of(asked, reader, &staging)?;
     if all.is_empty() {
         return Err(NotForeseen::Nothing { as_beneath: as_beneath.into_iter().map(|made| made.path).collect(), sealed: earlier.map(|sealed| sealed.version) });
+    }
+    if let Some(met) = all.iter().find(|file| file.touched.path == PATH).and_then(|file| new_record(&file.words).err()) {
+        return Err(NotForeseen::Record(met));
     }
     let mut published = Published::default();
     let mut summary_stands = None;

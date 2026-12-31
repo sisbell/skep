@@ -7,12 +7,14 @@
 //! anything of it: what is asked for by hand lets none of it out
 //! ([`unsealed`](crate::unsealed)). What a seal says anybody reads (the module
 //! [`sealed`]), with what it does to each file (`shown`) and where the change stands
-//! ([`standing`]).
+//! ([`standing`]); and any account can say yes or no to it, or ask for another (the module
+//! `judging`).
 //!
 //! **What a change stands in.** Three things, each a private one of its maker's:
 //!
 //! - the *staging draft*, one for a project, into which an account types the new
-//!   words of its changes, their titles among them (CODE-ORGANIZATION-1129). One link
+//!   words of its changes, their titles among them, and those of its judgments
+//!   (CODE-ORGANIZATION-1129, CHANGE-SETS-1085). One link
 //!   leads from it to the project ([`stages_for`], CODE-ORGANIZATION-1130);
 //! - the *document of the change* ([`document`]), which names the state that the
 //!   change is over, where its title stands, and each file that it edits
@@ -104,6 +106,8 @@ pub mod edit;
 pub mod foreseen;
 pub mod judged;
 pub mod judges;
+#[cfg(feature = "merge")]
+pub mod judging;
 pub mod mend;
 pub mod sealed;
 #[cfg(feature = "merge")]
@@ -732,14 +736,18 @@ pub fn begin(board: &Board, token: &Token, reader: &Reader<'_>, plan: &Plan) -> 
 fn staged_title(board: &Board, token: &Token, reader: &Reader<'_>, plan: &Plan, left: &mut bool) -> Result<StoredIspan, Unwritten> {
     let draft = match &plan.staging {
         Some(draft) => draft.clone(),
-        None => {
-            let (draft, _) = mint(board, token, &plan.account, left)?;
-            let link = stages_for(&draft, &plan.tree, Some(&id())).map_err(|fault| no_form(&fault))?;
-            write(board, token, &link.frame)?;
-            draft
-        }
+        None => staging_made(board, token, &plan.account, &plan.tree, left)?,
     };
     types(board, token, reader, &draft, plan.title.as_bytes(), left)
+}
+
+/// Makes the draft in which `account` stages its new words for the project `tree`, with the
+/// link that leads from it to the project (CODE-ORGANIZATION-1130), and returns its address.
+fn staging_made(board: &Board, token: &Token, account: &str, tree: &str, left: &mut bool) -> Result<String, Unwritten> {
+    let (draft, _) = mint(board, token, account, left)?;
+    let link = stages_for(&draft, tree, Some(&id())).map_err(|fault| no_form(&fault))?;
+    write(board, token, &link.frame)?;
+    Ok(draft)
 }
 
 /// Puts `words` behind what stands in the staging draft `draft`, and returns where they

@@ -16,8 +16,9 @@
 //! (SOURCE-CLIENT-1159), or `read-lines`, the thirty-first
 //! (SOURCE-CLIENT-1155), or `edit-text`, the thirty-second
 //! (SOURCE-CLIENT-1160), or `diff`, the thirty-third (SOURCE-CLIENT-1154),
-//! or `change`, the thirty-fourth (SOURCE-CLIENT-1139), or `seal`, the
-//! thirty-fifth (SOURCE-CLIENT-1144), and is judged against `GRAMMAR`, one
+//! or `change`, the thirty-fourth (SOURCE-CLIENT-1139), `seal`, the
+//! thirty-fifth (SOURCE-CLIENT-1144), or `judge`, the thirty-sixth
+//! (SOURCE-CLIENT-1145), and is judged against `GRAMMAR`, one
 //! row per command beside `HELP`, the text that documents it
 //! (`args/help_text.rs`): a flag in no
 //! row, a flag of another command's, a missing value, a value that is
@@ -155,9 +156,9 @@ fn clipped(text: &str) -> &str {
     text.char_indices().nth(64).map_or(text, |(at, _)| &text[..at])
 }
 
-/// One of the thirty-five commands: the verb a command line opens with.
+/// One of the thirty-six commands: the verb a command line opens with.
 ///
-/// The thirty-five are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The thirty-six are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -185,8 +186,9 @@ fn clipped(text: &str) -> &str {
 /// `edit-text`, the thirty-second (SOURCE-CLIENT-1160: exact words of a draft, or of
 /// a project's file in a change, put in the place of others), `diff`, the
 /// thirty-third (SOURCE-CLIENT-1154: what a draft or a change changed), `change`, the
-/// thirty-fourth (SOURCE-CLIENT-1139: a change of a project begun), and `seal`, the
-/// thirty-fifth (SOURCE-CLIENT-1144: what the seal of a change would make public).
+/// thirty-fourth (SOURCE-CLIENT-1139: a change of a project begun), `seal`, the
+/// thirty-fifth (SOURCE-CLIENT-1144: a change handed in, for good), and `judge`, the
+/// thirty-sixth (SOURCE-CLIENT-1145: a word on a change that was handed in).
 /// A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
@@ -227,6 +229,7 @@ pub enum Command {
     Diff,
     Change,
     Seal,
+    Judge,
 }
 
 impl Command {
@@ -268,6 +271,7 @@ impl Command {
             Command::Diff => "diff",
             Command::Change => "change",
             Command::Seal => "seal",
+            Command::Judge => "judge",
         }
     }
 }
@@ -313,7 +317,7 @@ const PATH_OR_DRAFT: &str = "<path|draft>";
 /// this program prints over such a folder has to be one that it reads.
 const PATHS: [&str; 4] = [FOLDER, "--dir", "--key", "--proof"];
 
-/// The `skep` command's line: one of the thirty-five, and its flags.
+/// The `skep` command's line: one of the thirty-six, and its flags.
 pub type CommandLine = Line<Command>;
 
 /// The flags every command takes, each taking one value.
@@ -434,12 +438,12 @@ const NO_COMMIT: &str = "`--at <state>` names a state, by its address or by a po
 /// What a label is, where nothing takes one.
 const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
 
-/// The grammar: the thirty-five commands, each with its flags and its forms.
+/// The grammar: the thirty-six commands, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
 /// `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `list-tree`,
-/// `read-lines`, `edit-text`, `diff` and `change`, each with the flags
+/// `read-lines`, `edit-text`, `diff`, `change`, `seal` and `judge`, each with the flags
 /// §2.2 gives it and `HELP` documents, and the rules its forms hold them to —
 /// the forms the record's synopses draw: `keygen --anchors` (§2.2), `claim`'s
 /// notebook walk or `--hosted` (§4.5), `enroll`'s walk or `--reply`,
@@ -512,7 +516,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// file at `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's judgment, as `retire` judges its `--fingerprint`: no form says
 /// "one of".
-const GRAMMAR: [Row<Command>; 35] = [
+const GRAMMAR: [Row<Command>; 36] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -791,6 +795,18 @@ const GRAMMAR: [Row<Command>; 35] = [
             // It hands nothing in, and asks for no yes.
             Form::Apart("--yes", "--dry-run"),
             Form::Instead("--at", "a change is sealed over the state that it was begun over"),
+            Form::Instead("--label", NO_LABEL),
+        ],
+    },
+    // How many of the three words stand on the line its command counts: exactly one.
+    Row {
+        command: Command::Judge,
+        operands: &["<seal>"],
+        once: &["-m", "--yes"],
+        repeated: &["--read"],
+        switches: &["--accept", "--decline", "--ask"],
+        forms: &[
+            Form::Joined("--yes", "it names the statement that it answers, as `--yes=<digest>`, by the digest that is given with that; what you looked at is named by `--read=<digest>`"),
             Form::Instead("--label", NO_LABEL),
         ],
     },

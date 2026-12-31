@@ -24,7 +24,9 @@ use skepd::Skepd;
 use crate::change::{begun, new, project};
 use crate::common::{on_a_terminal_typing, origin, s, shell_word, skep, spawn_behind_a_door, Passing, Run};
 use crate::hire::agent_keygen;
+use crate::handing_in::sealed_at;
 use crate::import::{document_of, op_of, Stand};
+use crate::judging::{agent, Agent};
 use crate::merge::Rig;
 
 /// The writes that the commands send.
@@ -276,6 +278,43 @@ fn a_change_that_is_handed_in() {
         let digest = document_of(&seal(&["--dry-run", "--json"])())["digest"].as_str().unwrap().to_string();
         seal(&[&format!("--yes={digest}")])
     }, false);
+}
+
+/// An agent's word on a new change of `project`, with the yes to it.
+fn judges(stand: &Stand, project: &str, reader: &Agent) -> Box<dyn FnOnce() -> Run> {
+    let (change, edit) = changes(stand, project);
+    assert_eq!(edit().code, 0);
+    let seal = |more: &str| line(stand, &["seal", "-m", "x", "--change", &change, "--tree", project, more])();
+    let digest = document_of(&line(stand, &["seal", "-m", "x", "--change", &change, "--tree", project, "--dry-run", "--json"])())["digest"].as_str().unwrap().to_string();
+    let seal = sealed_at(&seal(&format!("--yes={digest}")));
+    let read = document_of(&line(stand, &["change", "show", &seal, "--json"])())["digest"].as_str().unwrap().to_string();
+    let word = ["judge", &seal, "--decline", "-m", "It sticks.", "--read", &read, "--board", &stand.at, "--dir", s(&reader.store), "--principal", &reader.principal];
+    let owed = document_of(&skep(&[&word[..], &["--json"]].concat(), &[], None));
+    let args: Vec<String> = word.iter().map(|word| word.to_string()).chain([format!("--yes={}", owed["digest"].as_str().unwrap_or_else(|| panic!("{owed}")))]).collect();
+    Box::new(move || skep(&args.iter().map(String::as_str).collect::<Vec<_>>(), &[], None))
+}
+
+fn over_a_change_handed_in(what: &str, mets: &[Met], writes: bool, afresh: bool) {
+    let ready = || {
+        let (stand, _, project) = project();
+        let reader = agent(&stand, "reader");
+        (stand, project, reader)
+    };
+    sweeps(what, mets, writes, ready, |(stand, ..), judge| stand.under(judge), |(stand, ..)| stand._daemon.port(), |(stand, project, reader), _| judges(stand, project, reader), afresh);
+}
+
+/// A word on a change is public for good, so one whose answer was lost is never told as not
+/// given.
+#[test]
+fn a_word_on_a_change() {
+    over_a_change_handed_in("judge", &[Met::Lost, Met::AnswerLost, Met::Halted], false, false);
+}
+
+/// The first one of an account in a project makes two documents ahead of it: it is stopped at
+/// each of its writes, on a board of its own.
+#[test]
+fn a_first_word_on_a_change() {
+    over_a_change_handed_in("a first judge", &EACH, true, true);
 }
 
 /// The merges: published, into a draft, and each taken back.

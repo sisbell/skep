@@ -1,7 +1,8 @@
 //! The signed publication of a draft's words: a new public document made of them, or
 //! the next version of one.
 //!
-//! An import publishes its record by it, part by part, and a change is handed in by it.
+//! An import publishes its record by it, part by part, a change is handed in by it, and a
+//! word on one goes out by it.
 //! So what is signed, and how the frame spells the same, stands here once
 //! ([`Publication::signed`]), and so does the signing of any other public write of
 //! either ([`attested`]).
@@ -82,8 +83,8 @@ pub(crate) struct Rides<'r> {
     pub(crate) home: &'r str,
     /// What it leads from.
     pub(crate) from: LeadsFrom,
-    /// The document that it leads to.
-    pub(crate) to: &'r str,
+    /// What it leads to, each by its own address, in their order.
+    pub(crate) to: &'r [&'r str],
     /// Its type.
     pub(crate) ty: &'r str,
 }
@@ -158,15 +159,16 @@ impl Publication<'_> {
         let next = |document, member, extent| PublishMembers { doc: Some(document), base: Some((member, extent)), require_head: true, ..common.clone() };
         match onto {
             Onto::New(Rides { home, from, to, ty }) => {
-                let (in_home, leads_to, typed) = (address(home)?, address(to)?, address(ty)?);
-                let (to_span, ty_span) = (unit_span(&leads_to), unit_span(&typed));
+                let (in_home, typed) = (address(home)?, address(ty)?);
+                let to_spans = to.iter().map(|to| address(to).map(|to| unit_span(&to))).collect::<Result<Vec<_>, _>>()?;
+                let ty_span = unit_span(&typed);
                 let (row, wire) = match from {
                     LeadsFrom::Words(ordinal, width) => (DepositSlot::MemberPositions(vec![MemberPositions { ordinal, width }]), frames::member_end(&[(ordinal, width)])),
                     LeadsFrom::Document => (DepositSlot::Stored(vec![SlotElement::Edition]), frames::addrs_end(&["edition"])),
                 };
-                let deposit = DepositRow { home: DepositHome::Address(&in_home), kind: DepositKind::Copy, ty: DepositSlot::Stored(vec![SlotElement::Span(&ty_span)]), from: row, to: DepositSlot::Stored(vec![SlotElement::Span(&to_span)]) };
+                let deposit = DepositRow { home: DepositHome::Address(&in_home), kind: DepositKind::Copy, ty: DepositSlot::Stored(vec![SlotElement::Span(&ty_span)]), from: row, to: DepositSlot::Stored(to_spans.iter().map(SlotElement::Span).collect()) };
                 let body = entry_body_publication(entry_body_publish(values, None), &[deposit]);
-                let links = [frames::link_entry(home, wire, frames::addrs_end(&[to]), frames::addrs_end(&[ty]), None)];
+                let links = [frames::link_entry(home, wire, frames::addrs_end(to), frames::addrs_end(&[ty]), None)];
                 let frame = framed(PublishMembers { account: Some(account), mint: true, links: &links, ..common.clone() });
                 attested(board, signer, account, frame, account, &body)
             }

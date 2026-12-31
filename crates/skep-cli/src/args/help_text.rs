@@ -4,7 +4,7 @@
 //! far more often than the parser does. Every other module names it as
 //! `args::HELP`, and the unit tests of `args` hold it to the grammar.
 
-/// The help text: the thirty-five commands and the flags each takes.
+/// The help text: the thirty-six commands and the flags each takes.
 ///
 /// Each command is as the design writes it, and the text is the grammar
 /// in `args.rs`, documented beside it.
@@ -609,18 +609,18 @@ usage: skep <command> [flags]
                is, their agents and the judges whom the project names; of
                strangers' words only how many there are; what nobody has looked
                at: nothing was run over it, and no signature is checked; the
-               digest of all that was read; its files, the largest change first;
-               and then each line that it changes, a moved one as moved, as skep
-               diff shows them; and the line of skep export that writes it into
-               a folder, to be built and tested. What somebody else wrote stands
-               behind a | on every line, and a line of a file behind its sign
-               and its number. With no address it is the change that the folder
-               is in. One of yours that is not handed in is shown to you alone.
-               The address of a change, or an older one of its page, is refused
-               with that of its newest seal. What it reads: some thirty
+               digest of all read, for skep judge; its files, the largest
+               change first; and then each line that it changes, a moved one as
+               moved, as skep diff shows them; and the line of skep export that
+               writes it into a folder, to build and test. What somebody else
+               wrote stands behind a | on every line, a line of a file behind
+               its sign and number. With no address it is the change that the
+               folder is in. One of yours that is not handed in is shown to you
+               alone. The address of a change, or an older one of its page, is
+               refused with that of its newest seal. What it reads: some thirty
                requests, two or three for each file, and two for each account
-               that said something of it; a guest opens no session. It is asked
-               again where the board is busy, as above. It writes nothing
+               that judged it; a guest opens no session. It is asked again
+               where the board is busy, as above. It writes nothing
                skep change mend, in the folder of the change or with --change
                <change>, shows what keeps a change of yours from being whole,
                and writes nothing: each file in which something was written that
@@ -738,7 +738,69 @@ usage: skep <command> [flags]
                to one, or the board has halted: it says whether the change is
                not handed in, or that this is not known; 4 where no answer
                came and nothing was written
+               It is refused too while a no that counts holds: of the person
+               whose project it is, on any seal of the change, or of a judge
+               whom the project names, on the last one. It says whose no it is.
+               Two ways lead out: that whoever said it corrects it, or asks for
+               another seal in its place. Where such an account asks for the
+               change again with something altered, it goes out also with
+               nothing edited. What anybody else says stops nothing
                It publishes, for good, once you have said yes; no person door
+  judge        say yes or no to a change that was handed in, or ask for it again
+               with something altered: skep judge <seal> --accept, --decline or
+               --ask, with -m <why> and --read=<digest>. The word, its reason
+               and your account are public for good: a later word of yours can
+               correct it, and takes nothing away
+               --read=<digest> is what you looked at: the digest that skep
+               change show <seal> gives with what it shows, and skep export of
+               a sealed change with what it writes: it is the same one. Give it
+               once for each look, where there were several. The seal is read
+               once more here, whole, and where that gives another digest
+               nothing is written. It is asked for at each of the three words
+               It says first which change it is, by title, maker and time; all
+               that keeps it out now, and who can mend that; the word as it
+               will stand, under which account and on which board; whether it
+               counts and, if not, why; what it stops and what it leaves; which
+               earlier word of yours it corrects; and what nobody has looked at
+               Then it waits for your yes to exactly that: the word accept,
+               decline or ask, typed at a terminal, or --yes=<digest>, the
+               digest that it gives with the statement. That is another digest
+               than the one of --read. Where the change, what keeps it out or
+               your own earlier word is another by then, nothing is written and
+               it is said anew
+               The word of the person whose project it is is typed by a person
+               and needs a terminal: --yes stands for nothing there. Without
+               a terminal it prints the line for them to type
+               No yes lets a change in yet: this build lands nothing, and no
+               judge counts before a first change of the file that names them
+               has landed. A maker's yes on their own change never counts as a
+               judge's. A no of the person whose project it is counts already: it
+               keeps the change out, each later seal of it too, and stops its
+               maker from handing it in again, until it is corrected. To have
+               something altered say --ask, and not --decline
+               The same line typed again finds the word where it stands, writes
+               nothing and ends 0; after a stop it goes on, and the word stands
+               once. The same line after another word of yours corrects that one
+               It takes no issue yet, and no change of a project whose record
+               of its judges lists files that wait for that person's own yes. It
+               is refused too for a secret in the reason, and on a board that
+               does not say that it keeps such words for good
+               What it prints is judged and the address of the word, or stands
+               and that address where it stood already
+               What it reads: six requests to open and close a session, some
+               forty of the change and the project, twice, and three for each
+               file; it writes twice, the first time in a project six times. A
+               board that is busy, which it says by a 503 of any name but
+               index_failed, is asked again at every request, three times, after
+               200, 500 and 1000 milliseconds
+               It ends 0 where the word stands; 1 where the board refuses the
+               first write; 2 where the line is wrong; 3 where skep refuses,
+               where it waits for a yes or the statement is another by now, and
+               where it was stopped behind a write, or got no answer to one, or
+               the board has halted: it says whether the word stands, or that
+               this is not known; 4 where no answer came and nothing was written
+               It publishes, for good, once you have said yes; a person door
+               under the account of the person whose project it is
   allow        let ONE exact value past the check for secrets, where it is
                no secret or is a dead one (a person door): skep allow
                <draft>, or a file's or a folder's path; you never type the
@@ -766,7 +828,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         fingerprint, merge, share, restore, deposit,
                         register, approve, deny, set-policy, import,
                         trees, list-tree, read-lines, edit-text, diff,
-                        change, seal, export, allow and accept --reprint, an
+                        change, seal, judge, export, allow and accept --reprint, an
                         anchor file
                         refused where the key signs; at register it names
                         the device key, where the store holds several; at
@@ -778,7 +840,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         session, verify, enroll, recover, retire, rotate,
                         handoff, hire, merge, share, restore, import,
                         trees, list-tree, read-lines, edit-text, diff,
-                        change, seal, allow and export (at an
+                        change, seal, judge, allow and export (at an
                         import's plan beside a board alone; at export,
                         list-tree, read-lines, edit-text, diff, change and seal in a
                         working folder, the one its record names where omitted) — where omitted, the store's one binding at the
@@ -796,11 +858,11 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         names the tree, and refused at export, whose folder
                         is typed; refused at list-tree,
                         refused at read-lines, refused at edit-text,
-                        refused at diff, refused at change and refused at
-                        seal, which name nothing)
+                        refused at diff, refused at change, refused at
+                        seal and refused at judge, which name nothing)
   --json                one JSON document on stdout (verify, health,
                         fingerprint, resolve, import, trees, list-tree,
-                        read-lines, edit-text, diff, change, seal, export; merge, share, restore and allow print one always, so the flag
+                        read-lines, edit-text, diff, change, seal, judge, export; merge, share, restore and allow print one always, so the flag
                         changes nothing there)
   --version             this program's version and the commit it was
                         built from, the one that a record it writes names;
@@ -1010,6 +1072,12 @@ flags (a flag beats its env variable; a variable set empty is unset):
             record names)  [--tree <project>] (the change says its own)
             [--board <origin>] (in a project's folder the board its record
             names)  [--principal <n>]  [--key <path>]
+  judge:    <seal> (its address, as seal gave it)  --accept | --decline | --ask
+            -m <why> (one line or several)  --read=<digest> (as change show
+            gave it with what you looked at; once for each look)...
+            [--yes=<digest>] (the yes to the statement that this command
+            gives, by that one's own digest; not for the person whose project
+            it is)  [--board <origin>]  [--principal <n>]  [--key <path>]
   allow:    <draft> (its address), or <path> (a file or a folder here), or
             <path> --git <revision> (as that commit stores it, from the
             repository's root)  [--lines <n> | <n>-<m>] (the values that

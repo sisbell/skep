@@ -13,6 +13,7 @@ use skep_client::change::foreseen::beside::{beside, Beside, How};
 use skep_client::change::foreseen::lines::Lines;
 use skep_client::change::foreseen::{Foreseen, Touched};
 use skep_client::change::sealed::says::Moved;
+use skep_client::change::standing::Before;
 use skep_client::leak_gate::{checked_json, lines_read, Said};
 use skep_client::tree::read::Found;
 use skep_client::tree::record::{self, Standing};
@@ -20,7 +21,7 @@ use skep_client::tree::record::{self, Standing};
 use super::super::in_change::In;
 use super::super::reading::{document_text, inert, joined, named, prints, text_or_hex, Reading, Unread};
 use super::super::review::utc_time;
-use super::{Run, NOTHING};
+use super::{judges, Run, NOTHING};
 use crate::args::CommandLine;
 
 // ── the folder ────────────────────────────────────────────────────────────
@@ -120,16 +121,17 @@ pub(super) enum Owed {
 
 /// Who a change waits for once it is handed in, and that nobody is told
 /// (CHANGE-SETS-1047).
-pub(super) fn waits(tree: &str, account: &str) -> String {
+pub(super) fn waits(tree: &str, account: &str, before: Option<&Before>) -> String {
     let lander = account_of(tree).unwrap_or_default();
-    format!("Once it is handed in, the change waits: a judge that the project names, or the person whose project it is, has to say yes to it, and then the account {lander}{} has to land it. It is in the project from then on alone. No word is sent to you of a yes, a no or a landing. `skep change show`, with the address of the seal, tells everybody, with an account or with none, what the change does, whether a yes of whoever gave one counts, and why the change cannot land yet.", if lander == account { ", your own," } else { "" })
+    let whose = before.map_or_else(|| "Whose yes would count was not read.".to_string(), judges::whose_yes);
+    format!("Once it is handed in, the change waits: a judge that the project names has to say yes to it or, where it changes nothing but the file that names those, the person whose project it is; and then the account {lander}{} has to land it. {whose} It is in the project from then on alone. No word is sent to you of a yes, a no or a landing. `skep change show`, with the address of the seal, tells everybody, with an account or with none, what the change does, whether a yes of whoever gave one counts, and why the change cannot land yet.", if lander == account { ", your own," } else { "" })
 }
 
 /// That a sealed change can be sealed again, and what does not help (CHANGE-SETS-1365).
 pub(super) const STILL: &str = "Until it has landed, a further seal puts another in its place. To say of it in public that it was published in error would not keep it from landing.";
 
 /// Returns the statement of a seal.
-pub(super) fn says_it(run: &Run<'_>, within: &In, foreseen: &Foreseen, folder: &Folder) -> Shown {
+pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Foreseen, folder: &Folder) -> Shown {
     let (reading, principal) = (run.reading, run.principal);
     let Foreseen { account, change, tree, label, state, files, as_beneath, checked, digest, prior, .. } = foreseen;
     let typed = |path: &str| named(reading.typed(path).as_bytes());
@@ -158,9 +160,12 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, foreseen: &Foreseen, folder: &
         goes_out.push(format!("Edited in the change, and reading as the state beneath has it, so nothing of it goes out: {}.", as_beneath.iter().map(|path| typed(path)).collect::<Vec<_>>().join(", ")));
     }
     if let Some(prior) = prior {
-        if prior.same_files && prior.same_state {
+        if prior.says_the_same {
+            goes_out.push(format!("Nothing was edited since the last seal of this change, {}, and the summary is the same. It goes out again all the same, since that is asked for:", prior.version));
+        } else if prior.same_files && prior.same_state {
             goes_out.push(format!("No file was edited since the last seal of this change, {}. New is what is said of it: the summary.", prior.version));
         }
+        goes_out.extend(judges::asked(before));
         if !prior.no_longer.is_empty() {
             goes_out.push(format!("In the last seal and in this one no more, since the change has it as the state beneath has it by now: {}.", prior.no_longer.iter().map(|path| typed(path)).collect::<Vec<_>>().join(", ")));
         }
@@ -181,10 +186,10 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, foreseen: &Foreseen, folder: &
             Some(time) => format!("The account that lands it, {lander}, last put anything into the project on {}. What else that account did since was not looked at.", utc_time(time)),
             None => format!("When the account that lands it, {lander}, last put anything into the project the board does not say."),
         });
-        for_good.push("When a judge last acted this build cannot tell: it does not read which judges the project names.".to_string());
     }
+    for_good.push(judges::last_acted(before));
     for_good.push("Nothing takes a seal back. Everybody may link to the words and quote them, and nobody can take that off again.".to_string());
-    for_good.push(waits(tree, account));
+    for_good.push(waits(tree, account, Some(before)));
     for_good.push(STILL.to_string());
     for_good.push("It is for no issue, so its landing would close none, whatever the summary says.".to_string());
 
@@ -216,7 +221,7 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, foreseen: &Foreseen, folder: &
         against.push(format!("This seal ends the last one, {}: once this one stands, that one can no longer land, whatever becomes of this one. It stays public for good.", prior.version));
     }
     against.extend(all_against(reading, within, folder));
-    Shown { goes_out, for_good, check, against, facts: document(reading, within, foreseen, folder, principal) }
+    Shown { goes_out, for_good, check, against, facts: joined(document(reading, within, foreseen, folder, principal), judges::facts(before)) }
 }
 
 /// Returns what is said of a project that has another state than the change is over by
@@ -359,7 +364,6 @@ fn document(reading: &Reading, within: &In, foreseen: &Foreseen, folder: &Folder
         "document_of_links": foreseen.links,
         "makes_a_document_of_links": foreseen.prior.is_none() && foreseen.links.is_none(),
         "last_landed": foreseen.last_landed,
-        "judges_last_acted": "not_read",
     }));
     facts = joined(joined(facts, label), title);
     if facts["folder"].is_object() {

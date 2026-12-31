@@ -29,6 +29,13 @@
 //! **What it would refuse is refused**, exit 3, by its cause, before anything is asked. A
 //! secret is told with the statement, by its kind and its place and never by its words.
 //!
+//! **A word that counts is heeded, and no other** (`judges`, CHANGE-SETS-1225). While a no
+//! holds, of a judge on the last seal or of the person whose project it is on any, nothing is
+//! handed in: whose no it is is named, with the two ways out. Where such an account asks for
+//! another seal in the place of the last one, the change goes out again though nothing was
+//! edited, and the statement says why (CHANGE-SETS-1195). Where such a word cannot be read
+//! nothing goes out.
+//!
 //! **What the folder holds refuses nothing** (CHANGE-SETS-1022), and neither does a later
 //! state of the project: both are said before, and again in the answer, since either can
 //! have come between.
@@ -45,8 +52,10 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use skep_client::address::account_of;
 use skep_client::change::foreseen::{foresee, made_by, summary, Asked, Foreseen, NotForeseen, SummaryFault, MAX_SUMMARY_BYTES};
+use skep_client::change::judges::PATH;
 use skep_client::change::sealed::Sealed;
 use skep_client::change::sealing::{hand_in, names_the_edition, By, Step, Stopped, Why};
+use skep_client::change::standing::Before;
 use skep_client::change::{self, NoTitle, Unwritten};
 use skep_client::leak_gate::OwnSecrets;
 use skep_client::sign::Signer;
@@ -60,6 +69,7 @@ use crate::args::{built_from, CommandLine, Usage};
 use crate::terminal::Terminal;
 
 mod answer;
+mod judges;
 pub(super) mod statement;
 
 use statement::{folder_of, prints_it, says_it, Owed};
@@ -152,14 +162,15 @@ impl Run<'_> {
         let mut asked = false;
         loop {
             let mut reader = Reader::new(reading.board(), Some(self.token));
-            let (within, foreseen) = self.looks(&mut reader).map_err(|unread| unread.also(&nothing))?;
-            if let Some(prior) = foreseen.prior.as_ref().filter(|prior| prior.says_the_same) {
+            let (within, before, foreseen) = self.looks(&mut reader).map_err(|unread| unread.also(&nothing))?;
+            // One that is asked for again goes out also where it says the same.
+            if let Some(prior) = foreseen.prior.as_ref().filter(|prior| prior.says_the_same && before.asked.is_empty()) {
                 let sealed = skep_client::change::sealed::read(&reader, &prior.version).map_err(|refusal| reading.refused(&reader, refusal))?;
                 let sealed = sealed.map_err(|_| Unread::refused(format!("the seal {} did not read. {NOTHING}", prior.version)))?;
                 return answer::stands(self, &sealed, true, false);
             }
             let folder = folder_of(reading, &foreseen);
-            let shown = says_it(self, &within, &foreseen, &folder);
+            let shown = says_it(self, &within, &before, &foreseen, &folder);
             let Some(digest) = foreseen.digest.clone() else {
                 prints_it(self.c, reading, &shown, Owed::Refused)?;
                 return Err(Unread::in_part(format!("a seal would refuse the change {change}: the check for secrets stops it, as the statement says. {NOTHING}")));
@@ -185,7 +196,7 @@ impl Run<'_> {
                 continue;
             }
             let handed_in = hand_in(&self.by(), &mut reader, &within.kept, &foreseen).map_err(|stopped| self.stopped(&reader, stopped))?;
-            return answer::handed_in(self, &within, &foreseen, &handed_in);
+            return answer::handed_in(self, &within, &before, &foreseen, &handed_in);
         }
     }
 
@@ -210,17 +221,18 @@ impl Run<'_> {
     }
 
     /// Finds the change and reads what its seal would make public.
-    fn looks(&self, reader: &mut Reader<'_>) -> Result<(In, Foreseen), Unread> {
+    fn looks(&self, reader: &mut Reader<'_>) -> Result<(In, Before, Foreseen), Unread> {
         let reading = self.reading;
         let within = find(reading, reader, self.account, self.change, true)?;
         let not_whole = within.not_whole(reading);
         if !not_whole.is_empty() {
             return Err(Unread::refused(format!("a seal takes no change that is not whole, since a part of it would then go out as all of it. {}", not_whole.join(" "))));
         }
+        let before = judges::before(self, reader, &within)?;
         let current = within.later.as_ref().unwrap_or(&within.found).acted.snapshot.clone();
         let asked = Asked { board: reading.board(), token: self.token, account: self.account, kept: &within.kept, found: &within.found, current: &current, summary: self.summary, own: &self.own, commit: built_from() };
         let foreseen = foresee(&asked, reader).map_err(|no| not_foreseen(reading, reader, &within, no))?;
-        Ok((within, foreseen))
+        Ok((within, before, foreseen))
     }
 
     /// Returns how a line ends whose change is not known to be handed in.
@@ -308,6 +320,10 @@ fn not_foreseen(reading: &Reading, reader: &Reader<'_>, within: &In, no: NotFore
                 json!({"is": "quotes_what_is_private", "files": files.iter().map(|(path, document)| json!({"path": path, "document": document})).collect::<Vec<_>>()}),
             )
         }
+        NotForeseen::Record(met) => refused(
+            format!("a seal would refuse the change {change}, since it would put a record of who judges the project in place that cannot be read whole: {met}. By such a one nobody could let a change in, and nobody could be told whom it names. What can be done is to mend the file `{PATH}` in the change, by `{}`.", within.line(reading, "edit-text", PATH, " --old <words> --new <words>")),
+            json!({"is": "record_of_the_judges_not_read", "met": met}),
+        ),
         NotForeseen::TooMuch { what, holds, takes } => refused(format!("a seal would refuse the change {change}, since it needs more than one publication, and a seal in several is not built yet: it has {holds} {what}, and one publication takes {takes}. What can be done is to make the change in parts, each a change of its own."), json!({"is": "needs_several_publications", "holds": holds, "takes": takes})),
         NotForeseen::Title(NoTitle::Unknown(fault)) => refused(format!("the title of the change {change} is not one that this build reads: {fault}."), json!({"is": "no_title"})),
         NotForeseen::Title(NoTitle::NotThere { address }) => refused(format!("a seal would refuse the change {change}, since its title is gone: its document says that it stands at {address}, and the board has no words there."), json!({"is": "no_title"})),

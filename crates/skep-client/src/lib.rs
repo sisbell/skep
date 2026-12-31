@@ -286,7 +286,8 @@
 //!   And whose word lets one in: `change::judges`, the form of the record in which a
 //!   project names its judges; `change::whose`, of an account and a change whether
 //!   its yes counts, and why not; and `change::judged`, which of an account's
-//!   judgments of a seal holds. No command runs these yet.
+//!   judgments of a seal holds. `change show`, `seal` and `judge` run them, and with
+//!   `merge` on `change::judging` gives such a word.
 //!
 //! No async runtime, no HTTP crate, no argument-parsing crate (§1.1's
 //! dependency paragraph). The fence (§1.1): this crate reads no content save

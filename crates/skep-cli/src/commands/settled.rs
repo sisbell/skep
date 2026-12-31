@@ -38,11 +38,48 @@ pub(super) struct Settled {
     pub(super) board_by_the_record: bool,
     /// Whether it alone names the principal.
     pub(super) principal_by_the_record: bool,
+    /// What names the principal.
+    pub(super) named_by: NamedBy,
     /// What stands behind each line that is handed on.
     pub(super) settings: Settings,
     /// What was said of a variable that says otherwise than the folder, for an
     /// answer's document to have too.
     pub(super) told: Vec<String>,
+}
+
+/// What names the principal that a line goes by, and so its account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NamedBy {
+    /// `--principal` on the line.
+    TheLine,
+    /// The record of the folder that the line is typed in.
+    TheFolder,
+    /// The variable.
+    TheVariable,
+    /// The key store, which holds one for the board.
+    TheStore,
+}
+
+impl NamedBy {
+    /// Returns it as an answer says it.
+    pub(super) fn told(self) -> String {
+        match self {
+            NamedBy::TheLine => "named by --principal on this line".to_string(),
+            NamedBy::TheFolder => "named by the record of this folder".to_string(),
+            NamedBy::TheVariable => format!("named by the variable {PRINCIPAL_VARIABLE}"),
+            NamedBy::TheStore => "the only one that your key store holds for this board".to_string(),
+        }
+    }
+
+    /// Returns it as a document says it.
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            NamedBy::TheLine => "line",
+            NamedBy::TheFolder => "folder",
+            NamedBy::TheVariable => "variable",
+            NamedBy::TheStore => "store",
+        }
+    }
 }
 
 /// Says that a variable names another `what` than the folder, which goes on,
@@ -84,6 +121,11 @@ impl Settled {
         let (mut origin, mut principal) = (c.origin_given()?, c.principal()?);
         let (mut board_by_the_record, mut principal_by_the_record) = (false, false);
         let mut told = Vec::new();
+        let mut named_by = match (c.value("--principal"), principal) {
+            (Some(_), _) => NamedBy::TheLine,
+            (None, Some(_)) => NamedBy::TheVariable,
+            (None, None) => NamedBy::TheStore,
+        };
         let mut settings = behind(c, principal)?;
         if let Some(config) = record {
             let theirs = shown(config.origin.as_bytes());
@@ -108,11 +150,12 @@ impl Settled {
                 principal_by_the_record = principal != Some(theirs);
                 settings.principal = Some(theirs);
                 principal = Some(theirs);
+                named_by = NamedBy::TheFolder;
             }
         }
         settings.besides.board = origin.as_ref().filter(|_| settings.board.is_none()).map(ToString::to_string);
         settings.besides.principal = principal.filter(|_| settings.principal.is_none());
-        Ok(Settled { origin, principal, board_by_the_record, principal_by_the_record, settings, told })
+        Ok(Settled { origin, principal, board_by_the_record, principal_by_the_record, named_by, settings, told })
     }
 
     /// Returns the board where the folder's record alone names it and `store`

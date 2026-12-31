@@ -1,4 +1,4 @@
-//! The thirty-five commands, one file each beneath this one, and what they
+//! The thirty-six commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -29,8 +29,9 @@
 //! (SOURCE-CLIENT-1154), `change`, the thirty-fourth, a change of a project
 //! begun (SOURCE-CLIENT-1139), shown to whoever judges it (`show`, SOURCE-CLIENT-1142),
 //! made whole (`mend`, SOURCE-CLIENT-1588), or moved to the project's newest state
-//! (`update`, SOURCE-CLIENT-1601), and `seal`,
-//! the thirty-fifth, a change handed in, for good (SOURCE-CLIENT-1144) — each a `pub fn` that
+//! (`update`, SOURCE-CLIENT-1601), `seal`,
+//! the thirty-fifth, a change handed in, for good (SOURCE-CLIENT-1144), and `judge`, the
+//! thirty-sixth, a word on a change that was handed in (SOURCE-CLIENT-1145) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person
@@ -76,6 +77,7 @@ mod hint;
 mod hire;
 mod import;
 mod in_change;
+mod judge;
 mod keygen;
 mod list_tree;
 mod mend;
@@ -118,6 +120,7 @@ pub use health::health;
 pub use hint::hint;
 pub use hire::hire;
 pub use import::import;
+pub use judge::judge;
 pub use keygen::keygen;
 pub use list_tree::list_tree;
 pub use merge::merge;

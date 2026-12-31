@@ -39,7 +39,7 @@ const ENROLLS: &str = "1.1.0.1.0.1.0.3.1";
 const LETS_PASS: &str = "1.1.0.1.0.1.0.3.64";
 
 /// `skep change show` with `args`, by somebody whose key store is empty.
-fn as_a_guest(stand: &Stand, args: &[&str]) -> Run {
+pub fn as_a_guest(stand: &Stand, args: &[&str]) -> Run {
     let nobody = stand.dir.path().join("nobody");
     skep(&[&["change", "show"], args, &["--board", &stand.at, "--dir", s(&nobody)]].concat(), &[], None)
 }
@@ -68,7 +68,7 @@ fn told(run: &Run) -> Value {
     document_of(run)
 }
 
-fn causes(told: &Value) -> Vec<&str> {
+pub fn causes(told: &Value) -> Vec<&str> {
     told["causes"].as_array().unwrap().iter().map(|cause| cause["is"].as_str().unwrap()).collect()
 }
 
@@ -81,19 +81,20 @@ fn rows<'t>(text: &'t str, path: &str) -> Vec<&'t str> {
     behind.lines().skip(1).skip_while(|line| line.starts_with("  ")).take_while(|line| !line.is_empty()).collect()
 }
 
-/// An account at work by the library's own means, as no command writes a judgment yet.
-struct Hand {
-    board: Board,
+/// An account at work by the library's own means: it writes what no command would, a bare
+/// link in the place of a judgment among it.
+pub struct Hand {
+    pub board: Board,
     token: Token,
     signer: Box<dyn Signer>,
-    account: String,
+    pub account: String,
     /// A published document of its own.
-    home: String,
+    pub home: String,
 }
 
 impl Hand {
     /// The one whose key is the first of `store`.
-    fn of(stand: &Stand, store: &Path, principal: u64, account: &str) -> Hand {
+    pub fn of(stand: &Stand, store: &Path, principal: u64, account: &str) -> Hand {
         let (board, _) = stand.past_the_door();
         let files = FileStore::open(store);
         let key = files.device_keys().unwrap().remove(0);
@@ -104,7 +105,7 @@ impl Hand {
 
     /// The account `1.0.1.2`, which the claimant gave to another party: it has a key of its
     /// own, in the store `store`, so nobody above it is its person.
-    fn given_away(stand: &Stand, store: &Path) -> Hand {
+    pub fn given_away(stand: &Stand, store: &Path) -> Hand {
         let (board, _) = stand.past_the_door();
         let own = FileStore::open(&stand.store);
         let key = own.device_keys().unwrap().remove(0);
@@ -144,7 +145,7 @@ impl Hand {
     /// Links the words `why`, published ones by their first address and their number, to
     /// each of `to` by a link of the type `ty`: its address.
     #[track_caller]
-    fn says(&self, why: &(String, u64), to: &[&str], ty: &str) -> String {
+    pub fn says(&self, why: &(String, u64), to: &[&str], ty: &str) -> String {
         let of = |address: &str| parse_address(address).unwrap();
         let start = of(&why.0).tumbler().clone();
         let zeros = std::iter::repeat_n(Nat::from(0u32), start.len() - 1);
@@ -158,7 +159,7 @@ impl Hand {
 }
 
 /// Where the first `count` words of the file at `path` stand, in the project's state.
-fn words_of(stand: &Stand, project: &str, path: &str, from: u64, count: u64) -> (String, u64) {
+pub fn words_of(stand: &Stand, project: &str, path: &str, from: u64, count: u64) -> (String, u64) {
     stand.asked(|board, token| {
         let found = Reader::new(board, Some(token)).current(project).unwrap();
         let Some(skep_client::tree::names::Entry::File(file)) = found.state.names().at(path) else { panic!("{path}") };
@@ -272,9 +273,10 @@ fn each_cause_that_keeps_it_out_is_told() {
     assert_eq!(moved["digest"], fresh["digest"], "it is of the change over its own state");
     let hand = Hand::of(stand, &stand.store, 1, "1.0.1");
     let why = words_of(stand, &made.project, "src/b.txt", 1, 5);
-    hand.says(&why, &[&seal], T_DECLINED);
     made.edit("a.txt", "grey", "pink");
     let next = sealed_at(&made.yes(change, SAYS));
+    // Behind the newer seal: while a no of theirs holds none is handed in.
+    hand.says(&why, &[&seal], T_DECLINED);
     let all = now(&seal);
     assert_eq!((causes(&all), &all["turn"]["is"]), (vec!["newer_seal", "declined", "another_state", "no_judge", "build_lands_nothing"], &json!("newer_seal")));
     let text = shown(&as_a_guest(stand, &[&seal]));

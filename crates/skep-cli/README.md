@@ -1,6 +1,6 @@
 # skep-cli — the `skep` command, and the dev binary `skep-dev`
 
-The command over `skep-client` (`client.md` §1.2, §2), thirty-five commands:
+The command over `skep-client` (`client.md` §1.2, §2), thirty-six commands:
 `keygen`, `claim`, `session`, `fingerprint`, `verify`, `health`, `bind`,
 the ceremonies `enroll`, `recover`, `retire`, `rotate`, `handoff`,
 `accept`, `merge` — the editor's act on a daughter over the library's
@@ -590,7 +590,7 @@ has a record of skep's. Ahead of the first file it is said on stderr, with `--js
 - the state beneath, and a later one of the project where there is one;
 - the digest of what was read of the seal (CHANGE-SETS-1479), which is over the seal and
   over each file that the change changes, as it was and as it is now, and is the one that
-  `change show` gives;
+  `change show` gives and that `judge` takes by `--read`;
 - that every other file is there on the board's word alone, and that nothing was held to
   a signature.
 
@@ -786,13 +786,15 @@ any account or with none. All of it goes to stdout, and it writes nothing. In th
 - where it stands: every cause that keeps it from landing now, and not the first alone
   (CHANGE-SETS-1404), and whose act comes next (CHANGE-SETS-1048);
 - what was said of it: each yes, no and asking with its reason, whether that word counts and
-  why not (CHANGE-SETS-1187), and one that was corrected marked so (CHANGE-SETS-1091). These
+  why not (CHANGE-SETS-1187), and one that was corrected marked so, with the link of what corrects it
+  (CHANGE-SETS-1091). These
   are the words of the maker and the accounts above them, of the person whose project it is
   and every account beneath, and of whom the project's record names. Of strangers' words only
   the number is given, and that it is so (CHANGE-SETS-1252);
 - what nobody has looked at: that nothing was run, what the seal does not speak of, and that
-  no signature was checked (CHANGE-SETS-1108), with what is left to the reader, and the line
-  of `export --seal` that writes the change into a folder to be built and tested;
+  no signature was checked and no size worked out, and of what this build does not tell
+  (CHANGE-SETS-1108), with what is left to the reader, the line of `export --seal` that
+  writes the change into a folder to be built and tested, and the form of the line of `judge`;
 - the digest of all that was read (CHANGE-SETS-1481): of the seal, and of each file as it was
   and as it would be. Two who read the same get the same, and `export --seal` gives it too;
 - the list of its files, which says how it is ordered (CHANGE-SETS-1106, CHANGE-SETS-1107):
@@ -899,8 +901,9 @@ that keeps this account's links for the project, which is made where there is no
 (CHANGE-SETS-1281). Then it says that everybody could read all of it for good, and in how
 many publications (CHANGE-SETS-1027); before the first seal, that the change is public from
 then on while the project still has what it mends, and when the project's lander last put
-anything in (CHANGE-SETS-1381); what comes after a seal (CHANGE-SETS-1047,
-CHANGE-SETS-1365); what the check for secrets found, in each new word with the line that
+anything in; when a judge whom the project names last gave a word on any change
+(CHANGE-SETS-1381); what comes after a seal, with the accounts whose yes would count or why
+nobody's does (CHANGE-SETS-1047, CHANGE-SETS-1365); what the check for secrets found, in each new word with the line that
 it stands on, in the title and in the summary; and the digest of all that would go public,
 which moves with nothing else (CHANGE-SETS-1364).
 
@@ -929,6 +932,13 @@ version, in which nothing stands that it has no longer; with nothing edited and 
 summary the line prints `stands` and the seal's address, and writes nothing
 (CHANGE-SETS-1195).
 
+**A word that counts is heeded, and no other.** While a no holds, of the person whose project
+it is on any seal of the change or of a judge whom the project names on the last one, nothing
+goes out: the line ends 3, says whose no it is with its reason, and names the two ways out
+(CHANGE-SETS-1225). Where such an account asks for the change again with something altered, it
+goes out also with nothing edited, and the statement says why in their words. A word that does
+not count stops nothing. Where one that counts is not known to this build, nothing goes out.
+
 **A stop leaves the whole seal or none.** The same line with the same yes finds the seal
 where it went out, asks for no second yes and names what was edited since; and else hands
 the change in. Where no answer came, or the board has halted, it says that this is not
@@ -938,7 +948,8 @@ knows of it.
 What a seal would refuse is refused with exit 3 and its cause: a change that is not
 whole, with the lines that settle it, that has nothing in it, that needs more than one publication, that has a merge in
 it, that holds something this build does not know or words of a document that is not
-public, that is another account's, and one on a project that follows a git branch. A
+public, that is another account's, one that would put a record of the judges in place that cannot be
+read whole (CHANGE-SETS-1242), and one on a project that follows a git branch. A
 secret is told by its kind and its place, never by its words, with what can be done: the
 statement is printed all the same, a title or a summary that holds one is not spelled, no
 digest is given, and it ends 3.
@@ -949,7 +960,64 @@ With `--json` it is one document, whose `outcome` is `sealed`; `stands`; `forese
 `ends_the_seal`, the seal before it; `folder`, with `edited_by_hand`, `behind_the_change`
 and `level`; and `against`. An answer has `seal`, `edition`, `document_of_links`,
 `in_no_seal`, each file that was edited since with its `lines`, and
-`can_land_over_the_current_state`.
+`can_land_over_the_current_state`. Both have `judges`, each with whether its yes counts,
+`no_judge_counts`, why nobody's does, `judges_last_acted` and `asked_for_by`.
+
+`judge` gives a word on a change that was handed in, for all to read and for good
+(SOURCE-CLIENT-1145): `skep judge <seal>` with `--accept`, a yes, `--decline`, a no, or
+`--ask`, which asks for the change again with something altered; with `-m <why>`, the reason;
+and with `--read=<digest>`, the digest that `change show` gave with what it showed, or
+`export --seal` with what it wrote, which is the same one, once for each look (CHANGE-SETS-1485). Any account may give one, whether or not it counts.
+
+**To what was looked at, and to nothing else.** The seal is read once more, whole. Where that
+gives another digest than one of `--read`, nothing is written; the line says why, and gives
+no digest (CHANGE-SETS-1486). The address of the change's page is refused with that of its
+newest seal.
+
+**What it says first**, on each run that writes, also where the line carries the yes
+(CLIENT-2978): the change by its title, maker and time, and that a newer seal has taken its
+place; all that keeps it out, each with whose act mends it (CHANGE-SETS-1404); the word as it
+will stand, with the account and what named it, and the board; which earlier word of the same
+account it corrects, which is looked up (CHANGE-SETS-1090); whether the word counts and, if
+not, why, and what it stops and leaves (CHANGE-SETS-1125); and what nobody has looked at. Of a
+change of the file that names the judges it says who becomes one and who is one no more, which
+files come to wait for the person's own yes, and what a judge's yes can then let in
+(CHANGE-SETS-1243, CHANGE-SETS-1287). No yes lets a change in: no build lands one yet.
+
+**The yes** is given to that very statement: the word `accept`, `decline` or `ask`, typed at
+a terminal, or `--yes=<digest>`, the digest of the statement, which is another than the one of
+`--read`. Behind it all of it is read again, and where it is another by then, or a cause that
+keeps the change out has come or gone, nothing is written and it is said anew
+(CHANGE-SETS-1247). Under the account of the person whose project it is the word is typed at a
+terminal, however that account was named; `--yes` stands for nothing there, and without a
+terminal the line prints the whole line for a person to type (CHANGE-SETS-1251). So under
+that account, and no other, `judge` is a person door.
+
+**What it writes** goes out in one publication: a page of its own with a statement of what was
+read and the reason behind it, and the link from the reason to the seal. The link stands in
+the one public document that keeps this account's links for the project, which is made first
+where there is none. Stdout is `judged` and the link's address, or `stands` and that address
+where the same word stood already; then nothing is written and it ends 0.
+
+**A stop leaves the word whole or not at all**, and the same line goes on. Where it is not
+known whether the word stands, the line says so and ends 3, `unknown`, also where the board
+has halted. Where anything else stops it once a write stands it ends 3, and says what is
+public.
+
+It is refused with exit 3 for an issue, which no build judges yet; on a project whose record
+of its judges lists files or folders for the person's own yes, whether or not that record
+counts, since this build does not tell which files of a change those are (CHANGE-SETS-1230);
+for a yes to a record of the judges that cannot be read whole; for a secret in the reason, told
+by its kind and place; and on a board that does not answer that it keeps such a word for good
+(CHANGE-SETS-1417).
+
+With `--json` it is one document, whose `outcome` is `done`, `unchanged`, `refused`,
+`stopped`, `restated` or `unknown`; `ending` has the finer word, `judged`, `stands`,
+`waits_for_a_yes`, `waits_for_a_person` or the cause among them; `next` the same line where
+that goes on. A statement has `causes`, each with `said` and `mends`; `counts` and
+`does_not_count`; `corrects`; `judges`, what a change of their record does; and `digest`. An
+answer has `link`, `page`, `document_of_links`, `document_of_links_made`, `account_named_by`
+and `came_meanwhile`.
 
 `allow` lets one exact value past the check for secrets, where it is no secret
 or is a dead one (SOURCE-CLIENT-1687). `skep allow <draft>`, by the draft's
@@ -1164,7 +1232,7 @@ each kind is met, with the route it was met at, since a browser shows the
 page an origin refusal only as a CORS failure, and every one is counted
 to the stop.
 
-The thirty-five commands stand: the dev binary is no command of `skep`, and
+The thirty-six commands stand: the dev binary is no command of `skep`, and
 the sidecar image, built `--no-default-features --bin skep`, holds none of
 it and no `skepd` (the default build neither: `dev-hooks` alone links the
 daemon, which `scripts/gate-full.sh`'s isolation line and

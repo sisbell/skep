@@ -11,6 +11,12 @@
 //! **Only in public** (CHANGE-SETS-1087). One that stands in a private document is
 //! passed over, whoever reads: its writer can still take it back.
 //!
+//! **What was read stands ahead of the words** ([`says`], CHANGE-SETS-1478): the words that
+//! a judge publishes open with a statement of which seal was judged, how, and the digest of
+//! what was read there. [`statement`] finds it from the link. [`holding`] does not ask for
+//! it: a no or an asking keeps a change out however it reads (CHANGE-SETS-1250), and one
+//! that a bare link gives is a judgment too.
+//!
 //! **What corrects what.** A later judgment of the same account corrects each that it
 //! names. It is of the same seal, but for a decline of the person's whose project it
 //! is, which holds over later seals and which their judgment of a later seal of the
@@ -42,6 +48,10 @@ use crate::publication::StoredIspan;
 use crate::sheet::shown;
 use crate::tree::read::{home_of, Asked, Reader, Refusal};
 use crate::tree::state::order;
+
+pub mod says;
+
+use says::Says;
 
 /// What a judgment says, the strictest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,6 +102,17 @@ pub struct Holding {
     pub corrected: Vec<Judgment>,
     /// Whether it reads signed.
     pub signed: Signed,
+}
+
+/// All that an account has said of a seal in public.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct History {
+    /// What it says now; `None` where it has said nothing, or where a judgment of a later
+    /// seal corrects the last that it said of this one.
+    pub holds: Option<Holding>,
+    /// Each that a later one corrects, in the order that they were given, with the links of
+    /// those that correct it (CHANGE-SETS-1091).
+    pub corrected: Vec<(Judgment, Vec<String>)>,
 }
 
 /// Of what the judgments are asked.
@@ -176,6 +197,16 @@ impl fmt::Display for NotTold {
 ///
 /// [`NotTold`].
 pub fn holding(reader: &Reader<'_>, of: &Of<'_>) -> Result<Option<Holding>, NotTold> {
+    Ok(history(reader, of)?.holds)
+}
+
+/// Reads all that an account has said of a seal, with what corrects each: as [`holding`]
+/// does, and at its cost.
+///
+/// # Errors
+///
+/// [`NotTold`].
+pub fn history(reader: &Reader<'_>, of: &Of<'_>) -> Result<History, NotTold> {
     let mut published = BTreeMap::new();
     let mut met = Vec::new();
     for (link, value) in reader.every_of(of.account, Asked { to: Some(of.seal), ty: &[T_JUDGMENT], ..Asked::default() }, |_, value| names(value, of.seal))? {
@@ -193,6 +224,25 @@ pub fn holding(reader: &Reader<'_>, of: &Of<'_>) -> Result<Option<Holding>, NotT
         }
     }
     fold(met, &elsewhere)
+}
+
+/// Reads the statement that the words of `judgment` open with, at the first position of the
+/// version in which those words first went out (CHANGE-SETS-1478): `None` where none stands
+/// there, as ahead of the words of a link that was made by hand.
+///
+/// **Cost.** One `retrieve_v`.
+///
+/// # Errors
+///
+/// The inner one is what of it this build does not know; the outer one what fails of a
+/// read.
+pub fn statement(reader: &Reader<'_>, judgment: &Judgment) -> Result<Option<Result<Says, String>>, Refusal> {
+    let Some(document) = judgment.why.first().and_then(StoredIspan::document) else { return Ok(None) };
+    match super::sealed::values(reader, &format!("{document}.1"), 1) {
+        Ok(values) => Ok(values.first().and_then(|value| Says::of(value))),
+        Err(refusal @ (Refusal::Halt(_) | Refusal::SessionEnded)) => Err(refusal),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Returns whether the slot `to` of `value` names `address` by its own unit span.
@@ -283,7 +333,7 @@ fn is_public(reader: &Reader<'_>, home: &str) -> Result<bool, Refusal> {
 
 /// Tells which of `met`, the judgments of one account on one seal, holds.
 /// `elsewhere` are those of later seals that may correct one of them.
-fn fold(met: Vec<Given>, elsewhere: &[Given]) -> Result<Option<Holding>, NotTold> {
+fn fold(met: Vec<Given>, elsewhere: &[Given]) -> Result<History, NotTold> {
     // Those that are the same are one, given when the first was.
     let mut each: Vec<(Given, Vec<String>)> = Vec::new();
     for given in met {
@@ -299,20 +349,28 @@ fn fold(met: Vec<Given>, elsewhere: &[Given]) -> Result<Option<Holding>, NotTold
         }
     }
     each.sort_by(|(a, _), (b, _)| a.says.at.cmp(&b.says.at).then_with(|| order(&a.says.link, &b.says.link)));
-    let is_corrected = |own: &Judgment, links: &[String]| {
-        let corrects = |other: &Judgment| other.link != own.link && other.at >= own.at && other.corrects.iter().any(|link| links.contains(link));
-        each.iter().map(|(other, _)| other).chain(elsewhere).any(|other| corrects(&other.says))
+    let by = |own: &Judgment, links: &[String]| {
+        let corrects = |other: &&Judgment| other.link != own.link && other.at >= own.at && other.corrects.iter().any(|link| links.contains(link));
+        each.iter().map(|(other, _)| other).chain(elsewhere).map(|other| &other.says).filter(corrects).map(|other| other.link.clone()).collect::<Vec<_>>()
     };
-    let (corrected, mut holds): (Vec<_>, Vec<_>) = each.iter().partition(|(own, links)| is_corrected(&own.says, links));
-    let says = |given: Vec<&(Given, Vec<String>)>| given.into_iter().map(|(given, _)| given.says.clone()).collect::<Vec<_>>();
+    let (mut corrected, mut holds) = (Vec::new(), Vec::new());
+    for (own, links) in &each {
+        match by(&own.says, links) {
+            by if by.is_empty() => holds.push(own.says.clone()),
+            by => corrected.push((own.says.clone(), by)),
+        }
+    }
     // What corrects one stands later than it, so one is left but where a commit wrote
     // several that name each other, or a later seal's judgment corrects the last.
-    holds.sort_by_key(|(given, _)| given.says.verdict);
-    let mut holds = says(holds).into_iter();
+    holds.sort_by_key(|given| given.verdict);
+    let mut holds = holds.into_iter();
     match (holds.next(), corrected.first()) {
-        (Some(judgment), _) => Ok(Some(Holding { judgment, beside: holds.collect(), corrected: says(corrected), signed: Signed::NotLookedAt })),
-        (None, Some((first, _))) if elsewhere.is_empty() => Err(NotTold::Unknown { link: first.says.link.clone(), met: Met::Ring }),
-        (None, _) => Ok(None),
+        (Some(judgment), _) => {
+            let holds = Holding { judgment, beside: holds.collect(), corrected: corrected.iter().map(|(own, _)| own.clone()).collect(), signed: Signed::NotLookedAt };
+            Ok(History { holds: Some(holds), corrected })
+        }
+        (None, Some((first, _))) if elsewhere.is_empty() => Err(NotTold::Unknown { link: first.link.clone(), met: Met::Ring }),
+        (None, _) => Ok(History { holds: None, corrected }),
     }
 }
 
@@ -339,7 +397,7 @@ mod tests {
     /// The links of the one that holds, of those beside it and of the corrected ones.
     fn told(met: Vec<Given>, elsewhere: &[Given]) -> Option<(String, Vec<String>, Vec<String>)> {
         let links = |all: Vec<Judgment>| all.into_iter().map(|one| one.link).collect();
-        fold(met, elsewhere).unwrap().map(|holding| (holding.judgment.link, links(holding.beside), links(holding.corrected)))
+        fold(met, elsewhere).unwrap().holds.map(|holding| (holding.judgment.link, links(holding.beside), links(holding.corrected)))
     }
 
     use Verdict::{Accepted, Asked, Declined};
@@ -362,7 +420,7 @@ mod tests {
         for (strict, other) in [(Declined, Accepted), (Declined, Asked), (Asked, Accepted)] {
             for (first, second) in [(strict, other), (other, strict)] {
                 let two = [given(1, 10, first, 1, &[]), given(2, 10, second, 2, &[])];
-                let holding = fold(two.to_vec(), &[]).unwrap().unwrap();
+                let holding = fold(two.to_vec(), &[]).unwrap().holds.unwrap();
                 assert_eq!((holding.judgment.verdict, holding.beside.len()), (strict, 1), "{first:?} and {second:?}");
                 let both = given(3, 11, Accepted, 3, &[1, 2]);
                 assert_eq!(told(two.iter().cloned().chain([both]).collect(), &[]), Some((link(3), vec![], vec![link(1), link(2)])));
@@ -396,7 +454,9 @@ mod tests {
     /// A judgment of a later seal corrects one of this seal and is none of it.
     #[test]
     fn a_later_seals_judgment_leaves_nothing_holding_here() {
-        assert_eq!(told(vec![given(1, 10, Declined, 1, &[])], &[given(2, 20, Accepted, 2, &[1])]), None);
+        let no = given(1, 10, Declined, 1, &[]);
+        let lifted = fold(vec![no.clone()], &[given(2, 20, Accepted, 2, &[1])]).unwrap();
+        assert_eq!(lifted, History { holds: None, corrected: vec![(no.says, vec![link(2)])] }, "it is shown all the same, with what corrects it");
         assert!(is_a_later_seal("1.0.2.0.70.10", "1.0.2.0.70.9") && !is_a_later_seal("1.0.2.0.70.1", "1.0.2.0.70.1"));
         assert!(is_a_link("1.0.2.0.70.0.2.3") && ["1.0.2.0.70.1", "1.0.2.0.70", "1.0.2.0.2", "1.0.2.0.70.0.1.3"].iter().all(|other| !is_a_link(other)));
         assert!(["1.0.2.0.70", "1.0.2.0.71.2", "1.0.2.0.70.0.2.3"].iter().all(|other| !is_a_later_seal(other, SEAL)));

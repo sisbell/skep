@@ -96,6 +96,10 @@ pub(crate) const BEGINS_A_CHANGE: &str = "change new --hidden";
 #[cfg(feature = "merge")]
 pub(crate) const SEALS: &str = "seal";
 
+/// The act of a word on a sealed change.
+#[cfg(feature = "merge")]
+pub(crate) const JUDGES: &str = "judge";
+
 /// The act of the giving up of one.
 pub(in crate::tree) const GIVES_UP: &str = "import --abandon";
 

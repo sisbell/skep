@@ -285,7 +285,7 @@ fn what_is_written_while_a_seal_goes_out_is_in_no_seal_and_is_named() {
 
 /// How a write is met by the door.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Met {
+pub enum Met {
     /// It never comes to the board.
     Lost,
     /// The board does it, and no answer comes, however often it is asked.
@@ -294,13 +294,15 @@ enum Met {
     Halted,
     /// The board has halted, and does it all the same.
     HaltedAfter,
+    /// The board refuses it.
+    Refused,
 }
 
 /// The writes of a seal, as the board is sent them.
 const WRITES: [&str; 6] = ["insert", "create_new_document", "make_link", "publish", "edit", "set_arrangement"];
 
 /// Has the door meet the write number `n`, and every one behind it, as `met` says.
-fn meets(stand: &Stand, n: usize, met: Met) -> Arc<AtomicUsize> {
+pub fn meets(stand: &Stand, n: usize, met: Met) -> Arc<AtomicUsize> {
     let seen = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&seen);
     stand.under(move |_, body| {
@@ -313,6 +315,7 @@ fn meets(stand: &Stand, n: usize, met: Met) -> Arc<AtomicUsize> {
             Met::Lost => Passing::Lost,
             Met::AnswerLost => Passing::AnswerLost,
             Met::Halted => Passing::Answered(200, poisoned),
+            Met::Refused => Passing::Answered(200, json!({"resp": "rejected", "op": op, "code": "not_owner", "disposition": "permanent"}).to_string()),
             Met::HaltedAfter => Passing::AnsweredAfter(200, poisoned),
         }
     });

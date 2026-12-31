@@ -1,5 +1,5 @@
 //! THE SIX COMMANDS through the binary (`client.md` §2; the build brief §3):
-//! the help lists thirty-five and `--yes` at a retirement is exit 2; each
+//! the help lists thirty-six and `--yes` at a retirement is exit 2; each
 //! person door refuses without a controlling terminal, and opens under a
 //! pseudo-terminal only where stdin and stderr are both one, while
 //! `accept --reprint`, `enroll --reply`, `handoff` without `--payload`, `merge`

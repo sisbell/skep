@@ -4,7 +4,7 @@
 //! [`HELP`](super::HELP), under the command's own name. `skep help <command>` and
 //! `skep <command> --help` print that part of it and no other command's, with the
 //! flags that every command shares and this one reads; and ahead of it, at the
-//! import, a whole line for each thing that people come for. A word of git's that
+//! import and at a judgment, a whole line for each thing that people come for. A word of git's that
 //! is no command of skep's is answered by its row of the table that sets the two
 //! beside each other.
 
@@ -21,17 +21,17 @@ const SHARED: [(&str, &str, fn(Command) -> bool); 6] = [
     ("--key <path>", "one key file, in the place of the store's (env SKEP_KEY)", reads_a_key_file),
     ("--principal <n>", "the principal (env SKEP_PRINCIPAL); else the store's one at the board", reads_the_principal),
     ("--label <text>", "a byline, the name of the device's key", |command| matches!(command, Command::Keygen | Command::Rotate | Command::Accept | Command::Register)),
-    ("--json", "one JSON document on stdout", |command| matches!(command, Command::Verify | Command::Health | Command::Fingerprint | Command::Resolve | Command::Import | Command::Trees | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::Seal | Command::Export)),
+    ("--json", "one JSON document on stdout", |command| matches!(command, Command::Verify | Command::Health | Command::Fingerprint | Command::Resolve | Command::Import | Command::Trees | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::Seal | Command::Judge | Command::Export)),
 ];
 
 pub(super) fn reads_a_key_file(command: Command) -> bool {
     use Command::*;
-    matches!(command, Session | Verify | Bind | Fingerprint | Merge | Share | Restore | Deposit | Register | Approve | Deny | SetPolicy | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Seal | Export | Allow | Accept)
+    matches!(command, Session | Verify | Bind | Fingerprint | Merge | Share | Restore | Deposit | Register | Approve | Deny | SetPolicy | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Seal | Judge | Export | Allow | Accept)
 }
 
 pub(super) fn reads_the_principal(command: Command) -> bool {
     use Command::*;
-    matches!(command, Session | Verify | Enroll | Recover | Retire | Rotate | Handoff | Hire | Merge | Share | Restore | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Seal | Allow | Export | Bind | Claim | Deposit | Approve | Deny | SetPolicy)
+    matches!(command, Session | Verify | Enroll | Recover | Retire | Rotate | Handoff | Hire | Merge | Share | Restore | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Seal | Judge | Allow | Export | Bind | Claim | Deposit | Approve | Deny | SetPolicy)
 }
 
 /// What stands ahead of the import's own part: a line to type for each thing that
@@ -51,12 +51,33 @@ const IMPORT_LEADS: &str = "  To look first, with nothing sent or written:
       skep import . --private --board <origin>
 ";
 
+/// What stands ahead of a judgment's own part: what it does, in one sentence, and a line
+/// to type for each of the three words.
+const JUDGE_LEADS: &str = "Say yes or no to a change that somebody handed in, or ask for it again with
+something altered, with your reason, for everybody to read and for good.
+
+  To look first, which gives the digest of what you were shown:
+      skep change show <seal> --board <origin>
+  To say yes:
+      skep judge <seal> --accept -m <why> --read=<digest> --board <origin>
+  To say no, that the change is not wanted:
+      skep judge <seal> --decline -m <why> --read=<digest> --board <origin>
+  To have it handed in again with something altered:
+      skep judge <seal> --ask -m <what to alter> --read=<digest> --board <origin>
+  Each of the three shows first what it would make public, and waits for a yes.
+";
+
 /// Returns the help of `command`.
 pub(super) fn of(command: Command) -> String {
     let verb = command.verb();
     let mut help = format!("usage: skep {verb}{} [flags]\n\n", super::GRAMMAR.iter().filter(|row| row.command == command).flat_map(|row| row.operands).map(|operand| format!(" {operand}")).collect::<String>());
-    if command == Command::Import {
-        help += IMPORT_LEADS;
+    let leads = match command {
+        Command::Import => IMPORT_LEADS,
+        Command::Judge => JUDGE_LEADS,
+        _ => "",
+    };
+    if !leads.is_empty() {
+        help += leads;
         help.push('\n');
     }
     help += &part(HELP, &format!("  {verb} "));

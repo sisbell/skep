@@ -41,7 +41,8 @@
 //!
 //! - *the page on which a change was handed in*, its edition: the change's title was
 //!   published there from its owner's staging draft. The board writes a record of that into
-//!   the draft, and nothing else publishes from one. So neither a link of anybody's nor a page that reads
+//!   the draft. A judgment's words go out from the same draft, on a page of their own, and
+//!   no title is among them. So neither a link of anybody's nor a page that reads
 //!   like a seal makes another page one, and one that a stopped run could not name yet is
 //!   one all the same.
 //!

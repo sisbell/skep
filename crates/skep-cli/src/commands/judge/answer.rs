@@ -1,0 +1,116 @@
+//! What is said once a word on a sealed change stands, or where it stood already: what is
+//! public now, for good, what came to the change ahead of it, and what it does.
+
+use serde_json::{json, Value};
+use skep_client::change::judged::Judgment;
+use skep_client::change::judging::{met, Given, Met, Weighed};
+use skep_client::change::standing::Cause;
+use skep_client::tree::read::Reader;
+
+use super::super::reading::{document_text, joined, prints, Unread};
+use super::super::show::told::{cause_of, verdict};
+use super::super::talk;
+use super::statement::{facts, place, shows, what_it_does};
+use super::Run;
+
+/// Prints an answer: `first` on stdout and `said` on stderr; or one document.
+fn gives(run: &Run<'_>, weighed: &Weighed, first: &str, link: &str, said: &[String], more: Value) -> Result<(), Unread> {
+    let text = if run.c.switch("--json") {
+        let all: Vec<&String> = run.reading.said.iter().chain(said).collect();
+        document_text(&joined(joined(facts(run, weighed), json!({"said": all, "next": null})), more))
+    } else {
+        format!("{first} {link}\n")
+    };
+    prints(&text).map_err(|_| Unread::in_part(format!("your word on the seal {} stands, public for good, by the link {link}, but whoever reads this output took no more of it.", weighed.sealed.version)))?;
+    said.iter().for_each(talk);
+    Ok(())
+}
+
+/// Returns under whom the line acted, and on which board.
+fn under(run: &Run<'_>) -> String {
+    format!("the account {} (principal {}, {}), on the board {}", run.account, run.principal, run.reading.named_by.told(), run.reading.board().dialed())
+}
+
+/// Returns what came to the change ahead of the word and was not in its statement
+/// (CHANGE-SETS-1248), and what can be done then.
+fn between(run: &Run<'_>, weighed: &Weighed, link: Option<&str>) -> (Vec<String>, Value) {
+    let mut reader = Reader::new(run.reading.board(), Some(run.token));
+    let Met { standing, beside, corrected_by } = match met(&run.asked(), &mut reader, weighed, link) {
+        Ok(met) => met,
+        Err(not) => {
+            let why = run.not_judged(&reader, not);
+            return (vec![format!("What came to the change meanwhile was not read ({}). Whether a newer seal stands by now is shown by `{}`", why.in_a_line(), shows(run, &weighed.sealed.version))], Value::Null);
+        }
+    };
+    let place = super::statement::place(run, weighed);
+    let mut said = Vec::new();
+    let is_new = |cause: &&Cause| !weighed.standing.causes.contains(cause);
+    let new: Vec<&Cause> = standing.causes.iter().filter(is_new).filter(|cause| matches!(cause, Cause::Newer(_) | Cause::NewerUnread(..) | Cause::Recorded(_) | Cause::Moved { .. })).collect();
+    for cause in &new {
+        let then = match cause {
+            Cause::Newer(newer) => format!(" What you said is of the older one. Look at the newer one and judge that: `{}`", shows(run, newer)),
+            Cause::NewerUnread(..) | Cause::Recorded(_) => " A build of skep that knows it can tell more.".to_string(),
+            _ => " Your word stays with this seal, and a newer one starts without it.".to_string(),
+        };
+        said.push(format!("This came meanwhile, and was not in what you said yes to: {}{then}", place.cause(cause)));
+    }
+    if !beside.is_empty() {
+        let each: Vec<String> = beside.iter().map(|Judgment { link, verdict: own, .. }| format!("{link}, which {}", verdict(*own))).collect();
+        said.push(format!("Another word of your own account on this seal came meanwhile, and neither names the other: {}. Of the two the stricter one counts, a no ahead of an asking and that ahead of a yes, until a later word names both. The same line typed again, or one with another word, does that where the two differ: it states first what it corrects.", each.join("; ")));
+    }
+    if !corrected_by.is_empty() {
+        said.push(format!("A later word of your own account has corrected this one already: {}. That one is your word now.", corrected_by.join(", ")));
+    }
+    let facts = json!({"causes": new.iter().map(|cause| cause_of(cause)).collect::<Vec<_>>(), "beside": beside.iter().map(|one| &one.link).collect::<Vec<_>>(), "corrected_by": corrected_by});
+    (said, facts)
+}
+
+/// Tells a word that this line gave.
+///
+/// # Errors
+///
+/// Where whoever reads the output takes no more of it: the word stands all the same, and
+/// that is said.
+pub(super) fn given(run: &Run<'_>, weighed: &Weighed, given: &Given) -> Result<(), Unread> {
+    let Given { link, page, at, links, links_made, was_found } = given;
+    let (seal, page) = (&weighed.sealed.version, page.as_deref().unwrap_or("a page that the board did not name"));
+    let mut said = vec![format!("Your word on the seal {seal} is public now: it {}. It was given under {}{}.", verdict(run.line.verdict), under(run), at.map(|at| format!(", at position {at}")).unwrap_or_default())];
+    // Ahead of what was made for it: whoever reads the first lines alone knows what it does.
+    said.extend(what_it_does(run, weighed));
+    if *was_found {
+        said.push("No answer came to the publication. It was looked for, and stands, once.".to_string());
+    }
+    let (first, name) = match link {
+        Some(link) => ("judged", link.as_str()),
+        None => {
+            said.push(format!("Its link was not shown by the board right after it was written, so the word is named here by the page of its words, {page}. The same line typed again finds it."));
+            ("judged", page)
+        }
+    };
+    let own = link.as_ref().map(|link| format!("the link {link}, which is the word itself, in {links}; and ")).unwrap_or_default();
+    said.push(format!("Public now, for good: {own}{page}, which holds the reason and what stands ahead of it. Nothing takes them back. A later word of yours can correct this one: that one is then your word, and this one stays to be read."));
+    if let Some(made) = links_made {
+        said.push(if made == links { format!("Made for it, and public for good too: {made}, a page with no words that keeps your links for this project, with a link that leads to it from the project. Your later words and seals use it.") } else { format!("Made as well, and public for good: {made}, a page with no words that was to keep your links for this project. Another run of yours made {links} at the same moment, which is the one that is used.") });
+    }
+    for one in &weighed.corrects {
+        said.push(format!("Your earlier word {} no longer counts. It stays to be read, marked as corrected.", one.judgment.link));
+    }
+    let (came, met) = between(run, weighed, link.as_deref());
+    said.extend(came);
+    said.push("This build did not look whether anything of this is signed, nor whether the change is too large to land.".to_string());
+    gives(run, weighed, first, name, &said, json!({"outcome": "done", "ending": "judged", "link": link, "page": page, "at": at, "document_of_links": links, "document_of_links_made": links_made, "was_found": was_found, "came_meanwhile": met}))
+}
+
+/// Tells a word that stood already: nothing was asked, and nothing was published.
+///
+/// # Errors
+///
+/// Where whoever reads the output takes no more of it.
+pub(super) fn stands(run: &Run<'_>, weighed: &Weighed, judgment: &Judgment) -> Result<(), Unread> {
+    let mut said = vec![format!("Your word on the seal {} stands already, with this very reason, by the link {}{}: it {}. Nothing was written now, and no yes is asked for. This line went by {}.", weighed.sealed.version, judgment.link, judgment.at.map(|at| format!(", given at position {at}")).unwrap_or_default(), verdict(judgment.verdict), under(run))];
+    said.push("It is public for good. A later word of yours can correct it.".to_string());
+    let place = place(run, weighed);
+    said.extend(weighed.standing.causes.iter().filter(|cause| matches!(cause, Cause::Newer(_) | Cause::NewerUnread(..) | Cause::Recorded(_))).map(|cause| place.cause(cause)));
+    said.extend(what_it_does(run, weighed));
+    gives(run, weighed, "stands", &judgment.link, &said, json!({"outcome": "unchanged", "ending": "stands", "link": judgment.link, "at": judgment.at}))
+}

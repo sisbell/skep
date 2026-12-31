@@ -53,7 +53,7 @@ fn deposit_takes_its_account_once_and_its_origins_in_the_order_given() {
     assert_eq!(refusal(&["deposit", "--account", "1.0.2", "--account", "1.0.3"]), "`--account` is given at most once at `deposit`");
     assert_eq!(refusal(&["deposit", "--also", "https://acme.example"]), "`--also` is not a flag of `deposit`");
     assert_eq!(refusal(&["hint", "--origin", "https://acme.example"]), "`--origin` is not a flag of `hint`");
-    assert_eq!(GRAMMAR.len(), 35, "the thirty-five commands, one row each");
+    assert_eq!(GRAMMAR.len(), 36, "the thirty-six commands, one row each");
 }
 
 /// THE REGISTRAR's FOUR (REG-4.107; REG-4.131) and THE OPERAND: `review`
@@ -93,7 +93,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::Restore), "`{}`", row.command);
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::Judge | Command::Restore), "`{}`", row.command);
         if let Some(name) = row.operands.first() {
             let opening = format!("  {}:", row.command);
             let line = HELP.lines().find(|line| line.starts_with(&opening)).unwrap_or_else(|| panic!("HELP has a flags line for `{}`", row.command));
@@ -219,7 +219,7 @@ fn a_seal_takes_a_summary_and_its_change_by_a_flag() {
 fn the_help_of_a_read_says_what_is_asked_again_by_the_figure_it_goes_by() {
     use skep_client::board::PAUSES;
     let says = format!("is asked again at every request, three times, after {}, {} and {} milliseconds", PAUSES[0].as_millis(), PAUSES[1].as_millis(), PAUSES[2].as_millis());
-    for command in [Command::ListTree, Command::ReadLines, Command::EditText, Command::Diff, Command::Change, Command::Seal] {
+    for command in [Command::ListTree, Command::ReadLines, Command::EditText, Command::Diff, Command::Change, Command::Seal, Command::Judge] {
         let help = help_of(command).split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(PAUSES.len() == 3 && help.contains(&says), "{help}");
     }
@@ -608,6 +608,36 @@ fn the_help_of_import_opens_with_lines_that_can_be_typed() {
     for flags in [&["--dry-run"][..], &["--published", "--git"], &["--continue"], &["--abandon"], &["--private"]] {
         assert!(has(flags), "{flags:?} of {lines:?}");
     }
+}
+
+/// The help of a judgment opens with one sentence and has near its top a whole line for each
+/// of the three words, each of which the command takes; it says that a word is public for
+/// good and waits for a yes, what the same line does again, that the person's needs a
+/// terminal, and tells its two digests apart.
+#[test]
+fn the_help_of_a_judgment_opens_with_a_line_for_each_word() {
+    let Ok(Parsed::HelpOf(help)) = parse(argv(&["judge", "--help"])) else { panic!("its help") };
+    let lines: Vec<(usize, &str)> = help.lines().enumerate().filter_map(|(n, line)| Some((n, line.strip_prefix("      skep ")?))).collect();
+    assert!(help.lines().nth(2).is_some_and(|line| line.starts_with("Say yes or no to a change")) && lines.len() == 4 && lines.iter().all(|(n, _)| *n < 16), "{lines:?}");
+    for ((_, line), word) in lines.iter().zip(["show", "--accept", "--decline", "--ask"]) {
+        let typed = line.replace("<what to alter>", "<why>").replace("<origin>", "http://127.0.0.1:8642");
+        assert!(line.contains(word) && matches!(parse(argv(&typed.split_whitespace().collect::<Vec<&str>>())), Ok(Parsed::CommandLine(_))), "{line}");
+    }
+    let said = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    for words in ["public for good", "waits for your yes to exactly that", "The same line typed again finds the word where it stands, writes nothing and ends 0", "is typed by a person and needs a terminal", "That is another digest than the one of --read", "this build lands nothing"] {
+        assert!(said.contains(words), "`{words}`: {said}");
+    }
+}
+
+/// `judge`'s row (SOURCE-CLIENT-1145): the seal first, the reason once, a digest for each
+/// look, and the yes joined to its own.
+#[test]
+fn a_judgment_takes_its_seal_and_a_digest_for_each_look() {
+    let Parsed::CommandLine(c) = parse(argv(&["judge", "1.0.1.0.70.1", "--accept", "-m", "It works", "--read=ab", "--read", "cd", "--yes=ef"])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.command.verb(), c.operand(), c.value("-m"), c.values("--read"), c.value("--yes"), c.switch("--accept")), (Command::Judge, "judge", Some("1.0.1.0.70.1"), Some("It works"), &["ab".to_string(), "cd".to_string()][..], Some("ef"), true));
+    assert!(refusal(&["judge", "1.0.1.0.70.1", "--accept", "-m", "x", "--yes"]).contains("what you looked at is named by `--read=<digest>`"));
+    assert_eq!(refusal(&["judge", "1.0.1.0.70.1", "-m", "x", "-m", "y"]), "`-m` is given at most once at `judge`");
+    assert_eq!(refusal(&["judge", "1.0.1.0.70.1", "--publish"]), "`--publish` is not a flag of `judge`");
 }
 
 /// A word of git's that is no command is answered by its row, whole.

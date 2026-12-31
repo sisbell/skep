@@ -6,13 +6,14 @@ use skep_client::address::document_of;
 use skep_client::change::foreseen::Foreseen;
 use skep_client::change::sealed::{self, Sealed};
 use skep_client::change::sealing::{edited_since, HandedIn, Since};
+use skep_client::change::standing::Before;
 use skep_client::tree::read::Reader;
 
 use super::super::in_change::{find, In};
 use super::super::reading::{document_text, joined, named, prints, Unread};
 use super::super::talk;
 use super::statement::{behind, folder_of, of_the_folder, waits, STILL};
-use super::Run;
+use super::{judges, Run};
 
 /// How many lines of a file are named by their numbers.
 const LINES: usize = 12;
@@ -83,8 +84,8 @@ fn not_named(why: &str) -> String {
 ///
 /// Where whoever reads the output takes no more of it: the seal stands all the same, and
 /// that is said.
-pub(super) fn handed_in(run: &Run<'_>, within: &In, foreseen: &Foreseen, handed_in: &HandedIn) -> Result<(), Unread> {
-    let HandedIn { seal, edition, at, links, was_found, not_named: unnamed } = handed_in;
+pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &Foreseen, handed_in: &HandedIn) -> Result<(), Unread> {
+    let HandedIn { seal, edition, at, links, linked_in, was_found, not_named: unnamed } = handed_in;
     let mut reader = Reader::new(run.reading.board(), Some(run.token));
     let mut said = vec![format!("The change {} is handed in. Its seal is {seal}, a version of the public page {edition}{}.", run.change, at.map(|at| format!(", published at position {at}")).unwrap_or_default())];
     if *was_found {
@@ -97,7 +98,8 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, foreseen: &Foreseen, handed_
     ));
     if foreseen.prior.is_none() {
         said.push(match links {
-            Some(links) => format!("Everybody finds it from the project {}, by one link. That stands in {links}, a public document with no words that was made to keep your links for this project; later seals use it.", foreseen.tree),
+            Some(links) if linked_in.as_ref().is_some_and(|used| used != links) => format!("Everybody finds it from the project {}, by one link. That stands in {}, the public document that keeps your links for this project. This run made another to keep them, {links}, at the same moment as another run of yours made that one: it has no words, stays public, and is used for nothing.", foreseen.tree, linked_in.as_deref().unwrap_or_default()),
+            Some(links) => format!("Everybody finds it from the project {}, by one link. That stands in {links}, a public document with no words that was made to keep your links for this project; later seals and your words on changes use it.", foreseen.tree),
             None => format!("Everybody finds it from the project {}, by one link in your document of links{}.", foreseen.tree, foreseen.links.as_ref().map(|links| format!(", {links}")).unwrap_or_default()),
         });
     }
@@ -122,7 +124,8 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, foreseen: &Foreseen, handed_
     if run.reading.inside.is_some() {
         said.extend(of_the_folder(run.reading, within, &folder_of(run.reading, foreseen)));
     }
-    said.push(waits(&foreseen.tree, run.account));
+    said.push(waits(&foreseen.tree, run.account, Some(before)));
+    said.push(judges::last_acted(before));
     said.push("This build lands no change. Any other change of the project that lands first leaves this one to be moved to the new state and sealed again.".to_string());
     said.push(STILL.to_string());
     said.push("Nothing was run over it, and the seal says so. This build did not look whether anything of it is signed.".to_string());
@@ -134,7 +137,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, foreseen: &Foreseen, handed_
         "position": at,
         "tree": foreseen.tree,
         "state": within.state(),
-        "document_of_links": links.as_ref().or(foreseen.links.as_ref()),
+        "document_of_links": linked_in.as_ref().or(foreseen.links.as_ref()),
         "document_of_links_made": links.is_some(),
         "was_found": was_found,
         "ended_the_seal": foreseen.prior.as_ref().map(|prior| &prior.version),
@@ -145,6 +148,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, foreseen: &Foreseen, handed_
         "was_run": false,
         "signed": "not_looked_at",
     });
+    let facts = joined(facts, judges::facts(before));
     gives(run, "sealed", seal, &said, facts)
 }
 
@@ -180,7 +184,9 @@ pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: 
         said.extend(behind(run.reading, within, within.later.as_ref().filter(|_| !has_left_out), false));
     }
     let unnamed = if run.c.switch("--dry-run") { None } else { run.names(edition) };
-    said.push(waits(sealed.project().unwrap_or_default(), run.account).replacen("Once it is handed in, the", "The", 1));
+    let before = judges::of_the_seal(run, sealed);
+    said.push(waits(sealed.project().unwrap_or_default(), run.account, before.as_ref()).replacen("Once it is handed in, the", "The", 1));
+    said.extend(before.as_ref().map(judges::last_acted));
     said.push(shows(run, version));
     // No seal takes a change that a move left something out of.
     said.extend((!has_left_out).then(|| further(run)));

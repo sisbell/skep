@@ -87,7 +87,7 @@ impl Settings {
     }
 
     /// Returns the same with all that the run went by, so that they hold in any shell.
-    fn whole(&self) -> Settings {
+    pub fn whole(&self) -> Settings {
         let Besides { board, dir, key, principal, signed_in } = &self.besides;
         Settings {
             board: self.board.clone().or_else(|| board.clone()),

@@ -39,7 +39,7 @@ use super::{clipped, in_change, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::shows_the_data;
 
-mod told;
+pub(super) mod told;
 mod unsealed;
 
 /// How the line is typed.
@@ -195,7 +195,7 @@ const COLUMNS: usize = 70;
 ///
 /// It is broken here and not by the terminal, which would begin the next one with their
 /// words and nothing ahead of them.
-fn theirs(words: &[u8]) -> Vec<String> {
+pub(super) fn theirs(words: &[u8]) -> Vec<String> {
     let text = words.strip_suffix(b"\n").unwrap_or(words);
     let line = |line: &[u8]| pieces(&inert(line).0).into_iter().enumerate().map(|(k, own)| format!("  {} {own}", if k == 0 { '|' } else { ':' }).trim_end().to_string()).collect::<Vec<_>>();
     text.split(|byte| *byte == b'\n').flat_map(line).collect()

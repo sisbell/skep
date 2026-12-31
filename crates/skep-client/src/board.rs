@@ -1322,6 +1322,29 @@ impl Board {
         Ok(Health { body, raw: resp.body })
     }
 
+    /// Asks whether the board refuses to take back a published link of the type `ty`, by
+    /// `GET /kept` (wire.md §The other endpoints): so whether one stays for good there.
+    ///
+    /// The inner error is why it is not known to: another answer than a plain yes to this
+    /// very type, or that this board has no such route, as one of an older build. A row for
+    /// the type in the board's vocabulary is no answer.
+    ///
+    /// # Errors
+    ///
+    /// [`Halt::Dial`] where no answer came.
+    pub fn keeps_in_public(&self, ty: &str) -> Result<Result<(), String>, Halt> {
+        let resp = self.exchange(&Request::get(format!("/kept?type={ty}")))?;
+        let body: Value = serde_json::from_slice(&resp.body).unwrap_or(Value::Null);
+        if resp.status != 200 {
+            return Ok(Err(format!("asked whether it does, it answered {} `{}`", resp.status, crate::sheet::shown(body["error"].as_str().unwrap_or(UNNAMED).chars().take(64).collect::<String>().as_bytes()))));
+        }
+        Ok(match (&body["kept_in_public"], body["type"].as_str()) {
+            (Value::Bool(true), Some(of)) if of == ty => Ok(()),
+            (Value::Bool(false), Some(of)) if of == ty => Err("it says itself that whoever wrote one can take it back".to_string()),
+            _ => Err("asked whether it does, it gave an answer that says neither".to_string()),
+        })
+    }
+
     /// Reads `GET /challenge?principal=n` (wire.md §Sessions).
     ///
     /// The nonce, the principal and `ttl_ms` are read off the body.

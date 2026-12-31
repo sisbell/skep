@@ -1,7 +1,8 @@
 //! Whose word counts on a change, by `skep_client::change::whose`, and which judgment
 //! of an account holds, by `skep_client::change::judged`: over judgments, a record of
 //! the judges and landings that are written by hand on the running board, since no
-//! build writes any of them yet.
+//! build lands a change yet; and what a further seal goes by
+//! (`skep_client::change::standing::before`).
 
 use skep_client::board::frames::{T_ACCEPTED, T_ASKED, T_DECLINED, T_JUDGMENT, T_SEALED_FOR};
 use skep_client::change::judged::{holding, Holding, Met, NotTold, Of, Signed, Verdict};
@@ -119,6 +120,34 @@ fn of_an_accounts_judgments_the_one_holds_that_nothing_corrects() {
     let (_, other_seal) = rig.file("another\n");
     let parent = judges(&reason, &[&other_seal], T_JUDGMENT);
     assert_eq!(holding(&reader, &of(&other_seal, ACCOUNT)), Err(NotTold::Unknown { link: parent, met: Met::Kind(T_JUDGMENT.to_string()) }));
+}
+
+/// An edit of somebody's judgment (`edit_link`) makes one more link, under the account of
+/// whoever edits, and names words where the judgment names a seal. So it is no word of the
+/// editor's on the change, and it leaves the judgment that it was made of as it is.
+#[test]
+fn an_edit_of_a_judgment_gives_no_word_of_the_editors() {
+    let rig = Rig::new();
+    let editor = an_agent_of(&rig);
+    let (edition, seal) = rig.file("what was sealed\n");
+    let (home, own_home) = (rig.document(), editor.document());
+    let reason = why(&rig, "It works.\n");
+    let yes = rig.names(&home, std::slice::from_ref(&reason), &[&seal], T_ACCEPTED, None);
+    let sealed = words(&edition, 1, 4);
+    let end = |of: &StoredIspan| frames::spans_end(&[frames::end_span(&format!("{}.{}", of.chain, of.first), of.width)]);
+    let frame = json!({"op": "edit_link", "original": yes, "d_s": own_home, "d_a": own_home, "successor": {"from": end(&reason), "to": end(&sealed), "ty": frames::addrs_end(&[T_ACCEPTED])}});
+    let (from, to, ty) = ([stored(&reason)], [stored(&sealed)], [unit_span(&addr(T_ACCEPTED))]);
+    let body = skep_identity::entry_body_edit_link(LinkSlots { from: EntrySlot(&from), to: EntrySlot(&to), ty: EntrySlot(&ty) }, &unit_span(&addr(&yes)));
+    let term = rig.board.board_term().expect("the term").expect("H.1 stands");
+    let alg = Signer::public_key(&editor.signer).alg();
+    let bytes = entry_frame(alg, term, &addr(&editor.account), DocTerm::Pair { d_s: &addr(&own_home), d_a: &addr(&own_home) }, &body);
+    let mut signed = frame;
+    signed["attest"] = json!({"alg": alg, "sig": sig_hex(&Signer::sign(&editor.signer, &bytes))});
+    let Ok(Answer::Document(answer)) = editor.session.op(&signed) else { panic!("no answer") };
+    let made = answer["successor"].as_str().unwrap_or_else(|| panic!("{answer}"));
+    assert_eq!(rig.link(made).ty[0].start, T_ACCEPTED, "the edit stands, typed as a judgment");
+    assert_eq!(told(&rig, &of(&seal, &editor.account)), None);
+    assert_eq!(told(&rig, &of(&seal, ACCOUNT)).map(|holding| holding.judgment.link), Some(yes));
 }
 
 /// The person's decline of a seal is corrected by their judgment of a later seal of the
@@ -393,4 +422,35 @@ fn a_record_that_is_not_read_whole_names_nobody() {
     let symlink = project.rig.name(meta::symlink(&project.tree, &[names.at(PATH)], &[names.at(PATH)], None));
     project.state(Some(statement::ACT_COMMIT), &[&symlink], &[]);
     assert!(matches!(met(&project), Unread::NoFile(_)));
+}
+
+/// By a record that landed a further seal names whose yes would count and when a judge last
+/// gave a word, on whatever change; a judge's no holds on the newest seal alone, and one of
+/// an account that the record does not name holds nowhere.
+#[test]
+fn what_a_further_seal_goes_by_where_the_project_names_judges() {
+    use skep_client::change::standing::before;
+    let person = Rig::new();
+    let judge = an_agent_of(&person);
+    let mut project = Judged::new(person);
+    let record = project.holds(&naming(&[&judge.account, JUDGE]));
+    let path = project.path.clone();
+    let links_home = project.rig.document();
+    let (_, seal) = project.rig.file("a change of the record\n");
+    project.rig.names(&links_home, &[why(&project.rig, "Yes.\n")], &[&seal], T_ACCEPTED, None);
+    let state = project.state(Some(statement::ACT_LANDING), &[&record, &path], &[&seal]);
+    let read = || {
+        let mut reader = Reader::new(project.rig.board, None);
+        let found = reader.at_address(&state).expect("the state");
+        before(project.rig.board, &mut reader, &found, &Change { maker: ACCOUNT.to_string(), ..Change::default() }, None).expect("what a seal goes by")
+    };
+    let first = read();
+    let counts: Vec<bool> = first.judges.expect("judges").iter().map(|word| matches!(word.yes, Yes::Counts { .. })).collect();
+    assert_eq!((counts, first.last_acted), (vec![true, true], None));
+    let (_, other) = project.rig.file("another change\n");
+    let home = judge.document();
+    let reason = why(&judge, "Not this one.\n");
+    let link = judge.names(&home, &[reason], &[&other], T_DECLINED, None);
+    let acted = read().last_acted.expect("a judge has acted");
+    assert_eq!((acted.by.as_str(), Some(acted.at)), (judge.account.as_str(), project.rig.link(&link).at));
 }

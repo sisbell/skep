@@ -38,7 +38,7 @@
 //! **Where no answer says what became of a write** it is looked for ([`made_by`]), and
 //! where the look finds nothing the act ends as not known ([`Stopped::may_stand`]). A
 //! board that has halted answers `poisoned`, and what it was sent can stand all the same
-//! once it is started again; so that is no refusal here ([`halted`]).
+//! once it is started again; so that is no refusal here.
 
 use skep_identity::{entry_body_empty, ContentFreeOp};
 
@@ -89,6 +89,9 @@ pub struct HandedIn {
     /// The document of links that this run made; `None` where one stood, or none was
     /// needed.
     pub links: Option<String>,
+    /// The document of links that the link to it stands in, where this seal is the first:
+    /// another run can have made one at the same moment as this.
+    pub linked_in: Option<String>,
     /// Whether no answer to the publication came, and the seal was found by a look.
     pub was_found: bool,
     /// Why the change's document does not name the edition, where that is so.
@@ -108,6 +111,11 @@ pub enum Step {
     LeadingToLinks,
     /// As the seal was published.
     Seal,
+    /// As the private draft for the words was made, which an account that only judges has
+    /// none of yet.
+    Staging,
+    /// As a word on a seal was published.
+    Word,
 }
 
 /// Why a change was not handed in, or why that is not known.
@@ -252,7 +260,17 @@ impl Run<'_, '_> {
 
         self.step = Step::Links;
         // A later seal's edition is linked to since the first (CHANGE-SETS-1273).
-        let links = if foreseen.prior.is_none() { Some(self.document_of_links(ready)?) } else { None };
+        let links = if foreseen.prior.is_none() {
+            let made = links_made(by, self.reader, &foreseen.tree, &|| self.still(ready));
+            let made = made.map_err(|stopped| {
+                (self.step, self.links) = (stopped.step, stopped.links);
+                stopped.why
+            })?;
+            self.links = made.made;
+            Some(made.document)
+        } else {
+            None
+        };
 
         self.step = Step::Seal;
         self.still(ready)?;
@@ -264,7 +282,7 @@ impl Run<'_, '_> {
         let also: Vec<&str> = others.iter().map(String::as_str).collect();
         let onto = match (&foreseen.prior, &links) {
             (Some(prior), _) => Onto::InPlaceOf { document: &prior.edition, member: &prior.version, extent: prior.extent },
-            (None, links) => Onto::New(Rides { home: links.as_deref().unwrap_or_default(), from: LeadsFrom::Document, to: &foreseen.tree, ty: T_FOR_TREE }),
+            (None, links) => Onto::New(Rides { home: links.as_deref().unwrap_or_default(), from: LeadsFrom::Document, to: &[&foreseen.tree], ty: T_FOR_TREE }),
         };
         let publication = Publication { account: by.account, onto, judged: &judged, words: &words, draft: &foreseen.staging, also: &also, places: &[], keep_base: true, id: &id() };
         let frame = publication.signed(by.board, Some(by.signer))?;
@@ -283,7 +301,7 @@ impl Run<'_, '_> {
         };
         let edition = document_of(&seal).unwrap_or_default();
         let not_named = names_the_edition(by, self.reader, self.kept.address(), &edition).err();
-        Ok(HandedIn { seal, edition, at, links: self.links.clone(), was_found, not_named })
+        Ok(HandedIn { seal, edition, at, links: self.links.clone(), linked_in: links, was_found, not_named })
     }
 
     /// Asks that what the owner let pass stands so still (PUB-3014).
@@ -315,31 +333,50 @@ impl Run<'_, '_> {
             else_ => else_,
         })
     }
+}
 
-    /// Returns the account's document of links for the project, made where there is none.
-    fn document_of_links(&mut self, ready: &Ready) -> Result<String, Why> {
-        let (By { board, token, account, signer }, tree) = (*self.by, &self.foreseen.tree);
-        if let Some(links) = document_of_links(self.reader, account, tree)? {
-            return Ok(links);
-        }
-        self.still(ready)?;
-        let frame = frames::create_document(account, true, Some(&id()));
-        let frame = attested(board, Some(signer), account, frame, account, &entry_body_empty(ContentFreeOp::CreateNewDocument))?;
-        let answer = write(board, token, &frame).map_err(Why::Unwritten)?;
-        let document = acked_addr(&answer).map(str::to_string).ok_or_else(|| Why::Unwritten(Unwritten::Unknown("its answer names no address".to_string())))?;
-        self.links = Some(document.clone());
-        self.step = Step::LeadingToLinks;
-        let link = reads_with(tree, &document);
-        let frame = attested(board, Some(signer), account, link.frame, &document, &link.body)?;
-        match write(board, token, &frame).map_err(Why::Unwritten) {
-            Ok(_) => Ok(document),
-            // It is looked for: where it stands the run goes on.
-            Err(why @ Why::Unwritten(Unwritten::Unknown(_))) => match document_of_links(self.reader, account, tree) {
-                Ok(Some(found)) => Ok(found),
-                _ => Err(why),
-            },
-            Err(why) => Err(why),
-        }
+/// The document of links that a run goes by.
+pub(super) struct Links {
+    /// The document that its link is to be homed in.
+    pub(super) document: String,
+    /// The one that this run made, where it made one.
+    pub(super) made: Option<String>,
+}
+
+/// Finds the document of links of `by` for the project `tree`, made where there is none
+/// (CHANGE-SETS-1281). `still` asks, ahead of each public write, whether what the owner lets
+/// pass stands so.
+///
+/// Where another run made one at the same moment, the one at the lowest address is used:
+/// each later link of either goes there.
+///
+/// # Errors
+///
+/// [`Stopped`], at [`Step::Links`] or [`Step::LeadingToLinks`].
+pub(super) fn links_made(by: &By<'_>, reader: &Reader<'_>, tree: &str, still: &dyn Fn() -> Result<(), Why>) -> Result<Links, Stopped> {
+    let By { board, token, account, signer } = *by;
+    let at_first = |why| Stopped { why, step: Step::Links, links: None };
+    if let Some(document) = document_of_links(reader, account, tree).map_err(|refusal| at_first(refusal.into()))? {
+        return Ok(Links { document, made: None });
+    }
+    still().map_err(at_first)?;
+    let frame = frames::create_document(account, true, Some(&id()));
+    let frame = attested(board, Some(signer), account, frame, account, &entry_body_empty(ContentFreeOp::CreateNewDocument)).map_err(|not| at_first(not.into()))?;
+    let answer = write(board, token, &frame).map_err(|unwritten| at_first(Why::Unwritten(unwritten)))?;
+    let own = acked_addr(&answer).map(str::to_string).ok_or_else(|| at_first(Why::Unwritten(Unwritten::Unknown("its answer names no address".to_string()))))?;
+    let behind = |why| Stopped { why, step: Step::LeadingToLinks, links: Some(own.clone()) };
+    let link = reads_with(tree, &own);
+    let frame = attested(board, Some(signer), account, link.frame, &own, &link.body).map_err(|not| behind(not.into()))?;
+    let wrote = write(board, token, &frame).map_err(Why::Unwritten);
+    // It is looked for: where it stands though no answer said so the run goes on.
+    let found = match &wrote {
+        Ok(_) | Err(Why::Unwritten(Unwritten::Unknown(_))) => document_of_links(reader, account, tree).ok().flatten(),
+        Err(_) => None,
+    };
+    match (wrote, found) {
+        (_, Some(document)) => Ok(Links { document, made: Some(own) }),
+        (Ok(_), None) => Ok(Links { document: own.clone(), made: Some(own) }),
+        (Err(why), None) => Err(behind(why)),
     }
 }
 

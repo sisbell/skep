@@ -52,7 +52,7 @@ use skep_client::tree::typed::Settings;
 
 use super::export::{same_board, spelled};
 use super::import::Asking;
-use super::settled::{told_apart, Settled};
+use super::settled::{told_apart, NamedBy, Settled};
 use super::{clipped, data_verbatim, dialer, end_of, sent, store_of, talk, End, Stop};
 use crate::args::{Command, CommandLine, Usage, TREE_VARIABLE};
 
@@ -68,11 +68,14 @@ pub(super) struct Unread {
     before: Vec<String>,
     /// Whether the answer is printed already: a part of what was asked.
     printed: bool,
+    /// Of a command whose outcome is one of six words: the line itself, where one was read
+    /// whole ([`Unread::in_six_words`]).
+    six_words: Option<Option<String>>,
 }
 
 impl From<Stop> for Unread {
     fn from(stop: Stop) -> Unread {
-        Unread { stop: Box::new(stop), facts: json!({}), before: Vec::new(), printed: false }
+        Unread { stop: Box::new(stop), facts: json!({}), before: Vec::new(), printed: false, six_words: None }
     }
 }
 
@@ -140,6 +143,36 @@ impl Unread {
         Unread { before: before.to_vec(), ..self }
     }
 
+    /// Returns the same as an act ends that says its outcome in one of six words
+    /// (SOURCE-CLIENT-1279), `again` the line itself where one was read whole: it is what
+    /// comes next where the act was stopped, or where it is not known whether it was done,
+    /// and the same line finishes it or finds it
+    /// (SOURCE-CLIENT-1280, SOURCE-CLIENT-1281). Which word it is [`ended`] says.
+    pub(super) fn in_six_words(mut self, again: Option<&str>) -> Unread {
+        self.six_words.get_or_insert_with(|| again.map(str::to_string));
+        self
+    }
+
+    /// Returns whether the line itself was wrong.
+    pub(super) fn is_usage(&self) -> bool {
+        matches!(&*self.stop, Stop::Usage(_))
+    }
+
+    /// Returns what the run stopped at.
+    pub(super) fn stop(self) -> Stop {
+        *self.stop
+    }
+
+    /// Returns why, in one line.
+    pub(super) fn in_a_line(&self) -> String {
+        let told = match &*self.stop {
+            Stop::Usage(usage) => usage.to_string(),
+            Stop::Halt(halt) => halt.to_string(),
+            Stop::Ended { said, .. } | Stop::NotKnown(said) => said.clone(),
+        };
+        told.lines().map(str::trim).collect::<Vec<_>>().join(" ")
+    }
+
     /// Returns the same with `facts` beside it.
     pub(super) fn knowing(self, facts: Value) -> Unread {
         Unread { facts: joined(self.facts, facts), ..self }
@@ -160,7 +193,7 @@ pub(super) fn joined(one: Value, other: Value) -> Value {
 /// Once the run has written, or may have, `outcome` is `stopped` or `unknown`, as its
 /// exit is 3 ([`end_of`]), and a finer word that the command has of it is the `ending`.
 pub(super) fn ended(c: &CommandLine, came: Result<(), Unread>) -> Result<(), Stop> {
-    let Err(Unread { stop, facts, before, printed }) = came else { return Ok(()) };
+    let Err(Unread { stop, facts, before, printed, six_words }) = came else { return Ok(()) };
     if c.switch("--json") && !printed {
         let word = match &*stop {
             Stop::Usage(_) => "usage",
@@ -168,21 +201,37 @@ pub(super) fn ended(c: &CommandLine, came: Result<(), Unread>) -> Result<(), Sto
             Stop::Ended { code: 4, .. } | Stop::NotKnown(_) => "no_answer",
             Stop::Ended { .. } => "refused",
         };
+        let is_the_boards = matches!(&*stop, Stop::Ended { code: 1, .. });
         let End { said, code, outcome } = end_of(*stop, sent());
-        // An edit and a comparison have an outcome of their own.
+        let all = json!({"said": before.iter().map(String::as_str).chain(said.lines().map(str::trim)).collect::<Vec<&str>>()});
         let own = facts["outcome"].as_str();
-        let (outcome, ending) = match outcome {
-            "refused" => (own.unwrap_or(word), word),
-            "stopped" if code == 4 => (own.unwrap_or(word), word),
+        let how = match (six_words, outcome) {
+            (Some(again), outcome) => of_six_words(&facts, outcome, if is_the_boards { "refused_by_the_board" } else { word }, again.as_deref()),
+            // An edit and a comparison have an outcome of their own.
+            (None, "refused") => json!({"outcome": own.unwrap_or(word), "ending": word}),
+            (None, "stopped") if code == 4 => json!({"outcome": own.unwrap_or(word), "ending": word}),
             // Its own word says how to go on, as `restated` does.
-            "stopped" => (own.filter(|own| *own != "refused").unwrap_or(outcome), word),
-            outcome => (outcome, own.unwrap_or(word)),
+            (None, "stopped") => json!({"outcome": own.filter(|own| *own != "refused").unwrap_or(outcome), "ending": word}),
+            (None, outcome) => json!({"outcome": outcome, "ending": own.unwrap_or(word)}),
         };
-        let own = json!({"outcome": outcome, "ending": ending, "said": before.iter().map(String::as_str).chain(said.lines().map(str::trim)).collect::<Vec<&str>>()});
-        prints(&document_text(&joined(facts, own)))?;
+        prints(&document_text(&joined(facts, joined(how, all))))?;
         return Err(Stop::Ended { said, code });
     }
     Err(*stop)
+}
+
+/// Returns how a command ends whose outcome is one of six words: `outcome` is that of
+/// [`end_of`], and `word` the finer one where the facts have none. What comes next is the
+/// line itself, `again`, where it finishes what was stopped, or finds what was done.
+fn of_six_words(facts: &Value, outcome: &str, word: &str, again: Option<&str>) -> Value {
+    let outcome = match outcome {
+        "refused" if facts["is"] == "busy" => "stopped",
+        "refused" => facts["outcome"].as_str().unwrap_or(outcome),
+        outcome => outcome,
+    };
+    let ending = facts["ends"].as_str().or(facts["is"].as_str()).unwrap_or(word);
+    let next = again.filter(|_| ["stopped", "unknown"].contains(&outcome)).map(|again| json!({"command": again, "same": true}));
+    json!({"outcome": outcome, "ending": ending, "next": next})
 }
 
 /// Prints an answer on stdout, whole.
@@ -295,8 +344,10 @@ pub(super) struct Reading {
     pub(super) inside: Option<Inside>,
     /// Whether the line is typed in the folder of any project.
     pub(super) in_a_folder: bool,
+    /// What names the principal that the line goes by.
+    pub(super) named_by: NamedBy,
     /// Why the board is asked as a guest, where it is.
-    guest: Option<String>,
+    pub(super) guest: Option<String>,
     /// What was said of these settings as they were read, for the document to
     /// have too.
     pub(super) said: Vec<String>,
@@ -381,7 +432,7 @@ impl Reading {
         more.extend(guest.iter().filter(|why| *why != NO_KEY).map(|why| format!("The board is asked as a guest: {why}.")));
         more.iter().for_each(talk);
         said.extend(more);
-        Ok(Reading { asking, settings, tree, inside, in_a_folder, guest, said, undone })
+        Ok(Reading { asking, settings, tree, inside, in_a_folder, named_by: settled.named_by, guest, said, undone })
     }
 
     /// Returns the project that the line is on.

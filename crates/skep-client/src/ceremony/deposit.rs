@@ -685,6 +685,27 @@ mod tests {
         Deposit { home: HOME, subject: "1.0.1", kind: DepositKind::Retire(vec![Fingerprint::parse_hex(&"ab".repeat(32)).unwrap()]), hand: None, id }
     }
 
+    /// A record under a wrong signature is never deposited.
+    ///
+    /// The hand's blob is spoiled in either half as a faulty machine would
+    /// have it. The deposit stops at the signing: the board has been asked
+    /// for `H.1` and for the home's owner, and no `insert` goes out
+    /// (SIGNED-OPS-1845).
+    #[test]
+    fn a_record_under_a_wrong_signature_is_never_sent() {
+        for at in [0, 3372] {
+            let hand = crate::sign::signer_from_seed(&[31; 32]).spoiled_at(at);
+            let fake = Fake::new(|req| match fake::frame(req)["op"].as_str() {
+                Some("retrieve_v") => fake::json(200, delivery(&json!({"chain": "07".repeat(32), "position": 12, "type": "skep-head"}).to_string())),
+                Some("effective_owner") => fake::json(200, json!({"as_of": 9, "prefix": "1.0.1", "principal": 1, "resp": "effective_owner"})),
+                other => panic!("the board is sent {other:?} under a wrong signature"),
+            });
+            let said = fake::stopped_wrong(|| deposit(&fake::board(&fake), &token(), &Deposit { hand: Some(&hand), ..retirement("d") }));
+            assert!(said.contains("nothing was sent under it"), "{said}");
+            assert_eq!(fake.log(), ["POST /op retrieve_v", "POST /op effective_owner"]);
+        }
+    }
+
     /// Returns a board answering the read-back's reads.
     ///
     /// It answers the span set at `extent`, the `image` with `ispans`,

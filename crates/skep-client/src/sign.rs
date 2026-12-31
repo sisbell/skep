@@ -49,6 +49,12 @@ pub trait Signer: Send + Sync {
 
     /// Returns the kind's blob over `payload`, bytes the library framed.
     ///
+    /// The blob has been verified under [`Signer::public_key`] before it is
+    /// answered, and one that fails is answered to nobody: the program stops
+    /// (SIGNED-OPS-1845). `HybridSigner` does so itself, so a rung that holds
+    /// one and forwards to it does; a rung that makes a blob any other way
+    /// owes the same check. A caller of this method checks nothing.
+    ///
     /// The blob is the post-quantum signature then the Ed25519 signature,
     /// 3,373 bytes at tag 1; the payload is framed by AUTH-6.4's layouts or
     /// by the entry frame, at the entry grade or the record grade.

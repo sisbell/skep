@@ -418,6 +418,25 @@ mod tests {
         assert_eq!(log.iter().filter(|l| *l == "POST /session").count(), 2, "{log:?}");
     }
 
+    /// A wrong signature opens no session: the board is sent nothing under it.
+    ///
+    /// The signer's blob is spoiled in either half as a faulty machine would
+    /// have it. The handshake stops at the signing, after its one challenge:
+    /// no `POST /session` goes out, and no second challenge is signed
+    /// (SIGNED-OPS-1845).
+    #[test]
+    fn a_wrong_signature_signs_nobody_in_and_is_never_sent() {
+        for at in [0, 3372] {
+            let signer = signer().spoiled_at(at);
+            let fake = signing_in(&signer, vec![], Value::Null);
+            let said = fake::stopped_wrong(|| handshake(&fake::board(&fake), Scope::Content, &signer, 1, Site::Session).map(|_| ()));
+            assert!(said.contains("nothing was sent under it"), "{said}");
+            let log = fake.log();
+            assert_eq!(log.iter().filter(|l| l.starts_with("GET /challenge")).count(), 1, "{log:?}");
+            assert!(!log.iter().any(|l| l == "POST /session"), "{log:?}");
+        }
+    }
+
     /// AUTH-5.25's terminal busy arm: a second `401` in a row is transient.
     ///
     /// It follows a pre-check that passed — "try again", the rule's own act —

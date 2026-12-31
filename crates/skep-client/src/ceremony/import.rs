@@ -427,15 +427,17 @@ pub fn import_anchor(person: &mut dyn Person, cx: &ImportContext<'_>) -> Result<
         }
         KeyDiagnosis::Enrolled { anchor: true } => {}
     }
-    // The client-local sign/verify against the key `key_set` publishes.
+    // The key `key_set` publishes is this one, and it signs: the client-local
+    // sign/verify, which stops where the signature is wrong.
     let published = &cx.set.enrolled(&fp).expect("the diagnosis above found it enrolled").key;
-    if published != Signer::public_key(&signer) || !local_verify(&signer) {
+    if published != Signer::public_key(&signer) {
         return Err(Halt::face(
             "this paper's key does not sign as the key the board publishes",
             "AUTH-5.54 step 5's client-local sign-and-verify failed against `key_set`'s `key` for this fingerprint",
             "this is not the key this paper names — re-scan",
         ));
     }
+    local_verify(&signer);
     say(person, "AUTH-5.39", format!("anchor {} ({}) imported: fingerprint first, then the set, then the local verify — all pass", fp, label.as_deref().map(render_inert).unwrap_or_else(|| "(no label)".into())));
     // The other paper, where the set holds a second enrolled anchor.
     let others: Vec<String> = cx.set.enrolled.iter().filter(|e| e.anchor && e.fingerprint != fp).map(|e| format!("{} ({})", e.fingerprint, cx.records.label_of(&e.fingerprint).map(|l| render_inert(&l)).unwrap_or_default())).collect();

@@ -11,8 +11,10 @@
 //! holds it ([`Ed25519SigningKey`]), the one door another crate's suite has
 //! to `ed25519-dalek`'s key type. Beside the private fields they read, in the
 //! signer's file:
-//! [`HybridSigner::ed25519_signing_key`](crate::HybridSigner::ed25519_signing_key)
-//! and [`HybridSigner::sign_with_rng`](crate::HybridSigner::sign_with_rng).
+//! [`HybridSigner::ed25519_signing_key`](crate::HybridSigner::ed25519_signing_key),
+//! [`HybridSigner::sign_with_rng`](crate::HybridSigner::sign_with_rng) and
+//! [`HybridSigner::spoiled_at`](crate::HybridSigner::spoiled_at), whose every
+//! blob is wrong before the check.
 //! And the KDF and its answer, re-exported at the crate root:
 //! [`derive_half_seeds`](crate::derive_half_seeds), answering
 //! [`HalfSeeds`](crate::HalfSeeds).

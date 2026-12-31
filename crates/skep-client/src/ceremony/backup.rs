@@ -956,13 +956,12 @@ fn export(person: &mut dyn Person, opts: &BackupOptions, slots: &[Slot], filing:
 ///
 /// # Errors
 ///
-/// [`export_pair`]'s halts; an abandoned re-type or offer; and a typed seed
-/// that derives the key but does not sign.
+/// [`export_pair`]'s halts; and an abandoned re-type or offer.
 ///
 /// # Panics
 ///
-/// Panics if an exported anchor has no file; [`export`] gives each one a
-/// file, so the `expect` never fires.
+/// As [`local_verify`] does; and if an exported anchor has no file, which
+/// [`export`] gives each one, so that `expect` never fires.
 #[allow(clippy::too_many_arguments)]
 fn run_once(
     person: &mut dyn Person,
@@ -1131,8 +1130,11 @@ fn registration_keep_line(noun: &str, board_carries_on: bool) -> String {
 ///
 /// # Errors
 ///
-/// An abandoned re-type halts, and a typed seed that derives the right key
-/// and still does not sign is this client's fault.
+/// An abandoned re-type halts.
+///
+/// # Panics
+///
+/// As [`local_verify`] does.
 fn retype_from_print(person: &mut dyn Person, label: &Label, named: &str, fp: &Fingerprint) -> Result<Option<HybridSigner>, Halt> {
     loop {
         let typed = person
@@ -1145,9 +1147,7 @@ fn retype_from_print(person: &mut dyn Person, label: &Label, named: &str, fp: &F
             Retyped::Typed { seed_hex, fingerprint_prefix } => {
                 if let Some(signer) = Seed::from_hex(seed_hex.trim()).map(|seed| crate::sign::signer_from_seed(seed.bytes())) {
                     if Signer::fingerprint(&signer) == *fp && typed_prefix_matches(&fingerprint_prefix, fp) {
-                        if !local_verify(&signer) {
-                            return Err(Halt::face("the typed seed derives the right key and still does not sign", "the client-local sign-and-verify failed", "this is this client's fault"));
-                        }
+                        local_verify(&signer);
                         return Ok(Some(signer));
                     }
                 }
@@ -1168,7 +1168,8 @@ fn read_back_from_file(path: &Path, public: &PublicKey, fp: &Fingerprint) -> Opt
         return None;
     }
     let signer = file.signer();
-    local_verify(&signer).then_some(signer)
+    local_verify(&signer);
+    Some(signer)
 }
 
 /// Re-imports one exported anchor from its own artifact.
@@ -1183,8 +1184,11 @@ fn read_back_from_file(path: &Path, public: &PublicKey, fp: &Fingerprint) -> Opt
 ///
 /// # Errors
 ///
-/// An abandoned re-type halts, and a typed seed that derives the right key
-/// and still does not sign is this client's fault.
+/// An abandoned re-type halts.
+///
+/// # Panics
+///
+/// As [`local_verify`] does.
 pub fn reimport_anchor(person: &mut dyn Person, artifact: &AnchorArtifact, paper: bool, i: usize) -> Result<Option<HybridSigner>, Halt> {
     if paper {
         let named = Slot { pair: Pair::Only, sheet: i.min(1) }.named();
@@ -1196,12 +1200,18 @@ pub fn reimport_anchor(person: &mut dyn Person, artifact: &AnchorArtifact, paper
     Ok(read_back_from_file(path, &artifact.public, &artifact.fingerprint))
 }
 
-/// Returns whether `signer` signs and verifies — step 5's client-local check.
+/// Signs once by `signer` — step 5's client-local sign-and-verify.
 ///
-/// It is checked against the pubkey about to be enrolled — no daemon
-/// machinery.
-pub fn local_verify(signer: &HybridSigner) -> bool {
-    let msg = b"skep backup moment: client-local verify";
-    let blob = HybridSigner::sign(signer, msg);
-    skep_signature::verify(Signer::tag(signer), HybridSigner::public_key(signer), msg, &blob).is_ok()
+/// The verify is the signer's own: it checks each signature it makes against
+/// the pubkey about to be enrolled before it answers it (SIGNED-OPS-1845), so
+/// a return is the proof that the key signs. No daemon machinery, and the
+/// signature is kept nowhere.
+///
+/// # Panics
+///
+/// Panics where the signature is wrong, as every act that signs does
+/// (`HybridSigner::sign`): the machine is at fault and not the paper, so the
+/// walk stops and asks for no other print.
+pub fn local_verify(signer: &HybridSigner) {
+    let _ = HybridSigner::sign(signer, b"skep backup moment: client-local verify");
 }

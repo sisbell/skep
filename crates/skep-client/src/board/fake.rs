@@ -143,3 +143,13 @@ pub(crate) fn frame(req: &Request) -> Value {
         body
     }
 }
+
+/// What `act` said as it stopped at a wrong signature.
+///
+/// # Panics
+///
+/// Panics where `act` did not stop, or stopped with no literal message.
+pub(crate) fn stopped_wrong<T: std::fmt::Debug>(act: impl FnOnce() -> T) -> &'static str {
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(act)).expect_err("a wrong signature stops the act");
+    stopped.downcast_ref::<&'static str>().expect("the signer's own message, a literal")
+}

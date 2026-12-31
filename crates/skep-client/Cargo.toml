@@ -224,7 +224,9 @@ tempfile.workspace = true
 # to: the wall's moves with the machine's other work.
 rustix = { version = "1", features = ["time"] }
 # The suite signs attests of its own to judge against the reader's verifier.
-skep-signature = { path = "../skep-signature", features = ["sign"] }
+# `test-hooks` beside the signer: a signer whose every blob is wrong, which
+# shows that no act of this crate sends anything under one.
+skep-signature = { path = "../skep-signature", features = ["test-hooks"] }
 # The namespace's own principal-depth bound, which `ceremony::enumerate`
 # reproduces and never links: its suite holds the two equal, as `origin`'s
 # vector set holds the daemon's grammar (P5). Already in the graph through

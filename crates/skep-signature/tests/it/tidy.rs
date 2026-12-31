@@ -1,6 +1,7 @@
 //! The crate's outer boundary, which the compiler holds none of: AUTH-2.2's
 //! "the one crate that links the signature libraries", read off the
-//! workspace's resolved graph; the verify-only build a daemon links
+//! workspace's resolved graph; the one way a signature leaves the crate,
+//! behind its check, read off the source; the verify-only build a daemon links
 //! (AUTH-2.89, I1: "skepd's source has no signing capability"), read off
 //! this crate's manifest; every crate a verify runs, read off the lock at
 //! the version it is held at; and the test hooks, as the one list
@@ -10,38 +11,100 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// THE ONE CRATE THAT LINKS `ed25519-dalek`, read off the workspace's
-/// resolved graph: every package `Cargo.lock` lists as depending on it —
+/// THE ONE CRATE THAT LINKS WHAT MAKES A SIGNATURE, read off the workspace's
+/// resolved graph: every package `Cargo.lock` lists as depending on
+/// `ed25519-dalek`, `ml-dsa`, `fn-dsa` or the tests' `fips204` —
 /// dev-dependencies included, since the lock does not tell them apart —
-/// is this crate and no other. Other crates' suites reach Ed25519 through
+/// is this crate and no other. So no crate makes a signature by itself, past
+/// the signer's check. Other crates' suites reach Ed25519 through
 /// this crate's hooks instead (`src/hooks.rs` names them), so a manifest that
-/// names the library again lands in the lock and fails here, the way
+/// names a library again lands in the lock and fails here, the way
 /// `cargo tree -i ed25519-dalek --workspace` would show it.
 #[test]
-fn ed25519_dalek_is_linked_by_this_crate_alone() {
+fn the_signature_libraries_are_linked_by_this_crate_alone() {
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
         .expect("the workspace's Cargo.lock");
-    let names_dalek = |line: &str| {
-        // A dependency entry is `"name"` or `"name version"` when more
-        // than one version of it is resolved.
-        let entry = line.trim().trim_end_matches(',').trim_matches('"');
-        entry == "ed25519-dalek" || entry.starts_with("ed25519-dalek ")
-    };
-    let dependents: Vec<&str> = lock
-        .split("[[package]]")
-        .skip(1)
-        .filter(|package| package.lines().any(names_dalek))
-        .map(|package| {
-            package
-                .lines()
-                .find_map(|line| line.strip_prefix("name = \"")?.strip_suffix('"'))
-                .expect("every package in the lock has a name")
-        })
-        .collect();
+    for library in ["ed25519-dalek", "ml-dsa", "fn-dsa", "fips204"] {
+        let names_it = |line: &str| {
+            // A dependency entry is `"name"` or `"name version"` when more
+            // than one version of it is resolved.
+            let entry = line.trim().trim_end_matches(',').trim_matches('"');
+            entry.split(' ').next() == Some(library)
+        };
+        let dependents: Vec<&str> = lock
+            .split("[[package]]")
+            .skip(1)
+            .filter(|package| package.lines().any(names_it))
+            .map(|package| {
+                package
+                    .lines()
+                    .find_map(|line| line.strip_prefix("name = \"")?.strip_suffix('"'))
+                    .expect("every package in the lock has a name")
+            })
+            .collect();
+        assert_eq!(dependents, ["skep-signature"], "the packages the lock resolves {library} for");
+    }
+}
+
+/// EVERY SIGNATURE PASSES THE CHECK (SIGNED-OPS-1845), read off the source:
+/// the calls under `src/` that make a signature or a part of one, each with
+/// the function it stands in, are these and no others. The blob is made in
+/// `make`, which `sign_drawing` alone calls, once, with the verify behind it
+/// and the hand-over behind that; `sign` and the hook `sign_with_rng` answer
+/// what it answers. The one signature that nothing checks is the test hook's
+/// bare Ed25519 half, which is no blob and is in no shipped build. A second
+/// way out of the crate is a call this list does not have.
+#[test]
+fn every_blob_leaves_the_crate_through_the_check() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let mut calls = Vec::new();
+    let mut hands_on = String::new();
+    for file in files.iter().filter(|file| !file.ends_with("tests.rs")) {
+        let text = std::fs::read_to_string(file).expect("a source file");
+        let name = file.file_name().expect("a name").to_str().expect("UTF-8");
+        let mut within = "";
+        for line in text.lines().take_while(|line| line.trim() != "mod tests {") {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            if let Some((_, declared)) = code.split_once("fn ").filter(|(before, _)| {
+                before.is_empty() || before.starts_with("pub")
+            }) {
+                within = declared.split(['(', '<']).next().expect("a name");
+            }
+            if within == "sign_drawing" {
+                hands_on.push_str(code);
+            }
+            for call in [".sign(", ".sign_into(", ".try_sign", ".sign_drawing(", ".make("] {
+                for _ in code.matches(call) {
+                    calls.push(format!("{name} {within}{call}"));
+                }
+            }
+        }
+    }
+    calls.sort();
     assert_eq!(
-        dependents,
-        ["skep-signature"],
-        "the packages the lock resolves `ed25519-dalek` for"
+        calls,
+        [
+            "hooks.rs sign.sign(",
+            "signer.rs make.sign(",
+            "signer.rs make.sign_into(",
+            "signer.rs sign.sign_drawing(",
+            "signer.rs sign_drawing.make(",
+            "signer.rs sign_into.sign(",
+            "signer.rs sign_into.sign(",
+            "signer.rs sign_with_rng.sign_drawing(",
+        ],
+        "the calls that make a signature, each with the function it stands in"
+    );
+    let at = |what: &str| hands_on.find(what).unwrap_or_else(|| panic!("no `{what}`: {hands_on}"));
+    assert!(
+        at("self.make(") < at("if verify(self.tag(), &self.public, msg, &blob).is_err()")
+            && at("if verify(") < at("std::mem::take(&mut *blob)"),
+        "the blob is made, checked and then handed on: {hands_on}"
     );
 }
 

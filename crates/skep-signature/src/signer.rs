@@ -7,8 +7,14 @@
 //! signature's seed comes from. Compiled under `sign`, which skepd leaves
 //! off, so the daemon's build holds none of it. Its own test hooks sit here,
 //! beside the private fields they read, each gated on `test-hooks`.
+//!
+//! **Checked before it goes out** (SIGNED-OPS-1845). A blob is made in one
+//! place, `HybridSigner::make`, and leaves it by one, `sign_drawing`, which
+//! verifies it under the signer's own key first. One that fails goes to
+//! nobody: the program stops, and signs nothing again (`Stop`).
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ed25519_dalek::{Signer as _, SigningKey as EdSigningKey};
 use fn_dsa::{
@@ -20,7 +26,7 @@ use skep_identity::{PublicKey, SigAlgRow};
 use zeroize::Zeroizing;
 
 use crate::kdf::derive_half_seeds;
-use crate::Rule;
+use crate::{verify, Rule};
 
 /// An RNG that yields exactly the bytes it was given and then refuses.
 ///
@@ -91,6 +97,24 @@ impl rand_core_06::RngCore for OsEntropy {
 }
 
 impl rand_core_06::CryptoRng for OsEntropy {}
+
+/// Whether a wrong signature has been made here, after which nothing signs.
+///
+/// A panic ends the thread it is on, and a program may run on without that
+/// thread; so what stops the program's signing is this, which each signer
+/// asks before it makes a blob. It is set once and never cleared: a machine
+/// that signed wrongly is not one to go on signing with, and the good
+/// signature of a next try, beside the wrong one, can give a key away.
+struct Stop(AtomicBool);
+
+/// The process's one [`Stop`], which every signer of a shipped build asks.
+static STOP: Stop = Stop::new();
+
+impl Stop {
+    const fn new() -> Stop {
+        Stop(AtomicBool::new(false))
+    }
+}
 
 /// The post-quantum half of a signer, per tag.
 ///
@@ -240,6 +264,11 @@ pub struct HybridSigner {
     ed: EdSigningKey,
     pq: PqSigner,
     public: PublicKey,
+    /// What this signer asks before it signs: the process's own [`STOP`].
+    stop: &'static Stop,
+    /// The byte a suite has spoiled in every blob, between make and check.
+    #[cfg(feature = "test-hooks")]
+    spoiled: Option<usize>,
 }
 
 impl fmt::Debug for HybridSigner {
@@ -267,7 +296,14 @@ impl HybridSigner {
         let (pq, pq_pk) = PqSigner::keygen(Rule::of(tag)?, &halves.pq);
         let public = PublicKey::from_halves(row.token, &pq_pk, &ed_pk)
             .expect("the pinned crate's post-quantum key is the row's width");
-        Some(HybridSigner { ed, pq, public })
+        Some(HybridSigner {
+            ed,
+            pq,
+            public,
+            stop: &STOP,
+            #[cfg(feature = "test-hooks")]
+            spoiled: None,
+        })
     }
 
     /// Returns this signer's public key.
@@ -324,6 +360,25 @@ impl HybridSigner {
         self.sign_drawing(rng, msg)
     }
 
+    /// TEST HOOK: returns this signer with byte `at` of each blob spoiled.
+    ///
+    /// It has the same standing. One bit of that byte is flipped after the
+    /// blob is made and before it is checked, as a machine that calculates
+    /// wrongly would have it, so a suite can show what a caller does then: it
+    /// sends nothing. The signer has a `Stop` of its own, so the suite's
+    /// other signers sign on.
+    ///
+    /// # Panics
+    ///
+    /// Panics where `at` is past the blob's width.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn spoiled_at(self, at: usize) -> HybridSigner {
+        assert!(at < self.public.sig_alg_row().sig_len(), "byte {at} is past the blob");
+        let stop = Box::leak(Box::new(Stop::new()));
+        HybridSigner { stop, spoiled: Some(at), ..self }
+    }
+
     /// Signs `msg` under the tag's rule, answering the blob.
     ///
     /// The blob is the PQ signature then the Ed25519 signature over the same
@@ -333,9 +388,18 @@ impl HybridSigner {
     /// from OS entropy. Whatever it draws, the blob is its row's `sig_len()`
     /// bytes and [`verify`](crate::verify) passes it under this signer's
     /// [`tag`](HybridSigner::tag) and [`public_key`](HybridSigner::public_key)
-    /// over `msg` — the round trip every carrier rests on.
+    /// over `msg` — the round trip every carrier rests on, and this signer has
+    /// made it: a blob is answered only once `verify` has passed it
+    /// (SIGNED-OPS-1845), so a caller has nothing left to check.
     ///
     /// # Panics
+    ///
+    /// Panics where the blob it made fails that check. The caller is handed
+    /// no blob, so nothing can be sent under one; the blob is wiped, since a
+    /// signature a fault spoiled can give the key away beside a good one over
+    /// the same bytes; and from then on every `sign` in the process panics
+    /// before it makes anything, on whichever thread and under whichever key,
+    /// so no program that outlives the panic signs again.
     ///
     /// Panics under tag 3 where the OS refuses the draw: the draw is the
     /// crate's fail-stop OS source (`OsEntropy`), so a tag-3 signature is
@@ -348,232 +412,56 @@ impl HybridSigner {
 
     /// Signs `msg`, drawing tag 3's per-signature seed from `rng`.
     ///
-    /// It is the one signing body, over the RNG that seed is drawn from — the
-    /// OS's for [`HybridSigner::sign`], a fixture's stream for the test hook
-    /// `sign_with_rng` — private, so no shipped caller picks the draw. It
-    /// writes the blob at its row's width, parted where
+    /// It is the one way a blob leaves this crate, over the RNG that seed is
+    /// drawn from — the OS's for [`HybridSigner::sign`], a fixture's stream
+    /// for the test hook `sign_with_rng` — private, so no shipped caller picks
+    /// the draw. It makes the blob (`make`), verifies it under this signer's
+    /// own key, and only then hands it on.
+    ///
+    /// # Panics
+    ///
+    /// As [`HybridSigner::sign`] says. Both messages are literals, so a
+    /// program whose panic hook shows no formatted text shows them whole.
+    fn sign_drawing(&self, rng: &mut impl rand_core_06::CryptoRngCore, msg: &[u8]) -> Vec<u8> {
+        if self.stop.0.load(Ordering::SeqCst) {
+            panic!(
+                "this machine made a wrong signature earlier, so this program signs nothing more; \
+                 nothing was sent under that signature, and none was made now"
+            );
+        }
+        let mut blob = self.make(rng, msg);
+        if verify(self.tag(), &self.public, msg, &blob).is_err() {
+            self.stop.0.store(true, Ordering::SeqCst);
+            panic!(
+                "this machine made a wrong signature: it was checked before use and failed, and \
+                 nothing was sent under it; this program signs nothing more, and the machine may \
+                 be faulty"
+            );
+        }
+        std::mem::take(&mut *blob)
+    }
+
+    /// Makes the blob over `msg`, unchecked: `sign_drawing`'s alone to call.
+    ///
+    /// It writes the blob at its row's width, parted where
     /// [`verify`](crate::verify) parts it: the PQ half's signature into the
     /// first field (`PqSigner::sign_into`), the Ed25519 signature into the
-    /// last 64 bytes, over the same `msg`.
-    fn sign_drawing(&self, rng: &mut impl rand_core_06::CryptoRngCore, msg: &[u8]) -> Vec<u8> {
-        let mut blob = vec![0u8; self.public.sig_alg_row().sig_len()];
+    /// last 64 bytes, over the same `msg`. The blob wipes on drop until the
+    /// check has passed it, since a wrong one is as good as a secret.
+    fn make(&self, rng: &mut impl rand_core_06::CryptoRngCore, msg: &[u8]) -> Zeroizing<Vec<u8>> {
+        let mut blob = Zeroizing::new(vec![0u8; self.public.sig_alg_row().sig_len()]);
         let (pq_field, ed_field) = blob
             .split_last_chunk_mut::<{ ed25519_dalek::SIGNATURE_LENGTH }>()
             .expect("a row's blob is its post-quantum field and the Ed25519 signature's 64 bytes");
         self.pq.sign_into(rng, msg, pq_field);
         *ed_field = self.ed.sign(msg).to_bytes();
+        #[cfg(feature = "test-hooks")]
+        if let Some(at) = self.spoiled {
+            blob[at] ^= 1;
+        }
         blob
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::hooks::{Seed, SeededRng06};
-    use crate::{TAG_FNDSA512_PREVIEW_ED25519, TAG_MLDSA65_ED25519};
-
-    /// Returns `b` in lowercase hex, two digits a byte.
-    ///
-    /// It is skep-util's `json::hex_string`'s output, which skep-core's codec
-    /// writes with, and the spelling
-    /// [`private_key_material_prints_none_of_itself`] looks for.
-    fn hex_string(b: &[u8]) -> String {
-        b.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
-
-    /// Checks that private-key material prints none of itself.
-    ///
-    /// `{:?}` — what a log line, an assertion's message or a panic carries —
-    /// of `HalfSeeds`, a `HybridSigner` of either tag and the Ed25519 half it
-    /// hands out holds neither the seed, nor a half seed, nor the Ed25519
-    /// signing key, nor the FN-DSA signing key the tag-3 signer stores as
-    /// bytes, and of the fixtures' `SeededRng06` and `Seed` holds no seed, in
-    /// the decimal list a derived `Debug` prints or in hex. The hand-written
-    /// impls are all that stands between a `#[derive(Debug)]` and a
-    /// production key's ξ in a log.
-    #[test]
-    fn private_key_material_prints_none_of_itself() {
-        let seed = [0x42u8; 32];
-        let leaks = |printed: &str, secret: &[u8]| {
-            printed.contains(&format!("{secret:?}")) || printed.contains(&hex_string(secret))
-        };
-        for tag in [TAG_MLDSA65_ED25519, TAG_FNDSA512_PREVIEW_ED25519] {
-            let halves = derive_half_seeds(tag, &seed).unwrap();
-            let signer = HybridSigner::from_seed(tag, &seed).unwrap();
-            let mut secrets = vec![
-                seed.to_vec(),
-                halves.ed25519.to_vec(),
-                halves.pq.to_vec(),
-                signer.ed.to_bytes().to_vec(),
-            ];
-            if let PqSigner::FnDsa512Preview(sk) = &signer.pq {
-                secrets.push(sk.to_vec());
-            }
-            let half = signer.ed25519_signing_key();
-            for printed in [format!("{halves:?}"), format!("{signer:?}"), format!("{half:?}")] {
-                for secret in &secrets {
-                    assert!(
-                        !leaks(&printed, &secret[..]),
-                        "tag {tag} prints private-key material: {printed}"
-                    );
-                }
-            }
-        }
-        for printed in
-            [format!("{:?}", SeededRng06::new(seed)), format!("{:?}", Seed::from_bytes(&seed))]
-        {
-            assert!(!leaks(&printed, &seed[..]), "a fixture hook prints its seed: {printed}");
-        }
-    }
-
-    /// Checks the PQ half on its own card.
-    ///
-    /// `PqSigner::keygen` makes the public key's first half and
-    /// `PqSigner::sign_into` writes the blob's first field — the key pin and
-    /// the blob, the PQ half then the Ed25519 one — so `HybridSigner`
-    /// composes the two halves and holds no tag's arithmetic itself.
-    #[test]
-    fn the_pq_half_makes_the_keys_first_half_and_the_blobs_first_field() {
-        let seed = [0x42u8; 32];
-        let msg = b"the entry frame";
-        for tag in [TAG_MLDSA65_ED25519, TAG_FNDSA512_PREVIEW_ED25519] {
-            let signer = HybridSigner::from_seed(tag, &seed).unwrap();
-            let halves = derive_half_seeds(tag, &seed).unwrap();
-            let (pq, pq_pk) = PqSigner::keygen(Rule::of(tag).unwrap(), &halves.pq);
-            assert_eq!(
-                &pq_pk[..],
-                signer.public_key().pq_half(),
-                "tag {tag}: the key's first half"
-            );
-            let blob = signer.sign_with_rng(&mut SeededRng06::new([7; 32]), msg);
-            let pq_sig_len = signer.public_key().sig_alg_row().pq_sig_len;
-            let mut pq_sig = vec![0u8; pq_sig_len];
-            pq.sign_into(&mut SeededRng06::new([7; 32]), msg, &mut pq_sig);
-            assert_eq!(&blob[..pq_sig_len], &pq_sig[..], "tag {tag}: the blob's first field");
-        }
-    }
-
-    /// Checks that `PqSigner::sign_into` writes its rule's width or nothing.
-    ///
-    /// Handed a field one byte short or one byte long of the row's
-    /// post-quantum width, either tag's half panics where it writes — the
-    /// ML-DSA-65 copy, `fn-dsa`'s own width assertion — rather than fill part
-    /// of it: a row its pinned crate disagreed with makes `sign` panic, never
-    /// a blob.
-    #[test]
-    fn the_pq_half_refuses_a_field_of_any_width_but_its_rules() {
-        let msg = b"the entry frame";
-        for tag in [TAG_MLDSA65_ED25519, TAG_FNDSA512_PREVIEW_ED25519] {
-            let halves = derive_half_seeds(tag, &[0x42; 32]).unwrap();
-            let (pq, _) = PqSigner::keygen(Rule::of(tag).unwrap(), &halves.pq);
-            let pq_sig_len = SigAlgRow::of_tag(tag).unwrap().pq_sig_len;
-            for len in [pq_sig_len - 1, pq_sig_len + 1] {
-                let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    pq.sign_into(&mut SeededRng06::new([7; 32]), msg, &mut vec![0u8; len]);
-                }));
-                assert!(written.is_err(), "tag {tag}: a {len}-byte field was signed into");
-            }
-        }
-    }
-
-    /// Checks `sign`'s draws, as its doc states them.
-    ///
-    /// Tag 1 draws nothing — a stream handed to it is where it began, and two
-    /// `sign`s over one message are byte-equal — while tag 3 draws a fresh
-    /// per-signature seed from the OS at every `sign`: two blobs'
-    /// post-quantum fields differ (two 40-byte OS draws agree once in
-    /// 2^320), their Ed25519 fields agree (Ed25519 signs deterministically),
-    /// and both verify. A signer that drew tag 3's seed from anything fixed
-    /// would make the two equal.
-    #[test]
-    fn sign_draws_nothing_under_tag_1_and_a_fresh_os_seed_under_tag_3() {
-        let msg = b"the entry frame";
-        for tag in [TAG_MLDSA65_ED25519, TAG_FNDSA512_PREVIEW_ED25519] {
-            let signer = HybridSigner::from_seed(tag, &[0x42; 32]).unwrap();
-            let mut stream = SeededRng06::new([7; 32]);
-            let _ = signer.sign_with_rng(&mut stream, msg);
-            let untouched = rand_core_06::RngCore::next_u64(&mut stream)
-                == rand_core_06::RngCore::next_u64(&mut SeededRng06::new([7; 32]));
-            assert_eq!(untouched, tag == TAG_MLDSA65_ED25519, "tag {tag}: what its signing drew");
-            let (first, second) = (signer.sign(msg), signer.sign(msg));
-            for blob in [&first, &second] {
-                assert_eq!(crate::verify(tag, signer.public_key(), msg, blob), Ok(()), "tag {tag}");
-            }
-            let pq_sig_len = signer.public_key().sig_alg_row().pq_sig_len;
-            assert_eq!(
-                first[pq_sig_len..],
-                second[pq_sig_len..],
-                "tag {tag}: Ed25519 signs deterministically"
-            );
-            assert_eq!(
-                first[..pq_sig_len] == second[..pq_sig_len],
-                tag == TAG_MLDSA65_ED25519,
-                "tag {tag}: the post-quantum field repeats under tag 1 alone"
-            );
-        }
-    }
-
-    /// Checks what a dropped signer wipes, as [`HybridSigner`]'s doc states it.
-    ///
-    /// Each type's `ZeroizeOnDrop` is read off in this very build: the
-    /// Ed25519 signing key, the FN-DSA key each tag-3 signature decodes, the
-    /// stored FN-DSA encoding it decodes from, the ML-DSA-65 key and the KDF's
-    /// half seeds wipe themselves; the KDF's working state does not —
-    /// Extract's HMAC, which buffers a copy of the seed, the `Output` the PRK
-    /// and each Expand's block are held in, and the `Hkdf` keyed by the PRK —
-    /// the KDF's part of the residue the doc names, the key libraries' part
-    /// sitting in call frames no probe of a type can see. A feature line or a
-    /// derive that moves any of the eight, or a key field the signer holds
-    /// whose type moves — each read off the signer's own field below — fails
-    /// here, so the doc moves with it.
-    #[test]
-    fn a_dropped_signer_wipes_both_keys_and_the_half_seeds_but_not_the_kdf_state() {
-        use std::marker::PhantomData;
-        use zeroize::ZeroizeOnDrop;
-        /// `Probe::<T>::WIPES` is `true` exactly where `T: ZeroizeOnDrop`.
-        ///
-        /// The inherent const, which path resolution prefers, exists only
-        /// then, and the trait's `false` answers everywhere else.
-        struct Probe<T>(PhantomData<T>);
-        trait Unwiped {
-            const WIPES: bool = false;
-        }
-        impl<T> Unwiped for Probe<T> {}
-        impl<T: ZeroizeOnDrop> Probe<T> {
-            const WIPES: bool = true;
-        }
-        // Each private key type the signer holds, read off a signer's own
-        // field — the Ed25519 key and the ML-DSA-65 key off a tag-1 signer, the
-        // stored FN-DSA encoding off a tag-3 one: a field typed otherwise fails
-        // to compile here, so the probes below ask about the types it holds.
-        let signer1 = HybridSigner::from_seed(TAG_MLDSA65_ED25519, &[0x42; 32]).unwrap();
-        let _: &EdSigningKey = &signer1.ed;
-        let _: &ml_dsa::SigningKey<MlDsa65> = match &signer1.pq {
-            PqSigner::MlDsa65(key) => key,
-            PqSigner::FnDsa512Preview(_) => panic!("tag 1 holds ML-DSA-65's signing key"),
-        };
-        let signer3 = HybridSigner::from_seed(TAG_FNDSA512_PREVIEW_ED25519, &[0x42; 32]).unwrap();
-        let _: &Zeroizing<Vec<u8>> = match &signer3.pq {
-            PqSigner::FnDsa512Preview(stored) => stored,
-            PqSigner::MlDsa65(_) => panic!("tag 3 stores its FN-DSA key as bytes"),
-        };
-        assert_eq!(
-            [
-                Probe::<EdSigningKey>::WIPES,
-                Probe::<SigningKeyStandard>::WIPES,
-                Probe::<Zeroizing<Vec<u8>>>::WIPES,
-                Probe::<ml_dsa::SigningKey<MlDsa65>>::WIPES,
-                Probe::<crate::kdf::HalfSeeds>::WIPES,
-                Probe::<hkdf::HkdfExtract<sha2::Sha256>>::WIPES,
-                Probe::<sha2::digest::Output<sha2::Sha256>>::WIPES,
-                Probe::<hkdf::Hkdf<sha2::Sha256>>::WIPES,
-            ],
-            [true, true, true, true, true, false, false, false],
-            "wiped on drop: the Ed25519 key, the decoded FN-DSA key and its stored encoding, the \
-             ML-DSA-65 key and the half seeds; not the KDF's working state — Extract's HMAC with \
-             its copy of the seed, the `Output` the PRK and each Expand's block are held in, the \
-             `Hkdf` keyed by the PRK — which no crate in this build overwrites: `HybridSigner`'s \
-             doc"
-        );
-    }
-}
+mod tests;

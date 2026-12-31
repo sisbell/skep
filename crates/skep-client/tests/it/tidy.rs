@@ -461,6 +461,42 @@ fn the_tree_meta_media_and_change_modules_compile_only_under_the_tree_feature_wh
     assert!(on.is_empty(), "Cargo.toml: another feature turns `tree` on: {on:?}");
 }
 
+/// Checks that every signer of the shipped crates is the one that checks
+/// itself (SIGNED-OPS-1845).
+///
+/// A caller holds a [`Signer`](skep_client::sign::Signer), and a type of
+/// another make could sign unchecked behind it. So the types that are one,
+/// over every crate's `src`, its test files aside, are counted: the hybrid
+/// signer, whose `sign` is its own, and a box and a reference, which forward
+/// to what they hold.
+#[test]
+fn every_signer_is_the_hybrid_signer_or_a_pointer_to_one() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for krate in std::fs::read_dir(&crates).unwrap() {
+        let src = krate.unwrap().path().join("src");
+        if src.is_dir() {
+            rust_files(&src, &mut files);
+        }
+    }
+    let mut found = Vec::new();
+    for file in files.iter().filter(|f| !f.ends_with("tests.rs") && !f.components().any(|c| c.as_os_str() == "tests")) {
+        let text = std::fs::read_to_string(file).unwrap();
+        let mut signs_for = None;
+        for (_, line) in code_lines(&text) {
+            if line.starts_with("impl") {
+                signs_for = line.split_once("Signer for ").map(|(_, of)| of.trim_end_matches(" {").to_string());
+            } else if let (Some(of), true) = (&signs_for, line.contains("sign(self, payload)") || line.contains(".sign(payload)")) {
+                found.push(format!("{of}: {}", line.trim()));
+            }
+        }
+        let implemented = code_lines(&text).filter(|(_, line)| line.starts_with("impl") && line.contains("Signer for ")).count();
+        assert!(implemented == 0 || file.ends_with("skep-client/src/sign.rs"), "{} makes a signer of its own", file.display());
+        assert!(implemented == 0 || implemented == found.len(), "{}: a signer that forwards to none: {found:?}", file.display());
+    }
+    assert_eq!(found, ["HybridSigner: HybridSigner::sign(self, payload)", "Box<S>: (**self).sign(payload)", "&S: (**self).sign(payload)"]);
+}
+
 /// Checks that every client that publishes links the parser of a cell and the
 /// matcher of the check for secrets, that one built without the `tree` feature
 /// links nothing else of a stored file, and that no client links a crate of

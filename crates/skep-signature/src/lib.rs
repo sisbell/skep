@@ -79,6 +79,14 @@
 //! is both halves over the same bytes — either failing fails (the rule
 //! "hybrid, both halves verify"); no half opens a session alone.
 //!
+//! **Checked before it goes out.** The signer verifies each blob it makes,
+//! under its own key and by the verify above, before it answers it. One that
+//! fails goes to nobody: the signer panics, saying that the machine made a
+//! wrong signature and that nothing was sent under it, and no signer of that
+//! process signs again (SIGNED-OPS-1845; `HybridSigner::sign`). Nothing on
+//! this crate's surface answers a blob that was not checked, and no other
+//! crate links the libraries that make one (`tests/it/tidy.rs` holds both).
+//!
 //! **The code map.** A file's build is the gate on its `mod` line below,
 //! written once, so what each build holds is read off those four lines:
 //!

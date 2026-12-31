@@ -18,7 +18,10 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 - **The signer, behind `sign`** — the KDF (HKDF-SHA-256, one 32-byte
   seed to both halves, never the raw seed to either), keygen from that
   seed per tag, and signing: the post-quantum signature then the
-  Ed25519 one.
+  Ed25519 one. Each signature is verified before it is handed on. One
+  that fails goes to nobody: the signer panics, says that the machine
+  made a wrong signature and that nothing was sent under it, and no
+  signer of that process signs again.
 - **`test-hooks`** — implies `sign`, and adds the fixtures' seeded
   stream and the other test-only doors. No shipped signer enables it.
 - **Goldens** — per tag, one seed to both public keys, the

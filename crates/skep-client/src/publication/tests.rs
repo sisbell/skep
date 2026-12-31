@@ -1586,6 +1586,26 @@ fn enumeration_and_panel(p: &Publisher<'_>, inputs: &Inputs) -> (Enumeration, Pa
     (e, panel)
 }
 
+/// A publication under a wrong signature is never sent.
+///
+/// The person's key signs with either half spoiled as a faulty machine would
+/// have it. The send stops at the signing, and the board is asked for no
+/// `publish` (SIGNED-OPS-1845); the same request under the sound key goes out.
+#[test]
+fn a_publication_under_a_wrong_signature_is_never_sent() {
+    for at in [0, 3372] {
+        let (world, _) = World::base();
+        let (dialer, board, tok, sound, p) = publisher_over(world);
+        let (_, _, mut request) = built(&dialer, board, tok, sound, &switched(None));
+        dialer.clear();
+        let wrong = signer().spoiled_at(at);
+        let said = crate::board::fake::stopped_wrong(|| send(&publisher(board, tok, &wrong), &inputs(), &mut request));
+        assert!(said.contains("nothing was sent under it"), "{said}");
+        assert!(!dialer.ops().iter().any(|op| op == "publish"), "{:?}", dialer.ops());
+        assert!(matches!(send(&p, &inputs(), &mut request).unwrap(), Sent::Acknowledged(_)), "the premise: the request goes out under the sound key");
+    }
+}
+
 /// The whole composition to a built request over the base fixture.
 fn built(dialer: &Scripted, board: &Board, tok: &Token, signer: &HybridSigner, confirmed: &Confirmed) -> (Enumeration, Panel, Request) {
     let p = publisher(board, tok, signer);

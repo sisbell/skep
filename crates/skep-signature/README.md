@@ -32,6 +32,10 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   layout, rebuilt from each half's own library and held to the signer
   and the verify; and its two vectors, checked against the keys
   themselves.
+- **`examples/check_entry.rs`** — a small program that checks the worked
+  entry `docs/wire.md` publishes, from that document's text alone. It
+  uses two signature libraries and none of skep's crates:
+  `cargo run -p skep-signature --example check_entry docs/wire.md`.
 
 The syntax — the tag table, the key layout, the fingerprint, the entry
 frame — is [skep-identity](../skep-identity)'s; this crate holds the

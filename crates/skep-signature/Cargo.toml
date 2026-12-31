@@ -121,3 +121,6 @@ fips204 = { version = "=0.5.2", default-features = false, features = ["ml-dsa-65
 # whose `R` is of small order (`src/verifier/tests.rs`). It is the version
 # `ed25519-dalek` runs on, which `tests/it/tidy.rs` holds.
 curve25519-dalek = "4"
+# THE WORKED ENTRY's data, read as the JSON it stands as in `docs/wire.md`
+# (`examples/check_entry.rs`, and the test that runs it).
+serde_json.workspace = true

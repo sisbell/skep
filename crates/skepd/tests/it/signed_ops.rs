@@ -3266,3 +3266,86 @@ fn the_fixtures_seed_carrier_derives_both_halves() {
     assert_eq!(enrolled.raw().len(), 1984);
     assert_eq!(enrolled.ed25519_half(), &signer.ed25519_signing_key().verifying_key());
 }
+
+/// THE WORKED ENTRY OF `docs/wire.md` IS A LIVE BOARD'S: the grant it shows,
+/// made again on a board of its own by the key of the published seed, is
+/// served in the documented row and put together from the documented parts.
+///
+/// The row is the feed's, the slots `read_link`'s, the pair `H.1`'s and the
+/// key `key_set`'s. A board's chain and clock are its own, so what hangs on
+/// them is set aside here: the row's `time`, and the chain with the frame and
+/// the signature over it. Those the document's own text is held to: its parts
+/// make its frame by the daemon's composer, and its signature is the one the
+/// seed's signer makes over it. What a stranger's program says of it is
+/// skep-signature's `the_worked_entry_is_good_to_a_program_without_skep`.
+///
+/// Where the two part, the failure shows the live entry, to be put into the
+/// document whole.
+#[test]
+fn the_worked_entry_is_a_live_boards_row_and_parts() {
+    const SEED: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    let seed = SigningKey::from_bytes(&hex_to_bytes(SEED).try_into().expect("32 bytes"));
+    let (_dir, _sd, port, claimant) = claimant_signed();
+    let (account, home) = ("1.0.2", "1.0.2.0.1");
+    let boot = open_session(port, 0);
+    let v = op(port, Some(&boot), &format!(r#"{{"op":"delegate","new_prefix":"{account}","new_id":2}}"#));
+    expect_resp(&v, "ack_addr");
+    let session = hire(port, &claimant, CLAIMANT_DOC1, account, 2, &seed);
+    let v = op(port, Some(&session), &format!(r#"{{"op":"create_new_document","account":"{account}"}}"#));
+    assert_eq!(acked_addr(&v), home, "the home mint is doc 1");
+    let v = typed_link(port, &session, home, &[account], &[], T_GRANT);
+    let (link, at) = (acked_addr(&v), acked_at(&v));
+
+    let row = changes_since(port, None, at - 1).into_iter().next().expect("the write's row");
+    let term = board_term(port).expect("H.1");
+    let spans = |slot: Vec<Span>| -> Value {
+        slot.iter()
+            .map(|s| json!({"start": s.start().to_string(), "width": s.width().to_string()}))
+            .collect()
+    };
+    let (from, to, ty) = stored_slots(port, &link);
+    let set = op_as_written(port, None, &format!(r#"{{"op":"key_set","account":"{account}"}}"#));
+    let parts = json!({
+        "account": account, "alg": ALG_MLDSA65_ED25519,
+        "board": {"chain": hex(&term.chain), "position": term.log_position},
+        "body": {"from": spans(from), "replaces": null, "to": spans(to), "ty": spans(ty)},
+        "doc": home, "frame": hex(&frame_from_stored_link(port, "make_link", &link)),
+        "key": set["enrolled"][0]["key"], "op": "make_link",
+    });
+
+    let documented = |name: &str| -> Value {
+        let blocks = crate::fuzz_common::blocks();
+        let block = blocks.into_iter().find(|(kind, n, _)| kind == "worked" && n == name);
+        serde_json::from_str(&block.expect("the worked entry's block").2).unwrap_or(Value::Null)
+    };
+    let (doc_row, doc_parts) = (documented("row"), documented("parts"));
+    let its_own = |row: &Value, parts: &Value| {
+        let mut both = json!([row, parts]);
+        for path in ["/0/time", "/0/attest/sig", "/1/board/chain", "/1/frame"] {
+            if let Some(set_aside) = both.pointer_mut(path) {
+                *set_aside = Value::Null;
+            }
+        }
+        both
+    };
+    assert_eq!(
+        its_own(&doc_row, &doc_parts),
+        its_own(&row, &parts),
+        "the worked entry, against a live board's:\n{row}\n{parts}"
+    );
+
+    let field = |v: &Value| v.as_str().expect("a string").to_string();
+    let chain: [u8; 32] = hex_to_bytes(&field(&doc_parts["board"]["chain"])).try_into().unwrap();
+    let doc_term = BoardTerm { chain, log_position: term.log_position };
+    let (from, to, ty) = stored_slots(port, &link);
+    let body = entry_body_make_link(LinkSlots {
+        from: EntrySlot(&from),
+        to: EntrySlot(&to),
+        ty: EntrySlot(&ty),
+    });
+    let (account, home) = (addr(account), addr(home));
+    let frame = entry_frame(ALG_MLDSA65_ED25519, doc_term, &account, DocTerm::One(&home), &body);
+    assert_eq!(hex(&frame), field(&doc_parts["frame"]), "the documented parts' frame");
+    let sig = hybrid_signer(&seed).sign(&frame);
+    assert_eq!(hex(&sig), field(&doc_row["attest"]["sig"]), "the seed's signature over it");
+}

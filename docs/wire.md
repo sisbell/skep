@@ -14,7 +14,9 @@ framing alone. This may change.
 `skep/crates/skep-signature/tests/it/wire_doc.rs` checks the
 keygen-from-seed rule (§The claim ceremony and credentials) against the
 code. It checks the formula, recomputed from RFC 5869, the key and blob
-layout, and the two vectors.
+layout, and the two vectors. It checks the signing rule beside it too, and
+runs `skep/crates/skep-signature/examples/check_entry.rs` over the worked
+entry. That program uses no crate of skep's, and reads this document alone.
 
 ## The model
 
@@ -550,7 +552,9 @@ frame under the `record` grammar,
 `framed("skep-entry-v1", [alg, board, account, doc, "record", body])`:
 
 - `alg` is the signing key's token.
-- `board` is the head document `H.1`'s `(position, chain)` pair.
+- `board` is the head document `H.1`'s `(position, chain)` pair, as the
+  forty bytes that the entry frame's `board` row gives (§Credential
+  refusals).
 - `account` is the HOME's account: the delegator's for a genesis, the
   subject's for a holder act, never the acting session's.
 - `doc` is the home.
@@ -604,6 +608,97 @@ derives, under tag `1` (`mldsa65-ed25519`), the key whose fingerprint is
 `8c7d0b0e21969ffa5039ccebce2c857614740c3be9498ab8c697bc9320c30623`, and
 under tag `3` (`fndsa512-preview-ed25519`), the key whose fingerprint is
 `d38e5be29f0c62fe1a51cb09d00250ea18bfd2ba799536c0596077d1d1d65fca`.
+
+**The signing rule** each tag names. A signature is two signatures over the
+same bytes, one by each half of one key. It is good only where BOTH pass.
+One half's pass alone is no signature.
+
+The bytes are the framed bytes themselves, whole: the entry frame for an
+`attest` or a record's `sig` (§Credential refusals), and the session's
+layout for a session's `sig` (§Sessions). Each half is handed those bytes,
+and nothing before them, behind them or in their place. No hash of them is
+signed.
+
+| | tag `1`, `mldsa65-ed25519` | tag `3`, `fndsa512-preview-ed25519` |
+|---|---|---|
+| the key, cut | the first 1,952 bytes are the ML-DSA-65 key, the last 32 the Ed25519 key | the first 897 bytes are the FN-DSA-512 key, the last 32 the Ed25519 key |
+| the signature, cut | the first 3,309 bytes are the ML-DSA-65 signature, the last 64 the Ed25519 signature | the first 666 bytes are the FN-DSA-512 signature, the last 64 the Ed25519 signature |
+| the post-quantum half | FIPS 204's `ML-DSA.Sign` and `ML-DSA.Verify`, the context the EMPTY string; never HashML-DSA, and never the internal functions, which take no context | `fn-dsa` 0.4.0's, with no context (`DOMAIN_NONE`) and the message unhashed (`HASH_ID_RAW`) |
+| the Ed25519 half | plain Ed25519, RFC 8032 section 5.1, which takes no context; never Ed25519ctx, not with an empty context either, and never Ed25519ph | the same |
+
+To check a signature, cut the key and the signature, and hand each half's
+library its key, the framed bytes and its signature. Under tag `1` two
+ordinary libraries do it, one for ML-DSA-65 and one for Ed25519.
+
+- Skep's signer makes tag `1`'s ML-DSA-65 half by FIPS 204's deterministic
+  variant, so one key signs the same bytes alike each time. A signature
+  made by the standard's other variant verifies too.
+- Under tag `3` each signature draws fresh bytes, so no two are alike.
+- A signer verifies each signature it makes before it sends it. It sends
+  none that fails, and does not sign again.
+
+**Where the Ed25519 verify differs from RFC 8032's**, under both tags:
+
+- It is STRICTER on the equation. It takes `[S]B = R + [k]A`, and refuses a
+  signature that passes only once both sides are multiplied by 8, which
+  section 5.1.7 allows.
+- It is STRICTER on small order. It refuses a signature whose `R` is a
+  point of small order, and each signature under a key half that is one.
+- It is LOOSER on the key half's encoding. It decodes one written in a
+  second encoding, which section 5.1.3 refuses. The bytes hashed are the
+  key half's as they were sent.
+
+It refuses an `S` that is not below the group order, and an `R` in a second
+encoding, as RFC 8032 does. Tag `1`'s ML-DSA-65 verify is FIPS 204's,
+neither stricter nor looser. No final standard states tag `3`'s FN-DSA-512
+half: its rule is what `fn-dsa` 0.4.0 accepts.
+
+**Tag `1` is NOT the signature of RFC 10073.** That standard's
+`id-MLDSA65-Ed25519-SHA512` has the same two algorithms, in the same order,
+with a key and a signature of the same lengths. It signs other bytes. There
+both halves sign a fixed prefix, the pair's label, a context with its
+length and the SHA-512 of the message, and the ML-DSA-65 half takes the
+label as its context. Here both halves sign the framed bytes, and the
+ML-DSA-65 half's context is empty. So a program for RFC 10073 calls a good
+signature of skep's INVALID, and skep refuses one made by that standard.
+Nothing in the key or the signature shows which of the two it is.
+
+**A tag's rule may still change in place**, tag `1`'s and tag `3`'s alike:
+what it signs, what it verifies and what key a seed derives. That ends with
+the first board that is to be kept. A signature made before such a change
+may fail after it, and a paper seed may give another key. So do not claim a
+board that you mean to keep while this paragraph stands.
+
+**One worked entry** under tag `1`, to try a checker on. It is a grant, a
+`make_link` from account `1.0.2` homed in its published doc 1, on a board
+made for this page. Its key is the one that the seed above derives under
+tag `1`. The row, as `GET /changes` serves it (§The change feed):
+
+<!-- wire: worked row -->
+```json
+{"at":517,"attest":{"alg":"mldsa65-ed25519","sig":"d1fdf35d26d126d834b2e018e580efdf392fc08f813021593f2d707c70bc0c8c247e8acc129fbd83301a7580f3f9648d77cbcc1989d4ec2cf4278dea7811f689dd0dddcab23d215ec73706b5d62d3ae76cc84fabbaab29a789bf83b946bfa3133749a61462635f47c26d6bf5cae05c401ac2809dc3ed301f7a4a8bb747794d75bb21643a5068afe5613345e09ed3235331cec523d7962876b27d000f758f4a9cf925eafcde2e29fdef8de5c0930841ffed39b09a084ebe91acde4342ec3c7c74f8051830e9cb2dd353cf40be79852b4d1869c3b614395ccf5895cb5181aa7583ccf8c86a346119eba19ca0eb4988d6a9c80be4668f1bfea83cbc0c6edc537e15a68076711f296ab86fd84612c50fc43ea40f54022ab13ca1e8af3dde5b39d0fdfec109ba8957f774dc7d1799b682b00047c5b38dd30e6df0575cbd481c1e895c33baaf6af2cd781386b3648851478ab381b5ac09075d1d22b5aa655194c26891594912432db07ec104b9e20705a4c10ea68ad59b8f55746e3a73f5928c080c1491727790424bc2f7e17def633d9d85e754f9e68e04ef07e57f66aed4e742956a089fbd33ecddce3d1530460b61ced9cd2f6781f4fe2ef0d43072607e2485f8f5ad26e83f4fa935787c2992c1b5cf7a36bc1c03585900d549ab1e21bb2d23364acdfe3baa1ac845b46a639e50490505dc0f428d5ec55aa893cf5d32fdd606c4d97618e3c800fd9dd59cd46f86486091ab07612ff5388ac0c23cc901f0e118c7a56a081f12ec16b03351465cbc574ee05e2a342ee779158d47b5bd42618d5dc39db478ff064b7c49d4796311309d806953fa39c89bee1ee68f730eb889f1b70fd49418ffcc3151fd07ef4c7bbb1f5b285a4cf7b2467725607e9428c112b924467c8f742b79ba44c60b69f600585f0d06a5de78c8bb5e1f0c16235c2a44da966debe81f6dc8d9de5c7062f2cc9d8ae389682de40748d3edbf4bd3e2035ace204ea0ea4cf9ce281ecbf8cb1b08535383c33776da8614cad603665076d9ce8b547cf5871c5ba105bc969d1697fd60dd293f5126b4ce60b4b842ad09e4af606004d8b50982304f9005bb131fef1a466fb4ce5e69651f8bc64b2822ccdaadb355b23be8e06f72642953a66c73d94df644661cd77d527ed31eeb188aee7aeb033cb4bce44a28825d972d2f2e8a7bafe20db30e6132f9bf893cd9d623201c6cd48ca6a1f5077c1d5b9671a8775e3d9e31a81717b04478199211dca87318c95b9d786a022c5232ac99c4c595a1efb813265cfde1ef07bf5d2248f54adc8b307c1728a2c2603d91afd2cf21881ed80fca6afb79f3dd2bb54fd783bfcefc4542c8f24be6f5650cc056513dce71d87ed2bbf970edd6210ce0ad8f9c0a56e99d2e316dff1bd5f4aa08c0288abb3da8ca79491c1e8047c46ce0384234ded84025f89f1db37dcfa9ba622c36ec48a43e5d72bfd2c6a0aa348e763dba09242dafcfd23983c6ad44223de4e6aeff0e56edb2c33b20d7ac6cc09b0705dcd33d065f060375b3edcc4bd4fdc668deb18c7275b7be894bbe3660dd2803075303a27ec6e84b31e3ec2d692ad2a93365656507124c4a34104ad0d50c8b32e76c660080a01982f354aaeda59d0e0848a2b7d2e571a2887454b8b93b5c73775c775c5d8b1966a7f2ca3cca496c0e9ed42bff6d713099618309de1f393aa16ef0006c825f4ea55434aff060be7a5631be87a4c611fd371525134bf252b68d90ed9e0de817b2b038a2e526fae8fdf715795d0d7adf7f892ef62ba57f24602387d002f3ca539f92c1f7315b487602f324f84bfd6929bb99c3d62710901244fdbdadb86fae6e100e81d7d80db2c737cbd0f9485bb391bc6503142a2db14c80e6885128d52823935e2bbdaea2bd8a3f39da0b15364f036da9d92f1078d35c5286b2b4f4b9ad758f3aec7d1db3f79d6b332dcf65fa663af01c28daeec5c18f37580d545de5ababc3c254aa729de3e79fb64a050634a2104e3ff312fb64eef268dcc8fecca9eec58842b5f1b64373bccbad3cd042744464b73873be2d1b6b98b9efcb85f8f09d4603e264f96b119469f39b0bc7f1676cf73b7d70de54592f6db576187b1472561071d03b7e730328955df9cf344393fd339d99788cdcddff8140657006c05048d9f1be7eaae2c6bc462955d1a58c15ef1b25fa2802945da42d8c55b340ef62cba8f6bc5d1232e29f9c75a77128334c87d756f70b0b8dee22a0947c39693876ebc456faac96ae765ae9bcd0de66700a85cd949dcf093a63ab1f9a2d2c88aed9205224b7f3f793169601089f24d437c85eafb0245b0cd6f1b48264096a01e93a0aaee65c2e495364a95806ddfaf1399f5b70af1c109f9594a64b98b896c6d5168b7c50173d1f5962517b02dce3acd9b2494627d525fc6ed51e7f31d55895e2df23f8559dc2c3dad386b00b07ea701d854be67859de4524e93116bdc0eaf84a526695894110aff4fa8bfe01837e3d7f99f067b0acb057cc6f9b98e221fcb5dd82788c6f94bfb676dd35d948a46ee11265b6c04c7045a2eeece14a21428935fff717b1c622732b250a21b82b4c040e5a99ef3d843e877df627c05c56b75e019780e6a065ad3148085d8c12eb5e4b793edd12f3af9b6ff005b8feb289c695ecf201c28c27a46fe3cfef65715cb6bdbf0d5f4631d4852d792aafb58e5b563bc6c51f4458376367747ca9cbdde342bc55b28e1d7a78f2a8a0dc61e9dfbfa38395a36239b0c3044b4d31a23b82798c4322cadc4a2b6864b39bc884af79e8fc18ce6ddd38c349daf20bef9c9f80e2c7c8a75f11cf308da4a833ad2b75f81dd21a58fa2ada2fd669508db678cf9d0a087fc2d8f7cbad7d7f627c5f54258f8341ad56c41b3da0996e00254702253116cfdb335d3edf53be4915051b0f74b4ed1957d6b16002add89b033fe43c9506683dcceebf2d35438627caedf934046b7f7ed825c12ddf2ae0d3e42af934eeac4cc0b356cbe265dc4da806d83478b7b3edaa1d64a393f0125f21e2eb506e658c8b0ace25cf93423e158f3cf507cca4e8f94272f44e814164fbf7f19c269bdb1c42c86f6f7497666047ccf379fa763c30633427c2024fdf0437ea462f1577f277ca84e30fba2862b634f718a975082a2f26ee47373792e02ab5925a902acc9eea3836b7a941d36deac1d3df1cefe0667d724b8319de2ff9237e10f08a54c87653cb148a74141374bc662052178e4ac46d6808d5fd7aefa60542e88b11f7dbed1b9d5d53bc06da6f71f140dcb3c0a7faa4e2aa616fc39118eab3a2aba4535b1341fa43b98e3fe8118f7b28b98db744035b089d96db2ea8d632cdbd0e3b164fde46c82c95af94f7f51e02ee30ed7bb171bc06beaf5e4cc1b3b7a8f6375f69efa6a00939704f600ae5c1e0fd10550e8844ead8cc449b211f53e6382929b4e84b32f2f40e9fbe2a6208c4719219d508b586e268a4974a5d83006bf41548c4762f3a90c116ef4446f83356b487c256628da5b825c3d6cca416c4654262b1850f54fc9e6269e36f794f1f87dbba013b00e7c84a81224a2f091aa1d417795a88167514fa62b57641f763ee334d6e888f5925551636d051e1e068feffc4d7b459bb852742d6ecf4883264ba8ef13a3501cabf118a738aaa5b6fe697a1d143e76b9eba43caba04beb120d76e9dc15a66148c0b19da4bdcecce97026d18583cb08a09b3ee6c239cc4cfb91f3fbbf7f6d35686f57eb627cc0770d3cc8d973e3c95604beaeb8ede24cb3a3443d2717dccbd7cf374dba6e4a7875bdab1cf8e941d8faf5f824073fbd9098e8bf571080af8f6cd8f138ee75c23e5bd3767ebcdc7dfcd4335ea80d860b1d2aa843f59e61c705ac7aaab5012465adadff7b8d4d36d0e8884b6bef1127d8238a1c4be59c4571719abdfbbd5725758d45c799e98f8673a63aec329832e1d42d3b568284f9d627e3ff9a70e279552de93a6ab920ce142f54e552f050fd403dd2f5095d2b2c378e5801471972e0ce4db37effe5261b3d03d1aaee2cb319726239a5cfc943e6490d407141ad4aaa7820867667b6d495bd908e29b678651d0c2c42f6af965889c617733964cebc29a51ddac2c448534f61dea9f58ddbe928d2f5040ba67ef5a6f90dbe310a2bda713dd343c81704527ed09d9d09640c427c62583ec1781f50b412edb1daf95c2b680ae6365de25efb1898071e8045a61e71d2b9476a70c1f45711b6c52dcc2a0b6c9f19306454d4836bd78ef58c5d4b1030d7f93fce22f6e29909d9ff5871664361fac1acb71f68ce76fdda704d34a449d789c142d181704ea520f7480a8258fc224bde81403ade36afc21d71047be86fc402b479aa91b48b20dd066416d4ded11e537e5a06d56bc9874db9697f22eae475bdc88f54616012a44b4fd8cc647ebe8e7ccbc4b287108042760acfbd674e16ca6c4019c930d58c7675936309bd6aeb54b37ed1f12c8faaa82ce9e53f4dd5a022bd4a14b4d9a7b9b28ded277b0552d595ad5a78080d8ccf6a6616627604ee7aeedc5898bf481ee9a6bf517747bdb3811435b80cb0a6203e2ea1aec44ad44976905810c2dcfcf87df505dd0b9bc4ab44d88dd000a243df10306080d3e8a91c7de449aa0d4598dc8d0d2e9f5070c37597e949be324859cf4000000000000000000000000000000000000050e12192125eeb842e4c35fbbc6ee57aac8e0f7f6253678ef8fe308553937b8c9d5e71f457156f425b7a2489cf8ff2f2e737b7bb7ef82435bd0c60ff4714ce560974806f706"},"docs":["1.0.2.0.1"],"link":"1.0.2.0.1.0.2.1","op":"make_link","time":1798719526306}
+```
+
+What is put together to check it, as JSON. `board` is the pair that `H.1`
+records (§The other endpoints). `account`, `doc` and `op` are the frame's
+own. `body` holds the link's three slots as the store holds them, each span
+its start and its width, and `replaces`, which the write did not name.
+`frame` is the framed bytes and `key` the account's key, both in hex:
+
+<!-- wire: worked parts -->
+```json
+{"account":"1.0.2","alg":"mldsa65-ed25519","board":{"chain":"01e12fd991fb2bb04770b009636f3c77a65cdf31e4c19d0c554d27bce3c4734a","position":494},"body":{"from":[{"start":"1.0.2","width":"0.0.1"}],"replaces":null,"to":[],"ty":[{"start":"1.1.0.1.0.1.0.3.90","width":"0.0.0.0.0.0.0.0.1"}]},"doc":"1.0.2.0.1","frame":"736b65702d656e7472792d76310000000f6d6c64736136352d656432353531390000002800000000000001ee01e12fd991fb2bb04770b009636f3c77a65cdf31e4c19d0c554d27bce3c4734a00000005312e302e3200000009312e302e322e302e31000000096d616b655f6c696e6b0000005c03000000000000000100000012312e312e302e312e302e312e302e332e393000000011302e302e302e302e302e302e302e302e3103000000000000000100000005312e302e3200000005302e302e3103000000000000000000000000","key":"fe8d7c3df33d5c90e5637b26c0bce2e32953eeff24902f63eedb2bb119430ea3d5d96bc7a7392453a8ce80b96dfd4d701096faf0d31d2a7e705a61ffdb938c00440f17d70aa51ed549ed4f04a06b897bfa3a7e67a26593fc36b61e4719af6de1b7d79d7bf6ee8f114dd8e69f361b912288e4e7edc23a4b989a4458e2d20a5872aabd6c578b3087c56a0f2552d61d1fc1da373e50beb51fcfd05821b8d7b89873e88192c578e0a12b60081ddd0ca9776a146bda00b52de3022f69254a20abd74ea4e0ddd3691ec071567f5a91ec5fba115dcfaf2646f1a4b1ee3af2ff21819b3f93a3b99c90db0df18101636cf93af0f237fbad1183272527357d52db5de0bf49249a492327ca7915c107037d8b1827f02e88064b6b52456f78bd59118303ea0b6d94f8eec4d995a336efbf50a0ba5c95ef61f2d6fe04c5358d4e19645226ff60cd2bb51d88ab80a02c1787f4d20ad07a71c86b63eb17ae4490bcd5bef66c6fc2fc6999f336832b94cbbfd932925cdf062dbf95811f101c9e7a02efd33910fd4dd92ce59f7f000212484a39857690e3b3a2399d8c053183570ba48d5f7f704407358069c12e49442042c8dc4853626efd7abfe0053921fa11b9b3dbbd8655f098453ff1b4864a3580895b785e0f8fbba71dbcea6b588407ba1a25ab025ef2c50e07952b1e0bc6cfd0a2191dba4fb654e18bb03bbe9692d536c77162eac6283bc2370f5ecda29dcf8be859cb97af1d9cdb6194662c70ab1942f8954cb7f73e5fa2e6a5873d379fb424749a1609a830f19eb8c0bf8b937e65944114e354cf86677f325ea126aaf670aa3bb74a65151afe182d3f674988cdb19d5550b06ef2b789fb97d5b476954eacbdbe2bdfbf9dd5ee1951ea1272e99bb639aeb045ce56b5023b028daf9a1f447a5594781e77be28bf29dae11f79174152923d67d54bf136298783451421b39e582e87a7541c402097d987c24785b060b9f4e151074515379b8755b22a87773844857581d6b43ba5493410a1cac7a384c50fb3c5c278219dd9200cd9dd2736142b2bd97f8b96eb1bb6051d62f0ba33572e98d702fc456d5afc5fd95bba57f51c785456a27c7a384085cdb314069c82118a279c8475372d5bacae0226ce4c72d23b8abe2ba2e6187c1f3d3e76fdcb5668cdd3d657500a0876f9b214ee67d5d964461a3b5eeae66ae70b75af9d92712c15e29d331c2aea0f71e0611b3a33560a17bd9ae59fa5a6eb8da1eae4e3caa07ad67e2b926860eb0c1d73af43f6bb0a7de02c7e91acaaed4c683842b286b3e7ec7a54c27c9cd940fdb02fe7d3d0fe5afc230b64ab814a176f676570e6c7ad6f83c4de955617c63e3697eed27f8b8fb601f8607eb634d91e2e424b97d9c7fdfa0ed94b87a9ed8b6f862a7e1b59a9d48f10ab3ebada1d367effeea1c51a650237fd43c21ae7c8ac8bbf9421144cab31de807c313aed15a5bfe4ed1aa9a004baa5d387561ee4f8628f4ab4de8b989a0590fc8b3b2522addb2c3c16df43572db2ee523390238ab57b8108368e5ef7eb475c5d56fc0b91d268cee279304c758ccb7637f87f899004fca2e37f36cf34098f1ce1d20386d80a60054cedf619922f66b030fb84873be7ad727ebce336275ad25169cae750e2e7cb71229cb3ab2022193a99062aa9c57053f181e993336236cbea7edc3325b070ca6925c822964e1ee55a30b64ab104efca66e814ef968f6ee21d7b9ae105c6157d3c3a1b816e9db885e648b193a3420522f01511da5ebeb9bca57f4c89f6b12f513e0c4bde391d6b82ad6c83ffd9acea7a0ceaf8eab2a8a252392ac127c32f1bc4024a1e5e11459bc4e79309d3beed89b3611bc559d0b2e8958043331c1e5c7c39899a64d53d4cd419ddc7abfff6b21ee94ceb0fcc8ffa9017190cbc50a00ed422886a478d00311524ac4991e6c1dbc33baa296e89c628508bdb568d61906e815f8dcfc5e4236334a2fb6d5e3d2322ff1e710367a9ef912f3bd8887dd049a01a77fb47730cd2f73dd42ef82affbb58bc2a4ea20dfbe10fc4ad9a9521da88519df789a09778a9ae9294ff9ad072b3457827fcbcce61bfd412408de9a8c2c9cfe84502948c0fa1269e773355271ce5110b409e1a6a7109a7ee0df3819fb57c10e0dc7e40f812db1fbfff1d92676753564b732fe6f7a18183ac329de6e45ef5fb443c2064d20fb47cdad3ccd48eb74b2c8321096a3a92aff1c5f0c043e785a9c7320166bdc1272b5cd59fa3f0dab9ec2c582f8c9dd10f5543cdea1abcb121e4abe6a9113dc675a7d33e82052a4ba7b6575a6a2f799a6b396d3eb8758afd9afc737cd2f5359d718253e0aac53db3ca4763dfc05704834b070ed3addf6f0caa4082dc48a694471ab7438d24c49ccd55847fd79d0a1abee21a769e8a4ea5e74c4d51fe32fb3ef999fe4d666c43ce685584b058689444a57b9e2e214418b2b930c5696b1876f30cfa3e3369b067db12ecb7483cf51538b9d0e492de2d1c987f4e8bf64444e6f35db2a77c5a652f3bdc0ea3e144c7f9796522fab4a6698d391f44adc93506ec308fcc4976bceef76d97c69c210b5fa44c5db27bfd5275d0ac40d7272a354673b8eb8e0cfb3d6dc23ec34734621633755186f2bd2808c6776d7161c37c938cb5678beb6948f61f29bf7005dfee0c51302577babd7f042c6aa026978c5c8a85c8cc362875efb08e4b262d2707a89f57c56ad8e34769beaa8fdf48fb98b14561fd7e264a00e196b342828bf2c0493ccddd3850e18fec0333cde130ef18d50c82b73e56a895912f384d41963e046ef86f160e423f4e","op":"make_link"}
+```
+
+- The frame's members are those of §Credential refusals, and its `body` is
+  `make_link`'s (§Links (writes)): the `ty` row, the `from` row, the `to`
+  row, then the `replaces` row.
+- The signature is the row's `attest.sig`. Both halves pass over `frame`
+  under `key`: the ML-DSA-65 half and the Ed25519 half.
+- With any member of the frame, the key or the signature altered, it does
+  not pass.
+- The row's `at`, `link` and `time` are under no signature. The board says
+  them.
 
 **The ceremony** is the unclaimed board's one admitted write sequence,
 worked end to end in §A first board:
@@ -2772,11 +2867,14 @@ the store answers `published_target`.
 
 **The entry frame's rows**. Every entry signature is made over
 `framed("skep-entry-v1", [alg, board, account, doc, op, body])`: the tag,
-then each member as `be32(len) ‖ bytes`.
+then each member as `be32(len) ‖ bytes`. `be32` is a number as four
+big-endian bytes, and `be64` one as eight.
 
 - `alg`: the signing key's token.
 - `board`: the head document `H.1`'s `(position, chain)` pair,
-  `be64(position) ‖ chain` (§The other endpoints).
+  `be64(position) ‖ chain`, forty bytes: the position as eight big-endian
+  bytes, then the chain's thirty-two raw bytes, not its hex (§The other
+  endpoints).
 - `account`: the writer's account in the board's local form, dotted
   decimal.
 - `doc`: per op (below), one address in dotted decimal. For `edit_link`
@@ -3610,8 +3708,8 @@ The optional top-level `attest` member is the entry signature:
   write's base.
 - It signs this entry frame:
   `framed("skep-entry-v1", [alg, board, account, doc, op, body])`.
-  - `board`: the head document `H.1`'s `(position, chain)` pair (§The
-    other endpoints);
+  - `board`: the head document `H.1`'s `(position, chain)` pair, as its
+    forty bytes (§Credential refusals, the entry frame's rows);
   - `account`: the writer's account;
   - `doc`: the document's trunk;
   - `op`: `insert`;
@@ -4882,7 +4980,7 @@ never hashed. Above the claim its `sig` member carries the hybrid
 signature blob in hex, as a credential record's does. The writing hand's
 key signs the entry frame under the `record` grammar:
 
-- `board`: `H.1`'s pair;
+- `board`: `H.1`'s pair, as its forty bytes (§Credential refusals);
 - `account`: the home's account:
   - the claimant's, for a binding in the registrar's doc 1;
   - the node account's, for an endpoint in its own doc 1;

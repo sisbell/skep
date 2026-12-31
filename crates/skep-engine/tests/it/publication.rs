@@ -321,7 +321,7 @@ fn an_undecodable_checkpoint_replays_from_genesis_and_never_serves_an_empty_set(
 /// Test 7 — the load check, refusal half (PUB-7.9): where the decode fails
 /// and no older start point exists, the open REFUSES — `BadCheckpoint` — and
 /// never serves the empty set. Genesis is made unreachable the way M2's own
-/// suite does it: the journal rotates into a second segment and the
+/// suite does it: the journal rotates into a second segment and the second
 /// checkpoint's reclamation drops the first.
 ///
 /// That unreachability is also what makes this the one test that can hold
@@ -335,6 +335,7 @@ fn an_undecodable_checkpoint_with_no_older_start_point_refuses_to_open() {
     let dir = tempdir().expect("tempdir");
     let head = {
         let (engine, docs) = a_journaled_board(dir.path());
+        engine.kernel().checkpoint().expect("the first checkpoint, which reclaims nothing");
         // One content value past M2's segment rotation size (1 MiB), then one
         // more commit, which rotates the writer into a second segment and
         // closes the first.

@@ -202,8 +202,9 @@ fn chain_at_serves_the_value_alone_no_salt_and_no_marker_byte() {
 }
 
 /// `history_reclaimed`, reached honestly: bulk inserts rotate the journal's
-/// segment, a checkpoint at the head retaining one drops the segments wholly
-/// below it (the recipe `changes.rs` compacts the sidecar with), and a
+/// segment, a checkpoint at the head retaining one, an earlier one standing
+/// beside it, drops the segments wholly below it (the recipe `changes.rs`
+/// compacts the sidecar with), and a
 /// position below the journal's reclaim floor answers `410
 /// history_reclaimed` — `floor` named when known — while the head still
 /// answers the pair it was saved as. The name says "retention floor" for the
@@ -226,6 +227,8 @@ fn chain_at_below_the_retention_floor_is_history_reclaimed() {
         ));
         let (early, early_chain) = health(port);
         assert_eq!(chain_ok(port, early)["chain"].as_str(), Some(early_chain.as_str()));
+        // The first base, beside which the reclaiming one lands.
+        sd.daemon().checkpoint_now();
         let bulk = "z".repeat(262_144);
         for _ in 0..6 {
             let v = op(

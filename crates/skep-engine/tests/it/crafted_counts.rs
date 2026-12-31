@@ -521,7 +521,9 @@ fn an_open_board(claimed: bool, reclaimed: bool) -> OpenBoard {
         }
         if reclaimed {
             // Four values of 300 KiB and one small write rotate the journal,
-            // so the checkpoint below reclaims the segment under it.
+            // so the checkpoint below, the second to stand, reclaims the
+            // segment under it.
+            engine.kernel().checkpoint().expect("the first checkpoint");
             let draft = mint(&engine, USER, &account, Some(false), "a private document");
             for ordinal in 1..=5u32 {
                 let value = if ordinal == 5 { vec![b'.'] } else { vec![b'z'; 300 * 1024] };
@@ -693,6 +695,8 @@ fn an_open_over_a_damaged_identity_slice_is_timed() {
                     document
                 })
                 .collect();
+            // The first checkpoint: the second to stand is what reclaims.
+            engine.kernel().checkpoint().expect("a checkpoint below the links");
             let visible = World::visible_to(OWNER);
             let writer = engine.linkstore(&visible);
             for k in 0..links as usize {

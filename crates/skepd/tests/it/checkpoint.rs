@@ -26,8 +26,8 @@ use skepd::Skepd;
 
 use crate::common;
 use common::{
-    acked_addr, acked_at, checkpoint_lines, claimed_board, commit, op, open_session, wait_until,
-    CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL, SEED_FIRST_AT, WAIT,
+    acked_addr, acked_at, atom_frame, checkpoint_lines, claimed_board, commit, get, json, op,
+    open_session, spawn, wait_until, CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL, SEED_FIRST_AT, WAIT,
 };
 
 /// The journal's segment files under `dir`, by name with their lengths.
@@ -185,6 +185,10 @@ fn a_landing_line_carries_the_kernels_reclaimed_bytes_the_hosts_free_space_and_t
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     wait_for_the_first_pass(&sd);
     rotate_the_segment(port, &owner, dir.path());
+    // A board's first base gives up no journal: the landing judged is its second.
+    sd.daemon().checkpoint_now();
+    assert_eq!(sd.daemon().last_reclaimed_bytes(), Some(0), "one base alone stands");
+    commit(port, &owner);
     let before = segments(dir.path());
     assert!(before.len() >= 2, "a closed segment stands below the head: {before:?}");
     assert!(checkpoint_lines(&sd).is_empty(), "nothing said before the first landing");
@@ -300,6 +304,45 @@ fn a_landing_line_carries_the_kernels_reclaimed_bytes_the_hosts_free_space_and_t
         "the feed's clause again, the floor having moved past nothing of it: {line}"
     );
     assert!(!line.contains("ran inline"), "no inline run: no clause: {line}");
+    sd.shutdown();
+}
+
+/// A young board opens from its journal where its one checkpoint is damaged.
+///
+/// Every setting is skep's own, and the checkpoint is the daemon's own thread's,
+/// at the cadence's 24 MiB. Many segments are closed by then, and all stand
+/// from the very first write. One bit of that checkpoint turned, the board
+/// opens with every write it had answered.
+#[test]
+fn a_young_boards_one_damaged_checkpoint_loses_no_answered_write() {
+    let (dir, sd, port) = claimed_board();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let draft = acked_addr(&op(
+        port,
+        Some(&owner),
+        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
+    ));
+    let insert = atom_frame(&draft, 1, &"z".repeat(1024 * 1024));
+    for _ in 0..24 {
+        acked_at(&op(port, Some(&owner), &insert));
+    }
+    wait_until("the first checkpoint, by the cadence", WAIT, || {
+        !checkpoint_lines(&sd).is_empty()
+    });
+    let answered = commit(port, &owner);
+    let base = sd.daemon().newest_checkpoint().expect("the first checkpoint").seq.0;
+    sd.shutdown();
+    let stood = segments(dir.path());
+
+    let base = dir.path().join(format!("checkpoint.{base}"));
+    let mut bytes = fs::read(&base).expect("the one checkpoint");
+    *bytes.last_mut().expect("a body") ^= 1;
+    fs::write(&base, bytes).expect("a bit of it turned");
+    let sd = spawn(dir.path());
+    let health = json(&get(sd.port(), "/health").1);
+    let position = health["log_position"].as_u64().expect("the head's position");
+    assert!(position >= answered, "every answered write to {answered} is there: {health}");
+    assert!(stood.contains_key("seg-1.wal") && stood.len() > 20, "closed and kept: {stood:?}");
     sd.shutdown();
 }
 

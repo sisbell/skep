@@ -271,12 +271,14 @@ fn closed_board(xs: &[u64]) -> (TempDir, PathBuf, Vec<(u64, u64)>) {
     (dir, seg, spans)
 }
 
-/// A board of eight fat commits whose one landing, at 8 with one base kept,
+/// A board of eight fat commits whose second landing, at 8 with one base kept,
 /// reclaimed `seg-1.wal`: genesis is out of reach, and 8 is the floor.
 #[track_caller]
 fn reclaimed_board() -> (TempDir, Kernel<TestWorld>) {
     let (dir, k) = board_under(1, CheckpointPolicy::Manual);
-    commit_blobs(&k, 8);
+    commit_blobs(&k, 2);
+    assert_eq!(k.checkpoint().unwrap(), Seq(2));
+    commit_blobs(&k, 6);
     assert_eq!(k.checkpoint().unwrap(), Seq(8));
     assert!(!seg_file(dir.path(), 1).exists(), "genesis must be unreachable");
     (dir, k)

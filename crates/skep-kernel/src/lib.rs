@@ -106,7 +106,10 @@
 //! need** before a landing's own base stands: as many bases stay as are kept,
 //! and one that stays, its name on the disk, has just been read whole then,
 //! with the journal from it to the newest that goes. Where none has, nothing
-//! goes ([`GivenUp`]'s `kept_to_open`). An embedder
+//! goes ([`GivenUp`]'s `kept_to_open`). **A lone base takes no journal**:
+//! while the journal reaches back to genesis the board opens from there too,
+//! so a landing gives none of it up until its own base and another have
+//! stood, and a board's first landing reclaims nothing. An embedder
 //! that sets no such question is held to the two policies alone, and only
 //! once the new base stands. **The retained bases are held
 //! in memory too**: each landing keeps the root it wrote, and the open the

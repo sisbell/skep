@@ -698,9 +698,11 @@ struct Journaled<W> {
     /// The oldest is then one of them, the one that begins at genesis where
     /// that stands. A landing alone says it: a call ahead of its own base
     /// finds such a segment too where the first was closed only since, and
-    /// that one nobody held. `false` before the first landing of this uptime,
-    /// which cannot tell the two apart. Changed and read only under the
-    /// checkpoint mutex.
+    /// that one nobody held. Nor is it one that the landing kept as a start of
+    /// the board's own, needed or not (`checkpoint::retain`): that stays when
+    /// the need ends. `false` before the first landing of this uptime, which
+    /// cannot tell these apart. Changed and read only under the checkpoint
+    /// mutex.
     segment_held_back: AtomicBool,
     /// What the last call of [`Kernel::checkpoint`] gave up ahead of its base.
     ///
@@ -2150,8 +2152,9 @@ impl<W: WorldState> Kernel<W> {
     ///
     /// **Nor does the journal back to genesis**, while it reaches there and
     /// fewer than two bases would stay whose names the disk holds: the board
-    /// opens from it where a lone base is damaged. It stays until a base has
-    /// landed, unless the last landing of this uptime had itself held it back.
+    /// opens from it where a lone base is damaged. It stays until a landing
+    /// finds another such base beside its own, whatever the answer, unless the
+    /// last landing of this uptime would have given it up but for the answer.
     ///
     /// **Precondition.** `needed_above` runs under the checkpoint mutex and
     /// may block for as long as the embedder's own files take; it must not
@@ -2340,7 +2343,7 @@ impl<W: WorldState> Kernel<W> {
             // pass over at the next landing.
             journaled.skipped_bases.lock().clear();
         }
-        let checkpoint::Retained { floor, needed, by_count, .. } = retained;
+        let checkpoint::Retained { floor, needed, by_count, genesis_is_a_start, .. } = retained;
         let (Some(floor), Some(needed), Some(by_count)) = (floor, needed, by_count) else {
             return Err(retention(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -2364,7 +2367,8 @@ impl<W: WorldState> Kernel<W> {
             0
         };
         if by.landed {
-            journaled.segment_held_back.store(held_bytes > 0, Ordering::Relaxed);
+            let held = held_bytes > 0 && !genesis_is_a_start;
+            journaled.segment_held_back.store(held, Ordering::Relaxed);
         }
         let held_back = (retained.older.is_some() || held_bytes > 0).then(|| {
             Arc::new(HeldBack {
@@ -2670,6 +2674,13 @@ impl<W: WorldState> Kernel<W> {
     /// failure clears it the same, so the next attempt is the next crossing's:
     /// a kernel that cannot checkpoint is not asked again until there is
     /// something new to persist.
+    ///
+    /// **A lone base takes no journal** (§6). While the journal reaches back to
+    /// genesis the board opens from there too, and a landing gives nothing of
+    /// it up until its own base and another have stood whose names the disk
+    /// holds. So a board's first landing reclaims nothing, however many
+    /// segments are closed by then, and the second gives up what the policies
+    /// leave no reason for, where `retain_checkpoints` is one as well.
     ///
     /// **Retention counts every base but those the open skipped**: the
     /// `retain_checkpoints` kept are counted among the checkpoints this

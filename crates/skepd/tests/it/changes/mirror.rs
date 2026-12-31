@@ -546,6 +546,8 @@ fn the_attest_store_keeps_below_the_floor_and_serves_a_lost_slot_at_the_floor_as
         let s1 = open_session(port, 1);
         let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
         let (early_at, early_attest) = signed_ghost_link(port, &signed, 1);
+        // The first base, beside which the reclaiming one lands.
+        sd.daemon().checkpoint_now();
         rotate_a_segment(port, &s1, &doc);
         let (last_at, last_attest) = signed_ghost_link(port, &signed, 2);
         assert_eq!(last_at, head_position(port), "the signed write is the head");
@@ -941,8 +943,8 @@ fn an_absent_store_beside_a_lost_commits_log_is_said_lost_with_what_commits_log_
 
 /// A claimed board with a signed write on each side of a landed checkpoint.
 ///
-/// An early signed write, a segment rotated and a checkpoint landed that
-/// carries the reclaim floor past it, a bare commit to take the head the
+/// An early signed write, a segment rotated and two checkpoints landed, the
+/// second of which carries the reclaim floor past it, a bare commit to take the head the
 /// landing made due, then a second signed write above the floor — the head,
 /// and the store's last line, the store's coverage still at the early write.
 /// Answers the two writes' positions and the second's `attest` as the feed
@@ -955,6 +957,8 @@ fn signed_writes_on_each_side_of_a_landed_checkpoint(dir: &Path) -> (u64, u64, V
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (early_at, _) = signed_ghost_link(port, &signed, 1);
     rotate_a_segment(port, &s1, &doc);
+    sd.daemon().checkpoint_now();
+    small_commit(port, &s1, &doc);
     sd.daemon().service_the_checkpoint_now();
     // The landed checkpoint made a head due (the head writer's trigger (b)):
     // a bare commit takes it, so the signed write below is the head and the
@@ -977,6 +981,8 @@ fn an_unattested_board_reclaimed_below_its_head(dir: &Path) -> u64 {
         let sd = spawn(dir);
         let port = sd.port();
         let doc = seed_flow(port);
+        // The first base, beside which the reclaiming one lands.
+        sd.daemon().checkpoint_now();
         rotate_a_segment(port, &open_session(port, 1), &doc);
         let head_at = head_position(port);
         sd.shutdown();

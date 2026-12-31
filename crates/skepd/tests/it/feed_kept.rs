@@ -8,8 +8,8 @@
 //! signature, every row whole that a landing had made safe, and none shown
 //! to a reader who was not shown it before ([`assert_kept`]).
 //!
-//! * at a board's first landing, made by a writer before its own write's
-//!   lines are written, at later ones, and after a second loss;
+//! * at a landing that a writer makes before its own write's lines are
+//!   written, at the thread's, and after a second loss;
 //! * while the feed is rebuilt and landings come meanwhile, and after the
 //!   rebuilding, in the same run;
 //! * where the rebuilding could not write a file anew, or died;
@@ -21,8 +21,9 @@
 //! never bring.
 //!
 //! Each landing here follows a closed journal segment, and each board keeps
-//! one checkpoint, so that every landing has what it would give up: a board
-//! whose journal reaches back to genesis loses nothing.
+//! one checkpoint and has two landings behind it, so that every landing has
+//! what it would give up: a board whose journal reaches back to genesis loses
+//! nothing, and until its second landing every board's does.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -73,8 +74,21 @@ struct Board {
 
 impl Board {
     /// The board at `dir`, claimed where it is new, one checkpoint kept.
+    ///
+    /// A new one is grown until its journal reaches back to genesis no more.
     fn open(dir: &Path) -> Board {
-        Board::over(spawn_with_checkpoint_settings(dir, one_checkpoint_kept()))
+        let new = fs::read_dir(dir).expect("the data dir").next().is_none();
+        let board = Board::over(spawn_with_checkpoint_settings(dir, one_checkpoint_kept()));
+        if new {
+            board.land();
+            commit(board.sd.port(), &board.owner);
+            board.sd.daemon().checkpoint_now();
+            assert!(!dir.join("seg-1.wal").exists(), "the second landing gave it up");
+            // The head that the landing makes due comes with these.
+            commit(board.sd.port(), &board.owner);
+            commit(board.sd.port(), &board.owner);
+        }
+        board
     }
 
     /// The board at `dir` with the walk its open owes held.
@@ -237,8 +251,8 @@ fn assert_kept(dir: &Path, before: &Read, whole: u64, when: &str) {
 
 /// Checks a loss of power after a landing, wherever the landing came from.
 ///
-/// The first is a writer's, made inside its own commit and so before that
-/// write's lines are in any file; the second the thread's; the third follows
+/// One is a writer's, made inside its own commit and so before that
+/// write's lines are in any file; the next the thread's; the last follows
 /// a loss, on the board that came back from it.
 #[test]
 fn a_loss_of_power_after_a_landing_takes_no_row_and_no_signature() {
@@ -258,7 +272,7 @@ fn a_loss_of_power_after_a_landing_takes_no_row_and_no_signature() {
     assert_eq!(daemon.newest_checkpoint().map(|c| c.seq.0), Some(landed), "the writer's own");
     board.write();
     let copy = after_a_loss_of_power(&board.sd, dir.path(), &Holes::new());
-    assert_kept(copy.path(), &board.read(), whole, "after a writer's own landing, the first");
+    assert_kept(copy.path(), &board.read(), whole, "after a writer's own landing");
 
     let whole = board.land();
     board.write();

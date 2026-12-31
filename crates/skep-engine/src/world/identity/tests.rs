@@ -471,6 +471,7 @@ fn a_head_with_no_start_point_refuses_to_open_naming_the_remedy() {
                 } else {
                     an_account_with_a_document(&engine, None, "the home mint").0
                 };
+                engine.kernel().checkpoint().expect("the first checkpoint, reclaiming nothing");
                 rotate_the_journal(&engine, dir.path(), &acct);
                 let at = engine.kernel().checkpoint().expect("checkpoint, reclaiming below").0;
                 assert!(
@@ -511,12 +512,12 @@ fn a_history_read_below_a_base_that_cannot_stand_in_is_reclaimed_with_its_cause(
         let engine = open_at(dir.path(), 2).expect("genesis open");
         let (acct, doc1) = claim_ceremony(&engine, &[(key(1), true)]);
         // The rotation BEFORE the older checkpoint, so the segment below it is
-        // wholly below and the checkpoint reclaims it.
+        // wholly below and the newer one's landing reclaims it.
         rotate_the_journal(&engine, dir.path(), &acct);
         let older = engine.kernel().checkpoint().expect("the older checkpoint").0;
-        assert!(engine.world_at(Seq(0)).is_err(), "genesis reclaimed below the older base");
         enroll_a_holder(&engine, &acct, &doc1);
         let newer = engine.kernel().checkpoint().expect("the newer checkpoint").0;
+        assert!(engine.world_at(Seq(0)).is_err(), "genesis reclaimed below the older base");
         (identity_of(&engine), older, newer)
     };
     let before_the_holder = {

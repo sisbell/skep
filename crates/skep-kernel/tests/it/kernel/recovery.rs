@@ -1064,7 +1064,9 @@ fn every_name_but_the_kernels_own_is_left_alone() {
         fs::write(dir.path().join(name), bytes).unwrap();
     }
     let k = Kernel::open(cfg_retain(dir.path(), 1), genesis()).unwrap();
-    commit_blobs(&k, 5); // four fill seg-1 past the threshold, the fifth rotates
+    commit_blobs(&k, 4); // four fill seg-1 past the threshold, the fifth rotates
+    assert_eq!(k.checkpoint().unwrap(), Seq(4));
+    commit_blobs(&k, 1);
     assert!(seg_file(dir.path(), 5).exists(), "the fixture rotates");
     assert_eq!(k.checkpoint().unwrap(), Seq(5));
     assert!(!seg_file(dir.path(), 1).exists(), "the landing reclaimed the kernel's own segment");

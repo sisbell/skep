@@ -302,7 +302,9 @@ fn a_checkpoints_own_seq_with_the_segment_below_reclaimed_answers_the_chain_and_
     let kernel = Kernel::<Vec<Vec<u8>>>::open(cfg(dir.path()), Vec::new()).unwrap();
     for _ in 0..5 {
         // ~300 KiB each: four fill seg-1 past the rotation threshold, and
-        // the fifth rotates into seg-5.
+        // the fifth rotates into seg-5. A checkpoint ahead of each: the
+        // second to stand is what lets a segment go.
+        kernel.checkpoint().unwrap();
         commit(&kernel, vec![7u8; 300 * 1024]);
     }
     assert_eq!(kernel.checkpoint().unwrap(), Seq(5));
@@ -957,7 +959,9 @@ fn an_exhausted_fallback_chain_says_why_its_newest_base_refused() {
     let cfg = cfg(dir.path()); // retain 1: no fallback
     {
         let k = Kernel::<Vec<Vec<u8>>>::open(cfg.clone(), Vec::new()).unwrap();
-        for _ in 0..8 {
+        commit(&k, vec![7u8; 300 * 1024]);
+        assert_eq!(k.checkpoint().unwrap(), Seq(1));
+        for _ in 1..8 {
             commit(&k, vec![7u8; 300 * 1024]);
         }
         assert_eq!(k.checkpoint().unwrap(), Seq(8));
@@ -1569,6 +1573,7 @@ fn an_exhausted_chain_names_the_slice_its_newest_base_could_not_seed() {
     let dir = tempfile::tempdir().unwrap();
     let k = open_picky(dir.path(), 1).unwrap();
     picky_fill_a_segment(&k);
+    k.checkpoint().unwrap();
     commit(&k, POISON.to_vec()); // the first transaction of the second segment
     k.checkpoint().unwrap(); // reclaims the first segment: genesis unreachable
     assert!(k.world_at(Seq(0)).is_err(), "the fixture must have reclaimed genesis");
@@ -1595,11 +1600,11 @@ fn a_history_read_below_a_base_that_cannot_seed_is_reclaimed_with_its_cause() {
     let k = open_picky(dir.path(), 2).unwrap();
     picky_fill_a_segment(&k);
     let poisoned_at = commit(&k, POISON.to_vec());
-    let older = k.checkpoint().unwrap(); // the oldest retained: reclaims the first segment
+    let older = k.checkpoint().unwrap();
     assert_eq!(older, poisoned_at);
-    assert!(k.world_at(Seq(0)).is_err(), "genesis reclaimed below the older base");
     commit(&k, b"d".to_vec());
-    let newer = k.checkpoint().unwrap();
+    let newer = k.checkpoint().unwrap(); // the second to stand: reclaims the first segment
+    assert!(k.world_at(Seq(0)).is_err(), "genesis reclaimed below the older base");
     drop(k);
 
     let k = open_picky(dir.path(), 2).unwrap();

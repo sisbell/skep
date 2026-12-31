@@ -631,7 +631,8 @@ fn retain_passes_over_the_skipped_names_and_keeps_the_newest_bases_that_load() {
 /// count: as many stand as are kept, where so many do. A base that was
 /// skipped, or that landed above the newest sure one, is counted for nothing
 /// until a landing, and left alone. The journal back to genesis stays ahead of
-/// a landing while fewer than two sure bases would, unless it was held back.
+/// a landing while fewer than two sure bases would, unless it was held back,
+/// and at one until two such bases have stood, though one alone be kept.
 #[test]
 fn retain_keeps_one_older_base_where_one_is_needed_and_makes_room_ahead_of_a_landing() {
     let ahead = |count| Retention { most: count, landed: false, ..landed(count, &[]) };
@@ -640,7 +641,7 @@ fn retain_keeps_one_older_base_where_one_is_needed_and_makes_room_ahead_of_a_lan
     let unsure = |seqs: &[u64], by| Retention { unsure: seqs.to_vec(), ..by };
     let whole = |by| Retention { reaches_genesis: true, ..by };
     let held = |by| Retention { segment_held_back: true, ..whole(by) };
-    let cases: [(&str, &[u64], Retention, &[u64], Option<u64>); 28] = [
+    let cases: [(&str, &[u64], Retention, &[u64], Option<u64>); 32] = [
         ("landed, needed", &[1, 2, 3, 4], needs(1, landed(2, &[])), &[1, 3, 4], Some(1)),
         ("landed, newest at or below", &[1, 2, 4, 5], needs(3, landed(1, &[])), &[2, 5], Some(2)),
         ("landed, below all of them", &[2, 3, 4], needs(1, landed(1, &[])), &[2, 4], Some(2)),
@@ -697,7 +698,11 @@ fn retain_keeps_one_older_base_where_one_is_needed_and_makes_room_ahead_of_a_lan
         ("ahead, genesis and two sure", &[3, 4], whole(ahead(2)), &[3, 4], Some(3)),
         ("ahead, genesis held back", &[4], held(ahead(2)), &[4], Some(4)),
         ("between, genesis held back", &[4], held(between(1)), &[4], Some(4)),
-        ("landed, a lone base and genesis", &[4], whole(landed(2, &[])), &[4], Some(4)),
+        ("landed, a lone base and genesis", &[4], whole(landed(2, &[])), &[4], Some(0)),
+        ("landed, one kept, a lone base", &[4], whole(landed(1, &[])), &[4], Some(0)),
+        ("landed, one kept of two", &[3, 4], whole(landed(1, &[])), &[4], Some(4)),
+        ("landed, 3 passed over", &[3, 4], whole(landed(2, &[3])), &[4], Some(0)),
+        ("landed, 3 not sure", &[3, 4], unsure(&[3], whole(landed(2, &[]))), &[3, 4], Some(0)),
         ("landed, two and genesis", &[3, 4], whole(landed(2, &[])), &[3, 4], Some(3)),
     ];
     for (name, standing, by, left, floor) in cases {

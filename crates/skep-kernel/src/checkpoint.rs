@@ -734,7 +734,8 @@ pub(crate) struct Retention {
     /// Whether the last landing held its oldest segment back for the embedder.
     ///
     /// It would have given that up otherwise. Of one that merely stands,
-    /// closed since or left by a landing cut short, this is `false`.
+    /// closed since or left by a landing cut short, this is `false`, and so
+    /// it is of one that the landing kept as a start of the board's own.
     pub(crate) segment_held_back: bool,
     /// Whether a base has just landed, whose name the disk holds.
     ///
@@ -818,9 +819,11 @@ impl Retention {
         let (stays, goes): (Vec<u64>, Vec<u64>) = standing.iter().partition(|seq| {
             counted.contains(seq) || older == Some(**seq) || self.left_alone(standing, seq)
         });
-        let sure = stays.iter().filter(|seq| !self.doubtful(seq)).count();
-        let genesis_is_a_start =
-            self.reaches_genesis && !self.landed && !self.segment_held_back && sure < 2;
+        // A landing's own base stands by now, and the one before it does until
+        // this give-up, though one alone be kept: two have stood then.
+        let starts = if self.landed { standing } else { &stays };
+        let sure = starts.iter().filter(|seq| !self.doubtful(seq)).count();
+        let genesis_is_a_start = self.reaches_genesis && !self.segment_held_back && sure < 2;
         Plan {
             stays,
             goes,
@@ -845,7 +848,7 @@ pub(crate) struct Plan {
     /// Whether genesis is what an embedder's need stands on.
     genesis_stands_in: bool,
     /// Whether genesis stays as a start of the board's own ([`retain`]).
-    genesis_is_a_start: bool,
+    pub(crate) genesis_is_a_start: bool,
 }
 
 /// Keeps the newest bases, and one older where one is needed; deletes the rest.
@@ -889,12 +892,15 @@ pub(crate) struct Plan {
 /// power can take it.
 ///
 /// **Genesis is a start too.** While the journal reaches back to it the board
-/// opens from it with no base at all. So ahead of a landing and between two
-/// the floor is 0 as well where fewer than two bases would stay whose names
-/// the disk holds: one bit turned in a lone base would lose the board, were
-/// the next one cut short. The next landing gives that journal up, once its
-/// own base stands. Only what the last landing itself had held back goes
-/// before that ([`Retention::segment_held_back`]).
+/// opens from it with no base at all. So the floor is 0 as well until two
+/// bases have stood whose names the disk holds: one bit turned in a lone base
+/// would lose the board. A board's first landing so gives up no segment,
+/// however many are closed by then, and neither does one beside bases that
+/// the open passed over alone. The landing that finds another sure base beside
+/// its own gives that journal up, where one alone is kept too. Ahead of a
+/// landing and between two it stays where fewer than two such bases would.
+/// Only what a landing would have given up and held back for the embedder
+/// goes before that ([`Retention::segment_held_back`]).
 ///
 /// The note beside a checkpoint ([`note_name`]) goes with it, and one that
 /// an end before the rename left beside none.
@@ -922,7 +928,7 @@ pub(crate) fn retain(dir: &Path, by: &Retention) -> io::Result<Retained> {
     fsync_dir(dir)?;
     let needed = if genesis_stands_in { Some(0) } else { stays.first().copied() };
     let floor = if genesis_is_a_start { Some(0) } else { needed };
-    Ok(Retained { floor, needed, by_count, older, removed })
+    Ok(Retained { floor, needed, by_count, older, genesis_is_a_start, removed })
 }
 
 /// What [`retain`] answers: the floor, what it was held to, and what it removed.
@@ -942,6 +948,8 @@ pub(crate) struct Retained {
     pub(crate) by_count: Option<u64>,
     /// The one base kept past the count, where one was needed.
     pub(crate) older: Option<u64>,
+    /// Whether the journal back to genesis stays as a start of the board's own.
+    pub(crate) genesis_is_a_start: bool,
     /// Each checkpoint removed, oldest first, as its seq and its file's length.
     ///
     /// The length is in bytes, read before the removal.

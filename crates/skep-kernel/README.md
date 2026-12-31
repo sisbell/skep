@@ -57,11 +57,14 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   could need: as many stay as are kept, and another that stays has
   just been read whole, with the journal up to the newest that goes.
   Where none has, all stays, and a volume without the room fails the
-  checkpoint. The journal back to genesis stays as well until that
-  base stands, where one base alone would be left beside it and the
-  last landing had not held it back. An empty `checkpoint.<n>.unsafe`
-  beside a base says that the disk may not hold its name, and nothing
-  goes on the strength of that one.
+  checkpoint. The journal back to genesis is a start of its own, and
+  stays while fewer than two bases have stood: a board's first landing
+  reclaims nothing, however many segments are closed by then, and the
+  landing that finds another base beside its own gives that journal
+  up, where one base is kept too. So one damaged base loses no young
+  board. An empty `checkpoint.<n>.unsafe` beside a base says that the
+  disk may not hold its name, and nothing goes on the strength of that
+  one.
 - **The journal's tail, decided once** — the bytes after the last
   committed marker are a crash's where they are one interrupted
   append's, at most `MAX_CRASH_TAIL_BYTES`, and every open cuts those;

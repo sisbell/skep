@@ -228,8 +228,9 @@ pub enum Durability {
         /// Whether a landing reclaims the journal below the oldest kept base.
         ///
         /// [`Reclaim::BelowOldestRetained`] reclaims the closed segments lying
-        /// wholly below the oldest retained checkpoint at every landing, so
-        /// the journal holds the retained window and no more;
+        /// wholly below the oldest retained checkpoint at every landing but a
+        /// board's first, so the journal then holds the retained window and no
+        /// more;
         /// [`Reclaim::Never`] reclaims nothing, so every segment since genesis
         /// stands whatever the bases, and a history read below the oldest
         /// retained base folds from genesis through the journal it kept. Read
@@ -368,11 +369,13 @@ pub enum BurnedSeqPolicy {
 pub enum Reclaim {
     /// Reclaims the closed segments wholly below the oldest retained base.
     ///
-    /// At every landing, after retention: the journal holds the retained
-    /// window and no more, and a history read below the oldest retained
-    /// base refuses [`crate::HistoryError::Reclaimed`] naming that base as
-    /// the floor. The embedder is asked first what it still needs of the
-    /// journal ([`crate::Kernel::ask_before_giving_up`]). The default.
+    /// At every landing but a board's first, after retention: the journal then
+    /// holds the retained window and no more, and a history read below the
+    /// oldest retained base refuses [`crate::HistoryError::Reclaimed`] naming
+    /// that base as the floor. The embedder is asked first what it still needs of the
+    /// journal ([`crate::Kernel::ask_before_giving_up`]). A journal that
+    /// reaches back to genesis is given up only once two bases have stood
+    /// ([`crate::Kernel::checkpoint`]). The default.
     #[default]
     BelowOldestRetained,
     /// Reclaims nothing: every segment since genesis stands.

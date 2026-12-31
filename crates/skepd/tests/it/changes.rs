@@ -1718,7 +1718,9 @@ fn pre_feature_positions_answer_bare_entries() {
 
 /// Reclaim everything below the head WITHOUT committing anything: one
 /// checkpoint at the current head, retaining one, drops the segments wholly
-/// below it. No new position appears, so the sidecar's coverage stays
+/// below it. The board has one below the head already: a landing beside no
+/// other base drops nothing. No new position appears, so the sidecar's
+/// coverage stays
 /// complete, and the reclaim floor lands AT the head.
 fn reclaim_below_the_head(dir: &Path, head: u64) {
     use skep_engine::{Engine, KernelConfig};
@@ -1825,6 +1827,8 @@ fn the_sidecar_keeps_every_line_through_the_journals_retention() {
         // The signed write the reclamation will put below the floor.
         let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
         let (signed_at, signed_attest) = signed_ghost_link(port, &signed, 1);
+        // The first base, beside which the reclaiming one lands.
+        sd.daemon().checkpoint_now();
         rotate_a_segment(port, &s1, &doc);
         let (st, body) = get(port, "/health");
         assert_eq!(st, 200);
@@ -1997,8 +2001,13 @@ fn the_checkpoint_threads_landing_leaves_the_five_feed_files_whole_while_serving
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (signed_at, signed_attest) = signed_ghost_link(port, &signed, 1);
     rotate_a_segment(port, &s1, &doc);
+    // The board's first base, which gives nothing up; the head that it makes
+    // due lands with these.
+    sd.daemon().checkpoint_now();
+    small_commit(port, &s1, &doc);
+    small_commit(port, &s1, &doc);
     let head = head_position(port);
-    assert!(sd.daemon().newest_checkpoint().is_none(), "no checkpoint yet");
+    assert_eq!(sd.daemon().last_reclaimed_bytes(), Some(0), "nothing reclaimed yet");
     let before = feed_files_positions(dir.path());
     assert!(before["commits.log"].0.contains(&early[0]), "the oldest position is recorded");
     assert!(before["feed-index.log"].0.contains(&SEEDED_ATS[3]));
@@ -2306,10 +2315,11 @@ fn cut_trailing_position(path: &Path, at: u64) {
 /// The crash child: a claimed board served in-process, the seeded flow and
 /// one signed write from the claimant's device session — the head, no head
 /// owed after it — then every attested position's slot reported off the
-/// journal. Killed `after` the `checkpoint`, it first rotates a segment and
-/// copies the segment files aside, then takes the board's FIRST checkpoint,
-/// which retains itself alone and so unlinks every closed segment below it,
-/// the signed write's among them. Then it parks for the parent's SIGKILL.
+/// journal. Killed `after` the `checkpoint`, it first rotates a segment, takes
+/// the board's first checkpoint, which unlinks nothing, and copies the segment
+/// files aside, then takes the second, which unlinks every closed segment
+/// below the first, the signed write's among them. Then it parks for the
+/// parent's SIGKILL.
 /// Never returns.
 fn reclaim_crash_child(dir: &Path, after: &str) -> ! {
     let sd = spawn(dir);
@@ -2324,7 +2334,10 @@ fn reclaim_crash_child(dir: &Path, after: &str) -> ! {
         }
     }
     if after == "checkpoint" {
-        rotate_a_segment(port, &open_session(port, 1), &doc);
+        let owner = open_session(port, 1);
+        rotate_a_segment(port, &owner, &doc);
+        sd.daemon().checkpoint_now();
+        small_commit(port, &owner, &doc);
         let aside = dir.parent().expect("the data dir's parent").join("segments-aside");
         std::fs::create_dir_all(&aside).expect("the aside directory");
         for seg in segment_files(dir) {
@@ -2532,7 +2545,11 @@ fn a_kill_at_each_boundary_keeps_every_signature_below_the_floor() {
                 &format!("{boundary}: the signed write's line stands above the floor"),
             );
             if boundary != "checkpoint" {
-                rotate_a_segment(port, &open_session(port, 1), &crash.doc);
+                let owner = open_session(port, 1);
+                rotate_a_segment(port, &owner, &crash.doc);
+                // The board's first, beside which the next one unlinks.
+                sd.daemon().checkpoint_now();
+                small_commit(port, &owner, &crash.doc);
             }
             sd.daemon().checkpoint_now();
             sd.shutdown();
@@ -2579,8 +2596,9 @@ fn a_kill_at_each_boundary_keeps_every_signature_below_the_floor() {
 /// its seam: what the last good wait made safe of the file.
 ///
 /// Three attested writes leave their lines written and none waited for. A
-/// landing over them has waited for the file whole before it unlinks their
-/// segment. Then the next wait is refused: the landing after it unlinks
+/// landing over them has waited for the file whole, and so has the next, which
+/// unlinks their segment: the board's first has no other base beside it, and
+/// unlinks none. Then the next wait is refused: the landing after it unlinks
 /// nothing the lines it was refused for could be made from, so the journal
 /// still answers their markers.
 #[test]
@@ -2605,9 +2623,12 @@ fn a_landing_gives_up_a_signatures_segment_only_once_its_line_is_on_disk() {
     );
     assert_eq!(made_safe(), None, "no write waited for its line");
     rotate_a_segment(port, &open_session(port, 1), &doc);
+    sd.daemon().checkpoint_now();
+    assert_eq!(made_safe(), Some(length()), "the landing waited for every line in the file");
+    small_commit(port, &open_session(port, 1), &doc);
     let written = length();
     sd.daemon().checkpoint_now();
-    assert_eq!(made_safe(), Some(written), "the landing waited for every line in the file");
+    assert_eq!(made_safe(), Some(written), "and so did the next");
     assert!(!first.iter().any(|at| held_by_the_journal(*at)), "…and then unlinked their segment");
 
     let later: Vec<u64> = (4..=6).map(&signed_write).collect();

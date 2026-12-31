@@ -548,9 +548,9 @@ impl SoleDamage {
 }
 
 /// Scenario C (iv), the loud half: reclamation has dropped the
-/// genesis-reaching segments (blob commits force rotation; a checkpoint
-/// with retain=1 reclaims the closed prefix), so when the SOLE retained
-/// checkpoint is damaged the whole fallback chain is exhausted. The
+/// genesis-reaching segments (blob commits force rotation; a second
+/// checkpoint with retain=1 reclaims the closed prefix), so when the SOLE
+/// retained checkpoint is damaged the whole fallback chain is exhausted. The
 /// contract's answer is `OpenError::BadCheckpoint` — a loud refusal, never
 /// a partial world.
 #[test]
@@ -566,6 +566,9 @@ fn c_checkpoint_chain_exhausted_with_genesis_unreachable_refuses_loudly() {
         // ordinal i+1; each still journals ~300 KiB, forcing rotation.
         for i in 0..8u32 {
             insert_one(&engine, &doc, i + 1, vec![b'a' + i as u8; BLOB]).expect("blob insert");
+            if i == 0 {
+                engine.kernel().checkpoint().expect("the first checkpoint");
+            }
         }
         engine.kernel().checkpoint().expect("blob checkpoint");
     }

@@ -633,7 +633,8 @@ pub enum JournalReclamation {
     /// below the oldest retained checkpoint are removed, so the journal
     /// holds the retained window and no more, and a history read below it
     /// answers `history_reclaimed`. What the change feed is not safe on the
-    /// disk for is kept until it is.
+    /// disk for is kept until it is, and the whole journal of a new board
+    /// until its second checkpoint has landed.
     #[default]
     BelowOldestCheckpoint,
     /// `never`: reclaim nothing, every segment since genesis kept.

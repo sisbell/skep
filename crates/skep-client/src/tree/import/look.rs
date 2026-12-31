@@ -34,10 +34,11 @@
 //! **A published tree is read back here too**, as a stranger reads it, and proven in
 //! a folder of its own before its snapshot goes out (`proof`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::{Duration, Instant};
 
+use sha2::{Digest, Sha256};
 use skep_cell::Cell;
 
 use super::goes_on::Found;
@@ -54,6 +55,7 @@ use crate::media::fetch::{FetchFault, Fetcher, TRIES};
 use crate::media::Patience;
 use crate::meta::{self, Form, FormFault};
 use crate::publication::StoredIspan;
+use crate::tree::known::sha256;
 use crate::tree::names::Entry as Name;
 use crate::tree::plan::said::{bytes, lasted};
 use crate::tree::plan::Plan;
@@ -70,6 +72,24 @@ const LOOKS: Duration = Duration::from_secs(1);
 /// Each file's draft, by the place of its entry in the plan; `None` for a
 /// symlink.
 type Documents = Vec<Option<String>>;
+
+/// The SHA-256 of files' bytes, by the places of their entries in the plan.
+type Sums = BTreeMap<usize, [u8; 32]>;
+
+/// Takes a file's bytes as they come, for their SHA-256 alone.
+#[derive(Default)]
+struct Summed(Sha256);
+
+impl io::Write for Summed {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 /// The links of a state that stand, each by the place of its entry in the
 /// plan.
@@ -213,7 +233,7 @@ impl Run<'_> {
     ///
     /// [`Stop::Mismatched`] with each path that is not as the source has it;
     /// what no reader would take; what fails of a read.
-    fn read_state_back(&self, tree: &Tree, plan: &Plan, words: &Stood, documents: &[Option<String>], names: &[String]) -> Result<(), Stop> {
+    fn read_state_back(&self, tree: &Tree, plan: &Plan, words: &Stood, documents: &[Option<String>], names: &[String]) -> Result<Sums, Stop> {
         let mut reader = self.reader().with_budget(self.bounds.addresses);
         let state = read_back(&mut reader, tree, names)?;
         self.hold_state(&state, plan, words, Some(documents), true)
@@ -221,8 +241,9 @@ impl Run<'_> {
 
     /// Holds `state` to the source: every path, mode, target and byte. Where
     /// `documents` are given its files are to be those; and where `fetches`,
-    /// each stored file is fetched and held to its cell.
-    fn hold_state(&self, state: &State, plan: &Plan, words: &Stood, documents: Option<&[Option<String>]>, fetches: bool) -> Result<(), Stop> {
+    /// each stored file is fetched and held to its cell. It returns the SHA-256 of
+    /// the bytes of each file that came back, but for a stored one that was not fetched.
+    fn hold_state(&self, state: &State, plan: &Plan, words: &Stood, documents: Option<&[Option<String>]>, fetches: bool) -> Result<Sums, Stop> {
         let entries = &plan.source.entries;
         let mut wrong: BTreeSet<String> = BTreeSet::new();
         let mut files: Vec<(usize, String)> = Vec::new();
@@ -258,13 +279,15 @@ impl Run<'_> {
                 of.push(*k);
             }
         }
-        let mut judged = Judged { plan, open: None, wrong: &mut wrong };
+        // A file that holds nothing is asked for by no read.
+        let mut sums: Sums = files.iter().filter(|(k, _)| uploaded(&entries[*k]).is_none() && entries[*k].size() == 0).map(|(k, _)| (*k, sha256(b""))).collect();
+        let mut judged = Judged { plan, open: None, wrong: &mut wrong, sums: &mut sums };
         self.each_value(&stretches, |stretch, value| judged.take(of[stretch], value))?;
         judged.close();
         if wrong.is_empty() && fetches {
-            self.fetch_each(plan, words, &mut wrong)?;
+            self.fetch_each(plan, words, &mut wrong, &mut sums)?;
         }
-        if wrong.is_empty() { Ok(()) } else { Err(Stop::Mismatched { files: wrong.into_iter().collect(), stands: true }) }
+        if wrong.is_empty() { Ok(sums) } else { Err(Stop::Mismatched { files: wrong.into_iter().collect(), stands: true }) }
     }
 
     /// Reads how many positions each of `documents` arranges, by lists.
@@ -292,17 +315,24 @@ impl Run<'_> {
     /// Fetches each content that the record places, once, and holds it to its
     /// cell: whoever sent it, what the board gives out under it is what a
     /// reader gets.
-    fn fetch_each(&self, plan: &Plan, words: &Stood, wrong: &mut BTreeSet<String>) -> Result<(), Stop> {
-        let mut seen = BTreeSet::new();
+    fn fetch_each(&self, plan: &Plan, words: &Stood, wrong: &mut BTreeSet<String>, sums: &mut Sums) -> Result<(), Stop> {
+        let mut seen: BTreeMap<([u8; 32], u64), [u8; 32]> = BTreeMap::new();
         for (k, entry) in plan.source.entries.iter().enumerate() {
-            let Some(cell) = uploaded(entry).filter(|cell| seen.insert((cell.hash, cell.size))) else { continue };
+            let Some(cell) = uploaded(entry) else { continue };
+            if let Some(sum) = seen.get(&(cell.hash, cell.size)) {
+                sums.insert(k, *sum);
+                continue;
+            }
             let at = words.of(plan.words.entries[k].content.start, 1);
             let at = at.first().and_then(|span| parse_address(&format!("{}.{}", span.chain, span.first))).ok_or_else(|| Stop::Failed(format!("the cell of {} has no address", entry.path)))?;
             self.goes_on()?;
             let began = Instant::now();
             let not_read = |why: &dyn std::fmt::Display| format!("the file {}, {}, was not read back after {}: {}", shown(entry.path.as_bytes()), bytes(cell.size), lasted(began.elapsed()), first_line(&why));
             match self.fetched(self.reads_by(), &at, cell) {
-                Ok(()) => {}
+                Ok(sum) => {
+                    seen.insert((cell.hash, cell.size), sum);
+                    sums.insert(k, sum);
+                }
                 Err(FetchFault::Halt(halt @ Halt::Dial(_))) => return Err(Stop::NotRead(not_read(&halt))),
                 Err(FetchFault::Halt(halt)) => return Err(Stop::halt(halt)),
                 Err(FetchFault::SessionEnded) => return Err(Stop::SessionEnded),
@@ -314,6 +344,8 @@ impl Run<'_> {
                     return Err(Stop::Failed(format!("the file {} was not read back: {}", shown(entry.path.as_bytes()), first_line(&fault))));
                 }
                 Err(_) => {
+                    // The content is asked for once, whichever way it ended.
+                    seen.insert((cell.hash, cell.size), [0; 32]);
                     wrong.insert(entry.path.clone());
                 }
             }
@@ -321,19 +353,21 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn fetched(&self, token: Option<&Token>, at: &skep_address::Address, cell: &Cell) -> Result<(), FetchFault> {
+    fn fetched(&self, token: Option<&Token>, at: &skep_address::Address, cell: &Cell) -> Result<[u8; 32], FetchFault> {
         // The fetch hashes what comes and holds it to the cell, which the
-        // record's words were held to: nothing of it need be kept, and one that
+        // record's words were held to: its SHA-256 alone is kept of it, and one that
         // the line broke under is made anew.
         let fetcher = Fetcher::new(self.board, token).with_patience(Patience::of_an_act());
-        let mut fetched = fetcher.fetch(at, cell, &mut io::sink());
+        let mut sum = Summed::default();
+        let mut fetched = fetcher.fetch(at, cell, &mut sum);
         for _ in 1..TRIES {
             if !fetched.as_ref().is_err_and(FetchFault::is_the_line) {
                 break;
             }
-            fetched = fetcher.fetch(at, cell, &mut io::sink());
+            sum = Summed::default();
+            fetched = fetcher.fetch(at, cell, &mut sum);
         }
-        fetched
+        fetched.map(|()| sum.0.finalize().into())
     }
 
     // ── the snapshot ──────────────────────────────────────────────────
@@ -351,17 +385,15 @@ impl Run<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn seal(&mut self, tree: &str, designation: &str, plan: &Plan, words: &Stood, documents: &[Option<String>], names: &[String], proof: Option<&Proof>) -> Result<Option<String>, Stop> {
         let made = Tree { address: tree.to_string(), owner: self.account.clone(), published: proof.is_some() };
-        if let Err(stop) = self.read_state_back(&made, plan, words, documents, names) {
-            return Err(match stop {
-                // No state is made of it either way. What a second reading does
-                // not find again may lie in the first alone.
-                Stop::Mismatched { files, .. } => {
-                    let stands = matches!(self.read_state_back(&made, plan, words, documents, names), Err(Stop::Mismatched { .. }));
-                    Stop::Mismatched { files, stands }
-                }
-                stop => stop,
-            });
-        }
+        self.sums = self.read_state_back(&made, plan, words, documents, names).map_err(|stop| match stop {
+            // No state is made of it either way. What a second reading does
+            // not find again may lie in the first alone.
+            Stop::Mismatched { files, .. } => {
+                let stands = matches!(self.read_state_back(&made, plan, words, documents, names), Err(Stop::Mismatched { .. }));
+                Stop::Mismatched { files, stands }
+            }
+            stop => stop,
+        })?;
         if let Some(proof) = proof {
             self.seat.doing(Some(super::doing::PROVES));
             self.proves(proof, tree, names, plan)?;
@@ -370,7 +402,11 @@ impl Run<'_> {
         let form = snapshot(tree, proof.is_some(), words.all(), names, Some(&id)).map_err(|fault| uncomposed(&fault))?;
         let frame = if proof.is_some() { self.attested(form.frame, tree, &form.body)? } else { form.frame };
         if self.has_a_state_already(tree, designation)? {
-            return self.current(tree, None, plan, words);
+            return self.current(tree, None, plan, words, documents);
+        }
+        if proof.is_some() {
+            // Ahead of the write: where its answer is lost the state is known all the same.
+            self.knows_what_it_sends(tree, plan, documents);
         }
         let (address, at) = self.mint(&frame)?;
         // Taken by the board, and no state till a reader finds it.
@@ -380,7 +416,7 @@ impl Run<'_> {
             // back: the project is whole, on no list, and is said to be so.
             self.not_given_up(designation)?;
         }
-        self.current(tree, Some(&address), plan, words)
+        self.current(tree, Some(&address), plan, words, documents)
     }
 
     /// Returns whether another run of this import came first and gave the tree a state;
@@ -401,8 +437,10 @@ impl Run<'_> {
     }
 
     /// Reads which snapshot of the tree counts, and holds it to the source
-    /// where it is not `own`, the one that this run wrote.
-    fn current(&mut self, tree: &str, own: Option<&str>, plan: &Plan, words: &Stood) -> Result<Option<String>, Stop> {
+    /// where it is not `own`, the one that this run wrote. Of a published tree this
+    /// machine keeps it: its own by the `documents` that it named, and another run's as
+    /// it was read and held.
+    fn current(&mut self, tree: &str, own: Option<&str>, plan: &Plan, words: &Stood, documents: &[Option<String>]) -> Result<Option<String>, Stop> {
         let found = self.reader().with_budget(self.bounds.addresses).current(tree)?;
         let base = Base { snapshot: found.acted.snapshot.clone(), position: found.state.at(), change: None };
         let others = own != Some(&base.snapshot);
@@ -413,6 +451,13 @@ impl Run<'_> {
             })?;
         }
         let hand = others.then(|| self.witnessed(base.position));
+        if found.state.tree().published {
+            if others {
+                self.knows_anothers(&found, plan);
+            } else {
+                self.knows_its_own(tree, &base.snapshot, plan, documents);
+            }
+        }
         self.answer.snapshot = Some(base);
         Ok(hand)
     }
@@ -465,6 +510,8 @@ struct Judged<'j> {
     /// The file whose values are coming, and the bytes that came.
     open: Option<(usize, Vec<u8>, bool)>,
     wrong: &'j mut BTreeSet<String>,
+    /// The SHA-256 of each text that is the source's.
+    sums: &'j mut Sums,
 }
 
 impl Judged<'_> {
@@ -487,6 +534,8 @@ impl Judged<'_> {
         };
         if !same {
             self.wrong.insert(entry.path.clone());
+        } else if uploaded(entry).is_none() {
+            self.sums.insert(k, sha256(&bytes));
         }
     }
 }

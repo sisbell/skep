@@ -138,6 +138,42 @@ fn a_person_publishes_by_a_typed_word_and_by_no_other() {
     assert_eq!(seen.matches("From here on words go out").count(), 1, "{seen}");
 }
 
+/// WHAT THE MACHINE KNOWS OF A PROJECT is kept beside the keys that the line names, as the
+/// import made it, with nothing said; where it cannot be kept the project stands all the
+/// same, and the answer says that it was not and names the file.
+#[test]
+fn what_the_machine_knows_of_a_project_stands_beside_the_keys() {
+    let stand = Stand::new();
+    let folder = stand.folder("project", &FILES);
+    committed(&folder);
+    let publishes = |more: &[&str]| {
+        let line = [&[s(&folder), "--published", "--git", "main"], more].concat();
+        let digest = digest_of(&stand.import(&line));
+        stand.import(&[&line[..], &[&format!("--yes={digest}")]].concat())
+    };
+    let kept = |tree: &str| {
+        let boards: Vec<_> = fs::read_dir(stand.store.join("states")).expect("it stands").map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()).collect();
+        assert_eq!(boards.len(), 1, "{boards:?}");
+        boards[0].join(tree)
+    };
+    let landed = publishes(&[]);
+    assert!(landed.code == 0 && !landed.err.contains("did not keep"), "{landed:?}");
+    let state = landed.out.trim().strip_prefix("landed ").expect("a state").to_string();
+    let first = kept(&project_of(&landed));
+    let text = fs::read_to_string(&first).expect("it is kept");
+    assert!(text.contains(&format!("\"state\":\"{state}\"")) && text.contains("\"docs/b.md\""), "{text}");
+
+    let boards = first.parent().unwrap();
+    fs::remove_dir_all(boards).unwrap();
+    fs::write(boards, "in the way").unwrap();
+    fs::write(folder.join("a.txt"), b"two\n").unwrap();
+    git(&folder, &["commit", "-q", "-am", "two"]);
+    let landed = publishes(&["--name", "second"]);
+    assert!(landed.code == 0 && landed.out.starts_with("landed "), "{landed:?}");
+    assert!(landed.err.contains("this machine did not keep which state") && landed.err.contains(s(boards)), "{}", landed.err);
+    assert_eq!(fs::read(boards).unwrap(), b"in the way");
+}
+
 /// A LINE WITH A BAD YES is a wrong line, and nothing is asked of the board.
 #[test]
 fn a_bare_yes_and_one_that_is_no_digest_are_wrong_lines() {

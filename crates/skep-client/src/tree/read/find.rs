@@ -1530,6 +1530,31 @@ impl Reader<'_> {
         Ok(snapshots.iter().map(|snapshot| told.get(snapshot).or_else(|| kept.statements.get(snapshot).map(|stated| &stated.says)).cloned()).collect())
     }
 
+    /// Returns the honored snapshots of the tree at `tree` as far as `snapshot`, the first
+    /// one first: each `replaces` the one before it. None where `snapshot` is not honored.
+    pub(in crate::tree) fn led_to(&mut self, tree: &str, snapshot: &str) -> Result<Vec<String>, Refusal> {
+        let tree = self.tree(tree)?;
+        let mut honored = self.chain(&tree)?.honored;
+        honored.truncate(honored.iter().position(|led| led == snapshot).map_or(0, |at| at + 1));
+        Ok(honored)
+    }
+
+    /// Reads the statement of the record of `snapshot`, one of the tree at `tree`, as the
+    /// board stores it: the bytes of the one value, never spelled again. `None` where the
+    /// snapshot names no record.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::NotASnapshot`]; [`Refusal::NoWords`] where the board holds nothing
+    /// there; [`Refusal::TooHeavy`]; what fails of a read.
+    pub(in crate::tree) fn statement_bytes(&mut self, tree: &str, snapshot: &str) -> Result<Option<Vec<u8>>, Refusal> {
+        let link = self.links(tree, &[snapshot.to_string()])?.pop().flatten().ok_or_else(|| Refusal::NotASnapshot { address: snapshot.to_string() })?;
+        let Some(first) = content(&link.from).and_then(|words| words.into_iter().next()) else { return Ok(None) };
+        let first = [StoredIspan { width: 1, ..first }];
+        let most = self.most;
+        Ok(meta::words(&[&first], most, |frame| self.op(frame), too_large).map_err(|fault| Refusal::of_words(fault, snapshot, most))?.pop())
+    }
+
     /// Asks which of `documents` the reader may not read, by lists.
     fn withheld_of(&self, documents: BTreeSet<String>) -> Result<BTreeSet<String>, Refusal> {
         let documents: Vec<String> = documents.into_iter().collect();

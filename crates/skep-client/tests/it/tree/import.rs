@@ -26,6 +26,7 @@ use skep_client::share::{share, Issuer};
 use skep_client::store::FileStore;
 use skep_client::tree::export::{export, At as State, Reads, Unattended, Wanted as ExportWanted, Where};
 use skep_client::tree::import::{abandon, import, without_a_kind, Act, Answer as Ended, Doing, Ending, Lies, Next, Opened, Seat, SourceAt, Stays, Stopped, Wanted, Word};
+use skep_client::tree::known::Known;
 use skep_client::tree::names::Entry;
 use skep_client::tree::home::trees;
 use skep_client::tree::plan::Plan;
@@ -390,6 +391,8 @@ pub(super) struct Hand<'h> {
     store: Option<FileStore>,
     /// Each folder that their keys may stand in.
     key_stores: Vec<PathBuf>,
+    /// Where their machine keeps what it knows of their projects.
+    pub(super) known: Option<Known>,
     /// The plans shown.
     plans: Vec<Plan>,
     at_the_plan: Option<AtThePlan<'h>>,
@@ -415,11 +418,11 @@ pub(super) struct Hand<'h> {
 
 impl<'h> Hand<'h> {
     pub(super) fn of(bench: &'h Bench) -> Hand<'h> {
-        Hand::holding(&bench.device, 1)
+        Hand { known: Some(Known::in_store(&bench.dir.path().join("store"))), ..Hand::holding(&bench.device, 1) }
     }
 
     pub(super) fn holding(device: &'h HybridSigner, principal: u64) -> Hand<'h> {
-        Hand { device, principal, signer: None, store: None, key_stores: Vec::new(), plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, says: None, words: Vec::new(), told: Vec::new(), doing: Vec::new(), sent: Vec::new(), came: Vec::new(), begun: Shared::default(), interrupted: Arc::default() }
+        Hand { device, principal, signer: None, store: None, key_stores: Vec::new(), known: None, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, says: None, words: Vec::new(), told: Vec::new(), doing: Vec::new(), sent: Vec::new(), came: Vec::new(), begun: Shared::default(), interrupted: Arc::default() }
     }
 
     pub(super) fn at<'b>(&'b mut self, board: &'b Board) -> At<'b, 'h> {
@@ -460,6 +463,10 @@ impl Seat for At<'_, '_> {
 
     fn key_stores(&self) -> Vec<PathBuf> {
         self.hand.key_stores.clone()
+    }
+
+    fn known(&self) -> Option<Known> {
+        self.hand.known.clone()
     }
 
     fn shown(&mut self, plan: &Plan) {
@@ -1140,6 +1147,10 @@ impl Seat for WaitsAt<'_, '_> {
 
     fn key_stores(&self) -> Vec<PathBuf> {
         Vec::new()
+    }
+
+    fn known(&self) -> Option<Known> {
+        self.waits.hand.known.clone()
     }
 
     fn shown(&mut self, plan: &Plan) {

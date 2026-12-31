@@ -48,6 +48,10 @@ impl Seat for Nobody {
     fn key_stores(&self) -> Vec<std::path::PathBuf> {
         Vec::new()
     }
+
+    fn known(&self) -> Option<Known> {
+        None
+    }
 }
 
 fn wanted(folder: &Path) -> Wanted {

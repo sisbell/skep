@@ -27,6 +27,10 @@
 //!    written into the folder of the proof and held to it there;
 //! 9. the designation is read again, the snapshot written, and read back.
 //!
+//! What this machine then knows of the project it keeps beside the person's keys
+//! (`knows`): from step 5 on, by which record it is made, ahead of the snapshot, all of
+//! it, and once that is read back its address.
+//!
 //! Of a commit no folder's record is written, and no file of the folder that its line
 //! names is changed (SOURCE-CLIENT-1110).
 //!
@@ -299,7 +303,9 @@ impl Run<'_> {
             }
             None => {
                 let judged = self.as_the_yes_had_it(&mut plan, words)?;
-                (self.opens_in_public()?, judged, None)
+                let tree = self.opens_in_public()?;
+                self.knows_it_begun(&tree, &plan);
+                (tree, judged, None)
             }
         };
         self.answer.step = Step::Words;
@@ -318,6 +324,7 @@ impl Run<'_> {
         }
         self.answer.ending = Ending::Landed;
         self.answer.said = self.said_in_public(&plan, others);
+        self.answer.said.extend(self.says_what_it_does_not_know(&tree));
         self.tells_a_reader(&tree, Some(&plan.label));
         self.answer.plan = Some(Box::new(plan));
         Ok(())

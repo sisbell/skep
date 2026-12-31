@@ -73,6 +73,7 @@
 //! source is beside it; `staging`, the record's draft; `uploads`, the second
 //! read and the sending; `look`, the files' drafts to the snapshot; `abandon`;
 //! and, of a published import alone, `ground`, its checks and its plan,
+//! `knows`, what this machine keeps of the project,
 //! `doing`, what a person is told that it is at, `publish`, its yes and its act, `parts`, how its record goes out, `signed`,
 //! its writes, `proof`, the folder that it is proven in, `stands`, what an earlier
 //! run left of it, `working`, the folder that a project was made of, and `public`, what
@@ -86,6 +87,7 @@ mod ended;
 mod goes_on;
 mod ground;
 mod keys;
+mod knows;
 mod look;
 mod parts;
 mod proof;
@@ -118,6 +120,7 @@ use crate::sign::Signer;
 
 use super::export::Row;
 use super::home::{self, Listed};
+use super::known::Known;
 use super::plan::said::{clock, row, the_check, Struck};
 use super::plan::since::Since;
 use super::plan::uploads::Stored;
@@ -276,7 +279,8 @@ pub enum Word {
 /// What an import has of whoever makes it: a session, and what a person is
 /// shown and asked.
 ///
-/// Everything but the session and the client's own secrets has a silent answer:
+/// Everything but the session, the client's own secrets, and where their keys and what is
+/// known of their projects stand, has a silent answer:
 /// a program is asked nothing, ends no upload (TREE-RECORD-1676) and says no yes,
 /// which it gives by a digest.
 pub trait Seat {
@@ -302,6 +306,12 @@ pub trait Seat {
     /// that one of them stands in (SOURCE-CLIENT-1788). One that does not stand may be
     /// among them.
     fn key_stores(&self) -> Vec<PathBuf>;
+
+    /// Returns where this machine keeps what it knows of the projects of whoever imports,
+    /// beside their keys ([`Known::in_store`]); `None` where they have no key store. A
+    /// published import keeps there what it made (CHANGE-SETS-1497), and says so where it
+    /// could not.
+    fn known(&self) -> Option<Known>;
 
     /// Is shown the plan, before anything of the act is sent, and again where
     /// the checks were made again and came to another.
@@ -1154,6 +1164,11 @@ struct Run<'r> {
     held_there: BTreeMap<usize, Vec<u8>>,
     /// The account's trees, where they were read just before the checks that need them.
     trees_read: Option<checks::Stated>,
+    /// Why this machine did not keep what it knows of the project, where it did not.
+    unkept: Option<knows::Unkept>,
+    /// The SHA-256 of each file's bytes as they were read back, by its place among the
+    /// entries.
+    sums: BTreeMap<usize, [u8; 32]>,
     /// What an earlier run made, and this one keeps.
     kept: Made,
     /// What this run made.
@@ -1216,6 +1231,8 @@ impl<'r> Run<'r> {
             folder: None,
             held_there: BTreeMap::new(),
             trees_read: None,
+            unkept: None,
+            sums: BTreeMap::new(),
             kept: Made::default(),
             made: Made::default(),
             before: String::new(),

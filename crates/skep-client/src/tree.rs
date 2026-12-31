@@ -12,7 +12,7 @@
 //! whoever wants a tree's files on a disk has a state of it written into a
 //! folder, and that folder brought up to date.
 //!
-//! Its twelve parts, each knowing the ones before it alone, but for one leaf of
+//! Its thirteen parts, each knowing the ones before it alone, but for one leaf of
 //! the ninth that the third uses:
 //!
 //! - [`names`]: the names of a state as a value, by path, by document and by
@@ -37,6 +37,8 @@
 //!   commit's, for their owner to let one value of it past.
 //! - [`export`]: a state written into a folder, and what a person changed there
 //!   kept.
+//! - [`known`]: what the owner's own machine last knew of a published project, kept
+//!   beside their keys, and what the board shows beside it.
 //! - [`import`]: the import itself, of a folder or a commit, as a private tree
 //!   or a published one; the going on with one that stopped, and the giving up.
 //!
@@ -68,6 +70,7 @@ pub mod allow;
 pub mod export;
 pub mod home;
 pub mod import;
+pub mod known;
 pub mod names;
 pub mod plan;
 pub mod read;
@@ -140,6 +143,10 @@ pub mod statement {
     /// The member that holds the address of the state the act was planned
     /// over; null at a first import.
     pub const BASE: &str = "base";
+    /// The member that holds the SHA-256 of the statement of the record of the state at
+    /// [`BASE`], over the bytes that the board stores, in lowercase hexadecimal
+    /// (CHANGE-SETS-1492).
+    pub const BASE_STATEMENT_SHA256: &str = "base_statement_sha256";
     /// The member that says whether the tree is published.
     pub const PUBLISHED: &str = "published";
     /// The member that lists the patterns given to leave files out, in order

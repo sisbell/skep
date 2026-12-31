@@ -86,6 +86,7 @@ use skep_client::media::MAX_FILE_BYTES;
 use skep_client::sign::Signer;
 use skep_client::store::{FileStore, KeySelector, KeyStore, Purpose};
 use skep_client::tree::import::{abandon, import as bring_in, turned_away, without_a_kind, Act, Answer, Doing, Ending, HowFar, Opened, Seat, SourceAt, Stopped, Wanted, Word, WAITS};
+use skep_client::tree::known::Known;
 use skep_client::tree::plan::Plan;
 use skep_client::tree::record::{self, Config, System};
 use skep_client::tree::source::class::Rule;
@@ -489,6 +490,10 @@ impl Seat for Hand<'_> {
 
     fn key_stores(&self) -> Vec<PathBuf> {
         self.key_stores.to_vec()
+    }
+
+    fn known(&self) -> Option<Known> {
+        self.store.map(|store| Known::in_store(store.root()))
     }
 
     fn shown(&mut self, plan: &Plan) {

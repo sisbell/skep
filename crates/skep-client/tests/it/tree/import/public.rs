@@ -10,6 +10,7 @@ mod checks;
 mod folder;
 mod gate;
 mod judges;
+mod knows;
 mod parts;
 mod stands;
 mod told;

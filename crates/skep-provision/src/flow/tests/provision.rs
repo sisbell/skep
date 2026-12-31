@@ -40,6 +40,60 @@ use crate::docker::Call;
 use crate::invites::InviteState;
 use crate::sender::fake::messages;
 
+/// A proxy that the start could not ask is asked before each board, and nothing
+/// is made until it has answered with a Caddy that fits.
+///
+/// The start's question finds the container stopped, and the start stands. The
+/// first post finds it stopped still, the second an old Caddy: each fails at the
+/// proxy's version with no volume made and its invite issued. The third finds one
+/// that fits and is made; the fourth asks no more.
+#[test]
+fn no_board_is_made_until_a_proxy_that_did_not_answer_fits() {
+    let made = |name: &str| {
+        [
+            inspects(name),
+            line("volume_create", Some(name), 0, "", ""),
+            line("run_claim", Some(name), 0, "", ""),
+            line("sidecar_claim", Some(name), 0, SIX, ""),
+            line("rm_force", Some(name), 0, "", ""),
+            line("run_serving", Some(name), 0, "", ""),
+            line("health", Some(name), 0, PAIRED, ""),
+        ]
+        .concat()
+    };
+    let stopped = line("caddy_version", None, 1, "", "Error response from daemon: container caddy is not running\n");
+    let script = [
+        stopped.clone(),
+        stopped,
+        line("caddy_version", None, 0, "v2.9.1 h1:x=\n", ""),
+        line("caddy_version", None, 0, "v2.10.0 h1:x=\n", ""),
+        line("caddy_reload", None, 0, "", ""),
+        line("caddy_reload", None, 0, "", ""),
+        inspects("alice"),
+        inspects("bob"),
+        inspects("carol"),
+        made("carol"),
+        inspects("dave"),
+        made("dave"),
+    ]
+    .concat();
+    let rig = rig(&script, None);
+    assert_eq!(rig.service.ask_the_proxy(), Ok(()), "a proxy that does not answer refuses no start");
+    assert!(rig.logged("proxy: Caddy's version could not be read; no board is made until it answers with 2.10.0 or later (RUNBOOK §10 step 1)"), "{:?}", rig.log());
+    for (name, live) in [("alice", false), ("bob", false), ("carol", true), ("dave", true)] {
+        let code = rig.invite();
+        let token = rig.admitted(name, &code);
+        assert!(rig.service.run_next());
+        assert_eq!(matches!(rig.service.status(&token), Some(Shown::Live(_))), live, "{name}: {:?}", rig.log());
+        assert_eq!(lookup(&rig.state_dir, &code).expect("read").expect("held").issued(), !live, "{name}");
+        assert_eq!(rig.log().iter().any(|l| l.starts_with(&format!("{name}: FAILED at the proxy's version"))), !live, "{name}: {:?}", rig.log());
+    }
+    assert!(rig.log().iter().any(|l| l.starts_with("bob: the proxy runs Caddy 2.9.1, which cannot make the quantum-safe connection")), "{:?}", rig.log());
+    let calls = rig.fake.said();
+    assert!(!calls.iter().any(|c| c == "volume_create alice" || c == "volume_create bob"), "{calls:?}");
+    rig.fake.assert_done();
+}
+
 /// T13 (a): the whole flow runs every step, in order.
 ///
 /// The post's two inspects; then the worker's two inspects, `volume_create`,

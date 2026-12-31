@@ -3,8 +3,9 @@
 //! dark claim founds; every occurrence substituted for another name and
 //! another suffix; written whole by rename, one file and no temp file left; an
 //! unwritable directory an error, and the start's probe of the write leaving
-//! nothing; and whether it stands, the removal, the reload and the rebuild's
-//! read of the directory.
+//! nothing; whether it stands, the removal, the reload and the rebuild's
+//! read of the directory; and the proxy's version, held to the lowest that fits,
+//! which `RUNBOOK.md` §10 names.
 
 use super::*;
 use crate::docker::fake::{line, FakeDocker};
@@ -163,6 +164,32 @@ fn a_removal_answers_whether_one_stood_and_a_reload_is_one_call() {
     let fake = FakeDocker::parse(&line("caddy_reload", None, 0, "", "")).expect("a script");
     assert!(reload(&fake).expect("an answer").success());
     fake.assert_done();
+}
+
+/// THE VERSION: what `caddy version` prints, of each kind that a Caddy prints,
+/// told older than the lowest that fits, not older, or as no version.
+#[test]
+fn a_proxys_version_is_held_to_the_lowest_that_fits() {
+    for fits in ["v2.10.0 h1:fonubSaQKF1YANl8TXqGcn4IbIRUDdfAkpcsfI/vX5U=\n", "v2.11.9", "2.10.2\n", "v2.11.9+custom", "v2.11.0-beta.1", "v3.0.0", "v2.100.0"] {
+        assert!(matches!(version(fits.as_bytes()), Version::Fits(_)), "{fits}");
+    }
+    for older in ["v2.9.1 h1:OEYiZ7DbCzAWVb6TNEkjRcSCRGHVoZsJinoDR/n9oaY=\n", "2.6.2", "v2.10.0-beta.4", "v1.0.4", "v0.11.5"] {
+        assert!(matches!(version(older.as_bytes()), Version::Older(_)), "{older}");
+    }
+    for unnamed in ["", "(devel)\n", "unknown", "v2.10", "2.x.0", "\u{fffd}"] {
+        assert!(matches!(version(unnamed.as_bytes()), Version::Unnamed(_)), "{unnamed}");
+    }
+    assert_eq!(version(b"v2.9.1 h1:x\n"), Version::Older("2.9.1".into()), "as it is said, with no `v` and no sum");
+}
+
+/// The RUNBOOK's step 1 names the lowest Caddy, and the client names it where it
+/// refuses a server: each the one this service holds its proxy to.
+#[test]
+fn the_runbook_and_the_client_name_the_lowest_caddy() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (file, words) in [("RUNBOOK.md", format!("Caddy {} or later", lowest())), ("crates/skep-client/src/dial.rs", format!("Caddy to {} or later", lowest())), ("crates/skep-cli/src/shared.rs", format!("by itself from {} on", lowest()))] {
+        assert!(fs::read_to_string(root.join(file)).expect("read").contains(&words), "{file}: `{words}`");
+    }
 }
 
 /// THE ROUTED NAMES: each `<name>.caddy` regular file whose stem is a name

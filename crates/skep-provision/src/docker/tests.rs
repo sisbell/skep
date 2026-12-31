@@ -76,7 +76,7 @@ fn words(line: &str) -> Vec<String> {
 fn every_calls_argv_is_the_documents_run_line() {
     let s = settings();
     let (n, r) = (alice(), record());
-    let pinned: [(Call<'_>, &str); 12] = [
+    let pinned: [(Call<'_>, &str); 13] = [
         (Call::VolumeCreate(&n), "volume create --label skep.provision=1 alice"),
         (Call::VolumeInspect(&n), "volume inspect alice"),
         (Call::ContainerInspect(&n), "container inspect alice"),
@@ -97,6 +97,7 @@ fn every_calls_argv_is_the_documents_run_line() {
         (Call::VolumeRm(&n), "volume rm alice"),
         (Call::Health(&n), "run --rm --network skep skep-cli skep health --board http://alice:8642"),
         (Call::CaddyReload, "exec caddy caddy reload --config /etc/caddy/Caddyfile"),
+        (Call::CaddyVersion, "exec caddy caddy version"),
         (Call::LabelledVolumes, "volume ls -q --filter label=skep.provision=1"),
     ];
     for (call, line) in pinned {

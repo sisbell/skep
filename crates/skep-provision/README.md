@@ -79,7 +79,7 @@ standing board keeps its own until it is made again (RUNBOOK.md §10 step
 | `--image <TAG>` | `skep-hosted` (`DEFAULT_IMAGE`) | parse: one word | at start; its tag resolved at each run, the image fixed into each board at its making | the hosted image |
 | `--cli-image <TAG>` | `skep-cli` (`DEFAULT_CLI_IMAGE`) | parse: one word | at start; its tag resolved at each sidecar run | the claim sidecar's image |
 | `--network <BRIDGE>` | `skep` (`DEFAULT_NETWORK`) | parse: one word | at start; fixed into each board at its making | the bridge the boards and the proxy share |
-| `--caddy <CONTAINER>` | `caddy` (`DEFAULT_CADDY`) | parse: one word | at start | the proxy's container, which each route change reloads |
+| `--caddy <CONTAINER>` | `caddy` (`DEFAULT_CADDY`) | parse: one word; start: its Caddy's version | at start | the proxy's container, which each route change reloads |
 | `--suffix <DOMAIN>` | `skep.host` (`DEFAULT_SUFFIX`) | parse: the domain grammar | at start; fixed into each board at its making | the domain every board's name is under, `<name>.<domain>`; every `invite`'s `--suffix` is the same |
 | `--log-max-size <SIZE>` | `10m` (`DEFAULT_LOG_MAX_SIZE`) | parse: a size of one or more | at start; fixed into each board at its making | a serving run's log file size, with a `k`, `m` or `g` after it |
 | `--log-max-file <N>` | `5` (`DEFAULT_LOG_MAX_FILE`) | parse: one or more | at start; fixed into each board at its making | a serving run's log files kept |
@@ -326,6 +326,14 @@ every board it lacks, its run and its volume. Back up and restore the
 directory, the state directory and the volumes as one moment
 (RUNBOOK.md §10 step 14), and take a route down by stopping its run, its
 snippet left (RUNBOOK.md §10 step 3).
+
+After the sweep `serve` asks the proxy its version, `docker exec <caddy>
+caddy version`. Every `skep` connects by a quantum-safe key exchange or not
+at all, and Caddy makes that connection by itself from 2.10.0 on, so an
+older one is a start refused, exit 1, before a board is served behind it. A
+proxy that does not answer refuses no start: the log says so, and no board
+is made until it has answered. One that names no version, a Caddy built by
+hand, is said and left to the operator (RUNBOOK.md §10 step 1).
 
 The sweep asks one thing of the operator: **one `serve` per Docker host**.
 The label is the host's, the same on every `serve`'s volumes, and a volume

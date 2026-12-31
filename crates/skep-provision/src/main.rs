@@ -79,8 +79,9 @@
 //! or is no directory, another `serve` holding it or its serve lock that
 //! cannot be opened or taken, under `test-hooks` a fake's script that cannot
 //! be opened, a `--mailer` that cannot be run, a snippet directory that
-//! cannot be read or written, an address that cannot be bound, a thread the
-//! OS will not give — or an `invite` that printed no invite link, or a
+//! cannot be read or written, an address that cannot be bound, a proxy older
+//! than the lowest Caddy that `skep` connects to, a thread the OS will not
+//! give — or an `invite` that printed no invite link, or a
 //! version line or usage text that could not be written.
 //!
 //! The modules are declared below in dependency order, each naming only
@@ -261,7 +262,8 @@ fn install_the_panic_hook() {
 /// In order: the version said, the state directory's door and its serve
 /// lock, the runner and the mail chosen, the sender started, the snippets
 /// read and the snippet directory's write tried, the settings said, the
-/// address bound, the sweep of what a stop left half-made, the serving line,
+/// address bound, the sweep of what a stop left half-made, the proxy asked its
+/// version, the serving line,
 /// and the two pools — the workers and the connection threads — until the
 /// process ends. Every start refused is one line on stderr naming its cause,
 /// exit 1.
@@ -364,6 +366,13 @@ fn serve(flags: args::ServeArgs) -> i32 {
     // while a half-made board still stands under its name, and none is in
     // flight while the sweep runs.
     let swept = service.sweep();
+    // The proxy's version, before a board is served behind it. It is asked after
+    // the sweep, whose listing is the first call of the Engine and names an
+    // Engine that does not answer.
+    if let Err(older) = service.ask_the_proxy() {
+        say_err(&format!("skep-provision: {older}"));
+        return 1;
+    }
     // The bound address, read back off the listener: the port under
     // `--listen <addr>:0`, never what was asked for unless the listener
     // cannot say its address.

@@ -1241,7 +1241,7 @@ const SECTIONS: [&str; 15] = [
 
 /// The most bytes the file may hold: room for its steps and the lines it
 /// quotes, and none for an account of how the daemon works.
-const BOUND: usize = 163_840;
+const BOUND: usize = 165_888;
 
 /// The lines of `text` that open with `#`, outside fences.
 fn headings(text: &str) -> Vec<&str> {

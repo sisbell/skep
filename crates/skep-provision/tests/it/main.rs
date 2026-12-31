@@ -301,6 +301,7 @@ fn the_built_service_runs_a_post_from_the_form_to_the_live_page_over_the_fakes()
     let script = dir.path().join("docker.script");
     let lines = [
         script_line("labelled_volumes", "-", 0, ""),
+        script_line("caddy_version", "-", 0, "v2.11.9 h1:x=\\n"),
         script_line("volume_inspect", "alice", 1, ""),
         script_line("container_inspect", "alice", 1, ""),
         script_line("volume_inspect", "alice", 1, ""),
@@ -416,6 +417,7 @@ fn the_built_service_runs_a_post_from_the_form_to_the_live_page_over_the_fakes()
         methods,
         [
             "labelled_volumes",
+            "caddy_version",
             "volume_inspect",
             "container_inspect",
             "volume_inspect",
@@ -445,7 +447,7 @@ fn the_built_service_runs_a_post_from_the_form_to_the_live_page_over_the_fakes()
     // process minted answering 404 with the page that says a restart ended
     // it, and the invite her board spent still refused, with no docker call.
     let again_script = dir.path().join("docker.again.script");
-    std::fs::write(&again_script, script_line("labelled_volumes", "-", 0, "alice\\n")).expect("the second start's script");
+    std::fs::write(&again_script, script_line("labelled_volumes", "-", 0, "alice\\n") + &script_line("caddy_version", "-", 0, "v2.11.9")).expect("the second start's script");
     let again = Service::start(dir.path(), &again_script, &mail_log, &[]);
     assert!(again.serving.contains(" live 1 swept 0 "), "{}", again.serving);
     let (status, gone) = again.request("GET", &format!("/status/{token}"), "");
@@ -458,7 +460,7 @@ fn the_built_service_runs_a_post_from_the_form_to_the_live_page_over_the_fakes()
     assert!(!again_log.contains("routed at start with no invite line spent under it"), "{again_log}");
     again.terminate();
     let again_calls = std::fs::read_to_string(dir.path().join("docker.again.script.calls")).expect("the second start's calls");
-    assert_eq!(again_calls, "labelled_volumes\t-\t0\n", "the refused post made a docker call");
+    assert_eq!(again_calls, "labelled_volumes\t-\t0\ncaddy_version\t-\t0\n", "the refused post made a docker call");
 }
 
 /// A record of the preview kind.
@@ -493,12 +495,13 @@ fn the_built_service_sweeps_a_half_made_board_before_its_serving_line() {
         script_line("volume_rm", "bob", 0, ""),
         script_line("volume_inspect", "bob", 1, ""),
         script_line("container_inspect", "bob", 1, ""),
+        script_line("caddy_version", "-", 0, "v2.11.9"),
     ];
     std::fs::write(&script, lines.concat()).expect("the script");
     let mail_log = dir.path().join("mail.log");
     let service = Service::start(dir.path(), &script, &mail_log, &[]);
     let calls = std::fs::read_to_string(dir.path().join("docker.script.calls")).expect("the calls");
-    assert_eq!(calls, "labelled_volumes\t-\t0\nrm_force\tbob\t1\nvolume_rm\tbob\t0\nvolume_inspect\tbob\t1\ncontainer_inspect\tbob\t1\n", "the sweep's calls, all made before the serving line");
+    assert_eq!(calls, "labelled_volumes\t-\t0\nrm_force\tbob\t1\nvolume_rm\tbob\t0\nvolume_inspect\tbob\t1\ncontainer_inspect\tbob\t1\ncaddy_version\t-\t0\n", "the sweep's calls and the proxy's version, all asked before the serving line");
     assert!(service.serving.contains(" live 1 swept 1 "), "{}", service.serving);
     assert_eq!(service.request("GET", "/", "").0, 200, "the service serves after the sweep");
     let log = until("the sweep's log", || Some(service.log()).filter(|l| l.contains("bob: sweep: done")));
@@ -675,7 +678,7 @@ fn serve_makes_the_workers_the_flag_names() {
         lines.concat()
     };
     let script = dir.path().join("docker.script");
-    std::fs::write(&script, script_line("labelled_volumes", "-", 0, "") + &names.map(flow).concat() + &script_line("caddy_reload", "-", 0, "").repeat(names.len())).expect("the script");
+    std::fs::write(&script, script_line("labelled_volumes", "-", 0, "") + &script_line("caddy_version", "-", 0, "v2.11.9") + &names.map(flow).concat() + &script_line("caddy_reload", "-", 0, "").repeat(names.len())).expect("the script");
     let service = Service::start(dir.path(), &script, &dir.path().join("mail.log"), &["--workers", "2"]);
     assert!(service.serving.contains(" workers 2 "), "{}", service.serving);
     let record = record(ALG_MLDSA65_ED25519, MLDSA65_KEY_LEN);
@@ -737,7 +740,7 @@ fn a_call_with_no_input_never_reads_the_services_own_stdin() {
     own_stdin.write_all(b"the service's own stdin\n").expect("a line on it");
     drop(own_stdin);
     let service = Service::running(child);
-    assert_eq!(std::fs::read_to_string(dir.path().join("argv")).expect("docker ran"), "volume ls -q --filter label=skep.provision=1\n", "the sweep's listing, by the host's runner");
+    assert_eq!(std::fs::read_to_string(dir.path().join("argv")).expect("docker ran"), "volume ls -q --filter label=skep.provision=1\nexec caddy caddy version\n", "the sweep's listing and the proxy's version, by the host's runner");
     assert_eq!(std::fs::read_to_string(dir.path().join("stdin")).expect("its stdin kept"), "", "docker read the service's own stdin");
     service.terminate();
 }
@@ -839,6 +842,39 @@ fn runbook_quotes_the_starts_settings_listing_and_sweep_lines() {
     let took = written.strip_prefix(sweep_opening).and_then(|rest| rest.strip_suffix(sweep_closing));
     assert!(took.is_some_and(|ms| ms.parse::<u64>().is_ok()), "the sweep's summary as the RUNBOOK quotes it, a time in its place: {written}");
     service.terminate();
+}
+
+/// A PROXY THAT NO `skep` CONNECTS TO IS TOLD BEFORE A BOARD IS SERVED: a
+/// `serve` whose Caddy is older than the lowest that fits is refused at its
+/// start, exit 1, with no serving line, naming the version, what it costs and
+/// the act; one that fits is said in the RUNBOOK's words; one that names no
+/// version is said, and the service serves.
+#[test]
+fn a_caddy_too_old_for_skep_refuses_the_start_and_any_other_is_said() {
+    let dir = Scratch::new();
+    std::fs::create_dir(dir.path().join("boards")).expect("the snippet directory");
+    let script = dir.path().join("docker.script");
+    let start = |printed: &str| {
+        std::fs::write(&script, script_line("labelled_volumes", "-", 0, "") + &script_line("caddy_version", "-", 0, printed)).expect("the script");
+        let mut command = Command::new(BIN);
+        command.args(["serve", "--listen", "127.0.0.1:0", "--reply-to", "owner@skep.host", "--state-dir"]).arg(dir.path().join("state"));
+        command.arg("--boards-dir").arg(dir.path().join("boards")).arg("--docker-fake").arg(&script);
+        command
+    };
+    for older in ["v2.9.1 h1:x=\\n", "2.6.2\\n", "v2.10.0-beta.4\\n"] {
+        let old = refused(&mut start(older));
+        let said = String::from_utf8_lossy(&old.stderr);
+        assert_eq!(old.status.code(), Some(1), "{older}: {said}");
+        assert!(old.stdout.is_empty(), "{older}: a serving line behind a proxy no skep reaches");
+        assert!(said.contains("cannot make the quantum-safe connection that skep asks for") && said.contains("run Caddy 2.10.0 or later (RUNBOOK §10 step 1)"), "{older}: {said}");
+    }
+    let runbook = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md")).expect("the RUNBOOK");
+    let fits = runbook.lines().map(str::trim).find(|l| l.starts_with("skep-provision: proxy: Caddy <version> ")).expect("the RUNBOOK's line").replace("<version>", "2.10.0");
+    for (printed, line) in [("v2.10.0 h1:x=\\n", fits.as_str()), ("(devel)\\n", "skep-provision: proxy: Caddy names no version (\"(devel)\")")] {
+        let service = Service::running(start(printed).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("serve started"));
+        until(line, || service.log().contains(line).then_some(()));
+        service.terminate();
+    }
 }
 
 /// ONE SERVE PER STATE DIRECTORY: a second `serve` over the state directory

@@ -27,6 +27,13 @@
 //! directory the service's user cannot write is a start refused — never
 //! every board's failure at its snippet's write, after its claim.
 //!
+//! **The lowest Caddy** ([`LOWEST`], [`version`]). Every `skep` connects over
+//! `https` by X25519 with ML-KEM-768 over TLS 1.3 and by nothing else, and Caddy
+//! makes that connection by itself from 2.10.0 on, whose release notes say so;
+//! 2.9 makes the older one alone, by a trial of each. A board behind an older
+//! Caddy is one no `skep` reaches, so the service asks its proxy's version at
+//! start, before it serves, and is refused where it is older.
+//!
 //! **The directory is the list of boards.** The status map is rebuilt from
 //! it at start ([`routed`]), and the sweep at start spares the labelled
 //! volumes whose snippet stands here and removes every other under a name of
@@ -48,6 +55,18 @@ use crate::whole;
 /// Caddy reads the file as its own container's user (unverified here); the
 /// mode is set exactly, whatever this process's umask; it holds no secret.
 const SNIPPET_MODE: u32 = 0o644;
+
+/// The lowest Caddy that makes the connection every `skep` asks for.
+///
+/// It is the first whose release takes X25519 with ML-KEM-768 with nothing
+/// configured. `RUNBOOK.md` §10 step 1 names it, and so does the client where it
+/// refuses a server.
+pub const LOWEST: [u64; 3] = [2, 10, 0];
+
+/// Returns [`LOWEST`] as a version is written.
+pub fn lowest() -> String {
+    LOWEST.map(|part| part.to_string()).join(".")
+}
 
 /// The probe's name in the snippet directory.
 ///
@@ -151,6 +170,37 @@ pub fn remove(boards_dir: &Path, name: &Name) -> io::Result<bool> {
 /// answers its exit, whatever it is.
 pub fn reload(docker: &dyn Docker) -> io::Result<Exit> {
     docker.caddy_reload()
+}
+
+/// What a proxy says of its version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Version {
+    /// It is [`LOWEST`] or later, as it writes itself.
+    Fits(String),
+    /// It is older than [`LOWEST`], as it writes itself.
+    Older(String),
+    /// It names none that can be read: a Caddy built from its sources says
+    /// `(devel)`.
+    Unnamed(String),
+}
+
+/// Reads the version off what `caddy version` printed.
+///
+/// It is the first word: three numbers, with or without the `v` before them. A
+/// version tried before its release, `v2.10.0-beta.4`, is older than the
+/// release; what a build adds behind a `+` says nothing of its age.
+pub fn version(printed: &[u8]) -> Version {
+    let printed = String::from_utf8_lossy(printed);
+    let word = printed.split_whitespace().next().unwrap_or_default();
+    let plain = word.strip_prefix('v').unwrap_or(word);
+    let released = plain.split('+').next().unwrap_or_default();
+    let (numbers, trial) = released.split_once('-').map_or((released, false), |(numbers, _)| (numbers, true));
+    let parts: Option<Vec<u64>> = numbers.split('.').map(|part| part.parse().ok()).collect();
+    match parts.as_deref() {
+        Some(parts @ [_, _, _]) if *parts > LOWEST[..] || (*parts == LOWEST[..] && !trial) => Version::Fits(plain.to_owned()),
+        Some([_, _, _]) => Version::Older(plain.to_owned()),
+        _ => Version::Unnamed(word.to_owned()),
+    }
 }
 
 /// Tries the snippet directory's write, at start.

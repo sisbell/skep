@@ -11,10 +11,11 @@
 //!   script — the two inspects of the truth about names, the volume's
 //!   creation and removal, the claim run, the sidecar's dark claim with the
 //!   record on its stdin, a failed run's last lines, the forced removal of a
-//!   run, the serving run, the sidecar's `skep health`, the proxy's reload,
-//!   and the listing of the volumes this service made. Each answers what the
-//!   call answered ([`Exit`], `process`'s: its exit code, its stdout and its
-//!   stderr, apart), or the `io::Error` of a `docker` that could not be run.
+//!   run, the serving run, the sidecar's `skep health`, the proxy's reload
+//!   and its version, and the listing of the volumes this service made. Each
+//!   answers what the call answered ([`Exit`], `process`'s: its exit code, its
+//!   stdout and its stderr, apart), or the `io::Error` of a `docker` that could
+//!   not be run.
 //! * [`Call`] — one call as data, whole: the board it names and, for the
 //!   dark claim, the admitted record its child reads. The argv of every call
 //!   is a pure function of the call and the [`Settings`] ([`Call::argv`]),
@@ -64,8 +65,9 @@
 //! container's last `n` lines, its stdout's on stdout and its stderr's on
 //! stderr, where its log driver can be read back — the `json-file` the
 //! serving run's `--log-opt`s assume — and exits non-zero where no container
-//! stands under the name; and `docker exec <caddy> caddy reload` reloads
-//! Caddy inside its container.
+//! stands under the name; `docker exec <caddy> caddy reload` reloads
+//! Caddy inside its container; and `docker exec <caddy> caddy version` prints
+//! that Caddy's version, `v<version>` first on its line.
 
 use std::io;
 use std::num::NonZeroU32;
@@ -347,6 +349,17 @@ pub trait Docker: Send + Sync {
         self.run(Call::CaddyReload)
     }
 
+    /// Asks Caddy its version, inside its container.
+    ///
+    /// The call is `docker exec <caddy> caddy version`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Docker::run`]'s.
+    fn caddy_version(&self) -> io::Result<Exit> {
+        self.run(Call::CaddyVersion)
+    }
+
     /// Lists the labelled volumes: what the sweep at start reads.
     ///
     /// The call is `docker volume ls -q --filter label=skep.provision=1`, one
@@ -392,6 +405,8 @@ pub enum Call<'a> {
     Health(&'a Name),
     /// [`Docker::caddy_reload`].
     CaddyReload,
+    /// [`Docker::caddy_version`].
+    CaddyVersion,
     /// [`Docker::labelled_volumes`].
     LabelledVolumes,
 }
@@ -496,6 +511,7 @@ impl Call<'_> {
                 format!("http://{name}:{BOARD_PORT}"),
             ],
             Call::CaddyReload => vec!["exec".into(), settings.caddy.clone(), "caddy".into(), "reload".into(), "--config".into(), CADDYFILE.into()],
+            Call::CaddyVersion => vec!["exec".into(), settings.caddy.clone(), "caddy".into(), "version".into()],
             // The listing — the names alone (`-q`) of the volumes that carry
             // the label: this service's, and no other volume on the host.
             Call::LabelledVolumes => vec!["volume".into(), "ls".into(), "-q".into(), "--filter".into(), format!("label={}", label())],

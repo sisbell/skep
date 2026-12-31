@@ -151,11 +151,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::caddy;
+use crate::caddy::{self, Version};
 use crate::docker::Docker;
 use crate::domain::Domain;
 use crate::health::{self, Waited, HEALTH_WAIT};
@@ -595,6 +595,11 @@ pub struct Service {
     looks: AtomicUsize,
     /// The lines a stranger can drive, each said at its rate.
     rated: Rated,
+    /// Whether the proxy was asked its version and no board may be made yet.
+    ///
+    /// It did not answer, or it is too old. Each board's making then asks again
+    /// first ([`Service::ask_the_proxy`]).
+    proxy_unfit: AtomicBool,
 }
 
 impl Service {
@@ -623,7 +628,42 @@ impl Service {
             queued: Condvar::new(),
             looks: AtomicUsize::new(0),
             rated: Rated::default(),
+            proxy_unfit: AtomicBool::new(false),
         })
+    }
+
+    /// Asks the proxy its version, and says what it answered.
+    ///
+    /// `serve` asks once, after its sweep and before it serves, so a board is
+    /// never served behind a Caddy that no `skep` connects to
+    /// ([`caddy::LOWEST`]). A proxy that does not answer — its container
+    /// stopped, the Engine away — refuses no start, as a listing that fails
+    /// does not; it is asked again before each board is made, until it has
+    /// answered. One that answers with no version is said, and the operator's to
+    /// know.
+    ///
+    /// # Errors
+    ///
+    /// The refusal in words, naming the version and the act, where the proxy is
+    /// older than the lowest that fits.
+    pub fn ask_the_proxy(&self) -> Result<(), String> {
+        let lowest = caddy::lowest();
+        let answered = self.judged("proxy: caddy version", self.docker.caddy_version());
+        let version = answered.map(|exit| caddy::version(&exit.stdout));
+        self.proxy_unfit.store(matches!(version, None | Some(Version::Older(_))), Ordering::Relaxed);
+        match version {
+            Some(Version::Fits(version)) => self.log(&format!("proxy: Caddy {version} makes the quantum-safe connection that skep asks for")),
+            Some(Version::Older(version)) => {
+                return Err(format!(
+                    "the proxy runs Caddy {version}, which cannot make the quantum-safe connection that skep asks for: no skep would reach a board behind it; run Caddy {lowest} or later (RUNBOOK §10 step 1)"
+                ));
+            }
+            Some(Version::Unnamed(said)) => {
+                self.log(&format!("proxy: Caddy names no version ({said:?}): make sure that it is {lowest} or later, or no skep reaches a board behind it (RUNBOOK §10 step 1)"));
+            }
+            None => self.log(&format!("proxy: Caddy's version could not be read; no board is made until it answers with {lowest} or later (RUNBOOK §10 step 1)")),
+        }
+        Ok(())
     }
 
     /// Counts the boards that stood routed at start: the serving line's `live`.
@@ -883,13 +923,24 @@ impl Service {
     ///
     /// # Errors
     ///
-    /// The name of the first step that fails: the second look at the name,
+    /// The name of the first step that fails: the proxy's version, where the
+    /// start could not read it, the second look at the name,
     /// `volume_create`, `run_claim`, the dark claim, `rm_force`,
     /// `run_serving`, the `/health` wait, the snippet's write or
     /// `caddy_reload`.
     fn steps<'s>(&'s self, job: &Job, made: &mut Made<'s>) -> Result<(), &'static str> {
         let name = &job.name;
         let docker = self.docker.as_ref();
+        // The proxy, where the start had no answer of it: nothing is made for a
+        // board that no `skep` could reach.
+        if self.proxy_unfit.load(Ordering::Relaxed) {
+            if let Err(older) = self.ask_the_proxy() {
+                self.log(&format!("{name}: {older}"));
+            }
+            if self.proxy_unfit.load(Ordering::Relaxed) {
+                return Err("the proxy's version");
+            }
+        }
         // 3. The truth again: a name made since the post is not this post's.
         match names::taken(docker, &self.config.boards_dir, name) {
             Ok(None) => {}

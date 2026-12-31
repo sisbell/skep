@@ -6,7 +6,7 @@
 //!
 //! **The order is strict per name and free across names.** A call is
 //! answered by the first unconsumed line under its own name — the lines
-//! without a name (the reload, the listing) are one name among them —
+//! without a name (the reload, the version, the listing) are one name among them —
 //! because the pool makes boards for different names at once, and which
 //! name's call lands first is the scheduler's; a name's own calls still come
 //! in the order its lines are written.
@@ -24,8 +24,8 @@
 //! the test, as does a script line left uncalled.
 //!
 //! **The script's line.** Its fields are tab-separated: the method as the
-//! trait spells it, the name (`-` for the reload and the listing, which name
-//! none), the exit code, then optionally the stdout and the stderr, in which
+//! trait spells it, the name (`-` for the reload, the version and the listing, which
+//! name none), the exit code, then optionally the stdout and the stderr, in which
 //! `\n` is a line break, `\t` a tab and `\\` a backslash (`line` writes one).
 //! A blank line, or one beginning `#`, is no call.
 
@@ -246,6 +246,7 @@ fn method(call: &Call<'_>) -> &'static str {
         Call::VolumeRm(_) => "volume_rm",
         Call::Health(_) => "health",
         Call::CaddyReload => "caddy_reload",
+        Call::CaddyVersion => "caddy_version",
         Call::LabelledVolumes => "labelled_volumes",
     }
 }
@@ -263,7 +264,7 @@ fn name<'a>(call: &Call<'a>) -> Option<&'a Name> {
         | Call::RunServing(n)
         | Call::VolumeRm(n)
         | Call::Health(n) => Some(n),
-        Call::CaddyReload | Call::LabelledVolumes => None,
+        Call::CaddyReload | Call::CaddyVersion | Call::LabelledVolumes => None,
     }
 }
 

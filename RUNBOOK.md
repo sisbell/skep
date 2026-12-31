@@ -2637,7 +2637,14 @@ adds it.
      Make room with `docker builder prune` and `docker image prune`
      without `-a`, by trimming the system's logs, or with a larger
      disk.
-   - Caddy, as a container on the `skep` bridge publishing 443 alone.
+   - Caddy 2.10.0 or later, as a container on the `skep` bridge
+     publishing 443 alone. `skep` connects by a quantum-safe key
+     exchange, X25519MLKEM768 over TLS 1.3, or not at all. Caddy makes
+     it by itself from 2.10.0 on. No `skep` reaches a board behind an
+     older one. Ask the one you run:
+     `docker exec caddy caddy version`.
+     Name no `curves` and no `protocols` in a `tls` block of its
+     Caddyfile: either can turn the exchange off.
      Its Caddyfile imports `/etc/caddy/boards/*.caddy` for the boards.
      Its `skep.host` block forwards to the service with
      `reverse_proxy <address>:8842`. `<address>` is the host's address
@@ -2810,6 +2817,8 @@ adds it.
    skep-provision: sweep: listing the volumes under the label
    skep-provision: sweep: volumes: exit 0
    skep-provision: sweep: 0 volumes under the label, 0 of them half-made and 0 cleared; in <d> ms
+   skep-provision: proxy: caddy version: exit 0
+   skep-provision: proxy: Caddy <version> makes the quantum-safe connection that skep asks for
    skep-provision: serving http://0.0.0.0:8842/ state-dir /var/lib/skep-provision boards-dir /etc/caddy/boards suffix skep.host live 0 swept 0 workers 3 connections 16 mail on
    ```
 
@@ -2821,6 +2830,11 @@ adds it.
      Engine that has not answered (step 12).
    - The sweep's last line says what it listed and did, and how long
      the start waited on it.
+   - The proxy's last line names the Caddy that serves the boards.
+     - `proxy: Caddy's version could not be read` is a Caddy that does
+       not run. Start it. No board is made until it answers.
+     - `proxy: Caddy names no version` is a Caddy built by hand. Make
+       sure that it is built from 2.10.0 or later.
    - The serving line is the start's one line on stdout. On it:
      - `live` is the boards whose snippets it found;
      - `swept` is the half-made boards it cleared;
@@ -2840,9 +2854,10 @@ adds it.
    - a `--mailer` it cannot run;
    - a snippet directory it cannot read or write;
    - an address it cannot bind;
+   - a Caddy older than 2.10.0 (step 1);
    - a thread the machine will not give.
 
-   All but the last are refused before the sweep. The unit retries a
+   All but the last two are refused before the sweep. The unit retries a
    refused start every five seconds, each refusal in the journal. A
    usage refusal is exit 2: the unit's command line misspelt, or its
    `<OWNER-MAILBOX>` left. It is not retried. `systemctl status` shows

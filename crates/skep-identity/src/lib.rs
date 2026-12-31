@@ -151,7 +151,12 @@
 //!   `entry::publish`, the one module its fields are visible to; a
 //!   publication's deposit rows behind that body —
 //!   [`entry_body_publication`] over [`DepositRow`]s — in the child module
-//!   `entry::publication` (the link-sets design §5.7's signed entry); and
+//!   `entry::publication` (the link-sets design §5.7's signed entry); a whole
+//!   landing's body — [`entry_body_land`] over a [`Landing`], which
+//!   [`StoredLanding`] gives of what stands afterwards — in the child module
+//!   `entry::landing` (CHANGE-SETS-1350, CHANGE-SETS-1351, CHANGE-SETS-1411 to
+//!   CHANGE-SETS-1414); [`signed_form`], which says of an operation's name
+//!   whether this build knows what is signed of it; and
 //!   [`RecordFrame`], the record grade's frame (signed ops; the design record
 //!   §2.5; the frame merge);
 //! * `payload`: the credential records — [`ENROLL_TYPE`], [`RETIRE_TYPE`],
@@ -251,11 +256,13 @@ mod write_types;
 pub use admission::{enrolled_signer, thread_key, AdmissionFrame, DoorId, Freshness};
 pub use entry::{
     entry_body_assert_sup, entry_body_edit_link, entry_body_emit, entry_body_empty,
-    entry_body_insert, entry_body_make_link, entry_body_make_link_replacing, entry_body_nullify,
-    entry_body_publication, entry_body_publish, entry_body_record, entry_frame, unit_span,
-    BoardTerm, ContentFreeOp, DepositHome, DepositKind, DepositRow, DepositSlot, DocTerm,
-    EntryBody, EntrySlot, LinkSlots, MemberPositions, PublishBody, PublishRefusal, RecordFrame,
-    RecordRows, ShotBase, ShotSegmentPiece, SlotElement,
+    entry_body_insert, entry_body_land, entry_body_make_link, entry_body_make_link_replacing,
+    entry_body_nullify, entry_body_publication, entry_body_publish, entry_body_record, entry_frame,
+    signed_form, unit_span, BoardTerm, ContentFreeOp, DepositHome, DepositKind, DepositRow,
+    DepositSlot, DocTerm, EntryBody, EntrySlot, LandedEnd, LandedLink, Landing, LandingFault,
+    LinkHome, LinkSlots, MadeDocument, MemberPositions, NextVersion, PublishBody, PublishRefusal,
+    RecordFrame, RecordRows, ShotBase, ShotSegmentPiece, SlotElement, StoredFault, StoredLanding,
+    StoredLink, StoredPiece, StoredVersion, UnknownForm,
 };
 pub use framing::{
     framed, Tag, ALLOW_LINE_TAG, ENTRY_TAG, KEY_TAG, NODE_HELLO_TAG, REALM_TAG, REGISTRATION_TAG, SESSION_TAG, STATEMENT_TAG,

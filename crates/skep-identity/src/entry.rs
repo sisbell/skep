@@ -130,9 +130,13 @@
 //!   member-position row `0x04`, `be64(n)` then each span of the member's
 //!   positions as `be64(ordinal) ‖ be64(width)`. Stated in full in the
 //!   child module `publication`, beside its builder.
+//! * **A landing's rows**: each write of a landing behind the byte that says
+//!   its kind, with the document that it goes into, and slots whose elements
+//!   may be places in the landing itself, under the form byte `0x05`. Stated
+//!   in full in the child module `landing`, beside its builder.
 //!
 //! **The bodies, per grammar.** Each is an [`EntryBody`], the token paired
-//! with its body, so a body is never framed under another token. The eleven
+//! with its body, so a body is never framed under another token. The twelve
 //! publish-class op kinds each have a cell; `delete`, `copy` and `rearrange`
 //! have none, since the store refuses every one of them into a published
 //! document and the frame's domain holds no entry of those kinds. Each body's
@@ -157,6 +161,8 @@
 //!   stretch spells none) — and, for a publication carrying
 //!   deposits, that body extended by [`entry_body_publication`] in the child
 //!   module `publication`, the deposit rows behind it;
+//! * `land` — [`entry_body_land`] over a [`Landing`], in the child module
+//!   `landing`: a whole landing, its `doc` the tree (CHANGE-SETS-1414);
 //! * `record` — [`entry_body_record`] over a [`RecordRows`], framed by
 //!   [`RecordFrame`]: the record grade's body.
 //!
@@ -179,9 +185,14 @@ use skep_address::{subtree_of, Address, Span};
 
 use crate::framing::{framed, push_delimited, ENTRY_TAG};
 
+mod landing;
 mod publish;
 mod publication;
 
+pub use landing::{
+    entry_body_land, LandedEnd, LandedLink, Landing, LandingFault, LinkHome, MadeDocument,
+    NextVersion, StoredFault, StoredLanding, StoredLink, StoredPiece, StoredVersion,
+};
 pub use publication::{
     entry_body_publication, DepositHome, DepositKind, DepositRow, DepositSlot, MemberPositions,
     SlotElement,
@@ -254,7 +265,7 @@ pub fn entry_frame(
 /// It is the design record's "address term": one address for every op but
 /// one — an `insert`'s or a `publish`'s target as its trunk, a link write's
 /// home, a mint's parent account (never `version`'s `d_src`), a well-known
-/// creation's slot document, a record's home
+/// creation's slot document, a landing's tree, a record's home
 /// — spelled as the address row; and for `edit_link`, the one op that writes
 /// two homes, the successor's and the supersession claim's, spelled as the
 /// pair's row, `0x01 ‖ be64(2) ‖ be32(len) ‖ d_s ‖ be32(len) ‖ d_a`. The two
@@ -366,13 +377,14 @@ impl fmt::Debug for BoardTerm {
 /// other link writes' ([`entry_body_emit`], [`entry_body_nullify`],
 /// [`entry_body_assert_sup`]), [`entry_body_edit_link`], [`PublishBody`] —
 /// [`entry_body_publish`] among its builds, and [`entry_body_publication`]
-/// over a finished `publish` body — and [`entry_body_record`], so a body
+/// over a finished `publish` body — [`entry_body_land`] and
+/// [`entry_body_record`], so a body
 /// cannot be framed under another grammar's token, and a `publish` body
 /// cannot be finished over fewer pieces than its builder was offered. The
 /// tokens are the op-kind names as the wire spells them —
 /// `create_new_document`, `fork`, `version`, `create_well_known_document`,
 /// `insert`, `make_link`, `emit`, `nullify`, `assert_sup`, `edit_link`,
-/// `publish` — and the record grade's
+/// `publish`, `land` — and the record grade's
 /// `record`, spelled here, once each, in the one private match over the
 /// grammars they select, because they are members of a signed preimage that
 /// a reader beside the table recomposes from this crate.
@@ -427,11 +439,30 @@ enum Grammar {
     EditLink,
     /// `publish`'s, built piece by piece by [`PublishBody`].
     Publish,
+    /// `land`'s: all that one landing writes, in the one body.
+    Land,
     /// The record grade's body — the one token no wire op spells.
     Record,
 }
 
 impl Grammar {
+    /// Every grammar this build knows, for [`signed_form`].
+    const ALL: [Grammar; 13] = [
+        Grammar::ContentFree(ContentFreeOp::CreateNewDocument),
+        Grammar::ContentFree(ContentFreeOp::Fork),
+        Grammar::ContentFree(ContentFreeOp::Version),
+        Grammar::ContentFree(ContentFreeOp::CreateWellKnownDocument),
+        Grammar::Insert,
+        Grammar::MakeLink,
+        Grammar::Emit,
+        Grammar::Nullify,
+        Grammar::AssertSup,
+        Grammar::EditLink,
+        Grammar::Publish,
+        Grammar::Land,
+        Grammar::Record,
+    ];
+
     /// Returns the frame's `op` member: the op-kind token, or `record`.
     ///
     /// The op-kind token is as the wire spells it; each is spelled here,
@@ -451,6 +482,7 @@ impl Grammar {
             Grammar::AssertSup => "assert_sup",
             Grammar::EditLink => "edit_link",
             Grammar::Publish => "publish",
+            Grammar::Land => "land",
             Grammar::Record => "record",
         }
     }
@@ -469,10 +501,46 @@ impl Grammar {
             | Grammar::Nullify
             | Grammar::AssertSup
             | Grammar::Publish
+            | Grammar::Land
             | Grammar::Record => false,
         }
     }
 }
+
+/// Returns the token of the signed form that `op` names, where this build
+/// knows one.
+///
+/// A checker asks it of the operation that a commit's row names, before it
+/// puts together what was signed. A name that this build does not know says
+/// nothing of the signature: the act is not determinable here, and never
+/// unsigned (CHANGE-SETS-1414, SIGNED-OPS-1164).
+///
+/// # Errors
+///
+/// [`UnknownForm`] with the name, where this build knows no form under it.
+/// Names are compared byte for byte.
+pub fn signed_form(op: &str) -> Result<&'static str, UnknownForm> {
+    let known = Grammar::ALL.into_iter().map(Grammar::token).find(|token| *token == op);
+    known.ok_or_else(|| UnknownForm(op.to_owned()))
+}
+
+/// An operation whose signed form this build does not know, by its name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UnknownForm(pub String);
+
+/// Prose, never a wire vocabulary: the name is shown escaped.
+impl fmt::Display for UnknownForm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "this build does not know what is signed of the operation {:?}, so it cannot tell \
+             whether it is signed",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UnknownForm {}
 
 /// Returns the board row, `be64(log_position) ‖ chain`: forty bytes.
 fn board_bytes(board: &BoardTerm) -> [u8; 40] {

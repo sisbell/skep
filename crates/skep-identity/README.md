@@ -43,6 +43,15 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   table of the two hybrid signature schemes, a hybrid key's two halves,
   and a signature blob's spelling in hex; declarations only — making and
   checking signatures is [skep-signature](../skep-signature)'s.
+- **What is signed of a landing** — `entry_body_land`, the one body that a
+  single signature over a whole landing is made over: the new documents,
+  each file's next version, each link, and the snapshot with the state it
+  replaces. What the landing makes is named by its place (`Landing`), so it
+  can be signed before the commit; `StoredLanding` puts the same body
+  together from what stands afterwards, and refuses a link slipped in
+  beside the snapshot. `signed_form` says of an operation's name whether
+  this build knows what is signed of it: an unknown one is not
+  determinable, never unsigned.
 - **The admission frame** — the syntax of a registration request, the
   payload an applicant with keys and no account signs for a door:
   `AdmissionFrame`, the bytes the one signature is made over under the

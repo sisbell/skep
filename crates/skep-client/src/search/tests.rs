@@ -95,6 +95,8 @@ struct World {
     docs: BTreeMap<String, Doc>,
     /// The addresses `doc_metadata` answers for — trunk members, probed.
     registered: BTreeSet<String>,
+    /// `doc_metadata` names a head that is no address.
+    odd_heads: bool,
     /// The reclaim floor: positions below it answer `history_reclaimed`.
     floor: Option<u64>,
     /// `/chain?at` answers `503 history_busy` this many times first.
@@ -421,6 +423,7 @@ impl World {
                         let trunk = doc.split('.').take(5).collect::<Vec<_>>().join(".");
                         let members = self.registered.iter().filter_map(|other| other.strip_prefix(&format!("{trunk}.")).filter(|k| !k.contains('.')).and_then(|k| k.parse::<u64>().ok()));
                         let head = members.max().map(|k| format!("{trunk}.{k}"));
+                        let head = if self.odd_heads { json!(7) } else { json!(head) };
                         json!({"doc": doc, "published": true, "owner": ACCOUNT, "head": head})
                     } else {
                         json!({"code": "doc_not_registered", "disposition": "permanent"})
@@ -742,6 +745,229 @@ fn a_publications_row_re_reads_each_home_it_names_on_the_face_that_reads_it() {
     assert_eq!(hits(&consumer, Who::Session(session(&tok)), "claim"), ["1.0.1.0.68"]);
     let answer = consumer.search(Who::Guest, "third", &SearchOpts::default()).unwrap();
     assert_eq!(answer.hits[0].member.as_ref().map(ToString::to_string).as_deref(), Some("1.0.1.0.64.3"), "the head is the member the row named first");
+}
+
+/// The tree, the lander's document of links and the staging draft that a
+/// landing's row names beside the versions it made.
+const TREE: &str = "1.0.1.0.60";
+const LINKS: &str = "1.0.1.0.61";
+const STAGING: &str = "1.0.1.0.62";
+const FILES: [&str; 3] = ["1.0.1.0.64", "1.0.1.0.65", "1.0.1.0.66"];
+
+impl World {
+    /// A tree of three files, each at its first version, with the lander's
+    /// two other documents.
+    fn with_a_tree() -> World {
+        let mut w = World::claimed();
+        w.publish(TREE, "the tree");
+        w.publish(LINKS, "the links");
+        for (k, file) in FILES.iter().enumerate() {
+            w.publish_member(file, 1, &format!("outgoing{k} stays"));
+        }
+        w.draft(STAGING, b"the record staged");
+        w
+    }
+
+    /// One commit that gives each file its version `k`, told by a row of `op`
+    /// as a landing's is: the tree, each version, then the other documents
+    /// that it wrote, on the drafts page whole and on the published one cut.
+    fn land(&mut self, op: &'static str, k: u64) {
+        let at = self.next();
+        let mut docs = vec![TREE.to_string()];
+        for (n, file) in FILES.iter().enumerate() {
+            let version = format!("{file}.{k}");
+            self.registered.insert(version.clone());
+            self.docs.insert(version.clone(), Doc { text: format!("incoming{n} stays").into_bytes(), refuse: None });
+            docs.push(version);
+        }
+        docs.push(LINKS.to_string());
+        self.rows.push(Row { at, op: Some(op), docs: Some(docs.clone()), key: None, draft: false });
+        docs.insert(docs.len() - 1, STAGING.to_string());
+        self.rows.push(Row { at, op: Some(op), docs: Some(docs), key: None, draft: true });
+    }
+}
+
+/// Asserts that a guest finds each file by the words of its version `k` alone,
+/// at that version's own address, and none by those that went out.
+fn holds_what_landed(consumer: &Consumer<'_>, k: u64, cell: &str) {
+    for (n, file) in FILES.iter().enumerate() {
+        let answer = consumer.search(Who::Guest, &format!("incoming{n}"), &SearchOpts::default()).unwrap();
+        let found: Vec<(String, Option<String>)> = answer.hits.iter().map(|h| (h.doc.to_string(), h.member.as_ref().map(ToString::to_string))).collect();
+        assert_eq!(found, [(file.to_string(), Some(format!("{file}.{k}")))], "{cell}: the word that came in");
+        assert!(hits(consumer, Who::Guest, &format!("outgoing{n}")).is_empty(), "{cell}: the word that went out");
+    }
+    let mut every = hits(consumer, Who::Guest, "stays");
+    every.sort();
+    assert_eq!(every, FILES, "{cell}: one unit a file");
+}
+
+/// A LANDING'S ROW MOVES THE HEAD OF EACH FILE THAT IT NAMES
+/// (CHANGE-SETS-1393; SEARCH-1122): the tree stands ahead of every version,
+/// and each of the three files is found by its new words, and no longer by its
+/// old ones, whether the row is read in its turn, after a restart, in the
+/// first build or by the refresh; and a second landing goes over the first. An
+/// operation that nobody knows is read by the same documents.
+#[test]
+fn a_landings_row_moves_the_head_of_each_file_it_names() {
+    for op in ["land", "transmute"] {
+        // In order, and once more.
+        let world = shared(World::with_a_tree());
+        let (b, _) = board(&world);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = SearchDir::new(tmp.path());
+        let consumer = Consumer::open(&b, dir.clone()).unwrap();
+        consumer.poll().unwrap();
+        assert_eq!(hits(&consumer, Who::Guest, "outgoing1"), [FILES[1]], "the premise");
+        for k in [2, 3] {
+            world.lock().unwrap().land(op, k);
+            consumer.poll().unwrap();
+            holds_what_landed(&consumer, k, op);
+        }
+        assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }));
+        consumer.reindex(Who::Guest).unwrap();
+        holds_what_landed(&consumer, 3, op);
+        consumer.close().unwrap();
+        // After a restart: what was saved stands, and what landed since comes.
+        let consumer = Consumer::open(&b, dir.clone()).unwrap();
+        holds_what_landed(&consumer, 3, op);
+        world.lock().unwrap().land(op, 4);
+        consumer.poll().unwrap();
+        holds_what_landed(&consumer, 4, op);
+        consumer.close().unwrap();
+        // The first build of another index, over the whole feed.
+        let tmp = tempfile::tempdir().unwrap();
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        consumer.poll().unwrap();
+        holds_what_landed(&consumer, 4, op);
+    }
+}
+
+/// WHAT IS PUBLIC IS THE PUBLISHED FACE'S ALONE: a landing's row reaches the
+/// lander's drafts page by its staging draft and names the tree and the
+/// document of links beside it. The session finds each once, and once a row
+/// that names no draft has changed one, by its new words alone; whether the
+/// session opened after the published index was built or before.
+#[test]
+fn a_public_document_named_beside_a_draft_is_found_once_and_by_its_newest_words() {
+    for (built_first, op) in [(true, "land"), (true, "publish"), (true, "transmute"), (false, "land"), (false, "publish"), (false, "transmute")] {
+        let cell = format!("{op}, built first {built_first}");
+        let mut w = World::with_a_tree();
+        w.registered.extend([TREE.to_string(), LINKS.to_string()]);
+        w.land(op, 2);
+        let world = shared(w);
+        let (b, dialer) = board(&world);
+        let tmp = tempfile::tempdir().unwrap();
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        let tok = token();
+        let who = Who::Session(session(&tok));
+        if built_first {
+            consumer.poll().unwrap();
+            dialer.clear();
+        }
+        consumer.widen(session(&tok)).unwrap();
+        if built_first {
+            assert_eq!(dialer.reads_of("doc_metadata"), 1, "{cell}: the staging draft alone is asked about: {:?}", dialer.lines());
+        }
+        consumer.poll().unwrap();
+        assert_eq!(hits(&consumer, who, "tree"), [TREE], "{cell}");
+        assert_eq!(hits(&consumer, who, "links"), [LINKS], "{cell}");
+        assert_eq!(hits(&consumer, who, "staged"), [STAGING], "{cell}: the draft is the session's");
+        world.lock().unwrap().publish(LINKS, "changed since");
+        consumer.poll().unwrap();
+        assert!(hits(&consumer, who, "links").is_empty(), "{cell}: the words that went out");
+        assert_eq!(hits(&consumer, who, "changed"), [LINKS], "{cell}");
+    }
+}
+
+/// A BARE ROW OF AN OPERATION NOBODY KNOWS IS COUNTED: it may have changed any
+/// document's words, so the index does not call itself complete. A landing's
+/// that lost its record names no operation (CHANGE-SETS-1394) and counts too;
+/// the five operations that the board still tells of other bare rows do not.
+#[test]
+fn a_bare_row_of_an_operation_nobody_knows_is_counted() {
+    let counted = [Some("transmute"), Some("land"), Some("publish"), None];
+    let not = ["delegate", "make_link", "nullify", "stage", "version"].map(Some);
+    for op in counted.into_iter().chain(not) {
+        let mut w = World::claimed();
+        w.publish_member("1.0.1.0.64", 1, "some text");
+        let at = w.next();
+        w.rows.push(Row { at, op, docs: None, key: None, draft: false });
+        let world = shared(w);
+        let (b, _) = board(&world);
+        let tmp = tempfile::tempdir().unwrap();
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        consumer.poll().unwrap();
+        let state = consumer.state(Who::Guest);
+        if counted.contains(&op) {
+            assert_eq!(state, State::Unplaced { range: Range::Board, count: 1 }, "{op:?}");
+        } else {
+            assert!(matches!(state, State::Complete { .. }), "{op:?}: {state:?}");
+        }
+        assert_eq!(hits(&consumer, Who::Guest, "text"), ["1.0.1.0.64"], "{op:?}");
+    }
+}
+
+/// A VERSION WHOSE ROW LOST ITS RECORD IS READ BY THE REFRESH
+/// (CHANGE-SETS-1394; SP-14): until then the change is counted as not placed,
+/// and the refresh, which clears the count, asks the board for each newest
+/// version and reads the words of it, a document's first one among them. A
+/// refresh over a board that lost no row asks nothing more, and one whose
+/// answer does not read is not whole: the count stands.
+#[test]
+fn the_refresh_reads_a_version_whose_row_lost_its_record() {
+    let mut w = World::claimed();
+    w.publish_member(FILES[0], 1, "outgoing words");
+    w.publish(FILES[1], "bare words");
+    w.publish_member(FILES[2], 1, "untouched words");
+    let world = shared(w);
+    let (b, dialer) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().unwrap();
+    dialer.clear();
+    consumer.reindex(Who::Guest).unwrap();
+    assert_eq!(dialer.reads_of("doc_metadata"), 0, "no row was lost: {:?}", dialer.lines());
+    {
+        let mut w = world.lock().unwrap();
+        for (file, k) in [(FILES[0], 2), (FILES[1], 1)] {
+            w.publish_member(file, k, "incoming words");
+            let row = w.rows.last_mut().unwrap();
+            (row.op, row.docs, row.key) = (None, None, None);
+        }
+    }
+    consumer.poll().unwrap();
+    let unplaced = State::Unplaced { range: Range::Board, count: 2 };
+    assert_eq!(consumer.state(Who::Guest), unplaced);
+    // The board forgets how to answer for the documents: the refresh is not
+    // whole, and says so by the count that stands.
+    world.lock().unwrap().odd_heads = true;
+    consumer.reindex(Who::Guest).unwrap();
+    assert_eq!(consumer.state(Who::Guest), unplaced);
+    world.lock().unwrap().odd_heads = false;
+    dialer.clear();
+    consumer.reindex(Who::Guest).unwrap();
+    assert_eq!(dialer.reads_of("doc_metadata"), 1, "one list for them all: {:?}", dialer.lines());
+    let mut found = hits(&consumer, Who::Guest, "incoming");
+    found.sort();
+    assert_eq!(found, [FILES[0], FILES[1]]);
+    assert!(hits(&consumer, Who::Guest, "outgoing").is_empty() && hits(&consumer, Who::Guest, "bare").is_empty(), "the words that went out");
+    assert_eq!(hits(&consumer, Who::Guest, "untouched"), [FILES[2]]);
+    assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }));
+}
+
+/// A row of an operation nobody knows is never taken for the publication that
+/// gives the index its newest head record, whosever hand it names.
+#[test]
+fn only_a_publication_gives_the_newest_head_record() {
+    let mut w = World::claimed();
+    w.new_head(2);
+    w.rows.last_mut().unwrap().op = Some("transmute");
+    let world = shared(w);
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = SearchDir::new(tmp.path());
+    built_and_closed(&world, &dir);
+    let header = load_header(&board_dir(&dir, &world).file(&BoardDir::published_name()), Class::Guest);
+    assert_eq!(header.head.as_ref().map(|h| h.member.to_string()).as_deref(), Some(HEAD_MEMBER_1));
 }
 
 /// `search.md` §5.4: "a BARE ROW whose `op` is `null` or `publish` … is

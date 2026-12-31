@@ -18,20 +18,23 @@
 //! is published and is read token-free at guest class — and each mounted
 //! supplement's ranges with the session's token over `drafts=true`, read at
 //! the principal's class; the distinct documents a page names are read once
-//! each — the drafts face passing over a `publish` row's member and an
-//! account's home named beside its mailbox, both published — `retrieve_v`
+//! each — the drafts face passing over what is published: a version, an
+//! account's home named beside its mailbox, and each public document that a
+//! publication's or a landing's row names beside a draft — `retrieve_v`
 //! over the extent `span_set` answers, in parts past
 //! [`MAX_DELIVERY_ITEMS`] and in smaller ones where the board refuses a part
 //! for its size, asking for no whole value's bytes (CLIENT-2864), an edition
 //! at its pinned member (the latest trunk
-//! member a minting row named, `moved_head`, or the `head` one
+//! member a row named, a publication's, a landing's or any other,
+//! `moved_head`, or the `head` one
 //! `doc_metadata` of the document answers where the feed names none,
 //! §2.4), a draft in sequence, a straddled draft's join held pending until
 //! the next page settles it (§2.1); each document lands as its read
 //! returns, so a page holds one unit at a time, and a unit whose extent or
 //! resident charge would pass the ceiling is refused before it is read
 //! whole, the refusal counted in the state's `seen` (§7.4); a bare row
-//! whose `op` is `null` or `publish` is counted against its range; a
+//! whose `op` is `null`, `publish` or none this client knows is counted
+//! against its range; a
 //! range's `held` advances only behind a whole page — every document indexed
 //! or its refusal recorded (`withheld`, `too_many_items`,
 //! `answer_too_large`, `unit_past_the_ceiling`), the newest reason of a
@@ -152,6 +155,15 @@ pub(super) const RESUME_RETRIES: usize = 10;
 
 /// The wait between the resume's retries.
 const RESUME_RETRY_WAIT: Duration = Duration::from_millis(100);
+
+/// The operations whose bare row is not counted as a change not placed.
+///
+/// They are those that the board still tells of a row that lost its record,
+/// but for `publish` (wire.md §The change feed, Bare entries). Every other bare
+/// row is counted (CLIENT-1756): one that names no operation, as a landing's
+/// that lost its record does (CHANGE-SETS-1394), and one whose operation this
+/// client does not know, which may have changed any document's words.
+const BARE_AND_NOT_COUNTED: [&str; 5] = ["delegate", "make_link", "nullify", "stage", "version"];
 
 /// The reason recorded for a part that delivers past the span it asked.
 ///
@@ -303,6 +315,10 @@ struct Walk {
     /// documents do not all read. A row that names no document is not among
     /// them, since it will never name one.
     unread: Vec<u64>,
+    /// Whether a row that the walk read names no document: a version that such
+    /// a row made is on no row, so the board is asked for each newest one
+    /// ([`Consumer::newer_heads`]).
+    nameless: bool,
     /// Per range, whether its feed was read to the end.
     ended: Vec<bool>,
     /// The documents read again so far, a refused one among them.
@@ -423,6 +439,8 @@ struct Plan {
     lost: u64,
     /// The rows whose documents do not all read.
     unread: u64,
+    /// Whether any row names no document, one that is not counted among them.
+    nameless: bool,
     head_rows: Vec<Address>,
     head_moves: Vec<(Address, Address)>,
     /// Pending joins settled by this page: installed, or discarded.
@@ -435,8 +453,9 @@ struct ReadPlan {
     doc: Address,
     member: Option<Address>,
     kind: Kind,
-    /// The trunk's head member is to be read first, off the document's own
-    /// `doc_metadata`.
+    /// The document's own `doc_metadata` is to be read first: an edition's for
+    /// its trunk's head member, a draft's for whether it is a draft at all
+    /// ([`Consumer::is_public`]).
     probe: bool,
 }
 
@@ -1051,6 +1070,9 @@ impl<'b> Consumer<'b> {
                         // keeps what the reads before it landed; the cursor
                         // and `held` still move behind the whole page alone.
                         for read in &plan.reads {
+                            if read.kind == Kind::Draft && read.probe && self.is_public(&read.doc)? {
+                                continue;
+                            }
                             let fetched = self.read_document(token.as_ref(), class, read)?;
                             match &fetched {
                                 Fetched::Closed => return Ok(Drained::Closed),
@@ -1235,17 +1257,25 @@ impl<'b> Consumer<'b> {
             Mount::Live(live) => Self::engine_of(live, face),
             _ => None,
         };
-        let mut plan = Plan { reads: Vec::new(), lost: 0, unread: 0, head_rows: Vec::new(), head_moves: Vec::new(), install: Vec::new(), discard: Vec::new() };
+        let mut plan = Plan { reads: Vec::new(), lost: 0, unread: 0, nameless: false, head_rows: Vec::new(), head_moves: Vec::new(), install: Vec::new(), discard: Vec::new() };
         let Some(engine) = engine else { return plan };
         let head_doc = parse_address(HEAD_DOCUMENT).expect("the head document's address");
+        let public = |doc: &Address| match &*guard {
+            Mount::Live(live) => Self::engine_of(live, Face::Published).and_then(|e| e.places.get(doc)).is_some_and(|record| record.kind == Kind::Edition),
+            _ => false,
+        };
         let mut changed: BTreeMap<Address, u64> = BTreeMap::new();
         let mut heads: BTreeMap<Address, Address> = BTreeMap::new();
         let mut rows: Vec<(u64, Address)> = Vec::new();
+        // The documents of the drafts face that a row names beside another, so
+        // that the row does not say which of them is the draft.
+        let mut beside: BTreeSet<Address> = BTreeSet::new();
         for row in &page.changes {
             let op = row["op"].as_str();
             let at = row["at"].as_u64().unwrap_or(0);
             if row["docs"].is_null() {
-                if matches!(op, None | Some("publish")) {
+                plan.nameless = true;
+                if !op.is_some_and(|op| BARE_AND_NOT_COUNTED.contains(&op)) {
                     plan.lost += 1;
                 }
                 continue;
@@ -1258,6 +1288,10 @@ impl<'b> Consumer<'b> {
                 plan.unread += 1;
             }
             let named: Vec<Address> = docs.into_iter().flatten().collect();
+            let several = face != Face::Published && {
+                let own = |addr: &&Address| bare_document(addr).is_some_and(|doc| doc == **addr && !home_beside_its_mailbox(&doc, &named));
+                named.iter().filter(own).count() > 1
+            };
             for addr in named.iter().cloned() {
                 let Some(doc) = bare_document(&addr) else { continue };
                 // An account's first mint creates its mailbox in the same
@@ -1280,6 +1314,9 @@ impl<'b> Consumer<'b> {
                     if face != Face::Published {
                         continue;
                     }
+                    // Whatever the row's operation: the trunk's newest member
+                    // is the head, a landing's as a publication's
+                    // (CHANGE-SETS-1393).
                     let current = heads.get(&doc).or_else(|| engine.heads.get(&doc));
                     if let Some(new_head) = moved_head(&doc, current, &addr) {
                         if row["key"].as_str() == Some("system") && op == Some("publish") && doc == head_doc {
@@ -1287,6 +1324,18 @@ impl<'b> Consumer<'b> {
                         }
                         heads.insert(doc.clone(), new_head);
                     }
+                }
+                // A landing's row names its tree and the document of its
+                // links, which are public, beside the draft its record was
+                // written in (CHANGE-SETS-1179), and a publication's may name
+                // a public home. What is public is the published face's alone:
+                // kept here too, its words would be found twice, and the old
+                // ones still once a row that names no draft had changed them.
+                if several {
+                    if public(&doc) {
+                        continue;
+                    }
+                    beside.insert(doc.clone());
                 }
                 rows.push((at, doc.clone()));
                 let latest = changed.entry(doc).or_insert(at);
@@ -1314,7 +1363,7 @@ impl<'b> Consumer<'b> {
                     let probe = member.is_none() && !engine.places.get(&doc).is_some_and(|r| r.member.is_none() && r.kind == Kind::Edition);
                     ReadPlan { doc, member, kind: Kind::Edition, probe }
                 }
-                Face::Supplement(_) => ReadPlan { member: Some(doc.clone()), doc, kind: Kind::Draft, probe: false },
+                Face::Supplement(_) => ReadPlan { member: Some(doc.clone()), probe: beside.contains(&doc), doc, kind: Kind::Draft },
             };
             plan.reads.push(read);
         }
@@ -1356,7 +1405,7 @@ impl<'b> Consumer<'b> {
     /// `Fetched::OlderBoard`, no error.
     fn read_document(&self, token: Option<&Token>, class: Class, read: &ReadPlan) -> Result<Fetched, Halt> {
         let mut member = read.member.clone();
-        if read.probe {
+        if read.probe && read.kind == Kind::Edition {
             member = self.head_member(&read.doc)?;
         }
         let target = member.clone().unwrap_or_else(|| read.doc.clone());
@@ -1483,6 +1532,22 @@ impl<'b> Consumer<'b> {
         Ok(entry.and_then(|entry| entry["head"].as_str()).and_then(parse_address))
     }
 
+    /// Returns whether `doc` is public, as the board answers a guest.
+    ///
+    /// It is asked of a document that a row of the drafts feed names beside
+    /// others and that the published index does not hold, as where a session
+    /// opens before that index is built. A document that the board refuses the
+    /// guest is a draft, and an answer that does not say leaves it one: the
+    /// read that follows meets what the board says of it.
+    ///
+    /// # Errors
+    ///
+    /// The guest read's halt.
+    fn is_public(&self, doc: &Address) -> Result<bool, Halt> {
+        let v = self.board.guest(&frames::doc_metadata(&[doc.to_string()]))?;
+        Ok(Rejection::of_one(&v).is_none() && answers::sole_entry(&v).and_then(answers::published) == Some(true))
+    }
+
     /// Settles a page under the write side, ahead of its reads.
     ///
     /// It settles the pending joins — installed where no row straddled the
@@ -1544,6 +1609,7 @@ impl<'b> Consumer<'b> {
         let bare = plan.lost + plan.unread;
         if let Some(walk) = &mut engine.walk {
             walk.unread[range] += plan.unread;
+            walk.nameless |= plan.nameless;
         } else if bare > 0 {
             engine.header.ranges[range].bare_rows += bare;
             engine.dirty = true;
@@ -1895,7 +1961,9 @@ impl<'b> Consumer<'b> {
     /// It is `client.md` §4b.1's `opts.reindex`. Each range's feed is read
     /// again from the lowest position the board still answers, through the
     /// drain that feeds the index, so a document no row named when its row
-    /// last came is read once the row reads. Then every refusal and every
+    /// last came is read once the row reads. Where a row of the public feed
+    /// names no document, each public document whose newest version no row
+    /// told is then read at it. Then every refusal and every
     /// unit held that the walk did not read is read again, enumerated by
     /// `keys_by_range` over each range: no document is read twice. Each read
     /// is made at its unit's own class — the published units token-free, the
@@ -1954,6 +2022,7 @@ impl<'b> Consumer<'b> {
             let held = e.header.ranges.iter().map(|r| r.held.position).min().unwrap_or(0);
             e.walk = Some(Walk {
                 unread: vec![0; ranges],
+                nameless: false,
                 ended: vec![false; ranges],
                 read: BTreeSet::new(),
                 cursors: std::mem::replace(&mut e.cursors, vec![from; ranges]),
@@ -2000,6 +2069,19 @@ impl<'b> Consumer<'b> {
                 return Ok(false);
             }
         }
+        if face == Face::Published && self.read_live(face, |e| e.walk.as_ref().is_some_and(|walk| walk.nameless)) == Some(true) {
+            let Some(moved) = self.newer_heads()? else { return Ok(false) };
+            for (doc, head) in moved {
+                self.with_engine(face, |e| e.heads.insert(doc.clone(), head.clone()));
+                let plan = ReadPlan { doc: doc.clone(), member: Some(head), kind: Kind::Edition, probe: false };
+                let read = self.read_document(None, class, &plan)?;
+                if let Fetched::Closed | Fetched::OlderBoard = read {
+                    return Ok(false);
+                }
+                // The published index has the one range, the whole board's.
+                self.with_engine(face, |e| e.land(0, &doc, read));
+            }
+        }
         let held: Vec<(usize, Address)> = {
             let guard = self.read();
             let Mount::Live(live) = &*guard else { return Ok(false) };
@@ -2040,6 +2122,53 @@ impl<'b> Consumer<'b> {
             self.with_engine(face, |e| e.land(range, &doc, read));
         }
         Ok(true)
+    }
+
+    /// Returns each public document that the index holds whose newest version
+    /// is a later one than the index knows, with that version.
+    ///
+    /// It is the `head` that `doc_metadata` answers a guest, asked for all of
+    /// them in as few lists as carry them. No row names the version that a
+    /// commit made whose row lost its record (CHANGE-SETS-1394), so without it
+    /// a refresh would read each such document at the version before, and call
+    /// the index complete. A document that the board refuses the guest is
+    /// passed over: its own read meets the refusal. `None` where the board
+    /// refuses the list, or an answer does not read: the refresh is then not
+    /// whole (SP-14).
+    ///
+    /// # Errors
+    ///
+    /// The guest read's halt.
+    fn newer_heads(&self) -> Result<Option<Vec<(Address, Address)>>, Halt> {
+        let known = |e: &Engine| -> Vec<(Address, Option<Address>)> {
+            e.places.docs().filter(|(_, record)| record.kind == Kind::Edition).map(|(doc, _)| (doc.clone(), e.heads.get(doc).cloned())).collect()
+        };
+        let known = self.read_live(Face::Published, known).unwrap_or_default();
+        let asked: Vec<String> = known.iter().map(|(doc, _)| doc.to_string()).collect();
+        let mut moved = Vec::new();
+        let listed = answers::read_list(
+            &asked,
+            |list| frames::doc_metadata(list),
+            |frame| self.board.op_list(None, frame).map_err(Some)?.ok_or(None),
+            |fault: &Option<Halt>| fault.as_ref().is_some_and(answer_too_large),
+            |index, entry, _| {
+                if answers::published(entry).is_none() {
+                    return entry["code"].is_string();
+                }
+                let head = match entry.get("head") {
+                    Some(Value::Null) => return true,
+                    head => head.and_then(Value::as_str).and_then(parse_address),
+                };
+                let (doc, current) = &known[index];
+                moved.extend(head.as_ref().and_then(|head| moved_head(doc, current.as_ref(), head)).map(|head| (doc.clone(), head)));
+                head.is_some()
+            },
+        );
+        match listed {
+            Ok(()) => Ok(Some(moved)),
+            Err(ListFault::Read(Some(halt))) => Err(halt),
+            Err(ListFault::Read(None) | ListFault::Refused { .. } | ListFault::Shape { .. }) => Ok(None),
+        }
     }
 
     /// Finds the orphaned supplements (`search.md` §5.5; PATTERNS P17).

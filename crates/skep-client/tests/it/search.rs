@@ -119,8 +119,17 @@ impl Fixture {
         let mut frame = json!({"op": "create_new_document", "account": CLAIMANT, "published": true});
         frame["attest"] = attest(&self.board, &signer, &account, &account, &entry_body_empty(ContentFreeOp::CreateNewDocument));
         let doc = parse_address(acked_addr(&document(signed.op(&frame))).expect("a minted address")).expect("an address");
+        let member = self.shot(signed, &doc, None, draft, values);
+        (doc, member)
+    }
+
+    /// The next version of `doc`: the words of `draft`, holding `values`, over
+    /// `base` with its extent, or as its first version where none is given.
+    pub fn shot(&self, signed: &Session<'_>, doc: &Address, base: Option<(&Address, u64)>, draft: &Address, values: &[Vec<u8>]) -> Address {
+        let signer = self.device();
+        let account = parse_address(CLAIMANT).expect("an address");
         let ispans = image_ispans(&self.board, &self.bare(), draft, 1, values.len() as u64);
-        let body = entry_body_publish(values.iter().map(|value| ShotSegmentPiece::Value(value)), None::<ShotBase<'_>>);
+        let body = entry_body_publish(values.iter().map(|value| ShotSegmentPiece::Value(value)), base.map(|(member, extent)| ShotBase { member, extent }));
         let mut frame = json!({
             "op": "publish",
             "doc": doc.to_string(),
@@ -130,9 +139,12 @@ impl Fixture {
                 json!({"origin": origin_of(&start), "i_start": start, "width": width.to_string()})
             }).collect::<Vec<_>>(),
         });
-        frame["attest"] = attest(&self.board, &signer, &account, &doc, &body);
-        let member = parse_address(acked_addr(&document(signed.op(&frame))).expect("the member's address")).expect("an address");
-        (doc, member)
+        if let Some((member, extent)) = base {
+            frame["base"] = json!(member.to_string());
+            frame["base_extent"] = json!(extent.to_string());
+        }
+        frame["attest"] = attest(&self.board, &signer, &account, doc, &body);
+        parse_address(acked_addr(&document(signed.op(&frame))).expect("the member's address")).expect("an address")
     }
 
     /// A keyed sub-account's HOME minted from its own signed session with its

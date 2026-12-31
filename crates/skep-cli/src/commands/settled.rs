@@ -10,21 +10,32 @@
 //! nobody signs in there and nothing goes there until the line names the board
 //! (SOURCE-CLIENT-1745).
 //!
+//! **A line that acts by an address** ([`Acting`]) goes by the folder that it is typed in
+//! all the same: `share`, `merge`, `restore` and `allow` name a draft or a version and no
+//! project, and two boards can hold the same addresses. So whoever stands in a project's
+//! folder acts on that project's board and as that folder's person, as at every command
+//! of a project, and each says which board that is before it acts.
+//!
 //! **What stands behind a line that is handed on** ([`Settings`]) is what a
 //! flag gave and what the folder's record gave, so that the line can be typed
 //! from any folder; what a variable gave holds there too, and is not spelled, but in
 //! a line for where no record stands, which is to hold in another shell as well.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use skep_client::board::{Board, Scope};
+use skep_client::ceremony::handshake::{handshake, Session, Site};
+use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::origin::Origin;
-use skep_client::store::FileStore;
-use skep_client::tree::record::Config;
+use skep_client::sign::Signer;
+use skep_client::store::{FileStore, KeySelector, KeyStore, Purpose};
+use skep_client::tree::record::{self, Config};
 use skep_client::tree::source::shown;
 use skep_client::tree::typed::{Besides, Settings};
 
-use super::{clipped, talk};
+use super::{clipped, dialer, key_named, known_flags, principal_or_bound, select_key, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE};
 
 /// The board and the person that a line goes by.
@@ -172,4 +183,86 @@ impl Settled {
         };
         Ok((!known).then_some(origin))
     }
+}
+
+/// What a line goes by that acts on a board by an address, and is on no project.
+pub(super) struct Acting {
+    pub(super) board: Board,
+    pub(super) store: FileStore,
+    /// What stands behind each line that is handed on.
+    pub(super) settings: Settings,
+    principal: Option<u64>,
+    /// What named it, where the line did not.
+    named_by: Option<&'static str>,
+    key_file: Option<PathBuf>,
+}
+
+impl Acting {
+    /// Settles the board and the person of `c`, by the folder that it is typed in where
+    /// that is a project's. Nothing is asked of the board.
+    ///
+    /// # Errors
+    ///
+    /// In this order: a folder's record that does not read; a setting given badly, and a
+    /// board that nothing names, exit 2; and a board that the folder's record alone names
+    /// and that this key store has never signed in at, exit 3 (SOURCE-CLIENT-1745).
+    pub(super) fn of(c: &CommandLine) -> Result<Acting, Stop> {
+        let here = std::env::current_dir().map_err(|e| Halt::face("where this runs is not known", e.to_string(), "run it in a folder that stands"))?;
+        let folder = record::nearest(&here).map_err(|fault| Halt::face("the record of this folder does not read", fault.to_string(), "nothing was asked of the board: run the line in another folder"))?;
+        let config = folder.as_ref().map(|(_, config)| config);
+        let settled = Settled::of(c, config)?;
+        let origin = match &settled.origin {
+            Some(origin) => origin.clone(),
+            None => c.origin()?,
+        };
+        if let Some(config) = config.filter(|config| c.value("--board").is_some() && config.origin != origin.to_string()) {
+            talk(format!("This folder is that of the project {}, on the board {}. This line names another board, and goes by the line: {origin}.", config.tree, shown(config.origin.as_bytes())));
+        }
+        let store = store_of(c)?;
+        if let Some(origin) = settled.unknown_board(Some(&store))? {
+            return Err(Stop::Ended { said: format!("nothing was sent to the board {origin}: this folder's record alone names it, and this key store has never signed in there. A folder can come from somebody else, with that record in it. Where that board is meant, name it on the same line: `--board {origin}`"), code: 3 });
+        }
+        if let Some(warning) = plaintext_non_loopback_warning(&origin) {
+            talk(warning);
+        }
+        let named_by = match (settled.principal, c.value("--principal")) {
+            (_, Some(_)) => None,
+            (Some(_), None) if settled.settings.principal.is_some() => Some("this folder's record names that principal"),
+            (Some(_), None) => Some("the variable SKEP_PRINCIPAL names that principal"),
+            (None, None) => Some("it is the one principal that the key store has for this board"),
+        };
+        Ok(Acting { board: Board::new(origin, dialer()), store, settings: settled.settings, principal: settled.principal, named_by, key_file: c.key_file()? })
+    }
+
+    /// Opens the run's own session, of content scope, by the key that the line or the
+    /// store names, and says on which board it acts and as whom, `doing` what.
+    ///
+    /// Content scope, as `skep session` opens its (RES-63): each write of these commands is
+    /// a content write under that key, never a credential act.
+    ///
+    /// # Errors
+    ///
+    /// The halt of the selection or of the handshake.
+    pub(super) fn signs_in(&self, c: &CommandLine, doing: &str) -> Result<SignedIn<'_>, Stop> {
+        let Acting { board, store, .. } = self;
+        let principal = principal_or_bound(self.principal, store, board)?;
+        let key = select_key(self.key_file.as_deref().map(Path::new), store, board, principal, Purpose::Sign)?;
+        let signer: Arc<dyn Signer> = Arc::from(store.signer(&KeySelector::Path(&key.path))?);
+        let session = handshake(board, Scope::Content, &*signer, principal, Site::Session)?;
+        let key = key_named(&key);
+        let named_by = self.named_by.map(|by| format!("; {by}")).unwrap_or_default();
+        talk(format!("{doing} as principal {principal} at account {} with key {key}, on the board {}{named_by}", session.account(), board.dialed()));
+        Ok(SignedIn { session, signer, principal, key, known: known_flags(c, board, principal) })
+    }
+}
+
+/// A session that a line acts in.
+pub(super) struct SignedIn<'b> {
+    pub(super) session: Session<'b>,
+    pub(super) signer: Arc<dyn Signer>,
+    pub(super) principal: u64,
+    /// The key, as a line names it.
+    pub(super) key: String,
+    /// The flags that each line which is handed on carries of this run's own.
+    pub(super) known: String,
 }

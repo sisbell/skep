@@ -94,7 +94,7 @@ pub fn set_policy(c: &CommandLine) -> Result<(), Stop> {
     let key = select_key(key_file.as_deref(), &store, &board, principal, Purpose::Sign)?;
     let signer = store.signer(&KeySelector::Path(&key.path))?;
     let session = handshake(&board, Scope::Content, &*signer, principal, Site::Console)?;
-    talk(format!("acting as principal {principal} at account {} with key {}", session.account(), key_named(&key)));
+    talk(format!("acting as principal {principal} at account {} with key {}, on the board {}", session.account(), key_named(&key), board.dialed()));
     let outcome = (|| -> Result<(), Stop> {
         // What stands, read first: a version that already holds the file
         // is answered, and no confirmation is asked for nothing.
@@ -113,7 +113,7 @@ pub fn set_policy(c: &CommandLine) -> Result<(), Stop> {
                 say_checked(Some(&looked.said()));
             }
             let next = format!("{}.{}", policy_document(session.account()), chain.versions.len() + 1);
-            statement(&policy, &next, chain.created, let_pass);
+            statement(&policy, &next, &board.dialed().to_string(), chain.created, let_pass);
             let mut person = Terminal;
             let typed = person
                 .confirm_typed(Consent(Confirmation { text: format!("publish this policy as {next}? type `{CONFIRMATION}` to publish it; or `no`"), expected: CONFIRMATION.to_string() }))
@@ -204,7 +204,7 @@ fn in_the_file(path: &str, own: &OwnSecrets, mut stopped: Stopped) -> Stopped {
 ///
 /// Where the owner lets a value in it pass, no text of the file's own is said: the
 /// value may stand in any of them, and it is a secret still (PUB-2951).
-fn statement(policy: &AdmissionPolicy, next: &str, created: bool, let_pass: bool) {
+fn statement(policy: &AdmissionPolicy, next: &str, board: &str, created: bool, let_pass: bool) {
     let own_words = |text: &str| if let_pass { "(not shown here: the file holds a value that looks like a secret)".to_string() } else { format!("`{}`", render_inert(text)) };
     let hand = match policy.approval_hand() {
         Some(ApprovalHand::Officer) => "an officer approves each request by hand".to_string(),
@@ -214,7 +214,7 @@ fn statement(policy: &AdmissionPolicy, next: &str, created: bool, let_pass: bool
     let intake: Vec<String> = policy.intake.iter().map(ToString::to_string).collect();
     talk(format!(
         // REG-4.131.
-        "this publishes the door's policy as {next}{}: `{}` admission; {hand}; requests are read from {}; a registration is collected within {} seconds; \
+        "this publishes the door's policy as {next}{}, on the board {board}: `{}` admission; {hand}; requests are read from {}; a registration is collected within {} seconds; \
          {} ground{} a denial can cite; out-of-band contact {}. A published version is PERMANENT and PUBLIC: every reader — an applicant, a guest — reads it, \
          and what is published next binds the acts taken after it, never the ones already taken.",
         if created { "" } else { ", creating the door's policy document first" },

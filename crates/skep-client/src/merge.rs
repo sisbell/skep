@@ -183,7 +183,7 @@ pub use compose::{
     PlacedIspan, Placement, Removed, ResolvedBy, Resolution, Ispan, IspanCounts, SideIx, Spot, ValueLog,
 };
 pub use land::{
-    land, put_aside, record_published, replaced, resume, Landed, Landing, Merger, Replaced,
+    foresee, land, land_as_agreed, put_aside, record_published, replaced, resume, Foreseen, GoesOut, Landed, Landing, Merger, Replaced,
     SHOT_BODY_BUDGET,
 };
 pub use landings::baseless_landing;

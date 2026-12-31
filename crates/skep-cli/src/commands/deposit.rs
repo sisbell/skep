@@ -129,7 +129,7 @@ pub fn deposit(c: &CommandLine) -> Result<(), Stop> {
     // Content scope, as `skep session` opens its: an endpoint is a registry
     // record, never a credential act.
     let session = handshake(&board, Scope::Content, &*signer, principal, Site::Session)?;
-    talk(format!("acting as principal {principal} at account {} with key {}", session.account(), key_named(&key)));
+    talk(format!("acting as principal {principal} at account {} with key {}, on the board {}", session.account(), key_named(&key), board.dialed()));
     let outcome = run(&board, &session, &*signer, &reads, &origins);
     // The session is closed on every exit.
     closed(session, outcome)

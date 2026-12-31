@@ -79,11 +79,12 @@
 //! published words by reference — signed by value where they lie in the
 //! document's own chain,
 //! read through the window's own span, and by address elsewhere — a part
-//! kept private is a window with no place, a part left out sent nowhere. A
-//! daughter in the acknowledgment is reported at once
-//! ([`Landed::AsDaughter`]): the head moved under a shot
-//! naming no daughter, the library never re-runs, the embedder does with
-//! `retries` one higher (decision 17). The record: the merger's current
+//! kept private is a window with no place, a part left out sent nowhere. The
+//! shot asks for the head (`require_head`; CLIENT-2504): the board puts it right behind the
+//! version that it was composed on or takes nothing, and where another landed first the
+//! answer is [`Refusal::HeadMoved`], naming it. The library never re-runs; the embedder does
+//! with `retries` one higher (decision 17). A daughter that a shot of an older build left is
+//! found by the read-first, and reported ([`Landed::AsDaughter`]). The record: the merger's current
 //! record for the key, read by the landing itself as the composition reads
 //! the prior records (the merge record's §1.5 (ii), §1.3's step 7) — the
 //! links of the kind to each side of the key, kept to the merger's own
@@ -375,6 +376,12 @@
 //! loses the acknowledgment finds them with the member ([`resume`]), since a
 //! landed shot carried them.
 //!
+//! **A yes to it** (CLIENT-2970). A shot can be held to the statement that somebody said yes
+//! to. [`foresee`] composes the shot, asks all that would refuse it, and gives a digest of
+//! what it would make public and of where; [`land_as_agreed`] sends it only where the
+//! request that is about to go out has that digest, else [`Refusal::Restated`], nothing
+//! sent. What the digest is of is `Writer::digest`'s doc.
+//!
 //! [`Answers`]: super::Answers
 //! [`windows::kept_places`]: super::windows::kept_places
 //! [`windows::step`]: super::windows::step
@@ -395,13 +402,16 @@ use standing::walk;
 
 mod draft;
 mod faults;
+mod foreseen;
 mod landing;
 mod records;
 mod shot;
 mod standing;
 mod writer;
 
+pub use foreseen::{foresee, Foreseen};
 pub use landing::{Landed, Landing, Merger};
+pub use shot::GoesOut;
 pub(crate) use faults::{own_fault_face, shape_face};
 pub(super) use faults::{own_fault, Unwritten};
 pub(super) use records::Unrecorded;
@@ -583,8 +593,28 @@ pub const SHOT_BODY_BUDGET: usize = 8 * 1024 * 1024;
 /// Panics if a landing that shoots answers none; the walk with `shoot` on
 /// answers one on every path, so the `expect` never fires.
 pub fn land(board: &Board, merged: &Merged, landing: Landing<'_>) -> Result<Landed, Refusal> {
-    walk(board, merged, landing, true)
+    walk(board, merged, landing, true, None)
         .map(|landed| landed.expect("a landing that shoots answers a landing"))
+}
+
+/// Lands a composed merge from the head as [`land`] does, where what goes out has the
+/// digest `agreed`: that of the statement that a yes was given to ([`foresee`];
+/// SOURCE-CLIENT-1291).
+///
+/// The digest is compared with the very request that is sent, once everything that would
+/// refuse it was asked again. So nothing that changed since the statement goes out under
+/// that yes; and since the board puts the version right behind the head that the request
+/// names or takes nothing, neither does it stand in another place than was said.
+///
+/// # Errors
+///
+/// [`Refusal::Restated`], nothing sent, where the digest is another; else [`land`]'s.
+///
+/// # Panics
+///
+/// As [`land`].
+pub fn land_as_agreed(board: &Board, merged: &Merged, landing: Landing<'_>, agreed: &str) -> Result<Landed, Refusal> {
+    walk(board, merged, landing, true, Some(agreed)).map(|landed| landed.expect("a landing that shoots answers a landing"))
 }
 
 /// Completes a landing whose acknowledgment was lost — the residue walk.
@@ -648,7 +678,7 @@ pub fn resume(
     merged: &Merged,
     landing: Landing<'_>,
 ) -> Result<Option<Landed>, Refusal> {
-    walk(board, merged, landing, false)
+    walk(board, merged, landing, false, None)
 }
 
 /// Records a merge a publication of the merger's own landed (the merge

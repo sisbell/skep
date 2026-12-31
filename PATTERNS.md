@@ -397,6 +397,22 @@ its end.
   **Checked by:** `crates/skep-client/src/sheet/tests.rs` (`the_seed_and_the_sheets_text_of_it_wipe_on_drop`); `crates/skep-cli/src/terminal/tests.rs` (`the_sheets_drawing_holds_the_seed_only_in_buffers_born_at_their_size_that_wipe`). No test yet holds the key file's export and read. One would read the freed pages after each.
   **Closed:** #88, #249, #261, #445, #598; open: #599, #600, #601.
 
+- **SP-42 A run's exit goes by what the run has sent.** A command that stops
+  ends by what its board may have by then, and never by its last failure
+  alone. A later step fails for a cause of its own, and knows nothing of the
+  write before it. So every board that a command dials goes through one
+  dialer, which keeps each write that goes out and the answer that came. Every
+  stop of a command goes through one function, which makes the exit of the
+  stop and of what was kept. No command makes an exit from its last failure
+  by itself. An exit of 1 or 4 then says that nothing was written.
+  **Holds it:**
+  - `skep_client::sent` (`Sent::watches`, `Sent::status`), which keeps the writes and makes the exit
+  - `crates/skep-cli/src/shared.rs` (`dialer`), through which every board is dialed
+  - `crates/skep-cli/src/shared.rs` (`end_of`), through which every stop goes
+
+  **Checked by:** `crates/skep-cli/tests/it/ending.rs`, which breaks the connection of one command after another at each of its requests; `crates/skep-cli/src/shared/tests.rs`. No test yet finds a board that is dialed past the one dialer. One would read the sources of the commands for another.
+  **Closed:** none yet.
+
 ## What comes in from outside
 
 - **SP-17 A stranger's bytes are read under a bound on size and on

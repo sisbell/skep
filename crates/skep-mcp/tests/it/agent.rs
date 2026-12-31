@@ -563,6 +563,59 @@ fn a3_a_merge_lands_settles_by_the_agents_edit_and_publishes_with_its_claim() {
     assert!(mcp.finish().success());
 }
 
+/// THE LAST ANSWER BEFORE SOMETHING IS PUBLISHED SAYS THAT IT IS FOR GOOD, in a
+/// member of its own: the opening of a publication, of a new version and of a page of its
+/// own, and the report of a merge that a landing would publish, made and found again. A
+/// draft that is made, typed in and read says nothing of it, and neither do an opening
+/// whose draft went out before and a merge that is public already.
+#[test]
+fn the_answer_ahead_of_a_publication_says_that_it_is_for_good() {
+    let fixture = Fixture::new("for-good");
+    let mut mcp = Launch::over(&fixture, 1).spawn();
+    mcp.initialize();
+    let says = |answer: &Value| match &answer["for_good"] {
+        Value::Null => false,
+        said => {
+            let said = said.as_str().unwrap_or_else(|| panic!("one sentence: {answer}"));
+            assert!(said.contains("is public for good") && said.contains("skep cannot take it back") && said.ends_with('.') && !said.contains('\n'), "{said}");
+            true
+        }
+    };
+    let edition = mcp.acked("create_new_document", json!({"account": CLAIMANT_ACCOUNT, "published": true}))["addr"].as_str().expect("the edition").to_string();
+    let insert = |mcp: &mut Mcp, doc: &str, ordinal: &str, text: &str| -> Value {
+        let typed = mcp.position();
+        mcp.acked("insert", json!({"as_of": typed, "doc": doc, "at": {"subspace": "1", "ordinal": ordinal}, "values": [text]}))
+    };
+    let open = |mcp: &mut Mcp, draft: &str| mcp.call_json("publication_open", json!({"draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]}));
+    let d = stage_of(&mut mcp, &edition);
+    assert!(!says(&insert(&mut mcp, &d, "1", "the fox")), "a draft goes to nobody");
+    assert!(!says(&mcp.call_json("doc_metadata", json!({"docs": [d]}))) && !says(&mcp.call_json("publication_standing", json!({"draft": d, "doc": edition}))));
+    assert!(says(&open(&mut mcp, &d)));
+    assert!(!says(&mcp.call_json("publication_confirm", json!({}))), "it is said ahead of the act");
+    let own = draft_of(&mut mcp, CLAIMANT_ACCOUNT);
+    insert(&mut mcp, &own, "1", "a page");
+    let by_itself = json!({"draft": own, "mint": CLAIMANT_ACCOUNT});
+    assert!(says(&mcp.call_json("publication_open", by_itself.clone())));
+    assert_eq!(mcp.call_json("publication_confirm", json!({}))["outcome"], "acknowledged");
+    let went_out = mcp.call_json("publication_open", by_itself);
+    assert!(went_out["already_published"].is_object() && !says(&went_out), "no such act follows: {went_out}");
+    mcp.call_json("publication_cancel", json!({}));
+    // A merge, landed in a draft and found there again.
+    let s = stage_of(&mut mcp, &format!("{edition}.1"));
+    insert(&mut mcp, &s, "8", " today");
+    insert(&mut mcp, &d, "8", " jumps\n");
+    open(&mut mcp, &d);
+    assert_eq!(mcp.call_json("publication_confirm", json!({}))["outcome"], "acknowledged");
+    open(&mut mcp, &s);
+    let beside = mcp.call_json("publication_confirm", json!({}))["member"].as_str().expect("a version beside").to_string();
+    let landed = mcp.call_json("merge_compose", json!({"doc": edition, "alternative": beside}));
+    assert!(landed["outcome"] == "landed" && says(&landed), "{landed}");
+    let into = landed["into"].as_str().expect("the draft").to_string();
+    let reopened = mcp.call_json("merge_compose", json!({"doc": edition, "alternative": beside, "into": into}));
+    assert!(reopened["outcome"] == "reopened" && says(&reopened), "{reopened}");
+    assert!(mcp.finish().success());
+}
+
 /// A3 A SECRET IN THE WORDS: an agent's confirm, and its landing of a merge,
 /// over a draft that holds a service's token publish nothing, and tell the
 /// agent first to report it.

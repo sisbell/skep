@@ -1351,6 +1351,8 @@ impl Shell {
             // The library's own landing on the trunk asks these; the shell lands a merge
             // through its publication, which asks the gate itself (the `gaps` module).
             r @ (R::UnsettledGaps { .. } | R::GapsUnknown(_)) => Refusal::from(Halt::face("a merge with a gap that nobody settled met the library's own landing", r.to_string(), "nothing was published; report it: the shell's merge row is behind the library")),
+            // So does its shot from the head, which the shell never sends.
+            r @ (R::HeadMoved { .. } | R::Restated | R::WouldBeRefused { .. }) => Refusal::from(Halt::face("a merge met the library's own publication from the head", r.to_string(), "nothing was published; report it: the shell's merge row is behind the library")),
             R::HeadHolds { head } => other("head_holds", json!({"head": s(&head)})),
             R::LeakGate(stopped) => other("leak_gate", leak_gate_json(&stopped)),
             R::BodyOverBudget { bytes, budget } => other("body_over_budget", json!({"bytes": bytes, "budget": budget})),

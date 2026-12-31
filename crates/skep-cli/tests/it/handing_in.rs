@@ -169,7 +169,7 @@ fn a_change_is_handed_in_and_anybody_puts_it_together_from_the_project() {
         let page = &new[&seal];
         let at = |words: &str| page.find(words).unwrap_or_else(|| panic!("`{words}`: {page}"));
         assert!(at("Mend the door") < at(SAYS) && at(SAYS) < at("and more"), "{page}");
-        assert!(run.err.contains(&format!("`skep change show {seal} ")) && run.err.contains("did not look whether anything of it is signed") && run.err.contains("Nothing was run over it"), "{}", run.err);
+        assert!(run.err.contains(&format!("`skep change show {seal} ")) && run.err.contains("did not look whether anything of it is signed") && run.err.contains("Skep itself ran nothing over it"), "{}", run.err);
         assert_eq!(kept.document().edition.as_deref(), Some(sealed.edition.as_str()));
         assert_eq!(run.err.contains("can no longer land"), round > 1, "{}", run.err);
     }
@@ -350,7 +350,9 @@ fn stopped_at(n: usize, met: Met, further: bool, edited: bool) {
         assert_eq!((said["outcome"].as_str(), seals(&new)), (Some("sealed"), 1), "{what}: {said}");
     } else {
         assert_eq!((first.code, said["outcome"].as_str()), (3, Some("unknown")), "{what}: {first:?}");
-        assert!(!first.err.contains("refused") && !first.err.contains("othing was written"), "{what}: {}", first.err);
+        // The statement ahead of the act says what becomes of a yes to another one.
+        let ending = first.err.rsplit_once("\nskep: ").unwrap_or_else(|| panic!("{what}: {}", first.err)).1;
+        assert!(!ending.contains("refused") && !first.err.contains("the board refused") && !first.err.contains("othing was written"), "{what}: {}", first.err);
         assert_eq!(seals(&new), 0, "{what}: {new:?}");
         for document in new.keys().filter(|at| at.split('.').count() == 5) {
             assert!(first.err.contains(document.as_str()) || first.err.contains("An empty public page of yours"), "{what}: {document} is public, and not told: {}", first.err);
@@ -712,7 +714,8 @@ fn a_merge_in_a_change_comes_out_by_the_lines_that_a_seal_gives() {
             assert_eq!(out.code, 0, "{line}: {out:?}");
         };
         if written_since {
-            assert_eq!(run(&["restore", &into, "--at", &stood.to_string()]).code, 0);
+            let seen = made.stand.asked(|board, _| board.health().unwrap().log_position());
+            assert_eq!(run(&["restore", &into, "--at", &stood.to_string(), "--as-of", &seen.to_string()]).code, 0);
             given("--withdraw");
         } else {
             given("--undo");

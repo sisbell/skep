@@ -164,7 +164,7 @@ fn an_owner_who_was_stopped_lets_one_value_pass_and_takes_it_back() {
         "1. a token of GitHub's",
         &format!("at draft {draft}, line 2, position 9"),
         "every agent of yours, can publish that value for good",
-        "It is a public record, signed by you with key",
+        "signed by you with key",
         "in your document 1.0.1.0.1, and it stands there for good",
         "that you let a value pass",
         "in which private draft of yours the key of its fingerprint stands",

@@ -63,7 +63,7 @@ pub fn deny(c: &CommandLine) -> Result<(), Stop> {
     let signer = store.signer(&KeySelector::Path(&key.path))?;
     let dialer: Arc<dyn Dialer> = Arc::new(mirror_dialer());
     let console = Console { board: &board, store: &store, signer: &*signer, principal, hand: Hand::Officer, dialer };
-    talk(format!("acting as principal {principal}, the registrar's, with key {}", key_named(&key)));
+    talk(format!("acting as principal {principal}, the registrar's, with key {}, on the board {}", key_named(&key), board.dialed()));
     let denial = console::deny(&console, &mut Terminal, request, clause)?;
     talk(format!("the request {} is denied: the answer {} cites clause {} of {} and nothing else", denial.request, denial.answer, denial.clause, denial.policy));
     data(format!("denied {}", denial.request))?;

@@ -93,7 +93,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
     }
     let files = foreseen.files.len();
     said.push(format!(
-        "All that was shown before the yes is public now, for good: your account, the title, the summary, what the change does to {}, and what the seal says beside these for programs. Everybody can read it, link to it and quote it, and nothing takes it back.",
+        "All that the statement of this line named, ahead of the publication, is public now, for good: your account, the title, the summary, what the change does to {}, and what the seal says beside these for programs. Everybody can read it, link to it and quote it, and nothing takes it back.",
         if files == 1 { "1 file".to_string() } else { format!("{files} files") }
     ));
     if foreseen.prior.is_none() {
@@ -128,7 +128,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
     said.push(judges::last_acted(before));
     said.push("This build lands no change. Any other change of the project that lands first leaves this one to be moved to the new state and sealed again.".to_string());
     said.push(STILL.to_string());
-    said.push("Nothing was run over it, and the seal says so. This build did not look whether anything of it is signed.".to_string());
+    said.push("Skep itself ran nothing over it, no build and no test, and the seal says that nothing was run. What you ran yourself skep does not know of. This build did not look whether anything of it is signed.".to_string());
     said.push(shows(run, seal));
     said.push(further(run));
     said.extend(unnamed.as_deref().map(not_named));

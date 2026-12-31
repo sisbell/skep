@@ -81,8 +81,9 @@ fn each_command_says_so_and_ends_as_one_that_sent_nothing() {
     assert_eq!(skep(&["keygen", "--label", "mine", "--dir", s(&store)], &[], None).code, 0);
     let front = TlsFront::taking(Takes::X25519, dead_port());
     let folder = dir.path().join("out");
+    let yes = format!("--yes={}", "0".repeat(64));
     for line in [
-        &["share", "--doc", "1.0.1.0.64", "--privash", "--yes"][..],
+        &["share", "--doc", "1.0.1.0.64", "--privash", &yes][..],
         &["change", "update", "--change", "1.0.1.0.65", "--tree", "1.0.1.0.64"],
         &["export", "--seal", "1.0.1.0.65", s(&folder)],
     ] {

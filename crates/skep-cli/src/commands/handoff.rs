@@ -10,7 +10,7 @@ use skep_client::ceremony::handoff::{self as handoff_walk, HandoffOptions, Hando
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::sheet::Facts;
 
-use super::{board_of, principal_or_bound, print_facts, read_payload, require_terminal, store_of, talk, Door, Stop};
+use super::{board_of, principal_or_bound, on_the_board, print_facts, read_payload, require_terminal, store_of, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -29,6 +29,7 @@ pub fn handoff(c: &CommandLine) -> Result<(), Stop> {
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
         talk(w);
     }
+    talk(on_the_board(&board));
     let opts = HandoffOptions { principal, account, payload, anchor: c.value("--anchor").map(PathBuf::from) };
     match handoff_walk::handoff(&board, &store, &mut Terminal, &opts)? {
         HandoffOutcome::Delegated { account, principal, already } => {

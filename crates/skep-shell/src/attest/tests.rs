@@ -684,6 +684,7 @@ fn a_shot_naming_its_stretches_is_one_body_from_the_request_the_frame_and_the_bu
         mint: None,
         claim: false,
         base: Some((member.clone(), 5)),
+        require_head: false,
         stretches: vec![
             Stretch { start: 1, width: 0, count: 1 },
             Stretch { start: 2, width: 1, count: 1 },

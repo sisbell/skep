@@ -59,18 +59,16 @@ fn the_usage_forms_are_refused_before_any_socket() {
     refused(&["--at", "3"], "<draft> is required");
     refused(&[draft], "--at <n> is required");
     refused(&["not-an-address", "--at", "3"], "<draft>: 'not-an-address' is not an address");
-    refused(&[draft, "--draft", draft, "--at", "3"], "`--draft` and `1.0.1.0.66` belong to two forms of `restore`: give one");
+    refused(&["--draft", draft, "--at", "3"], "`--draft` is not a flag of `restore`: the draft is typed as the first argument");
     refused(&[draft, "1.0.1.0.67", "--at", "3"], "`restore` takes one <draft>");
     refused(&[draft, "--at", "3", "--as-of", "x"], "--as-of: 'x' is not a position");
     refused(&[draft, "--at", "9", "--as-of", "3"], "--at 9 is not before --as-of 3: --at names the earlier position");
     refused(&[draft, "--at", "3", "--as-of", "3"], "--at 3 is not before --as-of 3");
-    refused(&["--draft", draft], "--at <n> is required");
-    refused(&["--draft", draft, "--at", "x"], "--at: 'x' is not a position");
-    refused(&["--draft", draft, "--at", "-1"], "--at: '-1' is not a position");
-    refused(&["--draft", "not-an-address", "--at", "3"], "--draft: 'not-an-address' is not an address");
-    refused(&["--draft", draft, "--at", "3", "--kind", "1.0.1.0.65"], "`--kind` is not a flag of `restore`");
-    refused(&["--draft", draft, "--at", "3", "--at", "4"], "`--at` is given at most once at `restore`");
-    for whole in [&["--draft", draft, "--at", "3"][..], &[draft, "--at", "3"], &["--at", "3", "--as-of", "4", draft]] {
+    refused(&[draft, "--at", "x"], "--at: 'x' is not a position");
+    refused(&[draft, "--at", "-1"], "--at: '-1' is not a position");
+    refused(&[draft, "--at", "3", "--kind", "1.0.1.0.65"], "`--kind` is not a flag of `restore`");
+    refused(&[draft, "--at", "3", "--at", "4"], "`--at` is given at most once at `restore`");
+    for whole in [&[draft, "--at", "3"][..], &["--at", "3", "--as-of", "4", draft]] {
         let r = skep(&[&["restore", "--board", DEAD, "--dir", s(&store), "--principal", "1"], whole].concat(), &[], None);
         assert_eq!(r.code, 4, "the whole form reaches the dead board: {r:?}");
     }
@@ -98,7 +96,7 @@ fn the_whole_walk_puts_a_draft_back_and_prints_one_report() {
     typed_insert(8, " sat");
     assert_eq!(rig.image(&token, &d, 11), vec![(format!("{d}.0.1.1"), "11".into())], "the premise: two bursts at one caret, one ispan");
     let as_of = position();
-    let r = restore(&rig, &["--draft", &d_s, "--at", &p1.to_string()]);
+    let r = restore(&rig, &[&d_s, "--at", &p1.to_string(), "--as-of", &as_of.to_string()]);
     let mut v = report(&r);
     let landed_at = v["position"].as_u64().expect("the write's position");
     let back = v.as_object_mut().unwrap().remove("restore").expect("the line back");
@@ -116,7 +114,7 @@ fn the_whole_walk_puts_a_draft_back_and_prints_one_report() {
     assert!(back.as_str().unwrap().starts_with(&format!("skep restore {d} --at {as_of} --as-of {landed_at} --board {} --dir ", rig.origin)), "{back}");
     // AT THE HEAD: no past state lies there.
     let head = position();
-    let r = restore(&rig, &["--draft", &d_s, "--at", &head.to_string()]);
+    let r = restore(&rig, &[&d_s, "--at", &head.to_string()]);
     assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
     assert!(r.err.contains(&format!("refused: not_past:position {head} is not before the state {d} stands at (position {head})")), "{}", r.err);
@@ -174,7 +172,6 @@ fn a_restore_takes_back_only_what_its_caller_saw() {
             by_hand(&rig.draft().to_string(), "elsewhere");
             let landed = restore(&rig, &[&doc, "--at", &n(first), "--as-of", &n(seen)]);
             assert_eq!((landed.code, reads()), (0, "one\n".to_string()), "{landed:?}");
-            assert!(!landed.err.contains("no --as-of was given"), "{}", landed.err);
             // The way back, as it stands.
             let back = lines_of(&landed.err, "skep restore ");
             let answer: Value = serde_json::from_str(&landed.out).unwrap();
@@ -193,7 +190,7 @@ fn a_restore_takes_back_only_what_its_caller_saw() {
                 assert_eq!((reads(), head()), (stands.clone(), at), "{line}");
             }
             // How to look, and then how to go on, are lines too.
-            let run = restore(&rig, &["--draft", &doc, "--at", &n(first), "--as-of", &n(seen)]);
+            let run = restore(&rig, &[&doc, "--at", &n(first), "--as-of", &n(seen)]);
             let [look] = &lines_of(&run.err, "skep diff ")[..] else { panic!("{run:?}") };
             assert_eq!(look.contains("--since <address>"), !base, "{look}");
             let shown = typed(&look.replace("<address>", &version.to_string()), elsewhere.path());
@@ -207,7 +204,7 @@ fn a_restore_takes_back_only_what_its_caller_saw() {
             let run = typed(on, elsewhere.path());
             assert_eq!((run.code, reads()), (0, "one\n".to_string()), "{run:?}");
             // For the next turn, the draft as this one found it.
-            let run = restore(&rig, &[&doc, "--at", &n(seen)]);
+            let run = restore(&rig, &[&doc, "--at", &n(seen), "--as-of", &n(head())]);
             seen = report(&run)["position"].as_u64().unwrap();
         }
     }
@@ -233,10 +230,13 @@ fn a_position_that_the_board_has_not_reached_is_refused() {
     assert_eq!((run.code, text(&rig.board, &rig.bare, &doc)), (0, "one".to_string()), "{run:?}");
 }
 
-/// Without `--as-of` a restore goes by the draft as it stands, says so before it
-/// writes, and its way back brings a later edit back with the rest.
+/// Without `--as-of` a restore takes back nothing that was written since `--at`: whoever
+/// typed it may not have seen that. It ends 3, says how to look, and gives the line filled
+/// in, which does what it says when it is typed as it stands, and nothing where the draft
+/// has changed again. Where nothing was written since there is nothing to have missed
+/// (CLIENT-2642).
 #[test]
-fn a_restore_that_is_given_no_state_says_what_it_went_by() {
+fn a_restore_that_is_given_no_state_writes_nothing_unseen_and_gives_the_line() {
     let dir = tempfile::tempdir().unwrap();
     let rig = Rig::new(dir.path());
     let doc = rig.draft_with("one").to_string();
@@ -246,12 +246,27 @@ fn a_restore_that_is_given_no_state_says_what_it_went_by() {
         Rig::acked(rig.board.op(Some(&rig.bare), &json!({"op": "insert", "doc": doc, "at": {"subspace": "1", "ordinal": "1"}, "values": [words], "as_of": head()})));
     }
     let stands = head();
+    let reads = || text(&rig.board, &rig.bare, &doc);
+    // Written elsewhere: no change of this draft.
+    rig.draft_with("elsewhere");
     let run = restore(&rig, &[&doc, "--at", &first.to_string()]);
-    assert_eq!((run.code, text(&rig.board, &rig.bare, &doc)), (0, "one".to_string()), "{run:?}");
-    let said = run.err.find(&format!("no --as-of was given, so this goes by {doc} as it stands now, at position {stands}: whatever was written in it since position {first} is taken back")).unwrap_or_else(|| panic!("{}", run.err));
-    assert!(said < run.err.find("restored ").unwrap(), "ahead of the write: {}", run.err);
-    let back = typed(&lines_of(&run.err, "skep restore ")[0], dir.path());
-    assert_eq!((back.code, text(&rig.board, &rig.bare, &doc)), (0, "three two one".to_string()), "{back:?}");
+    assert_eq!((run.code, run.out.as_str(), reads()), (3, "", "three two one".to_string()), "{run:?}");
+    assert!(run.err.contains(&format!("nothing was written: {doc} was written in since position {first}, last at position {stands}")), "{}", run.err);
+    assert_eq!(lines_of(&run.err, "skep diff ").len(), 1, "how to look: {}", run.err);
+    let line = |run: &Run| run.err.lines().map(str::trim).find(|line| line.starts_with("skep restore ")).unwrap_or_else(|| panic!("{run:?}")).to_string();
+    let given = line(&run);
+    assert!(given.contains(&format!("--at {first} --as-of {stands} ")), "{given}");
+    // Written in once more behind the look: the line writes nothing.
+    Rig::acked(rig.board.op(Some(&rig.bare), &json!({"op": "insert", "doc": doc, "at": {"subspace": "1", "ordinal": "1"}, "values": ["four "], "as_of": head()})));
+    let late = typed(&given, dir.path());
+    assert_eq!((late.code, reads()), (1, "four three two one".to_string()), "{late:?}");
+    let run = typed(&line(&restore(&rig, &[&doc, "--at", &first.to_string()])), dir.path());
+    assert_eq!((run.code, reads()), (0, "one".to_string()), "{run:?}");
+    // Nothing was written since: nothing is taken back that nobody saw.
+    let since = head();
+    rig.draft_with("elsewhere");
+    let run = restore(&rig, &[&doc, "--at", &since.to_string()]);
+    assert_eq!((run.code, reads()), (0, "one".to_string()), "{run:?}");
 }
 
 /// NO RESTORE WRITES IN A LOOK (TREE-RECORD-1749): not in its tree, the draft
@@ -275,7 +290,7 @@ fn a_restore_writes_in_no_look() {
     let position = || stand.asked(|board, _| board.health().unwrap().log_position());
     let refused = |draft: &str, look: &str, what: &str| {
         let before = position();
-        let run = skep(&["restore", "--board", &stand.at, "--dir", s(&stand.store), "--draft", draft, "--at", "1"], &[], None);
+        let run = skep(&["restore", "--board", &stand.at, "--dir", s(&stand.store), draft, "--at", "1"], &[], None);
         assert!(run.code == 3 && run.out.is_empty(), "{draft}: {run:?}");
         assert!(run.err.contains(what) && run.err.contains(look) && run.err.contains("a look is for reading, and no act writes in it"), "{draft}: {}", run.err);
         assert_eq!(position(), before, "nothing is written in {draft}");
@@ -335,7 +350,7 @@ fn a_restore_writes_in_no_draft_that_a_project_was_gathered_in() {
         let draft = answer["public"]["draft"].as_str().unwrap_or_else(|| panic!("the draft: {answer}")).to_string();
         let position = || stand.asked(|board, _| board.health().unwrap().log_position());
         let before = position();
-        let run = skep(&["restore", "--board", &stand.at, "--dir", s(&stand.store), "--draft", &draft, "--at", "1"], &[], None);
+        let run = skep(&["restore", "--board", &stand.at, "--dir", s(&stand.store), &draft, "--at", "1"], &[], None);
         assert!(run.code == 3 && run.out.is_empty() && run.err.contains(&format!("{draft} is the private draft that an import gathered a published project in")) && !run.err.contains("look"), "{run:?}");
         assert_eq!(position(), before, "nothing is written in {draft}");
     }

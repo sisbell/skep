@@ -32,6 +32,7 @@ use crate::merge::windows::{self, AnsweredIspan, ShotParts};
 use crate::publication::around::{self, Part};
 use crate::publication::request::{cut_against, Cut};
 use crate::publication::{self, own_claim_names, owned_by, Door, Piece, Stretch, SupersedeCause, MAX_WIRE_LIST, WHOLE_FORM_EVERY};
+use crate::yes::{Digest, MERGES};
 
 use super::faults::{head_owed, own_fault, own_fault_face, shape_face};
 use super::standing::Standing;
@@ -76,12 +77,7 @@ impl Writer<'_> {
     /// faced; the board's other refusals verbatim.
     pub(super) fn publish(&self, merged: &Merged, draft: Option<&Address>, shot: &mut ShotParts) -> Result<(Address, u64, Option<Said>), Refusal> {
         let doc = &merged.inputs.doc;
-        let draft_side = merged.inputs.sides.iter().find_map(|s| match s {
-            Side::Draft { at, .. } => Some(at.clone()),
-            _ => None,
-        });
-        let fresh = merged.families.contains(&Family::DraftNative);
-        let draft = draft.cloned().or(if fresh { draft_side } else { None });
+        let draft = draft_of(merged, draft);
         // What the check said of the words, kept past a send whose answer never
         // came: where the version stands all the same, it is what gave them out.
         let mut looked = None;
@@ -140,6 +136,11 @@ impl Writer<'_> {
             // The plan's judgement of the daughters, typed: the board's
             // verdict, never this frame's fault; a detail this client does
             // not know rides verbatim.
+            // Another version landed first, and the shot asks for the head: nothing stands.
+            "head_moved" => match site {
+                Some(head) => Refusal::HeadMoved { doc: doc.clone(), head },
+                None => Refusal::Halt(r.refused(&v)),
+            },
             "supersede_refused" => match SupersedeCause::of(r.detail(), r.site()) {
                 Some(cause) => {
                     Refusal::SupersedeRefused { index: r.site().index.unwrap_or(0), cause }
@@ -261,6 +262,29 @@ impl Writer<'_> {
         looked: &mut Option<Said>,
     ) -> Result<Value, Refusal> {
         let doc = &merged.inputs.doc;
+        let Ready { mut request, body, term, digest, .. } = self.ready(merged, draft, shot, looked)?;
+        // The yes was given to one statement, and this is the request that it is of.
+        if self.agreed.is_some_and(|agreed| agreed != digest) {
+            return Err(Refusal::Restated);
+        }
+        let frame = request.frame(self.attest(term, doc, &body)?).map_err(unanswered)?;
+        let mut v = self.sent(&frame, &mut request, looked)?;
+        // A claim landed past the head's read: the shot once more, signed,
+        // under its own id (the `land` module's doc).
+        if let Some(attest) = self.attest_after_claim(term, &v, doc, &body)? {
+            v = self.sent(&request.frame(Some(attest)).map_err(unanswered)?, &mut request, looked)?;
+        }
+        Ok(v)
+    }
+
+    /// Composes the shot, asks all that would refuse it, and returns it with the digest of
+    /// what it says: all of [`Writer::send_shot`] but the send.
+    ///
+    /// # Errors
+    ///
+    /// [`Writer::send_shot`]'s that are met before the send.
+    pub(super) fn ready(&self, merged: &Merged, draft: Option<&Address>, shot: &ShotParts, looked: &mut Option<Said>) -> Result<Ready, Refusal> {
+        let doc = &merged.inputs.doc;
         let head = &merged.inputs.head;
         // The list as sent: cut at the kept places of the draft side the shot
         // renders, its image the one the composition read — at the head
@@ -283,7 +307,7 @@ impl Writer<'_> {
         // The version as it will stand, which the words around its new ones
         // are read from.
         let whole = sent;
-        let (sent, stretches) = match form {
+        let (sent, stretches): (Vec<(AnsweredIspan, Option<u64>)>, Vec<Stretch>) = match form {
             Some(cut) => (cut.of(&whole), cut.stretches),
             None => (whole.clone(), Vec::new()),
         };
@@ -307,6 +331,7 @@ impl Writer<'_> {
                 budget: SHOT_BODY_BUDGET,
             });
         }
+        let sent_places: Vec<bool> = sent.iter().map(|(placed, _)| placed.family == Family::DraftNative).collect();
         let term = self.signing_term()?;
         let supersede = self.daughters(merged)?;
         self.check_brought(merged)?;
@@ -352,11 +377,15 @@ impl Writer<'_> {
         // THE REQUEST BUILDER, with the daughters alone: the merge's delta
         // from a publication is no other deposit and no `also_places`.
         let n = ispans.len();
-        let mut request = publication::Request {
+        let said = answer.said();
+        let request = publication::Request {
             doc: Some(doc.clone()),
             mint: None,
             claim: false,
             base: Some((head.clone(), merged.head_extent)),
+            // Where a version stands is part of what a yes is given to: at the head, or
+            // nowhere (CLIENT-2504, PUB-2948).
+            require_head: true,
             stretches,
             draft: draft.cloned(),
             also: Vec::new(),
@@ -393,14 +422,61 @@ impl Writer<'_> {
         // The records read again just before the send: a part a record names
         // since its answer was given is refused again, nothing published.
         windows::recheck(self, merged, shot, draft)?;
-        let frame = request.frame(self.attest(term, doc, &body)?).map_err(unanswered)?;
-        let mut v = self.sent(&frame, &mut request, looked)?;
-        // A claim landed past the head's read: the shot once more, signed,
-        // under its own id (the `land` module's doc).
-        if let Some(attest) = self.attest_after_claim(term, &v, doc, &body)? {
-            v = self.sent(&request.frame(Some(attest)).map_err(unanswered)?, &mut request, looked)?;
-        }
-        Ok(v)
+        let out = goes_out(&whole, &sent_places, &request.pieces);
+        let digest = self.digest(merged, shot, &out, &request.supersede)?;
+        Ok(Ready { request, body, term, digest, out, said })
+    }
+
+    /// Returns the digest of what a shot says: the board, by its chain and its address; the
+    /// account; the document; the head; each side; the merged text, `out`, each piece with
+    /// the address that its words come from and, where they go out as new words, the words;
+    /// the versions that it marks as superseded; and each answer that was given at a
+    /// private passage (CLIENT-2970).
+    ///
+    /// Neither the position that the merge was composed at is in it nor who chose at a gap:
+    /// a write elsewhere on the board changes nothing of what goes out. The other members
+    /// of the request follow from these, or touch the draft alone, which stays private: its
+    /// kept places, that its base stands, and the request's own id. How the change is cut
+    /// against the head follows from the head and the text.
+    ///
+    /// # Errors
+    ///
+    /// The board's head record's.
+    fn digest(&self, merged: &Merged, shot: &ShotParts, out: &[GoesOut], supersede: &[Address]) -> Result<String, Refusal> {
+        let mut digest = Digest::of(MERGES);
+        digest.board(self.board)?;
+        digest.field(self.merger.account);
+        digest.field(merged.inputs.doc.to_string());
+        digest.field(merged.inputs.head.to_string());
+        digest.list(merged.inputs.sides.iter(), |digest, side| {
+            digest.field(match side {
+                Side::Member(_) => "alternative",
+                Side::Draft { .. } => "draft",
+                Side::Fork(_) => "fork",
+            });
+            digest.field(side.address().to_string());
+        });
+        digest.list(out.iter(), |digest, piece| {
+            digest.field(piece.ispan.origin.to_string());
+            digest.number(piece.ispan.i_start);
+            digest.number(piece.ispan.width);
+            match &piece.new {
+                None => digest.number(0),
+                Some(words) => {
+                    digest.number(1);
+                    digest.list(words.iter(), |digest, word| digest.field(word));
+                }
+            }
+        });
+        digest.list(supersede.iter(), |digest, daughter| digest.field(daughter.to_string()));
+        digest.list(shot.recorded.iter(), |digest, answer| {
+            digest.field(answer.from.origin.to_string());
+            digest.number(answer.from.i_start);
+            digest.number(answer.from.width);
+            digest.field(answer.answer.as_str());
+            digest.maybe(answer.to.as_ref().map(|to| format!("{}.{}+{}", to.origin, to.i_start, to.width)));
+        });
+        Ok(digest.end())
     }
 
     /// Sends the shot's frame, and once more under its id where the transport
@@ -660,6 +736,63 @@ impl Writer<'_> {
         }
         Ok(out)
     }
+}
+
+/// A shot that would go out: composed, looked through and asked about, and not sent.
+pub(super) struct Ready {
+    /// The request.
+    pub(super) request: publication::Request,
+    /// Its signed body.
+    body: EntryBody,
+    /// What that is signed over.
+    term: Option<BoardTerm>,
+    /// The digest of what it says.
+    pub(super) digest: String,
+    /// The text of the version, piece after piece.
+    pub(super) out: Vec<GoesOut>,
+    /// What the check for secrets says of its words.
+    pub(super) said: Said,
+}
+
+/// One piece of a version's text, by where its words come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoesOut {
+    /// The words, by their address before the publication.
+    pub ispan: Ispan,
+    /// The words themselves, one value a position, where the publication makes them
+    /// public as new words of the document; `None` where it names words that stand.
+    pub new: Option<Vec<Vec<u8>>>,
+}
+
+/// Returns the draft that a shot of `merged` takes new words from: the one that is named,
+/// and else the draft side where the merge has words that are its own.
+pub(super) fn draft_of(merged: &Merged, named: Option<&Address>) -> Option<Address> {
+    let side = || {
+        merged.inputs.sides.iter().find_map(|side| match side {
+            Side::Draft { at, .. } => Some(at.clone()),
+            _ => None,
+        })
+    };
+    named.cloned().or_else(|| merged.families.contains(&Family::DraftNative).then(side).flatten())
+}
+
+/// Returns the pieces of `whole`, the version as it will stand, two that go on from each
+/// other as one. `is_new` says of each ispan of the request whether its words are new, and
+/// `pieces` has the values of those.
+fn goes_out(whole: &[(AnsweredIspan, Option<u64>)], is_new: &[bool], pieces: &[Piece]) -> Vec<GoesOut> {
+    let mut words = is_new.iter().zip(pieces).filter(|(new, _)| **new).map(|(_, piece)| if let Piece::Values(values) = piece { values.clone() } else { Vec::new() });
+    let mut out: Vec<GoesOut> = Vec::new();
+    for (placed, _) in whole {
+        let new = (placed.family == Family::DraftNative).then(|| words.next().unwrap_or_default());
+        match (out.last_mut(), new) {
+            (Some(GoesOut { ispan, new: held }), new) if ispan.origin == placed.ispan.origin && ispan.reach() == placed.ispan.i_start && held.is_some() == new.is_some() => {
+                ispan.width += placed.ispan.width;
+                held.iter_mut().for_each(|held| held.extend(new.iter().flatten().cloned()));
+            }
+            (_, new) => out.push(GoesOut { ispan: placed.ispan.clone(), new }),
+        }
+    }
+    out
 }
 
 /// Returns the ispans of a list a shot sends, as a publication spells them.

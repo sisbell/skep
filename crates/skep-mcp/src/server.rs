@@ -48,6 +48,16 @@ use crate::media::{base64, read_whole, sniff_image, FetchAnswer, MAX_FETCH_BYTES
 use crate::shell::Backend;
 use crate::tools::{op_frame, Catalog, Tool};
 
+/// What an answer says that is the last one before something is published.
+///
+/// Whoever passes the answer on passes it on too: it stands in it as a member of its own,
+/// [`FOR_GOOD_MEMBER`]. It says it there because the tools' cards and the help are read
+/// long before, and by the agent alone.
+const FOR_GOOD: &str = "What is confirmed after this is public for good: anyone who can read this board can read it, and skep cannot take it back, not for you, not for whoever you act for and not for whoever runs the board.";
+
+/// The member that has it.
+const FOR_GOOD_MEMBER: &str = "for_good";
+
 /// The revision `initialize` answers where the client names none.
 ///
 /// It is the newest revision this server was written against; a client that
@@ -444,6 +454,7 @@ impl Server {
             Tool::DiffText => return Ok(edit_result(self.backend.session_call("text.diff", args))),
             Tool::Help => return Ok(help_result(&self.catalog, args.get("topic"))),
         };
+        let answer = answer.map(|answer| ahead_of_the_act(tool, answer));
         if let Some((report, line)) = answer.as_ref().ok().and_then(|answer| stopped_at_secrets(name, answer)) {
             crate::log(line);
             return Ok(report);
@@ -504,6 +515,29 @@ impl Server {
             ),
         }
     }
+}
+
+/// Returns `answer` with [`FOR_GOOD`] in it, where it is the last one before something is
+/// published: the opening of a publication, and the report of a merge that `merge_land` would
+/// publish. One that opens nothing, since its draft went out before, a merge that is
+/// public already, and one that landed in a fork, by whose owner no version of the document
+/// is published, are followed by no such act, and say nothing of it.
+fn ahead_of_the_act(tool: Tool, mut answer: Value) -> Value {
+    let publishes = match tool {
+        Tool::PublicationOpen => answer["already_published"].is_null(),
+        Tool::MergeCompose => answer["outcome"] != "merged" && account_of(&answer["into"]).is_some_and(|account| account_of(&answer["doc"]) == Some(account)),
+        _ => false,
+    };
+    if let (true, Some(members)) = (publishes, answer.as_object_mut()) {
+        members.insert(FOR_GOOD_MEMBER.to_string(), Value::from(FOR_GOOD));
+    }
+    answer
+}
+
+/// Returns the account that the document at `address` is of: what stands before the last
+/// nought of its address.
+fn account_of(address: &Value) -> Option<&str> {
+    address.as_str()?.rsplit_once(".0.").map(|(account, _)| account)
 }
 
 /// What a request whose line holds a lone surrogate escape is answered.

@@ -12,7 +12,9 @@
 //! **The yes** is given to that very statement (SOURCE-CLIENT-1291): by the word
 //! [`SEAL`], typed at a terminal behind it, or by `--yes=<digest>`, which names it. Off a
 //! terminal with neither the statement is the answer, on stdout, and the line ends 3. A
-//! digest that is another statement's ends 3 too, with the statement as it is now. Behind a
+//! digest that is another statement's ends 3 too, with the statement as it is now. One that
+//! fits has the statement said once more, on stderr, ahead of the first write
+//! (CLIENT-2978): whoever types the line need not have seen it. Behind a
 //! typed word all of it is read again, and where it is another by then it is said anew and
 //! asked anew (SOURCE-CLIENT-1293).
 //!
@@ -63,7 +65,7 @@ use skep_client::tree::read::Reader;
 
 use super::in_change::{asked, find, none, of_the_folder, In};
 use super::reading::{a_tree, ended, named, On, Reading, Unread};
-use super::share::confirm_by;
+use super::share::{confirm_by, PUT_FIRST};
 use super::{clipped, has_terminal, store_of, talk, Stop};
 use crate::args::{built_from, CommandLine, Usage};
 use crate::terminal::Terminal;
@@ -181,11 +183,11 @@ impl Run<'_> {
             if agreed.as_ref() != Some(&digest) {
                 if agreed.is_some() && !asked {
                     prints_it(self.c, reading, &shown, Owed::Restated)?;
-                    return Err(Unread::in_part(format!("the digest of `--yes` is that of another statement, so something of it has changed: it is as is said above. {NOTHING} The yes to exactly that is `--yes={digest}`, on the same line.")));
+                    return Err(Unread::in_part(format!("the digest of `--yes` is that of another statement, so something of it has changed: it is as is said above. {NOTHING} The yes to exactly that is `--yes={digest}`, on the same line. {PUT_FIRST}")));
                 }
                 if !has_terminal() {
                     prints_it(self.c, reading, &shown, Owed::Yes)?;
-                    return Err(Unread::in_part(format!("this makes the change public for good, so it waits for a yes to what is said above. {NOTHING} At a terminal, answer the question with the word `{SEAL}`; elsewhere, give `--yes={digest}`, on the same line.")));
+                    return Err(Unread::in_part(format!("this makes the change public for good, so it waits for a yes to what is said above. {NOTHING} {PUT_FIRST} At a terminal, answer the question with the word `{SEAL}`; elsewhere, give `--yes={digest}`, on the same line.")));
                 }
                 if asked {
                     talk("Since this was said something of it has changed, so nothing was handed in. As it is now:");
@@ -194,6 +196,11 @@ impl Run<'_> {
                 confirm_by(&mut Terminal, &mut |line| talk(line), &format!("Type `{SEAL}` to hand the change in, for good, or `no` to leave it private."), SEAL, "seal")?;
                 (agreed, asked) = (Some(digest), true);
                 continue;
+            }
+            // It is said on the run that goes on to the act, whoever saw it before
+            // (CLIENT-2978).
+            if !asked {
+                shown.on_the_act().iter().for_each(talk);
             }
             let handed_in = hand_in(&self.by(), &mut reader, &within.kept, &foreseen).map_err(|stopped| self.stopped(&reader, stopped))?;
             return answer::handed_in(self, &within, &before, &foreseen, &handed_in);

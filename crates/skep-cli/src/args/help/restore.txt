@@ -2,12 +2,11 @@ Put a draft back as it was.
 
   To put it back, held to what you have seen of it:
       skep restore <draft> --at <position> --as-of <position> --board <origin>
-  To take back whatever was written since, by you or by anybody else:
+  To be given that line filled in, where you do not know the later position:
       skep restore <draft> --at <position> --board <origin>
 
 Options:
   <draft>               the draft, by its address
-  --draft <draft>       the same, in its place
   --at <position>       where it is put back to: a position of the board before
                         the draft's current one, as answers and `skep diff` give
                         them
@@ -21,8 +20,9 @@ What to know:
   The draft gets the whole text that it had at --at, in one write. Words that a
   publication since made public come back as the published words they became. A
   merge that the draft carries stands, and is said.
-  Without --as-of whatever was written since --at is taken back, seen by you or
-  not, and that is said.
+  Without --as-of nothing is written where anything was written in the draft
+  since --at, by you or by anybody else, and it ends 3. It says how to look, and
+  gives the line with the position filled in, to be typed once you have looked.
   Of the document of a change it takes a move of that change back, and writes
   nothing where anything was edited in the change since.
   It publishes nothing and asks for no yes. The answer is one JSON document on
@@ -30,8 +30,8 @@ What to know:
 
 The same line again:
   With --as-of it is refused, arrangement_moved, since the restore itself has
-  changed the draft: nothing is written. Without it the draft is put back once
-  more.
+  changed the draft: nothing is written. Without it nothing is written either,
+  for the same reason.
 
 @quiet
 

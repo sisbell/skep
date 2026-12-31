@@ -65,7 +65,11 @@ fn digest_in(document: &Value) -> String {
 
 impl Bench {
     fn new() -> Bench {
-        let made = Made::new();
+        Bench::on(Stand::new())
+    }
+
+    fn on(stand: Stand) -> Bench {
+        let made = Made::over(stand);
         made.edit("a.txt", "red", "blue");
         let seal = sealed_at(&made.yes(&made.change, SAYS));
         let read = digest_in(&look(&made.stand, &seal));
@@ -294,6 +298,33 @@ fn nothing_is_public_without_a_yes_to_that_very_word() {
     let run = reader.runs(stand, &bench.line("--accept", "It works.", &[&yes]));
     assert!(run.code == 3 && run.out.contains(&format!("It corrects an earlier word of yours of this seal, the link {no}")), "{run:?}");
     assert_eq!(said_by(&look(stand, &bench.seal), &reader.account), [is("declined", "holds", "one red")]);
+}
+
+/// Two boards with the same addresses. The statement names the board on the run that acts
+/// too, ahead of the word, and a yes that was given at the one is none at the other. In the
+/// project's folder the board is the folder's, and a variable that names another is told.
+#[test]
+fn a_yes_is_to_a_word_on_the_board_that_the_statement_names() {
+    let here = Stand::of_its_own();
+    let there = here.another();
+    let (here, there) = (Bench::on(here), Bench::on(there));
+    assert_eq!(here.seal, there.seal, "the premise: the same address on both");
+    let (ours, theirs) = (agent(here.stand(), "reader"), agent(there.stand(), "reader"));
+    assert_eq!(ours.account, theirs.account, "the premise: the same account on both");
+    let digest_at = |bench: &Bench, by: &Agent| digest_in(&document_of(&by.runs(bench.stand(), &bench.line("--accept", "It works.", &["--json"]))));
+    let yes = format!("--yes={}", digest_at(&here, &ours));
+    let stood = head(there.stand());
+    let elsewhere = theirs.runs(there.stand(), &there.line("--accept", "It works.", &[&yes]));
+    assert!(elsewhere.code == 3 && elsewhere.err.contains("is that of another statement") && elsewhere.out.contains(&format!("  board:    {}\n", there.stand().at)), "{elsewhere:?}");
+    assert_eq!(head(there.stand()), stood, "nothing was written there");
+    let given = ours.runs(here.stand(), &here.line("--accept", "It works.", &[&yes]));
+    judged(&given);
+    assert!(given.err.contains(&format!("  board:    {}\n", here.stand().at)) && given.err.contains("It is not said yet."), "{given:?}");
+
+    let line = here.line("--decline", "x", &["--dir", s(&here.stand().store)]);
+    let in_the_folder = skep_in(&here.made.folder, &line, &[("SKEP_BOARD", &there.stand().at)], None);
+    assert!(in_the_folder.code == 3 && in_the_folder.err.contains("SKEP_BOARD names another board than this folder does") && in_the_folder.out.contains(&format!("  board:    {}\n", here.stand().at)), "{in_the_folder:?}");
+    assert_eq!(head(there.stand()), stood, "nor by the line in the folder");
 }
 
 /// Under the account of the person whose project it is the word is typed at a terminal,

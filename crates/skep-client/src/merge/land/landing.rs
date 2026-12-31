@@ -149,7 +149,9 @@ pub enum Landed {
         /// and this call published nothing.
         said: Option<Said>,
     },
-    /// The head moved under the merge; the shot landed as its daughter.
+    /// A daughter of the head holds the merge: a shot of an older build landed there, whose
+    /// head had moved under it. A shot of this one asks for the head, and lands nowhere
+    /// else ([`Refusal::HeadMoved`](super::Refusal::HeadMoved)).
     ///
     /// Reported, never a success. The daughter holds this merge's result, so
     /// the embedder merges it with the new head — the daughter as a
@@ -157,16 +159,9 @@ pub enum Landed {
     /// which asks only where the new head's changes meet this merge's and
     /// claims the daughter superseded; composing this merge's own sides
     /// again on the new head asks every gap again and leaves the daughter
-    /// standing beside the head. Only a shot naming NO daughter
-    /// can meet it — a merge of draft or fork sides alone, or one whose
-    /// every daughter an active claim of the merger's own names superseded
-    /// by a version at or below the head it composed on (the skip) — or a
-    /// landing whose read-first finds a daughter of the head already holding
-    /// M: a shot naming a daughter in `supersede` is refused whole at a moved
-    /// head, [`Refusal::SupersedeRefused`], and lands as the trunk's next
-    /// member or not at all (the `land` module's doc).
-    ///
-    /// [`Refusal::SupersedeRefused`]: super::Refusal::SupersedeRefused
+    /// standing beside the head. It is what a landing's read-first answers that finds a
+    /// daughter of the head already holding M, and what the acknowledgment of a board is
+    /// read as that knows no `require_head`.
     AsDaughter {
         /// The daughter minted.
         address: Address,

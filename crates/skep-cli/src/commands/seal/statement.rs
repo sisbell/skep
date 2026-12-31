@@ -139,6 +139,7 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
 
     let mut goes_out = vec![
         format!("What `skep seal` would make public of the change {change}. {NOTHING}"),
+        format!("  board:    {}", reading.board().dialed()),
         format!("  account:  {account}, principal {principal}, whose name it would bear"),
         format!("  title:    {}", foreseen.title_shown().map_or_else(|| UNSPELLED.to_string(), |title| inert(title).0)),
     ];
@@ -239,7 +240,7 @@ fn all_against(reading: &Reading, within: &In, folder: &Folder) -> Vec<String> {
     let mut said = Vec::new();
     said.extend(behind(reading, within, within.later.as_ref(), false));
     said.push("This build lands no change, so nobody can let this one in with it yet. And any other change of the project that lands first, on whatever lines, leaves this one to be moved to the new state and sealed again.".to_string());
-    said.push("Nothing was run over it: no build and no test of the project. A seal would say so to everybody.".to_string());
+    said.push("Skep itself ran nothing over it: no build and no test of the project. What you ran yourself skep does not know of, and a seal would say to everybody that nothing was run.".to_string());
     said.extend(of_the_folder(reading, within, folder));
     said
 }
@@ -287,6 +288,14 @@ impl Shown {
         }
         lines.push("What speaks against a seal now:".to_string());
         lines.extend(against.iter().map(|one| format!("  - {one}")));
+        lines
+    }
+
+    /// Returns the same lines as the run says them that goes on to the act. That nothing was
+    /// written is no word of theirs: a stop behind them ends that run with something written.
+    pub(super) fn on_the_act(&self) -> Vec<String> {
+        let mut lines = self.lines();
+        lines[0] = lines[0].replace(&format!(" {NOTHING}"), "");
         lines
     }
 }
@@ -349,6 +358,7 @@ fn document(reading: &Reading, within: &In, foreseen: &Foreseen, folder: &Folder
         }),
     };
     let mut facts = joined(within.facts(reading, None), json!({
+        "board": reading.board().dialed().to_string(),
         "account": foreseen.account,
         "principal": principal,
         "summary": foreseen.summary_shown(),

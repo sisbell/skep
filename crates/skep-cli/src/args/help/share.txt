@@ -4,7 +4,7 @@ Let others read your drafts.
       skep share --doc <draft> --to <account> --board <origin>
   To see what is shared, by you and with you:
       skep share --list --board <origin>
-  To end a share, at a terminal:
+  To end a share, which asks nothing:
       skep share --revoke <grant> --board <origin>
 
 Options:
@@ -17,22 +17,29 @@ Options:
                         --list gives
   --list                what you shared, what is shared with you, and what is
                         open to every account here
-  --yes                 the answer, where no terminal is there to type it at:
-                        required there, and it opens the draft at once
+  --yes=<digest>        the yes to exactly what was said with that digest. At
+                        --revoke one is taken in any form, and changes nothing
 
 What to know:
-  It says first what the reader will see, what it will not take back, and who
-  can revoke it, and then asks for a typed answer. It is for reading alone. Who
-  shared what with whom is public for good. The words of the draft are not: they
-  stay private to those who may read them.
-  A reader keeps what they have fetched by the time that you revoke.
+  It says first what it opens, to whom, on which board and until when, what it
+  will not take back, and who can revoke it. Then it waits for your yes to
+  exactly that: an address, typed at a terminal, or --yes=<digest>. Off a
+  terminal with no yes it writes nothing, gives the digest and ends 3. Put what
+  it says to the person you act for before you give the yes. Where anything of it
+  is another by then, nothing is opened and it is said anew.
+  It is for reading alone. Who shared what with whom is public for good. The
+  words of the draft are not: they stay private to those who may read them.
+  A revoke says what it leaves: a reader keeps what they have fetched by then. It
+  names each other share of the very same thing by which they read on.
   The draft that holds the new words of your changes of a project is shared with
   nobody by itself: it says why, and names each file's own draft, which can be.
-  The answer is one JSON document on standard output.
+  The answer is one JSON document on standard output, with the line that takes a
+  share back.
 
 The same line again:
   A share that stands already, and a revoke that was made already, are said to
-  stand: nothing is written, and it ends 0.
+  stand: nothing is written, and it ends 0. Once a share was taken back, the line
+  that made it opens nothing: it says anew what it would do, and waits for a yes.
 
 @quiet
 

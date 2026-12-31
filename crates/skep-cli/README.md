@@ -6,7 +6,9 @@ the ceremonies `enroll`, `recover`, `retire`, `rotate`, `handoff`,
 `accept`, `merge` — the editor's act on a daughter over the library's
 `merge` feature (the design's merge record, §6), the one command that
 touches content: it composes the merge and prints the report as one JSON
-document, `--publish` lands it as the next version with its record, every
+document, saying that nothing was merged by that and giving the line that lands it, `--publish`
+lands it as the next version with its record once you have said yes to what that makes
+public (**What waits for a yes**, below), every
 window part of the merged text answered by name first (`--window`,
 `--leave-out`, `--keep-private` — it answers none for you, and refuses,
 exit 3, naming every part where one is owed, publishing nothing), a passage
@@ -34,16 +36,17 @@ its position, `--as-of ⟨P⟩`, no choice taken where the head or a side change
 since, `--undo
 ⟨S⟩` puts a draft back as it stood before the merge landed in it (with
 `--withdrawal ⟨P⟩` a withdrawal taken back) and `--withdraw ⟨S⟩` takes the
-merge out keeping the words — a `--publish` whose head already holds the
-merged list has nothing to do, `outcome` `unchanged` in the report and exit
-0, and a landing of this merge begun in a
+merge out keeping the words — a merge that is public already, by a run whose answer was lost say, is
+found and named, its record written where that is lacking, `outcome` `unchanged` in the
+report and exit 0, as is one whose head already holds the merged list; one that another version
+came before publishes nothing, and gives the line that composes on that one, and a landing of this merge begun in a
 draft and never recorded is refused `landing_begun`, exit 3, nothing
 written, its words naming this command's own way on, and a landing
-stopped with its record unwritten naming the run that writes it — the record kept only
+stopped with its record unwritten giving the line that writes it — the record kept only
 in a private document
 — a published `--journal` said by the composition's talk and refused
-before any write, exit 3 — a daughter is reported and never retried, the
-talk naming the run that merges that daughter with the new head,
+before any write, exit 3 — a daughter that an earlier landing left beside the head is reported,
+the talk naming the run that merges that daughter with the new head,
 another account's fork of the document (`--fork`) is merged from where the board records
 it standing — its recorded base, which a landing into it moves, else its source — every
 side's base derived up the bases the board recorded
@@ -66,16 +69,19 @@ one's changes of a project is shared with nobody by itself (CHANGE-SETS-1418), n
 document of a change that is not handed in (CHANGE-SETS-1380): the command says why ahead of any statement and any question, prints
 this same share for each file's own draft, whose reader finds the new words withheld, and
 ends with exit 3, nothing written. The share gesture's statement is said on stderr
-before the act — what the grant reaches, its history, that skep has not
+before the act — in its first sentence what is opened, to whom, on which board and until
+when, and then what the grant reaches, its history, that skep has not
 looked through the draft for secrets, nor through its past, what revoking
 will not take back, what the reader can disclose, that only you can revoke it
-and a lost key leaves it standing, the custody note for an agent — then a
-typed confirmation at a terminal, or `--yes` off one, required there; the
-grant, the revocation or the lists come back as one JSON document on
+and a lost key leaves it standing, the custody note for an agent — and a share waits for a
+yes to it (**What waits for a yes**, below). A revoke says what it leaves and asks nothing:
+it says of the one grant that it opens nothing from then on, and names each other one that
+still opens the same to that reader. The
+grant, with the line that takes it back, the revocation or the lists come back as one JSON document on
 stdout, and so does a grant that stands already, or a revocation that was made
 before, with `outcome` `unchanged`, nothing written and exit 0. And `restore`, over the library's `history` module (B3-S7): a
 draft put back as it stood at an earlier position (`skep restore <draft>
---at <n>`, or with the draft behind `--draft`), its state read as of
+--at <n> --as-of <n>`), its state read as of
 that position and set as the draft's whole arrangement in one write,
 words a publication since made public coming back as the published words
 they became, a merge the draft carries left standing and said beside the
@@ -83,8 +89,9 @@ withdrawal that takes it out; held by `--as-of`, the position its caller
 read the draft at, to that state (SOURCE-CLIENT-1225): where the draft
 has changed since, nothing is written, and the refusal gives the line
 that shows the draft and the one that takes back what was written since
-too; without `--as-of` it goes by the draft as it stands, and says so
-before it writes; the statement before the act on stderr, then one JSON
+too; without `--as-of`, where anything was written in the draft since `--at`, nothing is
+written either, exit 3, and the line is given filled in, beside the one that shows the
+draft; the statement before the act on stderr, then one JSON
 document on stdout, its `restore` the whole line that puts the restore
 back, held to the restore's own position. Given the document of a change, it
 takes a move of that change back (SOURCE-CLIENT-1601): where anything was edited
@@ -910,7 +917,7 @@ to read and judge (SOURCE-CLIENT-1144). `skep seal -m <summary>` is typed in the
 of the change, or with `--change <change>`; the summary has one line or several.
 
 It says first all that would be public, in one statement. What would go out stands first,
-as it would stand: the account, the title, the summary, the project, the state beneath,
+as it would stand: the board, the account, the title, the summary, the project, the state beneath,
 and each file with how many lines come in, go out and move, and which moved
 (CHANGE-SETS-1019). The figures are git's: what comes in is what git shows by a `+`, what
 goes out by a `-`, and a line that moves is one of each, told by its words alone. A file
@@ -928,7 +935,7 @@ which moves with nothing else (CHANGE-SETS-1364).
 
 Last stands all that speaks against a seal now (CHANGE-SETS-1369): that it ends the seal
 before it, which can then never land (CHANGE-SETS-1368); a later state of the project;
-that this build lands no change; that nothing was run over it; and, in the project's
+that this build lands no change; that skep itself ran nothing over it; and, in the project's
 folder, two things that are told apart (CHANGE-SETS-1021): each file that was edited there
 by hand and is not so in the change, and each whose words in the change are not in the
 folder, since they were edited, or put back, after its last `export`. What was tested
@@ -939,7 +946,8 @@ looked for, which is said.
 **The yes** is given to that very statement: the word `seal`, typed at a terminal, or
 `--yes=<digest>`. Off a terminal with neither the statement is printed on stdout and the
 line ends 3. Where anything that would be public is another by the yes, or a newer seal
-stands, nothing goes out and the statement is said anew. `--dry-run`, or `-n`, says it, asks
+stands, nothing goes out and the statement is said anew. Where the line has the yes the
+statement is said all the same, on stderr, ahead of the publication. `--dry-run`, or `-n`, says it, asks
 nothing and writes nothing.
 
 **What it prints** once the change is handed in is `sealed` and the address of the seal,
@@ -1131,6 +1139,39 @@ no proof that it did not land: the board carries out a request that it has read,
 becomes of the connection. One function decides the exit, `end_of` in `src/shared.rs`,
 from what the run has sent (`skep_client::sent`), and every command ends by it.
 
+**What waits for a yes.** `import --published`, `seal`, `judge`, `merge --publish` and `share` make
+something public for good, or open it to somebody who then has it. So does a private import, or a hidden
+change, that another account would read at once. Each says first what goes out, who
+can read it, on which board and under which account, on stderr, on every run that goes on
+to the act; and it waits for a yes to exactly that. At a terminal that is a typed word: the
+address that the share names, `publish` at a merge. Elsewhere it is `--yes=<digest>`, by the
+digest that the same line gives without it, which then ends 3 with nothing written
+(SOURCE-CLIENT-1291, SOURCE-CLIENT-1292). At `judge` the word of the person whose project it
+is has no digest, and is typed at a terminal alone. So a program takes two runs, and whoever types
+the second one for somebody else shows them the statement first. A bare `--yes` names no
+statement and ends 2; at `share --revoke` alone, which asks for no yes, one is taken and
+changes nothing.
+
+The digest stands for all that the yes is given to, and for where it is given: the board, by
+its chain and by its address, the account, and
+
+- at a merge the document, the head, the side, each piece of the text with the address that
+  its words come from, the words that become public, the versions that it marks as
+  superseded and each answer at a private passage;
+- at a share what is opened, the reader, the statement's own words, and the withdrawal that
+  the share follows. So a line from before a share was taken back opens nothing when it is
+  typed again.
+
+What is written elsewhere on the board changes no digest. Where something of it is another by
+then, nothing is written, a person is asked again, and an old digest ends 3, `restated`. The
+board is held to it too: a merge stands right behind the version that its statement named or
+nowhere, and a share counts over the state that its statement named or not at all. A merge
+that is public already, and a share that stands already, are found first and end 0.
+
+**In a project's folder** `merge`, `share`, `restore` and `allow` go by that project's board
+and by that folder's person, as the commands of a project do, unless the line names others.
+A variable, or a line, that names another board than the folder's is told.
+
 `skep help` is a list of two kilobytes: the usual path from finding a bug to
 handing its mend in, and one line a command, in groups, with a mark at those that
 can make something public for good and at those that ask for a yes. `skep help
@@ -1282,10 +1323,10 @@ variable the source reads to a row here.
 
 | setting | variable | default | checked | read at | what it sets |
 |---|---|---|---|---|---|
-| `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal` and `export` typed in one, it is the one that the folder's `.skep-folder/` names, ahead of the variable | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
+| `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal`, `judge`, `merge`, `share`, `restore`, `allow` and `export` typed in one, it is the one that the folder's `.skep-folder/` names, ahead of the variable | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
 | `--dir` | `SKEP_KEYSTORE` | `~/.skep`, under `HOME`, else `USERPROFILE` | the home an absolute path, else refused | every command but `health`, `hint`, `review`, `claim --hosted` and `session --close`; at a plan of `import` beside a board alone | the key store: `keys/` (each file 0600, the directory 0700), `bindings` and `lock`; `resolve`'s registry mirror in `registry/<genesis>/` under it (the directories 0700, `feed.jsonl`, `fetched.jsonl` and `lock` 0600), which no reader of the store's keys or bindings opens; what a published `import` keeps of each project's state in `states/<chain>/<project>` under it (the directories 0700, the files and `lock` 0600); `skep-dev seed`'s manifest in `<store>-seed/` beside it |
 | `--key` | `SKEP_KEY` | none | the file, as the command reads it; an anchor's file refused where the key signs | `session`, `verify`, `bind`, `fingerprint`, `merge`, `share`, `restore`, `deposit`, `register`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal`, `export`, `allow`, `accept --reprint`; refused at `enroll`, `retire` and `hire` | one key file, bypassing the store's lookup; at `fingerprint`, the one key listed; at `register`, the device key the request is signed by, where the store holds several; at `approve --auto`, the registrar's labeled device key the unattended hand signs with |
-| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal` and `export` typed in one, the one that the folder's `.skep-folder/` names, ahead of the variable; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
+| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal`, `judge`, `merge`, `share`, `restore`, `allow` and `export` typed in one, the one that the folder's `.skep-folder/` names, ahead of the variable; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
 | `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `seal`, `export`; at `merge`, `share`, `restore` and `allow` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
 | `--root-hint` | `SKEP_ROOT_HINT` | none: required at `resolve` (the hint a build ships with is decided at launch, REG-3.72) | one root-hint line as the resolver reads it — one or more canonical origins, `realm:<64 hex>`, and on a forked lineage `fork:<address>` — before any socket opens and before the mirror's directory is made | `resolve` | the registry an address is resolved through: its roots in the order they are tried, and its realm (REG-3.2); the line `skep hint` prints |
 | `--kind` | `SKEP_MERGE_KIND` | none: required at `merge` | an address, as the command reads it, before any socket opens | `merge` | the merge record kind's type address — the kind's commons row is interim and unpinned (the merge record's decision 9), so the caller names it |

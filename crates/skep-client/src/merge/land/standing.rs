@@ -30,7 +30,8 @@ use super::writer::{Stem, Writer};
 /// Runs the landing's steps, each read first.
 ///
 /// They are the shot, the claim's read and the record, or the draft landing
-/// and the record. `shoot` is whether a landing not found standing is made.
+/// and the record. `shoot` is whether a landing not found standing is made, and
+/// `agreed` the digest that a shot is held to.
 /// A fresh draft landing looks for this composition's landing standing in a
 /// draft the merger's records of the key name ([`Writer::found_standing`]),
 /// then for a landing begun and never recorded, before its journal's check
@@ -68,13 +69,14 @@ pub(super) fn walk(
     merged: &Merged,
     landing: Landing<'_>,
     shoot: bool,
+    agreed: Option<&str>,
 ) -> Result<Option<Landed>, Refusal> {
     let (m, cap) = (merged.composed.counts.m, merged.cap);
     if matches!(landing, Landing::Draft { .. }) && m > cap {
         return Err(Refusal::OverCap { ispans: m, cap });
     }
     let merger = landing.merger();
-    let writer = Writer::new(board, merger, OnEnd::Resume);
+    let writer = Writer { agreed, ..Writer::new(board, merger, OnEnd::Resume) };
     let check_journal = || writer.check_journal(landing.journal(), "the merge cannot land");
     match &landing {
         Landing::Shot { draft, answers, .. } => {

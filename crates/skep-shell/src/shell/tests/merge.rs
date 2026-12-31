@@ -496,7 +496,10 @@ fn next_refusal(refusal: Option<&Library>) -> Option<Library> {
         Some(R::UnsettledGaps { .. }) => R::GapsUnknown(Box::new(skep_client::merge::gate::Unsure::Lost("a row".to_string()))),
         Some(R::GapsUnknown(_)) => R::LandingBegun { draft, position: 13 },
         Some(R::LandingBegun { .. }) => R::WindowPartsOwed { parts: Vec::new(), misfits: Vec::new(), given: Vec::new() },
-        Some(R::WindowPartsOwed { .. }) => R::Halt(face()),
+        Some(R::WindowPartsOwed { .. }) => R::HeadMoved { doc: draft, head },
+        Some(R::HeadMoved { .. }) => R::Restated,
+        Some(R::Restated) => R::WouldBeRefused { code: "not_owner", why: "it is another's".to_string() },
+        Some(R::WouldBeRefused { .. }) => R::Halt(face()),
         Some(R::Halt(_)) => R::OfAProject(face()),
         Some(R::OfAProject(_)) => R::OfAChange(Box::new(skep_client::unsealed::KeptIn {
             document: draft,

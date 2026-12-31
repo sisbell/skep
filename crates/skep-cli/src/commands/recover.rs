@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use skep_client::ceremony::recover::{self as recover_walk, RecoverOptions};
 use skep_client::dial::plaintext_non_loopback_warning;
 
-use super::{binding_said, board_of, data, host_name_and_date, principal_or_bound, print_facts, require_terminal, store_of, talk, BoxDefault, Door, Stop};
+use super::{binding_said, board_of, data, host_name_and_date, principal_or_bound, on_the_board, print_facts, require_terminal, store_of, talk, BoxDefault, Door, Stop};
 use crate::args::CommandLine;
 use crate::terminal::Terminal;
 
@@ -21,6 +21,7 @@ pub fn recover(c: &CommandLine) -> Result<(), Stop> {
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
         talk(w);
     }
+    talk(on_the_board(&board));
     // `--key`/`SKEP_KEY` is not consulted here: the new device key is the
     // store's, as at `claim` (§2.2).
     let BoxDefault { host_name, date } = host_name_and_date();

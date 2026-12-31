@@ -43,7 +43,7 @@ use skep_client::ceremony::hire::{self as hire_walk, HireOptions};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::sheet::render_inert;
 
-use super::{board_of, clipped, data, host_name_and_date, principal_or_bound, print_facts, read_payload, require_no_key_file, require_terminal, store_of, talk, BoxDefault, Door, Stop};
+use super::{board_of, clipped, data, host_name_and_date, principal_or_bound, on_the_board, print_facts, read_payload, require_no_key_file, require_terminal, store_of, talk, BoxDefault, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -70,6 +70,7 @@ pub fn hire(c: &CommandLine) -> Result<(), Stop> {
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
         talk(w);
     }
+    talk(on_the_board(&board));
     let BoxDefault { host_name, date } = host_name_and_date();
     let opts = HireOptions {
         principal,

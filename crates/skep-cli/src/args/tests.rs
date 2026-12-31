@@ -517,7 +517,7 @@ fn a_principal_past_the_wires_range_is_none() {
 fn each_command_takes_its_own_flags_and_a_flag_that_takes_one_value_takes_one() {
     assert_eq!(refusal(&["health", "--fingerprint", "ab"]), "`--fingerprint` is not a flag of `health`");
     assert_eq!(refusal(&["verify", "--anchor-out", "/d"]), "`--anchor-out` is not a flag of `verify`");
-    assert_eq!(refusal(&["retire", "--yes"]), "`--yes` is not a flag of `retire`", "`--yes` is `share`'s alone: a retirement's answer is typed");
+    assert_eq!(refusal(&["retire", "--yes"]), "`--yes` is not a flag of `retire`", "a retirement's answer is typed");
     assert_eq!(refusal(&["retire", "--frob"]), "unknown argument `--frob`", "a flag of no command's is unknown");
     assert_eq!(refusal(&["recover", "--anchor", "/a", "--anchor", "/b"]), "`--anchor` is given at most once at `recover`");
     assert_eq!(refusal(&["session", "--principal", "1", "--principal", "2"]), "`--principal` is given at most once at `session`", "a setting takes one value");
@@ -608,7 +608,7 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
                     assert!(!row.operands.is_empty(), "{form:?} names the operand of `{}`, a command that takes one", row.command);
                     (vec![a], None)
                 }
-                Form::Joined(a, _) => {
+                Form::Joined(a, _) | Form::MayStandBare(a) => {
                     assert!(row.once.contains(&a), "{form:?} names a flag that takes one value");
                     (vec![a], None)
                 }
@@ -625,6 +625,23 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
             }
         }
     }
+}
+
+/// A `--yes` names its statement by a value that is joined to it, at `share` and at
+/// `merge --publish` too, and none that stands behind it is taken for one; a bare one is
+/// read at `share`, for the revoke to pass over and the share to refuse, and nowhere else.
+#[test]
+fn a_yes_has_its_digest_joined_to_it() {
+    let read = |line: &[&str]| if let Ok(Parsed::CommandLine(line)) = parse(argv(line)) { line } else { panic!("{line:?}") };
+    let share = read(&["share", "--doc", "1.0.1.0.64", "--to", "1.0.2", "--yes=ab"]);
+    assert_eq!((share.value("--yes"), share.switch("--yes")), (Some("ab"), false));
+    let bare = read(&["share", "--yes", "--revoke", "1.0.1.0.1.0.2.3"]);
+    assert_eq!((bare.value("--yes"), bare.switch("--yes"), bare.value("--revoke")), (None, true, Some("1.0.1.0.1.0.2.3")));
+    assert_eq!(refusal(&["share", "--revoke", "1.0.1.0.1.0.2.3", "--yes", "ab"]), "unknown argument `ab`");
+    assert_eq!(refusal(&["share", "--list", "--yes=ab"]), "`--yes` and `--list` belong to two forms of `share`: give one");
+    assert_eq!(read(&["merge", "--publish", "--yes=ab"]).value("--yes"), Some("ab"));
+    assert!(refusal(&["merge", "--publish", "--yes", "ab"]).contains("needs its value joined to it: it names the statement"));
+    assert_eq!(refusal(&["merge", "--new", "--yes=ab"]), "`--yes` belongs to `merge --publish` and is refused without `--publish`");
 }
 
 /// THE LIST is one line a command, each in one group, each line the first sentence of that
@@ -971,7 +988,7 @@ fn a_value_joined_to_its_flag_is_the_flags_value() {
     assert_eq!(import.values("--exclude"), ["a=b", "--keep"]);
     assert!(import.switch("--published") && !import.switch("--private"));
     assert_eq!(refusal(&["import", "/f", "--published=yes"]), "`--published` takes no value");
-    assert_eq!(refusal(&["share", "--list", "--yes=ab"]), "`--yes` takes no value");
+    assert_eq!(refusal(&["share", "--list", "--yes=ab"]), "`--yes` and `--list` belong to two forms of `share`: give one");
     assert_eq!(refusal(&["import", "/f", "--gti=main"]), "unknown argument `--gti`. Did you mean `--git`?");
     for bare in [&["import", "/f", "--published", "--yes"][..], &["import", "/f", "--yes", "--published"], &["import", "/f", "--published", "--yes", "ab"]] {
         assert!(refusal(bare).starts_with("`--yes` needs its value joined to it: "), "{bare:?}: {}", refusal(bare));
@@ -1001,6 +1018,11 @@ fn a_flag_given_an_empty_value_or_another_flag_is_refused() {
             // One whose value is joined to it alone has none behind it.
             if row.forms.iter().any(|form| matches!(form, Form::Joined(joined, _) if *joined == flag)) {
                 assert!(refusal(&[row.command.verb(), flag, ""]).starts_with(&format!("`{flag}` needs its value joined to it: ")));
+                continue;
+            }
+            // And one that may stand bare has none behind it either.
+            if row.forms.iter().any(|form| matches!(form, Form::MayStandBare(bare) if *bare == flag)) {
+                assert_eq!(refusal(&[row.command.verb(), flag, ""]), "unknown argument ``");
                 continue;
             }
             assert_eq!(

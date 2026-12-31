@@ -231,6 +231,7 @@ fn before(reading: &Reading, found: &Found, plan: &Plan, whose: &Whose<'_>) -> V
         "A hidden change is to be begun:".to_string(),
         format!("  title:    {}", inert(plan.title.as_bytes()).0),
         format!("  project:  {named_so}{}, over its current state, {}", plan.tree, plan.state),
+        format!("  board:    {}", reading.board().dialed()),
         format!("  account:  {account}, principal {}, whose name the change bears{}", whose.principal, if whose.by_the_folder { ": the record of this folder says so, and `--principal` names another" } else { "" }),
     ];
     if let Some(owner) = &plan.hired_by {

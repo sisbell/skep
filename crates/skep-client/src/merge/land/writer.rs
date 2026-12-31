@@ -64,13 +64,16 @@ pub(in crate::merge) struct Writer<'a> {
     pub(in crate::merge) board: &'a Board,
     pub(in crate::merge) merger: Merger<'a>,
     pub(in crate::merge) reader: Reader<'a>,
+    /// The digest of the statement that a yes was given to, where the act is held to one:
+    /// the shot goes out only where what it sends has that digest.
+    pub(super) agreed: Option<&'a str>,
 }
 
 impl<'a> Writer<'a> {
     /// Returns a writer over `board` as `merger`, its reader under the
     /// merger's token, for an act whose session's end leaves `on_end`.
     pub(in crate::merge) fn new(board: &'a Board, merger: Merger<'a>, on_end: OnEnd) -> Writer<'a> {
-        Writer { board, merger, reader: Reader::new(board, Some(merger.token), on_end) }
+        Writer { board, merger, reader: Reader::new(board, Some(merger.token), on_end), agreed: None }
     }
 }
 

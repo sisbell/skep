@@ -1680,7 +1680,8 @@ fn every_code_of_the_wires_table_has_its_arm_in_the_merge() {
             "supersede_refused" => matches!(refused, Refusal::SupersedeRefused { .. }),
             "already_published" => matches!(refused, Refusal::AlreadyPublished { .. }),
             "publication_over_budget" | "kept_place_moved" => verdict,
-            "claim_refused" | "head_moved" | "original_refused" => verdict,
+            "claim_refused" | "original_refused" => verdict,
+            "head_moved" => matches!(refused, Refusal::HeadMoved { .. }),
             "base_superseded" | "base_not_in_chain" | "base_extent_too_large" | "bad_ispan" | "dangling_source" | "source_not_registered" | "too_many_ispans" | "too_many_values" | "private_source_versionless"
             | "stray_place_unrecorded" | "link_home_refused" | "old_refused" | "duplicate_original" | "read_with_in_links" | "retract_refused" | "read_with_refused" => own_fault,
             new => panic!("the wire's table names `{new}`, which has no arm in the merge: give it one, and its place in this test"),

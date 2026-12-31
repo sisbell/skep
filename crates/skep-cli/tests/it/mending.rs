@@ -332,7 +332,7 @@ fn each_command_names_what_gets_on() {
 
     // To a state before the one that the change has, by the draft's address: a word comes
     // back, and a line goes that an edit had added.
-    let put = skep(&["restore", &draft_of("a.txt"), "--at", &whole.to_string(), "--board", &made.stand.at, "--dir", &store], &[], None);
+    let put = skep(&["restore", &draft_of("a.txt"), "--at", &whole.to_string(), "--as-of", &head(&made.stand).to_string(), "--board", &made.stand.at, "--dir", &store], &[], None);
     let report: Value = serde_json::from_str(&put.out).unwrap();
     assert!(put.code == 0 && put.err.contains(&format!("is the draft of a.txt in the change {change}, which is NOT whole now")), "{put:?}");
     assert_eq!((&report["in_change"]["change"], &report["in_change"]["whole"]), (&json!(change), &json!(false)), "{report}");
@@ -350,7 +350,7 @@ fn each_command_names_what_gets_on() {
     let page = made.stand.asked(|board, token| asked(board, Some(token), &frames::stage(made.file("logo.png").version.as_deref().unwrap(), None))["addr"].as_str().unwrap().to_string());
     let at = head(&made.stand);
     by_another(&made, &page, "x");
-    let own = skep(&["restore", &page, "--at", &at.to_string(), "--board", &made.stand.at, "--dir", &store], &[], None);
+    let own = skep(&["restore", &page, "--at", &at.to_string(), "--as-of", &head(&made.stand).to_string(), "--board", &made.stand.at, "--dir", &store], &[], None);
     assert!(own.code == 0 && !own.err.contains("NOT whole") && !own.out.contains("in_change"), "{own:?}");
 }
 

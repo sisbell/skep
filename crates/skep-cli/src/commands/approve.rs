@@ -97,7 +97,7 @@ pub fn approve(c: &CommandLine) -> Result<(), Stop> {
     let dialer: Arc<dyn Dialer> = Arc::new(mirror_dialer());
     let hand = if auto { Hand::Unattended } else { Hand::Officer };
     let console = Console { board: &board, store: &store, signer: &*signer, principal, hand, dialer };
-    talk(format!("acting as principal {principal}, the registrar's, with key {}", key_named(&key)));
+    talk(format!("acting as principal {principal}, the registrar's, with key {}, on the board {}", key_named(&key), board.dialed()));
     match request {
         Some(request) => {
             let outcome = console::approve(&console, &mut Terminal, request)?;

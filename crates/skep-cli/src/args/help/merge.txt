@@ -31,7 +31,10 @@ Options:
   --into <draft>        a draft's whole text is set to the merged text
   --new                 a new draft, or the one that your landing of this merge
                         stands in
-  --publish             the document's next version, public for good
+  --publish             the document's next version, public for good: it says
+                        first what goes public, and waits for a yes
+  --yes=<digest>        beside --publish: the yes to exactly what was said with
+                        that digest
   beside --publish, an answer for each part that is quoted from elsewhere:
   --window <version>    the words are published in that version
   --leave-out <version or origin>  the words are left out
@@ -57,12 +60,19 @@ What to know:
   and how each reads.
   --publish lands the merged text as the next version, with its record, once
   every gap has a choice: while one is open nothing is published, and it ends 3.
-  It asks for no yes. What it publishes is public for good: anyone who can read
-  the board can read it, and nobody can take it back, so type the line without
-  --publish first. A wrong passage leaves the page by the next version and stays
-  readable at this one. No quoted part is answered for you: the refusal lists
-  those that wait, publishes nothing and ends 3. A passage of a change of a
-  project is published by no answer: --leave-out leaves it out.
+  What it publishes is public for good: anyone who can read the board can read
+  it, and nobody can take it back. A wrong passage leaves the page by the next
+  version and stays readable at this one. So it says first what goes public, on
+  which board and under which account, and waits for your yes to exactly that:
+  the word publish, typed at a terminal, or --yes=<digest>. Off a terminal with
+  no yes it writes nothing, gives the digest and ends 3. Put what it says to the
+  person you act for before you give the yes. Where anything of it is another by
+  then, nothing is published and it is said anew. It is published right behind
+  the version that was named, or not at all: where another one came first, the
+  line that composes on that one is given.
+  No quoted part is answered for you: the refusal lists those that wait,
+  publishes nothing and ends 3. A passage of a change of a project is published
+  by no answer: --leave-out leaves it out.
   --into sets a draft's whole text to the merged text in one write. What the
   draft held is replaced and named, and --undo <draft> puts it back while
   nothing else is written there; after that `skep restore` does. A draft that
@@ -77,10 +87,11 @@ What to know:
   A newer version that was published meanwhile is told.
 
 The same line again:
-  With no landing it composes anew. Where the newest version holds the merged
-  text already, --publish writes nothing, says so and ends 0, so no second one
-  like it is made; and so does an --undo that was made already. --into and --new
-  find the draft that carries this merge.
+  With no landing it composes anew, and says that nothing was merged. A merge
+  that is public already --publish finds, with a yes and without: it names the
+  version, writes the record where that is lacking and ends 0, so no second one
+  like it is made. An --undo that was made already writes nothing and ends 0 too.
+  --into and --new find the draft that carries this merge.
 
 @quiet
 

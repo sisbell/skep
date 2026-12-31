@@ -28,9 +28,11 @@
 //! command composes the merge under the rules — every read at one board
 //! position, the report's `as_of` — and prints the `Merged` report as one
 //! JSON document on stdout, exit 0, each gap that nobody settled told on
-//! stderr and under `unsettled` (**The gaps**). With `--publish` it lands
+//! stderr and under `unsettled` (**The gaps**). A run with no landing says that nothing was
+//! merged, and gives the line that lands the merge (`next`). With `--publish` it lands
 //! the merge as the document's next version with its record, once no gap of
-//! it is open — every window part of the
+//! it is open and a yes was given to the statement of what that makes public
+//! (`publishing`; CLIENT-2978) — every window part of the
 //! merged text answered by name first (`--window`, `--leave-out`,
 //! `--keep-private`), this command answering none for the person: with a
 //! part unanswered it publishes nothing and refuses, exit 3, every part and
@@ -43,11 +45,10 @@
 //! machine's store and the session's token among what is looked for: a match,
 //! or a thing that could not be judged, ends the command with 3 and publishes
 //! nothing (`stopped_at_secrets`) —
-//! and where the head already holds the merged list and the daughter a claim
-//! of the merger's own already names, as at a run made again with no
-//! `--head` after the version landed, it publishes nothing, says so, and
-//! ends 0, the report's `outcome` `unchanged`, no second version identical
-//! to the head minted; a
+//! and where the merge is public already, by a run whose answer was lost say, it is found,
+//! named and recorded, and where the head already holds the merged list it says so; either
+//! publishes nothing and ends 0, the report's `outcome` `unchanged`, no second version
+//! identical to the head minted; a
 //! stop after the composition at `--publish` says the run that finds a
 //! version the shot may have landed, `--head` naming the head this merge was
 //! composed on; with `--into` it sets a draft's whole text to the merged list
@@ -169,6 +170,9 @@
 //! draft carrying no marker naming `--undo`, which takes back a landing in
 //! a draft with no recorded base, a draft that never carries one.
 //!
+//! Which board, and as whom (`settled`): in a project's folder that project's board and that
+//! folder's person, unless the line names another, and each is said.
+//!
 //! The session is the command's own: the selected signing key (the file
 //! `--key` or `SKEP_KEY` names, else the store's), a content-scoped signed
 //! session opened as `skep session` opens its, and closed on every exit —
@@ -191,11 +195,12 @@
 //! `--into` that draft in place of `--new`, and at a fresh one `--new`,
 //! which names the draft the landing stands in.
 //!
-//! **A daughter is reported, never retried (decision 17).** Where the head
-//! moved under a shot that names no daughter — a `--draft` or a `--fork`
-//! side's — the shot lands as the head's daughter, the report says so under
-//! `landed.daughter`, and the command runs nothing again. The daughter holds
-//! this merge's result, so the talk names the run that merges it with the
+//! **A merge stands right behind the head it was composed on, or nowhere** (CLIENT-2504).
+//! The shot asks the board for that. Where another version landed first, or the line names
+//! an older `--head`, nothing is published, and the line that composes on the newer version
+//! is given (`publishing`). An earlier build published such a merge beside the head: a
+//! daughter that holds this merge's result. Where one is found it is reported under
+//! `landed.daughter`, and the talk names the run that merges it with the
 //! new head (C-46's re-apply): `--alternative` that daughter in place of
 //! this run's side, `--retries` one higher and no `--head`, any choice given
 //! by that run's own report — it asks only where the new head's changes
@@ -257,6 +262,10 @@
 //! landing names, no take-back of theirs replacing it, whatever that draft
 //! holds now.
 //!
+//! Where a yes is owed the report has the `statement` too, its `digest`, the `board`, the
+//! `account` and the `principal`, what the version `supersedes`, and an `outcome`, `refused`
+//! or `restated`; and one that published has `outcome` `done`, the `board` and the `digest`.
+//!
 //! `--json` is every command's flag and changes nothing here:
 //! the report is JSON always.
 
@@ -265,9 +274,8 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 use skep_address::Address;
 use skep_client::address::parse_address;
-use skep_client::board::{Board, MergeMarker, Scope, Token};
-use skep_client::ceremony::handshake::{handshake, Session, Site};
-use skep_client::dial::plaintext_non_loopback_warning;
+use skep_client::board::{Board, MergeMarker, Token};
+use skep_client::ceremony::handshake::Session;
 use skep_client::halt::Halt;
 use skep_client::leak_gate::{checked_json, OwnSecrets, Said};
 use skep_client::merge::gate::{self, Came, Open};
@@ -283,20 +291,23 @@ use skep_client::merge::{
 use skep_client::publication::OriginAnswer;
 use skep_client::sheet::render_inert;
 use skep_client::sign::Signer;
-use skep_client::store::{KeySelector, KeyStore, Purpose};
 
-use super::{board_of, closed, data_verbatim, has_terminal, journal_published, key_named, principal_or_bound, refused, refused_under, say_checked, select_key, store_of, talk, Step, Stop};
+use super::settled::{Acting, SignedIn};
+use super::{closed, data_verbatim, has_terminal, journal_published, refused, refused_under, say_checked, talk, Step, Stop};
 use crate::args::{CommandLine, Usage};
 
 mod gaps;
+mod publishing;
 
 use gaps::{Given, Telling, Typed};
+use publishing::Publication;
 
 /// How the merge lands, where a landing flag is given.
 enum Land {
     /// `--publish`: one shot from the head, the record beside it, under
-    /// the caller's answers at the merged text's window parts.
-    Publish(Box<Answers>),
+    /// the caller's answers at the merged text's window parts, once a yes was given to the
+    /// statement of it (`publishing`): the digest that the line gives as one, where it does.
+    Publish(Box<Answers>, Option<String>),
     /// `--into ⟨draft⟩`: the merged list set as this draft's whole
     /// arrangement in one write, typed against the composition's position.
     Into(Address),
@@ -312,9 +323,17 @@ impl Land {
     /// Returns the step a refusal of this landing answers.
     fn step(&self) -> Step {
         match self {
-            Land::Publish(_) => Step::Publish,
+            Land::Publish(..) => Step::Publish,
             Land::Into(_) | Land::New => Step::Draft,
         }
+    }
+
+    /// Returns what stands behind the merge's own flags in a line that goes on with this
+    /// landing: a publication's with each answer that was given, and never with a yes.
+    fn rest(&self) -> String {
+        let Land::Publish(answers, _) = self else { return " --new".to_string() };
+        let each = |flag: &str, named: &[Address]| named.iter().map(|at| format!(" {flag} {at}")).collect::<String>();
+        format!(" --publish{}{}{}", each("--window", &answers.window), each("--leave-out", &answers.leave_out), each("--keep-private", &answers.keep_private))
     }
 }
 
@@ -354,35 +373,32 @@ enum Act {
     Withdraw(Address),
 }
 
+/// How one pass over the line went.
+enum Went {
+    /// The line is done.
+    Done,
+    /// What a person said yes to has changed since: the merge is to be composed again, and
+    /// what it would publish now is to be said and asked anew.
+    Again,
+}
+
 pub fn merge(c: &CommandLine) -> Result<(), Stop> {
-    let board = board_of(c)?;
-    let store = store_of(c)?;
-    let given = c.principal()?;
-    let key_file = c.key_file()?;
     // Who the merger is, read off the std streams and nothing else: a person
     // at a terminal, an agent anywhere else (the module's doc).
     let by = if has_terminal() { ResolvedBy::Person } else { ResolvedBy::Agent };
     let asked = Asked::of(c, &by)?;
-    // The plaintext non-loopback warning, ahead of everything a signed
-    // session needs (AUTH-4.53; §9 item 23: a warning, never a refusal).
-    if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
-        talk(w);
-    }
-    let principal = principal_or_bound(given, &store, &board)?;
-    let key = select_key(key_file.as_deref(), &store, &board, principal, Purpose::Sign)?;
-    let signer = store.signer(&KeySelector::Path(&key.path))?;
-    // Content scope, as `skep session` opens its (RES-63): the shot, the
-    // draft landing, the take-backs and the record are content writes under
-    // this session, and the shot is signed by this key.
-    let session = handshake(&board, Scope::Content, &*signer, principal, Site::Session)?;
-    talk(format!(
-        "merging as principal {principal} at account {} with key {}",
-        session.account(),
-        key_named(&key)
-    ));
-    let own = store.own_secrets();
-    let typed = Typed::of(c, &board, principal, &asked.kind);
-    let outcome = run(&board, &session, &*signer, &own, &asked, &typed, &by);
+    let acting = Acting::of(c)?;
+    let SignedIn { session, signer, principal, known, .. } = acting.signs_in(c, "merging")?;
+    let own = acting.store.own_secrets();
+    let typed = Typed::of(c, known, &asked.kind);
+    let mut again = false;
+    let outcome = loop {
+        match run(&acting.board, &session, &*signer, &own, &asked, &typed, &by, principal, again) {
+            Ok(Went::Again) => again = true,
+            Ok(Went::Done) => break Ok(()),
+            Err(stop) => break Err(stop),
+        }
+    };
     // The session is closed on every exit (`skep session` alone leaves its
     // open, on purpose).
     closed(session, outcome)
@@ -399,6 +415,7 @@ pub fn merge(c: &CommandLine) -> Result<(), Stop> {
 /// library refusal ([`refused`]) from the read of the head, the composition,
 /// the landing, the undo or the withdrawal; and the halt a write stdout
 /// refuses comes to.
+#[allow(clippy::too_many_arguments)]
 fn run(
     board: &Board,
     session: &Session<'_>,
@@ -407,7 +424,9 @@ fn run(
     asked: &Asked,
     typed: &Typed,
     by: &ResolvedBy,
-) -> Result<(), Stop> {
+    principal: u64,
+    again: bool,
+) -> Result<Went, Stop> {
     let token = session.token();
     let merger = Merger::new(token, session.account(), signer, own);
     let Act::Merge { doc, side, base, head: named_head, options, given, as_of, landing } = &asked.act else {
@@ -419,7 +438,8 @@ fn run(
                     Err(done @ Refusal::NothingToUndo { why: NoUndo::TakenBack, .. }) => {
                         talk(done.to_string());
                         let unchanged = json!({"act": "undo", "draft": draft.to_string(), "outcome": "unchanged"});
-                        return Ok(data_verbatim(unchanged.to_string().as_bytes())?);
+                        data_verbatim(unchanged.to_string().as_bytes())?;
+                        return Ok(Went::Done);
                     }
                     undone => undone.map_err(|r| refused_taking_out(draft, r, Step::Undo))?,
                 };
@@ -450,7 +470,7 @@ fn run(
             Act::Merge { .. } => unreachable!("the composition is matched above"),
         };
         data_verbatim(report.to_string().as_bytes())?;
-        return Ok(());
+        return Ok(Went::Done);
     };
     let head = match named_head {
         Some(h) => h.clone(),
@@ -469,7 +489,7 @@ fn run(
     ));
     // Nothing of a change goes out by a merge, and that is told
     // before anything is composed or asked (CHANGE-SETS-1363).
-    if let Some(Land::Publish(_)) = landing {
+    if let Some(Land::Publish(..)) = landing {
         side_of_no_change(board, merger, doc, side).map_err(|r| refused(r, Step::Publish))?;
     }
     // Nor does a merge go into a change, which is told before it too.
@@ -499,12 +519,13 @@ fn run(
     let merged = if choices.is_empty() { composed.clone() } else { composed.answered(choices).map_err(|r| refused(r, Step::Compose))? };
     // So is a passage of one that the merge would bring in, ahead of each place it has to
     // ask about.
-    if let Some(Land::Publish(answers)) = landing {
+    if let Some(Land::Publish(answers, _)) = landing {
         publishes_no_change(board, &merged, merger, answers).map_err(|r| of_a_change(r, answers))?;
     }
     say_composed(&merged);
-    if let Some(line) = for_good(landing.as_ref()) {
-        talk(line);
+    // A run that publishes says it in its statement.
+    if landing.is_none() {
+        talk(for_good("this run publishes nothing; what `--publish` publishes"));
     }
     // A published `--journal` said before any landing flag is acted on: the
     // landing's own check refuses it below, and a landing found standing
@@ -520,8 +541,16 @@ fn run(
     if let Some(landing) = landing {
         // An answer goes by the report it was read from, and a publication takes none
         // that leaves a gap open (CHANGE-SETS-1070, CHANGE-SETS-1136).
-        let publishes = matches!(landing, Land::Publish(_));
+        let publishes = matches!(landing, Land::Publish(..));
         let faced = |r| refused(r, Step::Compose);
+        // Ahead of the gaps too: on a version that holds a fork's merge already, the same
+        // fork can meet a line that the merge itself changed.
+        if let Land::Publish(answers, _) = landing {
+            if let Some((merged, landed)) = publishing::of_a_fork(board, merger, asked.journal.as_ref(), answers, &composed).map_err(|r| refused(r, Step::Publish))? {
+                publishing::tells_what_stands(&merged, &landed)?;
+                return Ok(Went::Done);
+            }
+        }
         // A head that the line names may be past: the newest one is asked for where a
         // choice goes by a report, and where the publication would be told of a gap.
         let newest = match &named_head {
@@ -543,16 +572,13 @@ fn run(
         let ignored = !merged.composed.ignored.is_empty();
         if unread.is_some() || (publishes && (!open.is_empty() || moved || ignored)) {
             // Where this merge is public already, by a run whose answer nobody has, that
-            // is what is told, and its record is written. One that had no gap to ask and
-            // that the head holds is left to the landing, which says so of every merge.
+            // is what is told, and its record is written.
             let public = if publishes { found_public(board, token, asked, session.account(), &composed)? } else { None };
-            let asked_nothing = |public: &Public| public.member == head && public.came.merged.record.gaps.iter().all(|gap| gap.resolved_by == Some(ResolvedBy::Rule));
             match public {
-                Some(public) if unread.is_none() && asked_nothing(&public) => {}
-                Some(public) => {
-                    let report = public_already(board, merger, asked, public, given, by)?;
+                Some(found) => {
+                    let report = public_already(board, merger, asked, found, &composed, given, by)?;
                     data_verbatim(report.to_string().as_bytes())?;
-                    return Ok(());
+                    return Ok(Went::Done);
                 }
                 // The board refuses a claim on a version that was merged on an older head,
                 // so its gaps are not asked on that head: they are read on the newest.
@@ -561,10 +587,14 @@ fn run(
                         let why = unread.unwrap_or_else(|| format!("a place of this merge is still open, and {head} is no longer the head"));
                         return Err(gaps::stopped(vec![format!("nothing was {}: {why} — the head is {newest} now: run this again with --head {newest}, or with no --head to take the feed's, with no --publish, no --as-of and no --resolve, and read the gaps that run reports", if publishes { "published" } else { "merged into a draft" })]));
                     }
-                    _ => return Err(stopped_at_gaps(&telling, &composed, &merged, unread, moved, publishes, &open, &line)?),
+                    _ => return Err(stopped_at_gaps(&telling, &composed, &merged, unread, moved, &landing.rest(), &open, &line)?),
                 },
             }
         }
+    }
+    if let Some(Land::Publish(answers, yes)) = landing {
+        let publication = Publication { board, merger, principal, asked, answers, yes: yes.as_deref(), rest: landing.as_ref().map(Land::rest).unwrap_or_default(), composed: &composed, merged: &merged, given, by, telling: &telling, typed, line: &line, again };
+        return publication.goes();
     }
     // The draft holding the merger's own earlier landing of the merge, the draft that the
     // landing goes into, and what was settled there.
@@ -575,7 +605,7 @@ fn run(
     let into = match landing {
         Some(Land::Into(into)) => Some(into.clone()),
         Some(Land::New) => earlier.clone(),
-        Some(Land::Publish(_)) | None => None,
+        Some(Land::Publish(..)) | None => None,
     };
     // An earlier landing of this merge can stand in a draft of a change.
     if let (Some(Land::New), Some(into)) = (landing, &into) {
@@ -588,7 +618,8 @@ fn run(
             // A draft that carries this very merge is gone on from as it stands: what its
             // words have settled and every other edit of it stay.
             if stood.is_of(&composed) {
-                return over_the_draft(board, merger, asked, into, &stood, earlier.is_some(), given, &telling, typed, &line, by, report_of(&merged));
+                over_the_draft(board, merger, asked, into, &stood, earlier.is_some(), given, &telling, typed, &line, by, report_of(&merged))?;
+                return Ok(Went::Done);
             }
             // Of one whose side changed since, what was settled at the gaps that are as they
             // were is composed with, under the choices of this line.
@@ -621,74 +652,27 @@ fn run(
         };
         // The fresh landing — no draft named, none of the merger's to land
         // over — whose answer unstaged is a landing found standing.
-        let fresh = into.is_none() && !matches!(landing, Land::Publish(_));
+        let fresh = into.is_none();
         // The way on from a stop that may follow the landing's write, in this
         // command's own flags: the library's face names its own acts (SP-10).
-        // At the shot, the run that finds the version names the head this
-        // merge was composed on, since the feed's head is then the version
-        // itself, which holds the merge.
-        let way_on = match (landing, &into) {
-            (Land::Publish(_), _) => format!(
-                "where this merge was published before the stop, run this again with --head {}: it finds the version and writes its record, publishing nothing twice",
-                merged.inputs.head
-            ),
-            (_, Some(draft)) => format!(
+        let way_on = match &into {
+            Some(draft) => format!(
                 "where the stop came after the landing's write, the merge stands in {draft} with its record unwritten: run this again with --into {draft}{}, which lands the merged list there again and writes its record, replacing any edit made in {draft} since",
                 // A `--new` that found the merger's earlier draft names it
                 // in `--new`'s place: the grammar refuses the two together.
                 if matches!(landing, Land::New) { " in place of --new" } else { "" }
             ),
-            (_, None) => "where the stop came after the landing's write, the merge stands in a fresh draft of yours with its record unwritten: run this again with --new, which names that draft (landing_begun), then with --into that draft in place of --new, which lands the merged list there again and writes its record".to_string(),
+            None => "where the stop came after the landing's write, the merge stands in a fresh draft of yours with its record unwritten: run this again with --new, which names that draft (landing_begun), then with --into that draft in place of --new, which lands the merged list there again and writes its record".to_string(),
         };
-        let answers = match landing {
-            Land::Publish(answers) => (**answers).clone(),
-            Land::Into(_) | Land::New => Answers::default(),
-        };
-        let landing = match landing {
-            Land::Publish(answers) => Landing::Shot { merger, draft: None, answers: (**answers).clone(), journal },
-            Land::Into(_) | Land::New => Landing::Draft { merger, into, journal },
-        };
-        let landed = match land(board, &merged, landing) {
-            // Every word of the merge is public already: there is nothing to do.
-            Err(Refusal::HeadHolds { head }) => {
-                talk(head_holds(&head, !given.is_empty()));
-                report["landed"] = Value::Null;
-                report["outcome"] = json!("unchanged");
-                return Ok(data_verbatim(report.to_string().as_bytes())?);
-            }
-            landed => landed,
-        };
-        let landed = landed.map_err(|r| {
+        let landed = land(board, &merged, Landing::Draft { merger, into, journal }).map_err(|r| {
             if matches!(r, Refusal::Halt(_) | Refusal::SessionEnded(_)) {
                 talk(&way_on);
             }
-            match r {
-                // The command's own refusal, in its words: the board was
-                // never asked, and the parts' words are this command's to
-                // say (SP-10).
-                Refusal::WindowPartsOwed { parts, misfits, given } => {
-                    Stop::Ended { said: owed_block(&merged, &parts, &misfits, &given), code: 3 }
-                }
-                // A side of this merge brings a gap of its own.
-                Refusal::UnsettledGaps { brought, .. } if !brought.is_empty() => match stopped_at_a_side(&telling, &merged, &brought, typed) {
-                    Ok(stop) | Err(stop) => stop,
-                },
-                Refusal::UnsettledGaps { .. } => match stopped_at_gaps(&telling, &composed, &merged, None, false, true, &open, &line) {
-                    Ok(stop) | Err(stop) => stop,
-                },
-                Refusal::OfAChange(_) => of_a_change(r, &answers),
-                other => refused_landing(other, step, !given.is_empty()),
-            }
+            refused_landing(r, step, !given.is_empty())
         })?;
         // A landing made before this run's composition, found and not made:
-        // at a fresh draft landing one answered unstaged, at the shot a
-        // member minted at or before the position the merge was composed at.
-        let found = match &landed {
-            Landed::Draft { staged, .. } => fresh && !staged,
-            Landed::Member { position, .. } | Landed::AsDaughter { position, .. } => {
-                *position <= merged.as_of
-            }
-        };
+        // one answered unstaged, where no draft was named.
+        let found = matches!(&landed, Landed::Draft { staged, .. } if fresh && !staged);
         say_landed(&merged, &landed, found, stretches.as_deref());
         if let Landed::Draft { into, .. } = &landed {
             gaps::say_aside(into, merged.as_of, stretches.as_deref().unwrap_or_default(), &aside, typed);
@@ -710,7 +694,7 @@ fn run(
             report["landed"] = landed;
             tell_the_draft(&stood.came, into, stood.as_of, &telling, &line, &mut report)?;
             data_verbatim(report.to_string().as_bytes())?;
-            return Ok(());
+            return Ok(Went::Done);
         }
     }
     // A private side can bring an open gap of another merge, which this one does not see.
@@ -733,8 +717,21 @@ fn run(
         gaps::say_ways(&told, &line, merged.as_of, &rest, told_in.is_some(), told_in.is_none() && is_the_head(&composed, &open));
         report["unsettled"] = gaps::unsettled_value(merged.as_of, &told);
     }
+    // A run that only composed says so, and what lands it (CLIENT-2980).
+    if landing.is_none() {
+        talk("nothing was merged by this: the merge was composed, and it stands nowhere yet");
+        // Words that a choice moves to a place of its own land in a draft alone.
+        let moves = given.iter().any(|one| of_the_gap(one).is_some_and(|gap| one.moves(gap)));
+        if open.is_empty() && !moves {
+            let chosen = if given.is_empty() { String::new() } else { format!(" --as-of {}{}", merged.as_of, typed.choices()) };
+            let publish = line(&format!(" --publish{chosen}"));
+            talk(format!("to publish it as the next version of {doc}, type this: it says first what goes public, and waits for your yes to that\n  {publish}"));
+            talk(format!("to have it in a private draft of yours first, to read it there and to go on with it:\n  {}", line(&format!(" --new{chosen}"))));
+            report["next"] = json!({"command": publish, "same": false});
+        }
+    }
     data_verbatim(report.to_string().as_bytes())?;
-    Ok(())
+    Ok(Went::Done)
 }
 
 /// Tells the gaps `open` of `merged`, `composed` with the choices of this line, in the
@@ -755,13 +752,15 @@ fn tell_open(telling: &Telling<'_>, composed: &Merged, merged: &Merged, open: &[
 }
 
 /// Returns the stop of a landing that takes no answer or would leave a gap open: nothing
-/// was sent, why, every open gap, and the lines that go on from there.
+/// was sent, why, every open gap, and the lines that go on from there, each with `rest`
+/// behind the merge's own flags.
 ///
 /// # Errors
 ///
 /// [`tell_open`]'s.
 #[allow(clippy::too_many_arguments)]
-fn stopped_at_gaps(telling: &Telling<'_>, composed: &Merged, merged: &Merged, unread: Option<String>, moved: bool, publishes: bool, open: &[usize], line: &dyn Fn(&str) -> String) -> Result<Stop, Stop> {
+fn stopped_at_gaps(telling: &Telling<'_>, composed: &Merged, merged: &Merged, unread: Option<String>, moved: bool, rest: &str, open: &[usize], line: &dyn Fn(&str) -> String) -> Result<Stop, Stop> {
+    let publishes = rest.starts_with(" --publish");
     let mut said = Vec::new();
     let nothing = if publishes { "nothing was published" } else { "nothing was merged into a draft" };
     if let Some(why) = &unread {
@@ -780,7 +779,6 @@ fn stopped_at_gaps(telling: &Telling<'_>, composed: &Merged, merged: &Merged, un
     }
     let told = tell_open(telling, composed, merged, &open, None)?;
     gaps::say(&told, "nobody has settled it, and nothing is published with a place left open");
-    let rest = if publishes { " --publish" } else { " --new" };
     gaps::say_ways(&told, line, composed.as_of, rest, false, is_the_head(composed, &open));
     if said.is_empty() {
         said.push(format!("{nothing}: {} place{} still open", told.len(), if told.len() == 1 { " is" } else { "s are" }));
@@ -871,7 +869,7 @@ fn unsure(unsure: gate::Unsure) -> Stop {
 fn earlier_landing(board: &Board, token: &Token, asked: &Asked, landing: &Land, merged: &Merged, account: &str) -> Result<Option<Address>, Stop> {
     let faced = |r| refused(r, landing.step());
     Ok(match landing {
-        Land::Publish(_) => None,
+        Land::Publish(..) => None,
         Land::Into(into) => standing_landing(board, Some(token), &asked.kind, into, account)
             .map_err(faced)?
             .filter(|record| record.key() != merged.key && record.key().stateless() == merged.key.stateless())
@@ -1003,37 +1001,60 @@ struct Public {
     came: Came,
 }
 
+/// What is found of a merge that is public already.
+enum Found {
+    /// The version, with the merge that it holds.
+    Whole(Box<Public>),
+    /// The version, where the board no longer holds the past states that the merge was made
+    /// of: nobody can write its record any more.
+    Alone { member: Address, why: String },
+}
+
 /// Returns the version of the merger's own that holds the merge `composed` composes, `None`
-/// where none does.
+/// where none does: by what the board says of its side, which is a claim of the merger's
+/// on a version, or the rows of a draft that nothing was changed in since. Of a fork it
+/// says nothing.
 ///
 /// # Errors
 ///
-/// The reads', as this command says them.
-fn found_public(board: &Board, token: &Token, asked: &Asked, account: &str, composed: &Merged) -> Result<Option<Public>, Stop> {
-    let token = Some(token);
-    let Some(side) = composed.inputs.sides.first() else { return Ok(None) };
+/// The reads', as this command says them: one that got no answer is none that found nothing.
+fn found_public(board: &Board, token: &Token, asked: &Asked, account: &str, composed: &Merged) -> Result<Option<Found>, Stop> {
     let doc = &composed.inputs.doc;
+    let Some(side) = composed.inputs.sides.first() else { return Ok(None) };
     let member = match side {
-        Side::Member(daughter) => gate::superseded_by(board, token, account, daughter),
-        Side::Draft { at, .. } => gate::went_in(board, token, doc, at),
+        Side::Member(daughter) => gate::superseded_by(board, Some(token), account, daughter),
+        Side::Draft { at, .. } => gate::went_in(board, Some(token), doc, at),
         Side::Fork(_) => Ok(None),
     };
     let Some(member) = member.map_err(unsure)? else { return Ok(None) };
-    let found = gate::of_version(board, token, account, &asked.kind, doc, side, &member).map_err(unsure)?;
-    Ok(found.map(|(came, at)| Public { member, at, came }))
+    match gate::of_version(board, Some(token), account, &asked.kind, doc, side, &member) {
+        Ok(found) => Ok(found.map(|(came, at)| Found::Whole(Box::new(Public { member, at, came })))),
+        Err(gate::Unsure::Lost(why)) => Ok(Some(Found::Alone { member, why })),
+        Err(other) => Err(unsure(other)),
+    }
 }
 
-/// Returns the report of a merge that `public` holds already, where the answer to the run
-/// that published it was lost: the version, and the merge's record, found or written now
-/// from what the version holds.
+/// Returns the report of a merge, `composed`, that a version holds already, where the answer
+/// to the run that published it was lost: the version, and the merge's record, found or
+/// written now from what the version holds. Where the board no longer holds what that is
+/// made of, the version alone is told, and that it has no record from this run.
 ///
 /// # Errors
 ///
 /// The reads' and the record's, as this command says them.
-fn public_already(board: &Board, merger: Merger<'_>, asked: &Asked, public: Public, given: &[Given], by: &ResolvedBy) -> Result<Value, Stop> {
+fn public_already(board: &Board, merger: Merger<'_>, asked: &Asked, found: Found, composed: &Merged, given: &[Given], by: &ResolvedBy) -> Result<Value, Stop> {
     let faced = |r| refused(r, Step::Publish);
     let token = Some(merger.token);
-    let Public { member, at, came } = public;
+    let Public { member, at, came } = match found {
+        Found::Whole(public) => *public,
+        Found::Alone { member, why } => {
+            talk(format!("{member} already holds this merge: it was published before this run, and nothing was published now. Whether the merge has its record was not told, and none was written: {why}"));
+            let mut report = report_of(composed);
+            report["landed"] = json!({"member": member.to_string(), "record": null});
+            report["outcome"] = json!("unchanged");
+            return Ok(report);
+        }
+    };
     let gaps = came.merged.record.gaps.clone();
     let answers = given.iter().filter_map(|one| gaps.iter().find(|gap| gap.id == one.gap()).map(|gap| (gap.id, one.answer(gap)))).collect();
     let (merged, not_held) = came.as_published(board, token, &answers, by, &ResolvedBy::Unknown).map_err(faced)?;
@@ -1046,6 +1067,7 @@ fn public_already(board: &Board, merger: Merger<'_>, asked: &Asked, public: Publ
     let mut report = report_of(&merged);
     report["landed"] = landed_value(&merged, &landed, None);
     report["not_taken"] = not_held.iter().map(|gap| gap.0).collect();
+    report["outcome"] = json!("unchanged");
     Ok(report)
 }
 
@@ -1148,7 +1170,7 @@ impl Asked {
         };
         let landing = match c.value("--into") {
             Some(into) => Some(Land::Into(address("--into", into)?)),
-            None if c.switch("--publish") => Some(Land::Publish(Box::new(answers))),
+            None if c.switch("--publish") => Some(Land::Publish(Box::new(answers), c.value("--yes").map(str::to_string))),
             None if c.switch("--new") => Some(Land::New),
             None => None,
         };
@@ -1588,20 +1610,13 @@ fn say_composed(merged: &Merged) {
     }
 }
 
-/// Returns what is said of a merge that this run publishes, ahead of its first public
-/// write, and of one that a run with `--publish` would: that it is for good, who can
-/// read it, and what is left to do afterwards (PUB-2890, PUB-1736, PUB-2886). A landing
-/// in a draft is told nothing of it, since a draft is private.
-fn for_good(landing: Option<&Land>) -> Option<String> {
-    let what = match landing {
-        Some(Land::Publish(_)) => "what this run publishes",
-        None => "this run publishes nothing; what `--publish` publishes",
-        Some(Land::Into(_) | Land::New) => return None,
-    };
-    Some(format!(
+/// Says of `what`, which goes public by a merge that is published, that it is for good, who
+/// can read it, and what is left to do afterwards (PUB-2890, PUB-1736, PUB-2886).
+fn for_good(what: &str) -> String {
+    format!(
         "{what} is public for good: anyone who can read this board can read it, with an account there or with none, this version and each later one, and skep has no act that takes it back, not for you nor for whoever runs the board. \
          A wrong passage leaves the page by the next version without it, for which you need a key of the account, and stays readable at this one"
-    ))
+    )
 }
 
 /// Says what the check for secrets says of the version `at`; and, of one that
@@ -1734,7 +1749,7 @@ fn replaced_line(draft: &Address, as_of: u64, stretches: &[Replaced]) -> String 
     )
 }
 
-/// Returns the way on after a shot that landed as the head's daughter
+/// Returns the way on where an earlier shot landed as the head's daughter
 /// (decision 17; C-46's re-apply).
 ///
 /// Nothing is retried here. The daughter holds this merge's result, so the

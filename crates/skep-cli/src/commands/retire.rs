@@ -8,7 +8,7 @@
 use skep_client::ceremony::retire::{self as retire_walk, RetireOptions};
 use skep_client::dial::plaintext_non_loopback_warning;
 
-use super::{board_of, data, principal_or_bound, require_no_key_file, require_terminal, store_of, talk, Door, Stop};
+use super::{board_of, data, on_the_board, principal_or_bound, require_no_key_file, require_terminal, store_of, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -23,6 +23,7 @@ pub fn retire(c: &CommandLine) -> Result<(), Stop> {
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
         talk(w);
     }
+    talk(on_the_board(&board));
     let retired = retire_walk::retire(&board, &store, &mut Terminal, &RetireOptions { principal, fingerprint_prefix })?;
     data(format!("retired {} at {}", retired.fingerprint, retired.account))?;
     Ok(())

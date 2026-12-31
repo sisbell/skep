@@ -29,6 +29,12 @@
 //! already. [`Ledger::fold`] is the fold's own walk over a doc 1's records,
 //! pure, so a test pins it with no board.
 //!
+//! **A share that waits for a yes** is made in two steps. [`may_open`] asks all that would
+//! refuse it and gives the key's state, which the caller's statement names; [`digest`] is
+//! what the yes names that statement by; and [`share_over`] writes the share over that very
+//! state or not at all (PUB-3030), and reads the key once more behind the write, since of
+//! two shares over one state the board honours one (PUB-3032).
+//!
 //! **The signature.** Every record this module writes is homed in the
 //! issuer's published doc 1 and carries its entry signature over `H.1`'s
 //! pair, read before the write (`Board::board_head`; SP-14): a board no one
@@ -105,6 +111,7 @@ use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, ListFa
 use crate::halt::Halt;
 use crate::sign::{sig_hex, Signer};
 use crate::unsealed::{self, no_share_of_a_change, NoShare, NotShared};
+use crate::yes::{Digest, SHARES};
 
 pub use crate::board::frames::{T_GRANT, T_REPLACES};
 
@@ -264,6 +271,10 @@ pub enum Refusal {
     ///
     /// It is boxed: the grant is the family's one large member.
     AlreadyShared(Box<Grant>),
+    /// The key's state is another than the one that the share was to be written over: it
+    /// was shared, or a share of it was taken back, meanwhile. Nothing was written
+    /// ([`share_over`]; PUB-3030).
+    Moved,
     /// The prefix is neither a document nor an account (PUB-5.10).
     NotAPrefix(Address),
     /// A privash over an account prefix, which is not available in v1.
@@ -336,6 +347,7 @@ impl fmt::Display for Refusal {
             // reader to name.
             Refusal::AlreadyShared(g) if g.grantee == Grantee::Privashed => write!(f, "{} is open already to every account on this board: the grant at {} opened it, and a second one would open nothing more; nothing was written — to withdraw it, revoke that grant", g.prefix, g.at),
             Refusal::AlreadyShared(g) => write!(f, "{} is already shared with {}: the grant at {} stands, and a second record would open nothing; nothing was written — to withdraw the share, revoke that grant", g.prefix, g.grantee.text(), g.at),
+            Refusal::Moved => f.write_str("this was shared, or a share of it was taken back, since it was said what the share would do; nothing was written"),
             // PUB-5.10.
             Refusal::NotAPrefix(a) => write!(f, "{a} is neither a document nor an account: a share covers one document, or one account with every document you own under it"),
             // PUB-5.108.
@@ -881,32 +893,9 @@ pub fn may_be_shared(board: &Board, token: &Token, document: &Address) -> Result
 /// whose read-back finds no grant standing with the `replaces` it sent among
 /// them.
 pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Address) -> Result<Grant, Refusal> {
-    let account = address_of(issuer.account)?;
-    if grantee.level() != Level::Account {
-        return Err(Refusal::NoSuchAccount(grantee.clone()));
-    }
-    if *grantee == account {
-        return Err(Refusal::ToYourself(grantee.clone()));
-    }
-    match board.effective_owner(&grantee.to_string())? {
-        Some(owner) if owner.prefix == grantee.to_string() => {}
-        _ => return Err(Refusal::NoSuchAccount(grantee.clone())),
-    }
-    match prefix.level() {
-        Level::Document => {
-            let meta = metadata(board, issuer.token, prefix)?;
-            if meta.owner != account.to_string() {
-                return Err(Refusal::NotOwner { prefix: prefix.clone(), owner: parse_address(&meta.owner) });
-            }
-        }
-        Level::Account => {
-            if *prefix != account {
-                return Err(Refusal::NotOwner { prefix: prefix.clone(), owner: None });
-            }
-        }
-        Level::Node | Level::Element => return Err(Refusal::NotAPrefix(prefix.clone())),
-    }
-    grant(board, issuer, &account, prefix, Grantee::Account(grantee.clone()))
+    let grantee = Grantee::Account(grantee.clone());
+    let over = may_open(board, issuer, prefix, &grantee)?;
+    grant(board, issuer, prefix, &grantee, &over)
 }
 
 /// Privashes `document` (PUB-5.108).
@@ -930,7 +919,68 @@ pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Add
 /// halt as [`Refusal::Halt`], a record of the issuer's that does not read or
 /// whose read is refused, nothing sent past it, among them.
 pub fn privash(board: &Board, issuer: &Issuer<'_>, document: &Address) -> Result<Grant, Refusal> {
+    let over = may_open(board, issuer, document, &Grantee::Privashed)?;
+    grant(board, issuer, document, &Grantee::Privashed, &over)
+}
+
+/// Asks everything that would refuse a share of `prefix` with `grantee`, or a privash of
+/// it, and returns the state of its key: what the share would follow (PUB-3025).
+///
+/// Whoever says what a share opens, and waits for a yes to it, asks this first, and hands
+/// the state on to [`share_over`]. Nothing is written.
+///
+/// # Errors
+///
+/// [`share`]'s, or at [`Grantee::Privashed`] [`privash`]'s, that are met before the write.
+pub fn may_open(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Grantee) -> Result<KeyState, Refusal> {
     let account = address_of(issuer.account)?;
+    match grantee {
+        Grantee::Account(reader) => opens_to_one(board, issuer, &account, prefix, reader)?,
+        Grantee::Privashed => opens_to_all(board, issuer, &account, prefix)?,
+    }
+    let state = key_state(board, Some(issuer.token), issuer.account, prefix, grantee)?;
+    if let KeyState::Live(standing) = state {
+        return Err(Refusal::AlreadyShared(Box::new(standing)));
+    }
+    if prefix.level() == Level::Document {
+        may_be_shared(board, issuer.token, prefix)?;
+    }
+    Ok(state)
+}
+
+/// Refuses a share of `prefix` with the one account `grantee` that would open nothing, or
+/// that is not `account`'s to make.
+fn opens_to_one(board: &Board, issuer: &Issuer<'_>, account: &Address, prefix: &Address, grantee: &Address) -> Result<(), Refusal> {
+    if grantee.level() != Level::Account {
+        return Err(Refusal::NoSuchAccount(grantee.clone()));
+    }
+    if grantee == account {
+        return Err(Refusal::ToYourself(grantee.clone()));
+    }
+    match board.effective_owner(&grantee.to_string())? {
+        Some(owner) if owner.prefix == grantee.to_string() => {}
+        _ => return Err(Refusal::NoSuchAccount(grantee.clone())),
+    }
+    match prefix.level() {
+        Level::Document => {
+            let meta = metadata(board, issuer.token, prefix)?;
+            if meta.owner != account.to_string() {
+                return Err(Refusal::NotOwner { prefix: prefix.clone(), owner: parse_address(&meta.owner) });
+            }
+        }
+        Level::Account => {
+            if prefix != account {
+                return Err(Refusal::NotOwner { prefix: prefix.clone(), owner: None });
+            }
+        }
+        Level::Node | Level::Element => return Err(Refusal::NotAPrefix(prefix.clone())),
+    }
+    Ok(())
+}
+
+/// Refuses a privash of `document` that would open nothing, or that is not `account`'s to
+/// make.
+fn opens_to_all(board: &Board, issuer: &Issuer<'_>, account: &Address, document: &Address) -> Result<(), Refusal> {
     match document.level() {
         Level::Document => {}
         Level::Account => return Err(Refusal::NotADocument(document.clone())),
@@ -943,7 +993,86 @@ pub fn privash(board: &Board, issuer: &Issuer<'_>, document: &Address) -> Result
     if meta.published {
         return Err(Refusal::NotADraft(document.clone()));
     }
-    grant(board, issuer, &account, document, Grantee::Privashed)
+    Ok(())
+}
+
+/// Returns the digest that a yes to a share is given by (SOURCE-CLIENT-1291): of the
+/// board, by its chain and its address; the account that acts; what is opened, and to
+/// whom; the withdrawal that it follows, where `over` is one; and `said`, every line of the
+/// statement.
+///
+/// So the digest of a line from before a withdrawal is another than that of the share
+/// which would follow it, and opens nothing (PUB-1293).
+///
+/// # Errors
+///
+/// The read's of the board's head record.
+pub fn digest(board: &Board, account: &str, prefix: &Address, grantee: &Grantee, over: &KeyState, said: &[String]) -> Result<String, Halt> {
+    let mut digest = Digest::of(SHARES);
+    digest.board(board)?;
+    digest.field(account);
+    digest.field(prefix.to_string());
+    digest.maybe(grantee.account().map(ToString::to_string));
+    digest.maybe(match over {
+        KeyState::Revoked(revocation) => Some(revocation.at.to_string()),
+        KeyState::Empty | KeyState::Live(_) => None,
+    });
+    digest.list(said.iter(), |digest, line| digest.field(line));
+    Ok(digest.end())
+}
+
+/// A share that the board took, and what stands of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shared {
+    /// The record that was written.
+    pub grant: Grant,
+    /// What its key's state was once it was read again.
+    pub stands: Stands,
+}
+
+/// What stands for a key once a share of it was taken (PUB-3032).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stands {
+    /// The share that was written.
+    Own,
+    /// Another one, which the board took first: the one that was written counts for
+    /// nothing.
+    Another(Box<Grant>),
+    /// None: the share was taken back already, by this record, where one is named, or
+    /// counts for nothing.
+    None {
+        /// The withdrawal that is the key's newest record.
+        by: Option<Address>,
+    },
+    /// The read failed, so it is not known.
+    NotKnown(Halt),
+}
+
+/// Shares `prefix` with `grantee`, or privashes it, over the state `over` of its key: the
+/// one that a statement of the share was said over ([`may_open`]; PUB-3030).
+///
+/// Everything that would refuse it is asked again first. Where the key's state is another
+/// by then nothing is written: the yes was given to a share that follows that state and no
+/// other. The record names that state in its signed bytes, so one that lands after a later
+/// move counts for nothing. Once the board has taken it, the key is read again, and what
+/// stands is answered (PUB-3032).
+///
+/// # Errors
+///
+/// [`may_open`]'s; [`Refusal::Moved`]; the write's, as [`share`]'s.
+pub fn share_over(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Grantee, over: &KeyState) -> Result<Shared, Refusal> {
+    if may_open(board, issuer, prefix, grantee)? != *over {
+        return Err(Refusal::Moved);
+    }
+    let grant = grant(board, issuer, prefix, grantee, over)?;
+    let stands = match key_state(board, Some(issuer.token), issuer.account, prefix, grantee) {
+        Ok(KeyState::Live(standing)) if standing.at == grant.at => Stands::Own,
+        Ok(KeyState::Live(standing)) => Stands::Another(Box::new(standing)),
+        Ok(KeyState::Revoked(revocation)) => Stands::None { by: Some(revocation.at) },
+        Ok(KeyState::Empty) => Stands::None { by: None },
+        Err(halt) => Stands::NotKnown(halt),
+    };
+    Ok(Shared { grant, stands })
 }
 
 /// Revokes the grant at `grant` (PUB-5.13, PUB-5.14).
@@ -994,33 +1123,30 @@ pub fn revoke(board: &Board, issuer: &Issuer<'_>, grant: &Address) -> Result<Rev
     }
 }
 
-/// Makes the one grant write.
+/// Makes the one grant write, over the state `over` of its key.
 ///
-/// It reads the key's state, sends the frame with its `replaces` and its
+/// It sends the frame with its `replaces` and its
 /// attest through `send_link` — once more, signed, where a claim landed
 /// past the head's read — and reads the answer, or, after a lost
 /// acknowledgement, the read-back.
 ///
 /// # Errors
 ///
-/// [`Refusal::AlreadyShared`] where a live grant stands for the key, before
-/// anything is written; [`may_be_shared`]'s of a document; a claimed board
+/// A claimed board
 /// serving no head record, faced, with nothing sent, before the frame or before its signed re-send; the
 /// write's refusal as `refused_write` dispatches it; a lost acknowledgement
 /// whose read-back finds no grant standing with the `replaces` it sent, and
 /// the death signal, each faced; every halt of the reads and of the write
 /// as [`Refusal::Halt`].
-fn grant(board: &Board, issuer: &Issuer<'_>, account: &Address, prefix: &Address, grantee: Grantee) -> Result<Grant, Refusal> {
-    let replaces = match ledger(board, Some(issuer.token), issuer.account)?.key_state(prefix, &grantee) {
-        KeyState::Live(g) => return Err(Refusal::AlreadyShared(Box::new(g))),
-        KeyState::Revoked(r) => Some(r.at),
+fn grant(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Grantee, over: &KeyState) -> Result<Grant, Refusal> {
+    let account = &address_of(issuer.account)?;
+    let replaces = match over {
+        KeyState::Live(standing) => return Err(Refusal::AlreadyShared(Box::new(standing.clone()))),
+        KeyState::Revoked(revocation) => Some(revocation.at.clone()),
         KeyState::Empty => None,
     };
-    if prefix.level() == Level::Document {
-        may_be_shared(board, issuer.token, prefix)?;
-    }
     let home = home_of(account);
-    let (frame, body) = grant_frame(&home, prefix, &grantee, replaces.as_ref());
+    let (frame, body) = grant_frame(&home, prefix, grantee, replaces.as_ref());
     let standing = |at: Address| Grant { at, issuer: account.clone(), prefix: prefix.clone(), grantee: grantee.clone(), replaces: replaces.clone() };
     match send_link(board, issuer, account, &home, frame, &body, "the grant")? {
         Ok(Answer::Document(v)) => match acked_addr(&v) {
@@ -1030,7 +1156,7 @@ fn grant(board: &Board, issuer: &Issuer<'_>, account: &Address, prefix: &Address
         Ok(Answer::Closed) => Err(closed("sharing").into()),
         Err(Halt::Dial(e)) => {
             // The lost answer: read, never re-send (the module's doc).
-            match ledger(board, Some(issuer.token), issuer.account)?.key_state(prefix, &grantee) {
+            match ledger(board, Some(issuer.token), issuer.account)?.key_state(prefix, grantee) {
                 KeyState::Live(g) if g.replaces == replaces => Ok(g),
                 _ => Err(nothing_landed(Halt::Dial(e), "the grant")),
             }

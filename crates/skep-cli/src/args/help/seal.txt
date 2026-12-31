@@ -31,7 +31,9 @@ What to know:
   whose words are others than the change has, with the line that brings the
   folder level. New files in the folder are not looked for. Then it waits for
   your yes to exactly that: the word seal, typed at a terminal, or
-  --yes=<digest>. Where anything that would be public is another by then, or a
+  --yes=<digest>. If you seal because somebody asked you to, an agent say, put
+  what it says to that person first, where they are there, and give the yes once
+  they have said it. Where anything that would be public is another by then, or a
   newer seal stands, nothing goes out, and it is said anew.
   What is handed in is public for good, as a version of a public page of the
   change's own. Your drafts stay private and as they were. What is edited later

@@ -721,6 +721,7 @@ fn carries_members(request: &Request) -> bool {
         // The optional members.
         mint,
         claim,
+        require_head,
         stretches,
         also,
         keep_base,
@@ -749,6 +750,7 @@ fn carries_members(request: &Request) -> bool {
     } = request;
     mint.is_some()
         || *claim
+        || *require_head
         || !stretches.is_empty()
         || !also.is_empty()
         || *keep_base

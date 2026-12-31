@@ -93,7 +93,7 @@ use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::halt::Halt;
 use skep_client::merge::{
     compose, compose_ispans, current, head_of, land, landed_draft, record_published, replaced, resume, settle, undo, unwithdraw, verify, withdraw, Answers, GapKind, Inputs, Landed, Landing, Merger, NoUndo, Options, Record,
-    RecordLanding, Refusal, Replaced, Role, Ispan, IspanCounts, Merged, Resolution, ResolvedBy, Side, SideAt, SideIx, SideState, SupersedeCause, Verdict,
+    RecordLanding, Refusal, Replaced, Role, Ispan, IspanCounts, Merged, Resolution, ResolvedBy, Side, SideAt, SideIx, SideState, Verdict,
 };
 use skep_client::publication;
 use skep_client::sign::{sig_hex, signer_from_seed, Signer};
@@ -2573,7 +2573,7 @@ fn the_record_call_after_a_publication_through_the_publication_library_writes_it
     let merged2 = compose(&rig.board, Some(&token), &behind).expect("composed on the old head");
     let standing = rig.position();
     let err = land(&rig.board, &merged2, Landing::Shot { merger: merger(&rig, &session), draft: None, answers: Default::default(), journal: None }).expect_err("refused");
-    assert_eq!(err, Refusal::SupersedeRefused { index: 0, cause: SupersedeCause::HeadMoved { head: Some(ack.member.clone()) } });
+    assert_eq!(err, Refusal::HeadMoved { doc: d.clone(), head: ack.member.clone() });
     assert_eq!(rig.position(), standing, "nothing committed");
     assert_eq!(read(&rig.board, Some(&token), &frames::in_claims(&daughter2.to_string()))["claims"], json!([]), "no claim at the daughter");
     session.close().expect("close");

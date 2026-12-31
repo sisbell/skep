@@ -402,6 +402,12 @@ enum Form {
     ///
     /// `-m` is short for `--message` (SOURCE-CLIENT-1124).
     Same(&'static str, &'static str),
+    /// The flag may stand bare, and is a switch then; its value is joined to it by `=`
+    /// and never stands behind it.
+    ///
+    /// `share --yes=<digest>` names the statement that it answers, and `share --revoke`
+    /// takes a bare one too, which changes nothing there (SOURCE-CLIENT-1726).
+    MayStandBare(&'static str),
 }
 
 impl Form {
@@ -435,6 +441,9 @@ impl Form {
 /// What says which state a read is of, where a commit was given.
 const NO_COMMIT: &str = "`--at <state>` names a state, by its address or by a position of the board";
 
+/// What the value of a `--yes` is.
+pub const GIVEN_WITH_IT: &str = "it names the statement that it answers, as `--yes=<digest>`, by the digest that is given with it";
+
 /// What a label is, where nothing takes one.
 const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
 
@@ -459,10 +468,11 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// apart, with `--to` or `--privash`, two apart), `--revoke` and `--list`, each
 /// apart from every flag of the others. `--payload` takes a value where it
 /// names a file or `-`, and is a switch at `keygen` and `fingerprint`, where it
-/// prints. `--yes` is in `share`'s row alone, standing for the typed answer
-/// where no terminal stands; a retirement's confirmation is a typed answer at
+/// prints. `--yes` names by its digest the statement that it answers, at each
+/// command whose act waits for a yes to one (SOURCE-CLIENT-1291), and stands
+/// bare at `share --revoke` alone; a retirement's confirmation is a typed answer at
 /// the terminal, never a flag (AUTH-5.46). `restore`'s row is its operand, the
-/// draft, or `--draft` in its place, `--at`, the position it is put back to, and
+/// draft, `--at`, the position it is put back to, and
 /// `--as-of`, the one its caller read it at (SOURCE-CLIENT-1164,
 /// SOURCE-CLIENT-1225), each once; `hint`'s is `--also`, which repeats, each
 /// value a further origin of the registry in the order given, and `--fork`,
@@ -581,7 +591,7 @@ const GRAMMAR: [Row<Command>; 36] = [
     Row {
         command: Command::Merge,
         operands: &[],
-        once: &["--doc", "--alternative", "--draft", "--base", "--fork", "--head", "--kind", "--journal", "--into", "--retries", "--as-of", "--undo", "--withdraw", "--withdrawal"],
+        once: &["--doc", "--alternative", "--draft", "--base", "--fork", "--head", "--kind", "--journal", "--into", "--retries", "--as-of", "--undo", "--withdraw", "--withdrawal", "--yes"],
         repeated: &["--resolve", "--window", "--leave-out", "--keep-private"],
         switches: &["--publish", "--new", "--no-dedup", "--retype"],
         forms: &[
@@ -594,6 +604,9 @@ const GRAMMAR: [Row<Command>; 36] = [
             Form::Apart("--into", "--new"),
             // The report that the choices of a line were read from.
             Form::Within("--as-of", "--resolve"),
+            // The yes is to what a publication would make public, and to nothing else.
+            Form::Joined("--yes", GIVEN_WITH_IT),
+            Form::Within("--yes", "--publish"),
             // The window parts' answers are the shot's alone.
             Form::Within("--window", "--publish"),
             Form::Within("--leave-out", "--publish"),
@@ -626,10 +639,12 @@ const GRAMMAR: [Row<Command>; 36] = [
     Row {
         command: Command::Share,
         operands: &[],
-        once: &["--doc", "--to", "--revoke"],
+        once: &["--doc", "--to", "--revoke", "--yes"],
         repeated: &[],
-        switches: &["--whole-account", "--privash", "--list", "--yes"],
+        switches: &["--whole-account", "--privash", "--list"],
         forms: &[
+            // A revoke takes it in either form, and goes by neither.
+            Form::MayStandBare("--yes"),
             Form::Apart("--doc", "--whole-account"),
             Form::Apart("--to", "--privash"),
             Form::Apart("--doc", "--revoke"),
@@ -644,8 +659,7 @@ const GRAMMAR: [Row<Command>; 36] = [
             Form::Apart("--yes", "--list"),
         ],
     },
-    // The draft is typed first, or behind `--draft`: once, one way or the other.
-    Row { command: Command::Restore, operands: &["<draft>"], once: &["--draft", "--at", "--as-of"], repeated: &[], switches: &[], forms: &[Form::NoOperand("--draft")] },
+    Row { command: Command::Restore, operands: &["<draft>"], once: &["--at", "--as-of"], repeated: &[], switches: &[], forms: &[Form::Instead("--draft", "the draft is typed as the first argument")] },
     Row { command: Command::Hint, operands: &[], once: &["--fork"], repeated: &["--also"], switches: &[], forms: &[] },
     Row { command: Command::Resolve, operands: &[], once: &["--address", "--root-hint"], repeated: &[], switches: &[], forms: &[] },
     Row { command: Command::Deposit, operands: &[], once: &["--account"], repeated: &["--origin"], switches: &[], forms: &[] },
@@ -777,7 +791,7 @@ const GRAMMAR: [Row<Command>; 36] = [
         repeated: &[],
         switches: &["--hidden"],
         forms: &[
-            Form::Joined("--yes", "it names the statement that it answers, as `--yes=<digest>`, by the digest that is given with it"),
+            Form::Joined("--yes", GIVEN_WITH_IT),
             Form::Same("-m", "--message"),
             Form::Apart("--keep", "--anew"),
             Form::Instead("--at", "a change is begun over the project's current state and moved to it, and `change mend` is told by `--as-of` when you were shown a file"),
@@ -793,7 +807,7 @@ const GRAMMAR: [Row<Command>; 36] = [
         switches: &["--dry-run", "-n"],
         forms: &[
             Form::Same("-m", "--message"),
-            Form::Joined("--yes", "it names the statement that it answers, as `--yes=<digest>`, by the digest that is given with it"),
+            Form::Joined("--yes", GIVEN_WITH_IT),
             // It hands nothing in, and asks for no yes.
             Form::Apart("--yes", "--dry-run"),
             Form::Apart("--yes", "-n"),
@@ -1050,6 +1064,10 @@ fn parse_under<C: Copy + fmt::Display>(
         let repeats = row.repeated.contains(&flag);
         if repeats || row.once.contains(&flag) || grammar.global.contains(&flag) {
             let is_joined = joined.is_some();
+            if !is_joined && row.forms.iter().any(|form| matches!(*form, Form::MayStandBare(of) if of == flag)) {
+                line.switches.push(arg);
+                continue;
+            }
             let bare = row.forms.iter().find_map(|form| match *form {
                 Form::Joined(of, words) if of == flag && !is_joined => Some(words),
                 _ => None,

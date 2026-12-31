@@ -511,6 +511,28 @@ pub enum Refusal {
         /// The cause, the rejection's `detail`.
         cause: SupersedeCause,
     },
+    /// Another version landed first: the head that the merge was composed on is the head no
+    /// more, and a merge is published at the head or not at all (CLIENT-2504, PUB-2948).
+    ///
+    /// It is the board's `head_moved`, or what this client read ahead of the shot. Nothing
+    /// was committed: the merge is composed again on `head`, with `retries` one higher.
+    HeadMoved {
+        /// The document.
+        doc: Address,
+        /// Its newest version.
+        head: Address,
+    },
+    /// What the shot would send is not what the yes was given to
+    /// ([`land_as_agreed`](crate::merge::land_as_agreed)): nothing was sent.
+    Restated,
+    /// The shot would be refused by the board for a cause that a read tells before it is
+    /// sent: `why`, a sentence of its own.
+    WouldBeRefused {
+        /// The board's own code for it.
+        code: &'static str,
+        /// Why.
+        why: String,
+    },
     /// The shot's one re-send refused `already_published` (the twin fence).
     ///
     /// The shot sends a draft's words a correspondence record names as
@@ -830,6 +852,9 @@ impl fmt::Display for Refusal {
                 SupersedeCause::Base => write!(f, "the board refused the supersession claim at entry {index} (supersede_refused, base): the side is the member the shot appends to — nothing was published"),
                 SupersedeCause::Duplicate => write!(f, "the board refused the supersession claim at entry {index} (supersede_refused, duplicate): the side is named twice — nothing was published"),
             },
+            Refusal::HeadMoved { doc, head } => write!(f, "another version of {doc} was published first, {head}, and a merge is published right behind the version that it was composed on, or not at all (head_moved) — nothing was published; compose the merge again on {head}"),
+            Refusal::Restated => f.write_str("what would be published is not what the yes was given to — nothing was published"),
+            Refusal::WouldBeRefused { code, why } => write!(f, "{why} ({code}) — nothing was published"),
             Refusal::AlreadyPublished { draft, member } => write!(f, "the words of {draft} were published as {member} while this merge was being sent (already_published) — nothing was published; run the merge again, which sends words already published by reference"),
             Refusal::UnsettledGaps { own, brought } => {
                 let numbers: Vec<String> = own.iter().map(|gap| gap.0.to_string()).collect();

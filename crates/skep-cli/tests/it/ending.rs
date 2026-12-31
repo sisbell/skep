@@ -23,7 +23,7 @@ use skepd::Skepd;
 
 use crate::change::{begun, head, lines_of, new, project};
 use crate::changing::cut;
-use crate::common::{on_a_terminal_typing, origin, s, shell_word, skep, spawn_behind_a_door, Passing, Run};
+use crate::common::{on_a_terminal_typing, origin, s, shell_word, skep, spawn_behind_a_door, with_its_yes, Passing, Run};
 use crate::handing_in::sealed_at;
 use crate::hire::agent_keygen;
 use crate::import::{document_of, op_of, typed as typed_in, Stand};
@@ -187,9 +187,11 @@ fn over_a_board_of_its_own(what: &str, writes: bool, line: impl Fn(&Stand, usize
     sweeps(what, &[Met::AnswerLost, Met::Halted], writes, Stand::new, |stand, judge| stand.under(judge), |stand| stand._daemon.port(), line, true);
 }
 
-/// `skep <args>` at the board and under the key of `stand`, to be run.
+/// `skep <args>` at the board and under the key of `stand`, to be run: with the digest of
+/// its statement on it where it waits for a yes, which is asked for ahead of the run.
 fn line(stand: &Stand, args: &[&str]) -> Box<dyn FnOnce() -> Run> {
-    let args: Vec<String> = args.iter().copied().chain(["--board", &stand.at, "--dir", s(&stand.store)]).map(str::to_string).collect();
+    let whole: Vec<&str> = args.iter().copied().chain(["--board", &stand.at, "--dir", s(&stand.store)]).collect();
+    let args = with_its_yes(&whole, |bare| skep(bare, &[], None));
     Box::new(move || skep(&args.iter().map(String::as_str).collect::<Vec<_>>(), &[("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_SYSTEM", "/dev/null")], None))
 }
 
@@ -234,7 +236,8 @@ fn a_share_and_its_end() {
 fn a_restore_and_an_edit() {
     over_a_claimed_board("restore", &EACH, false, |stand, _| {
         let (draft, first) = draft(stand);
-        line(stand, &["restore", &draft, "--at", &first.to_string()])
+        let seen = position(stand._daemon.port());
+        line(stand, &["restore", &draft, "--at", &first.to_string(), "--as-of", &seen.to_string()])
     });
     over_a_claimed_board("edit-text", &EACH, false, |stand, _| line(stand, &["edit-text", &draft(stand).0, "--old", "red", "--new", "blue"]));
 }
@@ -339,7 +342,7 @@ fn a_place_that_is_settled() {
     for (mets, writes) in [(&[Met::Lost][..], false), (&[Met::AnswerLost, Met::Halted, Met::HaltedAfter], true)] {
         sweeps("change mend --keep", mets, writes, ready, |(made, _), judge| made.stand.under(judge), |(made, _)| made.stand._daemon.port(), |(made, left_out_at), _| {
             if made.change_as_kept(&made.change).document().places.is_empty() {
-                assert_eq!(line(&made.stand, &["restore", &made.change, "--at", &left_out_at.to_string()])().code, 0);
+                assert_eq!(line(&made.stand, &["restore", &made.change, "--at", &left_out_at.to_string(), "--as-of", &head(&made.stand).to_string()])().code, 0);
             }
             settles(&made.stand, &made.on(&made.change, &["change", "mend"]), "--keep")
         }, false);

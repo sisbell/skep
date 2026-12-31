@@ -26,7 +26,7 @@ use skep_client::address::parse_address;
 use skep_client::board::{acked_addr, frames, Answer, Board, Scope, Token};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
-use skep_client::share::{held, issued, privash, privashed, revoke, share, GrantState, Grantee, Issuer, Refusal, T_GRANT, T_REPLACES};
+use skep_client::share::{self, held, issued, may_open, privash, privashed, revoke, share, share_over, GrantState, Grantee, Issuer, KeyState, Refusal, Revocation, Stands, T_GRANT, T_REPLACES};
 use skep_client::sign::{sig_hex, signer_from_seed, Signer};
 use skep_client::Origin;
 use skep_identity::{entry_body_empty, entry_body_make_link, entry_frame, unit_span, ContentFreeOp, DocTerm, EntryBody, EntrySlot, LinkSlots};
@@ -337,6 +337,57 @@ impl Dialer for Dropping {
 
     fn stream(&self, origin: &Origin, head: &RequestHead, body: &mut dyn Read, on_interim: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
         self.inner.stream(origin, head, body, on_interim)
+    }
+}
+
+/// A SHARE THAT WAITS FOR A YES is written over the state that its statement named
+/// (PUB-3030): where the key was shared or taken back since, by another of the owner's
+/// sessions, nothing is written, and over the state as it is now it is. What would be
+/// refused is refused before there is a state to name (PUB-3025). The digest of the
+/// statement is another for each thing that the yes is given to, the withdrawal among
+/// them (PUB-1293).
+#[test]
+fn a_share_is_written_over_the_state_that_its_statement_named_or_not_at_all() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let rig = Rig::new(dir.path());
+    let (a, b) = (rig.session(&rig.a), rig.session(&rig.b));
+    let issuer_a = issuer(&a, &rig.a);
+    let (d, other) = (rig.draft(&a), rig.draft(&a));
+    let to_b = Grantee::Account(addr(&rig.b.account));
+    let first = may_open(&rig.board, &issuer_a, &d, &to_b).expect("nothing refuses it");
+    assert_eq!(first, KeyState::Empty);
+    // Shared and taken back by another session meanwhile.
+    let g = share(&rig.board, &issuer_a, &d, &addr(&rig.b.account)).expect("shared");
+    assert!(matches!(share_over(&rig.board, &issuer_a, &d, &to_b, &first), Err(Refusal::AlreadyShared(standing)) if standing.at == g.at));
+    let r = revoke(&rig.board, &issuer_a, &g.at).expect("taken back");
+    let before = rig.records(a.token(), &rig.a);
+    assert_eq!(share_over(&rig.board, &issuer_a, &d, &to_b, &first), Err(Refusal::Moved));
+    assert_eq!(rig.records(a.token(), &rig.a), before, "nothing was written");
+    assert!(!rig.reads(Some(b.token()), &d));
+    let now = may_open(&rig.board, &issuer_a, &d, &to_b).expect("nothing refuses it");
+    assert_eq!(now, KeyState::Revoked(r.clone()));
+    // Each of what the yes is given to, by itself.
+    let said = ["one line".to_string()];
+    let digest = |account: &str, prefix: &Address, grantee: &Grantee, over: &KeyState, said: &[String]| share::digest(&rig.board, account, prefix, grantee, over, said).unwrap();
+    let of = digest(a.account(), &d, &to_b, &now, &said);
+    assert_eq!(of, digest(a.account(), &d, &to_b, &now, &said));
+    let another = KeyState::Revoked(Revocation { at: g.at.clone(), ..r.clone() });
+    for (what, digest) in [
+        ("the account", digest(b.account(), &d, &to_b, &now, &said)),
+        ("what is opened", digest(a.account(), &other, &to_b, &now, &said)),
+        ("the reader", digest(a.account(), &d, &Grantee::Account(addr(&rig.c.account)), &now, &said)),
+        ("every reader", digest(a.account(), &d, &Grantee::Privashed, &now, &said)),
+        ("no withdrawal", digest(a.account(), &d, &to_b, &first, &said)),
+        ("another withdrawal", digest(a.account(), &d, &to_b, &another, &said)),
+        ("the words", digest(a.account(), &d, &to_b, &now, &["another line".to_string()])),
+    ] {
+        assert_ne!(digest, of, "{what}");
+    }
+    let shared = share_over(&rig.board, &issuer_a, &d, &to_b, &now).expect("shared again");
+    assert_eq!((shared.grant.replaces.as_ref(), &shared.stands), (Some(&r.at), &Stands::Own));
+    assert!(rig.reads(Some(b.token()), &d));
+    for (prefix, grantee) in [(&d, Grantee::Account(addr(&rig.a.account))), (&addr(&rig.b.account), to_b.clone()), (&addr(&format!("{}.0.1", rig.a.account)), Grantee::Privashed)] {
+        assert!(may_open(&rig.board, &issuer_a, prefix, &grantee).is_err(), "{prefix}");
     }
 }
 

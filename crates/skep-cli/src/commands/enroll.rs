@@ -7,7 +7,7 @@
 use skep_client::ceremony::enroll::{self as enroll_walk, EnrollOptions, Enrolled};
 use skep_client::dial::plaintext_non_loopback_warning;
 
-use super::{board_of, principal_or_bound, print_facts, read_payload, require_no_key_file, require_terminal, store_of, talk, Door, Stop};
+use super::{board_of, principal_or_bound, on_the_board, print_facts, read_payload, require_no_key_file, require_terminal, store_of, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -35,6 +35,7 @@ pub fn enroll(c: &CommandLine) -> Result<(), Stop> {
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
         talk(w);
     }
+    talk(on_the_board(&board));
     let enrolled = enroll_walk::enroll(&board, &store, &mut Terminal, &EnrollOptions { principal, payload })?;
     // The walk said what it found, a reconciliation among it (AUTH-5.17),
     // through the person; the warnings are what it leaves for the command

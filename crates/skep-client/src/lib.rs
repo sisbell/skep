@@ -338,6 +338,8 @@ pub mod store;
 pub mod unsealed;
 #[cfg(feature = "acting")]
 pub mod verify;
+#[cfg(feature = "acting")]
+mod yes;
 
 #[cfg(feature = "search")]
 pub mod search;

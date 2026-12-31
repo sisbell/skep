@@ -296,7 +296,8 @@ fn every_line_on_a_project_does_what_the_help_says() {
     lines.fill_each("position", [&was.to_string(), &head(&stand).to_string()]);
     lines.ends(0, "skep restore <draft> --at <position> --as-of <position> --board <origin>", &home, &root);
     lines.fill("position", was);
-    lines.ends(0, "skep restore <draft> --at <position> --board <origin>", &home, &root);
+    let filled_in = lines.ends(3, "skep restore <draft> --at <position> --board <origin>", &home, &root);
+    assert!(filled_in.err.contains(&format!("skep restore {draft} --at {was} --as-of {} ", head(&stand))), "{filled_in:?}");
 
     // The reader's account is set aside from a copy of the store, which knows two accounts
     // from then on, where a line has to say by which it goes.
@@ -310,7 +311,7 @@ fn every_line_on_a_project_does_what_the_help_says() {
     lines.ends(0, "skep share --list --board <origin>", &home, &root);
     let grant = granted["at"].as_str().unwrap_or_else(|| panic!("{granted}")).to_string();
     lines.fill("grant", &grant);
-    lines.answered("skep share --revoke <grant> --board <origin>", &home, &root, &format!("{grant}\n"));
+    lines.ends(0, "skep share --revoke <grant> --board <origin>", &home, &root);
 
     // A value let past the check: one in a file, one in a draft, and the first stopped again.
     let token = a_token();

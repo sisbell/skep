@@ -24,6 +24,10 @@
 //! terminal has none of them. Where the words around two values are alike, or none stand
 //! there, that is said, with what parts the two.
 //!
+//! **Which board, and as whom** (`settled`): in a project's folder that project's board and
+//! that folder's person, unless the line names another. The board is named to the owner
+//! before they type the word.
+//!
 //! **`--undo` is no door** (SOURCE-CLIENT-1697). It asks for no yes. Given a line's
 //! own address it stops the value again that the line is for: where a newer line
 //! took its place, that one counts, and is taken back and named. Given a thing, it
@@ -44,22 +48,20 @@ use skep_address::Address;
 use skep_client::address::{document_of, parse_address};
 use skep_client::allow::values::{self, Spot, Value, Values};
 use skep_client::allow::Lines;
-use skep_client::board::{Board, Scope};
+use skep_client::board::Board;
 use skep_client::ceremony::allow_line::{a_line_of, take_back, write, Before, Named, NoPlace, NotALine, Place, Readers, TakenBack, Unfinished, Written};
-use skep_client::ceremony::handshake::{handshake, Session, Site};
+use skep_client::ceremony::handshake::Session;
 use skep_client::derive::{makes_the_home, MakesTheHome};
-use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::leak_gate::{none_found, OwnSecrets, Place as Shown, WordsAround};
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::person::{Confirmation, Consent, Person};
 use skep_client::sign::Signer;
-use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_client::tree;
 use skep_client::tree::typed::{for_another, Settings, Typed};
 use skep_registry::Day;
 
-use super::settled::Settled;
-use super::{board_of, civil_date, clipped, closed, data_verbatim, has_terminal, key_named, lines_of, principal_or_bound, require_terminal, select_key, store_of, talk, Door, Stop};
+use super::settled::{Acting, SignedIn};
+use super::{civil_date, clipped, closed, data_verbatim, has_terminal, lines_of, require_terminal, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::{answer, Terminal};
 
@@ -163,28 +165,17 @@ pub fn allow(c: &CommandLine) -> Result<(), Stop> {
     if !asked.undo {
         require_terminal(Door { form: "allow", moments: "which of the values found may pass, and the typed confirmation" })?;
     }
-    let board = board_of(c)?;
-    let store = store_of(c)?;
-    let given = c.principal()?;
-    let key_file = c.key_file()?;
-    // What stands behind each line that is given to be typed.
-    let settings = Settled::of(c, None)?.settings;
-    if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
-        talk(w);
-    }
+    let acting = Acting::of(c)?;
+    let Acting { board, store, settings, .. } = &acting;
     let health = board.health()?;
     let reached_at = health.reached_at(board.dialed());
     if health.claimant().is_none() {
         return Err(no_place(NoPlace::Unclaimed, &asked, &reached_at));
     }
-    let principal = principal_or_bound(given, &store, &board)?;
-    let key = select_key(key_file.as_deref(), &store, &board, principal, Purpose::Sign)?;
-    let signer = store.signer(&KeySelector::Path(&key.path))?;
     let own = store.own_secrets();
-    let session = handshake(&board, Scope::Content, &*signer, principal, Site::Session)?;
-    talk(format!("acting as principal {principal} at account {} with key {}", session.account(), key_named(&key)));
-    let act = Act { board: &board, session: &session, signer: &*signer, own: &own, asked: &asked, settings: &settings, reached_at: &reached_at };
-    let outcome = if asked.undo { act.undo() } else { act.allow(&key_named(&key)) };
+    let SignedIn { session, signer, key, .. } = acting.signs_in(c, "acting")?;
+    let act = Act { board, session: &session, signer: &*signer, own: &own, asked: &asked, settings, reached_at: &reached_at };
+    let outcome = if asked.undo { act.undo() } else { act.allow(&key) };
     // The session is closed on every exit.
     closed(session, outcome)
 }
@@ -298,7 +289,7 @@ impl Act<'_> {
         }
         let before = place.before(&lines, picked);
         let readers = place.readers(self.board, self.session.token(), before.key.as_deref());
-        say_what_follows(picked, &place, &before, &readers.map_err(|halt| clipped(&halt.to_string())), self.asked.dead_since.as_ref(), key);
+        say_what_follows(picked, &place, &before, &readers.map_err(|halt| clipped(&halt.to_string())), self.asked.dead_since.as_ref(), key, &self.board.dialed().to_string());
         let text = format!("Let this one value pass, for you and every agent of yours? Type `{CONFIRMATION}` to write the line; any other answer writes nothing.");
         let typed = Terminal.confirm_typed(Consent(Confirmation { text, expected: CONFIRMATION.to_string() })).map_err(|_| refused("no answer was typed. Nothing was written"))?;
         if typed != CONFIRMATION {
@@ -580,13 +571,13 @@ fn pick(n: usize, question: &str) -> Result<usize, Stop> {
 }
 
 /// Says all that follows for good, before the word is typed (PUB-2889).
-fn say_what_follows(value: &Value, place: &Place, before: &Before, readers: &Result<Readers, String>, dead_since: Option<&Day>, key: &str) {
+fn say_what_follows(value: &Value, place: &Place, before: &Before, readers: &Result<Readers, String>, dead_since: Option<&Day>, key: &str, board: &str) {
     talk(format!("This lets one exact value past skep's check for secrets: {}, at {}.", value.told(), places(value).join(" and at ")));
     talk("From then on you, and every agent of yours, can publish that value for good, wherever it stands, or open it to every account on this board. No other value passes by it.");
     if value.places.iter().filter_map(|spot| spot.words.as_ref()).any(|words| words.goes_on) {
         talk("But two passwords can be one value to it. This one stands in an address, and more is joined behind the server's name that skep reads it to, which may be the rest of the password. Another password that begins like it, and differs behind that name alone, passes by this line too.");
     }
-    talk(format!("It is a public record, signed by you with key {key}, in your document {}, and it stands there for good.", place.document()));
+    talk(format!("It is a public record on the board {board}, signed by you with key {key}, in your document {}, and it stands there for good.", place.document()));
     let mut tells = vec!["that you let a value pass".to_string()];
     tells.push(match &before.key {
         Some(draft) => format!("that the key of its fingerprint stands in your private draft {draft}"),

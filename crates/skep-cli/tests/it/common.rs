@@ -365,6 +365,33 @@ pub fn skep(args: &[&str], envs: &[(&str, &str)], stdin: Option<&[u8]>) -> Run {
     skep_os(args, &text_envs(envs), stdin)
 }
 
+/// Returns `args`, a line as somebody types it who has read what it would do and says yes:
+/// where it shares, by a bare `--yes` in them, or publishes a merge, `run` types it once
+/// without the yes, and the digest that this gave is on the line that is returned. A line
+/// that is given none, since there is nothing to say yes to, stands without one.
+pub fn with_its_yes(args: &[&str], run: impl FnOnce(&[&str]) -> Run) -> Vec<String> {
+    let has = |word: &str| args.contains(&word);
+    let waits = (has("share") && has("--yes") && !has("--revoke")) || (has("merge") && has("--publish") && !args.iter().any(|arg| arg.starts_with("--yes")));
+    if !waits {
+        return args.iter().map(ToString::to_string).collect();
+    }
+    let bare: Vec<&str> = args.iter().copied().filter(|arg| *arg != "--yes").collect();
+    let digest = digest_in(&run(&bare));
+    bare.into_iter().map(str::to_string).chain(digest.map(|digest| format!("--yes={digest}"))).collect()
+}
+
+/// Returns the digest that the document of `run` gives, where it waits for a yes.
+pub fn digest_in(run: &Run) -> Option<String> {
+    let document: serde_json::Value = serde_json::from_str(&run.out).ok().filter(|_| run.code == 3)?;
+    document["digest"].as_str().map(str::to_string)
+}
+
+/// Runs `args` so ([`with_its_yes`]).
+pub fn skep_agreed(args: &[&str]) -> Run {
+    let line = with_its_yes(args, |bare| skep(bare, &[], None));
+    skep(&line.iter().map(String::as_str).collect::<Vec<_>>(), &[], None)
+}
+
 /// [`skep`], each argument and each variable's value whatever the platform
 /// carries — bytes that are not UTF-8 text among them.
 pub fn skep_os<A: AsRef<OsStr>>(args: &[A], envs: &[(&str, &OsStr)], stdin: Option<&[u8]>) -> Run {

@@ -6,7 +6,7 @@
 use skep_client::ceremony::rotate::{self as rotate_walk, RotateOptions};
 use skep_client::dial::plaintext_non_loopback_warning;
 
-use super::{binding_said, board_of, data, principal_or_bound, print_facts, read_payload, require_terminal, store_of, talk, Door, Stop};
+use super::{binding_said, board_of, data, principal_or_bound, on_the_board, print_facts, read_payload, require_terminal, store_of, talk, Door, Stop};
 use crate::args::CommandLine;
 use crate::terminal::Terminal;
 
@@ -20,6 +20,7 @@ pub fn rotate(c: &CommandLine) -> Result<(), Stop> {
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
         talk(w);
     }
+    talk(on_the_board(&board));
     let rotated = rotate_walk::rotate(&board, &store, &mut Terminal, &RotateOptions { principal, label: c.value("--label").map(str::to_owned), payload })?;
     for w in &rotated.warnings {
         talk(w);

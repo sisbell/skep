@@ -22,7 +22,7 @@ use skep_client::halt::Halt;
 use skep_client::sheet::{render_inert, Facts};
 use skep_client::store::{Binding, KeySelector, KeyStore, Purpose};
 
-use super::{binding_said, board_of, clipped, compare_genesis, data, held_device, held_set, print_facts, read_payload, select_key, store_of, talk, Stop};
+use super::{binding_said, board_of, clipped, compare_genesis, data, held_device, held_set, on_the_board, print_facts, read_payload, select_key, store_of, talk, Stop};
 use crate::args::{parse_principal, CommandLine, MAX_PRINCIPAL};
 use crate::terminal::answer;
 
@@ -392,6 +392,7 @@ pub fn bind(c: &CommandLine) -> Result<(), Stop> {
         if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
             talk(w);
         }
+        talk(on_the_board(&board));
         let signer = store.signer(&KeySelector::Path(&key.path))?;
         let session = handshake(&board, Scope::Content, &*signer, principal, Site::Tail)?;
         let done = first_session(&board, &reads, &session, &*signer, Some(&store));

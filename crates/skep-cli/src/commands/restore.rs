@@ -23,8 +23,14 @@
 //! position that it has not reached is refused here, `beyond_head`, before the
 //! write: nobody read the draft there. An `--at` that is not before the
 //! `--as-of` is refused as the line is read, the two having been given the wrong
-//! way round. Without the flag the write is typed against the command's own
-//! read, and that is said before it, with what it takes back.
+//! way round. Without the flag nothing is written where the draft was written in
+//! since `--at`: whoever wrote there may be somebody whom the caller never saw, so the
+//! line is given with the position filled in, beside the one that shows the draft
+//! (CLIENT-2642), and it ends 3. Where nothing was written since, nothing can be taken
+//! back unseen, and the write is typed against `--at` itself.
+//!
+//! **Which board, and as whom** (`settled`): in a project's folder that project's board and
+//! that folder's person, unless the line names another, and each is said.
 //!
 //! **The marker is said, never taken out.** A restore to a state before a
 //! merge landed leaves the draft's marker standing, so the draft's next
@@ -84,19 +90,18 @@
 use serde_json::{json, Value};
 use skep_address::Address;
 use skep_client::address::{document_of, parse_address};
-use skep_client::board::{frames, sole_entry, Answer, Board, Scope};
-use skep_client::ceremony::handshake::{handshake, Session, Site};
+use skep_client::board::{frames, sole_entry, Answer, Board};
+use skep_client::ceremony::handshake::Session;
 use skep_client::change::back::{takes_back, TakesBack};
 use skep_client::change::{doubts, read as change_at};
-use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::history::{past, restore as make_current, written_ispans, Past, Restored};
 use skep_client::merge::Refusal as Refused;
-use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_client::tree::home::{of_a_look, OfALook};
 use skep_client::tree::read::{Reader, Refusal};
 
-use super::{board_of, closed, data_verbatim, key_named, known_flags, principal_or_bound, refused, refused_under, select_key, store_of, talk, Step, Stop};
+use super::settled::{Acting, SignedIn};
+use super::{closed, data_verbatim, refused, refused_under, talk, Step, Stop};
 use super::texting::of_a_change;
 use crate::args::{CommandLine, Usage};
 
@@ -116,7 +121,7 @@ struct Asked {
 impl Asked {
     /// Reads the line whole, before any socket opens.
     ///
-    /// The draft is the operand (SOURCE-CLIENT-1164), or `--draft`'s value.
+    /// The draft is the operand (SOURCE-CLIENT-1164).
     ///
     /// # Errors
     ///
@@ -125,12 +130,8 @@ impl Asked {
     /// feed and the acknowledgments give it; `--as-of` no position; and an
     /// `--at` that is not before the `--as-of`.
     fn of(c: &CommandLine) -> Result<Asked, Usage> {
-        let (named, draft) = match (c.operand(), c.value("--draft")) {
-            (Some(d), _) => ("<draft>", d),
-            (None, Some(d)) => ("--draft", d),
-            (None, None) => return Err(Usage("<draft> is required: the address of the draft to put back, as `skep restore <draft> --at <n>`".into())),
-        };
-        let draft = parse_address(draft).ok_or_else(|| Usage(format!("{named}: '{draft}' is not an address (the wire's dotted spelling). `restore` puts a draft back in skep and never touches a file in a folder: `skep export`, typed in the project's folder, writes the files there again that were edited or deleted")))?;
+        let draft = c.operand().ok_or_else(|| Usage("<draft> is required: the address of the draft to put back, as `skep restore <draft> --at <n> --as-of <n>`".into()))?;
+        let draft = parse_address(draft).ok_or_else(|| Usage(format!("<draft>: '{draft}' is not an address (the wire's dotted spelling). `restore` puts a draft back in skep and never touches a file in a folder: `skep export`, typed in the project's folder, writes the files there again that were edited or deleted")))?;
         let position = |flag: &str| {
             c.value(flag)
                 .map(|n| n.parse::<u64>().map_err(|_| Usage(format!("{flag}: '{n}' is not a position (a non-negative integer, a commit's number on the change feed)"))))
@@ -148,27 +149,9 @@ impl Asked {
 pub fn restore(c: &CommandLine) -> Result<(), Stop> {
     // What is put back, first: git's `restore <path>` is told what does it here.
     let asked = Asked::of(c)?;
-    let board = board_of(c)?;
-    let store = store_of(c)?;
-    let given = c.principal()?;
-    let key_file = c.key_file()?;
-    // The plaintext non-loopback warning, ahead of everything a signed
-    // session needs (AUTH-4.53; §9 item 23: a warning, never a refusal).
-    if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
-        talk(w);
-    }
-    let principal = principal_or_bound(given, &store, &board)?;
-    let key = select_key(key_file.as_deref(), &store, &board, principal, Purpose::Sign)?;
-    let signer = store.signer(&KeySelector::Path(&key.path))?;
-    // Content scope, as `skep session` opens its (RES-63): the one write is
-    // a content write under this account.
-    let session = handshake(&board, Scope::Content, &*signer, principal, Site::Session)?;
-    talk(format!(
-        "restoring as principal {principal} at account {} with key {}",
-        session.account(),
-        key_named(&key)
-    ));
-    let outcome = run(&board, &session, &asked, &known_flags(c, &board, principal));
+    let acting = Acting::of(c)?;
+    let SignedIn { session, known, .. } = acting.signs_in(c, "restoring")?;
+    let outcome = run(&acting.board, &session, &asked, &known);
     // The session is closed on every exit.
     closed(session, outcome)
 }
@@ -209,13 +192,19 @@ fn run(board: &Board, session: &Session<'_>, asked: &Asked, known: &str) -> Resu
     if let Some(ahead) = as_of.filter(|as_of| *as_of > read_at) {
         return Err(not_reached(draft, ahead, read_at));
     }
-    say_past(&p);
+    // What stands was written by somebody whom the caller may not have seen write
+    // (CLIENT-2642).
     if as_of.is_none() {
-        talk(format!("no --as-of was given, so this goes by {draft} as it stands now, at position {read_at}: whatever was written in it since position {at} is taken back, whether you have seen it or not. With `--as-of <n>`, the position you read it at, nothing is written where it has changed since"));
+        if let Some(changed) = written_since(board, session, draft, *at)? {
+            return Err(unseen(board, session, asked, changed, known));
+        }
     }
-    // The write is typed at the caller's state. The way back goes to the read's,
+    say_past(&p);
+    // The write is typed at the caller's state. Where the line names none, that is the
+    // position it goes back to: nothing was written since, and where something is by now
+    // the board refuses the write. The way back goes to the read's,
     // where the draft stands as it did there if the write lands.
-    let typed = as_of.unwrap_or(read_at);
+    let typed = as_of.unwrap_or(*at);
     p.as_of = typed;
     let made = make_current(board, session.token(), &p);
     p.as_of = read_at;
@@ -294,6 +283,40 @@ fn not_put_back(board: &Board, session: &Session<'_>, refusal: Refused) -> Stop 
         detail.push_str(&format!(". And {gone}"));
     }
     Stop::Halt(Halt::Refused(skep_client::halt::Refused { status: 200, code: "published_target".to_string(), detail: Some(detail), op: None, body: Value::Null }))
+}
+
+/// Returns the position at which `draft` was last written in, where that is after `at`;
+/// `None` where nothing was written since.
+///
+/// # Errors
+///
+/// The read's halt, and the one of an answer that does not say it: nobody then knows what
+/// a restore would take back.
+fn written_since(board: &Board, session: &Session<'_>, draft: &Address, at: u64) -> Result<Option<u64>, Stop> {
+    let not_said = |why: String| Halt::face(format!("whether {draft} was written in since position {at} is not known"), why, "nothing was written; run the same line again, or name by `--as-of <n>` the position that you read the draft at");
+    let answer = match board.op(Some(session.token()), &frames::doc_metadata(&[draft.to_string()]))? {
+        Answer::Document(answer) => answer,
+        Answer::Closed => return Err(not_said("the board ended the session".to_string()).into()),
+    };
+    match sole_entry(&answer).and_then(|entry| entry.get("arranged_at")) {
+        // Nothing was ever written in it.
+        Some(Value::Null) => Ok(None),
+        Some(changed) if changed.is_u64() => Ok(changed.as_u64().filter(|changed| *changed > at)),
+        _ => Err(not_said("the board did not say when it was last written in".to_string()).into()),
+    }
+}
+
+/// Returns the refusal of a line that does not say up to where its caller saw the draft,
+/// which was written in since: how to look, and the line filled in.
+fn unseen(board: &Board, session: &Session<'_>, asked: &Asked, changed: u64, known: &str) -> Stop {
+    let Asked { draft, at, .. } = asked;
+    Stop::Ended {
+        said: format!(
+            "nothing was written: {draft} was written in since position {at}, last at position {changed}, by you or by somebody else, and this line does not say up to where you have seen it. A restore takes all of that back. {}. Once you have seen it, this does it, and writes nothing where the draft has changed again by then:\n  skep restore {draft} --at {at} --as-of {changed} {known}",
+            how_to_look(board, session, draft, known)
+        ),
+        code: 3,
+    }
 }
 
 /// Returns the refusal of an `--as-of` past the board's head: nobody read the

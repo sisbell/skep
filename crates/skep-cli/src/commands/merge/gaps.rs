@@ -28,7 +28,7 @@ use skep_client::merge::told::{self, kind_in_words, Shown, Told};
 use skep_client::merge::{Replaced, Choice, Gap, GapId, GapKind, Merged, Refusal, Resolution, ResolvedBy, Role, Side, SideAt, SideIx, SideState};
 use skep_client::sheet::{render_inert, shell_word};
 
-use super::super::{known_flags, talk, Stop};
+use super::super::{talk, Stop};
 use crate::args::CommandLine;
 
 /// The characters of one stretch that was put aside.
@@ -123,14 +123,22 @@ pub(super) struct Typed {
     record: String,
     /// The switches the merge is composed by.
     switches: String,
+    /// The choices at gaps, as the line gives them.
+    choices: String,
 }
 
 impl Typed {
     /// Reads them off this run's own line and what it settled on.
-    pub(super) fn of(c: &CommandLine, board: &Board, principal: u64, kind: &Address) -> Typed {
+    pub(super) fn of(c: &CommandLine, known: String, kind: &Address) -> Typed {
         let journal = c.value("--journal").map(|journal| format!(" --journal {}", shell_word(journal))).unwrap_or_default();
         let switches: Vec<String> = ["--no-dedup", "--retype"].into_iter().filter(|switch| c.switch(switch)).map(|switch| format!(" {switch}")).collect();
-        Typed { known: known_flags(c, board, principal), record: format!("--kind {kind}{journal}"), switches: switches.concat() }
+        let choices = c.values("--resolve").iter().map(|choice| format!(" --resolve {}", shell_word(choice))).collect();
+        Typed { known, record: format!("--kind {kind}{journal}"), switches: switches.concat(), choices }
+    }
+
+    /// Returns the choices that this run's own line gives, as another line gives them.
+    pub(super) fn choices(&self) -> &str {
+        &self.choices
     }
 
     /// Returns the line that takes the landing in `draft` back.
@@ -138,9 +146,11 @@ impl Typed {
         format!("skep merge {} {} --undo {draft}", self.known, self.record)
     }
 
-    /// Returns the line that puts `draft` back as it stood at the position `at`.
+    /// Returns the line that leads to `draft` as it stood at the position `at`: with no
+    /// word of up to where the draft was seen it writes nothing, and says how to look and
+    /// what to type then (CLIENT-2642).
     fn restore(&self, draft: &Address, at: u64) -> String {
-        format!("skep restore {} --draft {draft} --at {at}", self.known)
+        format!("skep restore {draft} --at {at} {}", self.known)
     }
 
     /// Returns the line that merges `side` into `doc`, with `rest` behind it.
@@ -193,7 +203,7 @@ pub(super) fn say_aside(draft: &Address, as_of: u64, stretches: &[Replaced], asi
         return;
     }
     talk(format!("{} of {draft} was put aside. Until something else is written in it, this puts the draft back as it stood:\n  {}", if aside.len() == 1 { "a stretch".to_string() } else { format!("{} stretches", aside.len()) }, typed.undo(draft)));
-    talk(format!("after that, this does, and takes back what was written since as well:\n  {}", typed.restore(draft, as_of)));
+    talk(format!("after that a restore does, which takes back what was written since as well. This writes nothing yet: it says how to see what that is, and gives the line that puts the draft back once you have:\n  {}", typed.restore(draft, as_of)));
     for (stretch, words) in stretches.iter().zip(aside) {
         talk(format!("  put aside, {} position{} from {}: {}", stretch.width, if stretch.width == 1 { "" } else { "s" }, stretch.ordinal, on_one_line(words)));
     }
@@ -208,6 +218,9 @@ pub(super) fn aside_value(stretches: &[Replaced], aside: &[Shown]) -> Value {
 /// the merger's own go. `in_draft` says that the lines land in a draft, and `idle` that
 /// the merge by side 0's everywhere is the page as it is.
 pub(super) fn say_ways(told: &[Told], line: &dyn Fn(&str) -> String, as_of: u64, rest: &str, in_draft: bool, idle: bool) {
+    if rest.starts_with(" --publish") {
+        talk("a line that publishes says first what goes public, and waits for your yes to that");
+    }
     talk(format!("to {}, type one of these, or give each gap its own choice in one line (--resolve once for each):", if in_draft { "settle them in the draft" } else { "publish the merge" }));
     if idle {
         talk("  side 0's everywhere: that is the page as it is, so there is nothing to publish and nothing to type".to_string());

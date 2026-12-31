@@ -194,6 +194,13 @@ fn closed(session: Session<'_>, outcome: Result<(), Stop>) -> Result<(), Stop> {
     outcome
 }
 
+/// Says on which board a walk for keys or an account writes, ahead of all that it says and
+/// asks: what it writes there is public for good, and two boards can hold the same
+/// addresses (CLIENT-2978).
+fn on_the_board(board: &Board) -> String {
+    format!("what is written by this is written on the board {}", board.dialed())
+}
+
 /// Returns the stop of an act that the library refused under `code`, in the words of
 /// `detail`.
 ///
@@ -758,6 +765,9 @@ fn refused(r: Refusal, step: Step) -> Stop {
         Refusal::NoMerge { .. } | Refusal::NoWithdrawal { .. } => "no_merge",
         Refusal::NotPast { .. } => "not_past",
         Refusal::SupersedeRefused { .. } => "supersede_refused",
+        Refusal::HeadMoved { .. } => "head_moved",
+        Refusal::Restated => "restated",
+        Refusal::WouldBeRefused { code, .. } => code,
         Refusal::AlreadyPublished { .. } => "already_published",
         Refusal::HeadHolds { .. } => "head_holds",
         // The client's own refusals, the board having refused nothing: they end 3.

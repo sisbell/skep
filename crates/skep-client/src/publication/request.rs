@@ -645,6 +645,12 @@ pub struct Request {
     pub claim: bool,
     /// The base member and extent.
     pub base: Option<(Address, u64)>,
+    /// Whether the board is to put the version at the head, right behind the base, or to
+    /// take nothing (the wire's `require_head`; CLIENT-2504).
+    ///
+    /// It is `true` at a merge's shot. A publication of a draft leaves it out: one whose
+    /// base the trunk has moved past lands beside the head.
+    pub require_head: bool,
     /// The stretches of the base the ispans replace (the wire's `stretches`),
     /// ascending and apart; empty where the request names its whole
     /// arrangement — a first publication, which has no base; one whose
@@ -855,7 +861,7 @@ impl Request {
             mint: self.mint.is_some(),
             claim: self.claim,
             base: base.as_ref().map(|(m, e)| (m.as_str(), *e)),
-            require_head: false,
+            require_head: self.require_head,
             stretches: &stretches,
             draft: draft.as_deref(),
             also: &also.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -955,6 +961,7 @@ impl Request {
             mint: _,
             claim: _,
             base: _,
+            require_head: _,
             keep_base: _,
             id: _,
             // Never sent as they stand: the pieces are signed, and counted as
@@ -1600,6 +1607,7 @@ fn compose_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumera
         mint: inputs.mint.clone(),
         claim: inputs.claim,
         base: inputs.base.clone(),
+        require_head: false,
         stretches,
         draft: Some(inputs.draft.clone()),
         also: inputs.also.clone(),

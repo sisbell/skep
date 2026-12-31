@@ -117,7 +117,7 @@ use skep_identity::{
 use skep_signature::HybridSigner;
 use skepd::Skepd;
 
-use crate::common::{origin, s, skep, skep_in, spawn, Run};
+use crate::common::{origin, s, skep, skep_agreed, skep_in, spawn, with_its_yes, Run};
 
 /// The one entry of a list answer of one — a `read_link`'s or a
 /// `doc_metadata`'s — as the read of the one address answers it.
@@ -231,14 +231,20 @@ impl Rig {
     /// The claimant's hand on the board of `stand`, which stays that one's to stop. The board
     /// takes no bare session, so a signed one that is left open stands in its place.
     pub(crate) fn over(stand: &crate::import::Stand) -> Rig {
-        let board = Board::new(Origin::parse(&stand.at).unwrap(), PlainHttp::new());
-        let files = FileStore::open(&stand.store);
+        Rig::past(&stand.at, &stand.store, stand.dir.path())
+    }
+
+    /// The same at `origin`, by which a stand's board can be reached past its door: `store`
+    /// is the stand's, and `dir` its folder.
+    pub(crate) fn past(origin: &str, store: &Path, dir: &Path) -> Rig {
+        let board = Board::new(Origin::parse(origin).unwrap(), PlainHttp::new());
+        let files = FileStore::open(store);
         let fingerprint = files.all_bindings().unwrap().into_iter().find_map(|binding| if let skep_client::store::Binding::Enrollment { principal: PRINCIPAL, fingerprint, .. } = binding { Some(fingerprint) } else { None }).expect("the claim bound its key");
         let device = files.load(&files.key_path(&fingerprint)).expect("the device key").signer();
         let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session).expect("a content session");
         let bare = session.token().clone();
         std::mem::forget(session);
-        Rig { _daemon: None, origin: stand.at.clone(), store: stand.store.clone(), anchors: stand.dir.path().join("anchors"), board, device, bare }
+        Rig { _daemon: None, origin: origin.to_string(), store: store.to_path_buf(), anchors: dir.join("anchors"), board, device, bare }
     }
 
     /// A content session under the device key, the seeding shots' hand.
@@ -247,12 +253,12 @@ impl Rig {
     }
 
     /// `skep merge --board … --dir …` with `extra`; `--principal` omitted,
-    /// the store's one binding standing in for it.
-    fn merge(&self, extra: &[&str]) -> Run {
-        let mut args = vec!["merge", "--board", &self.origin, "--dir", s(&self.store)];
-        args.extend_from_slice(extra);
-        skep(&args, &[], None)
+    /// the store's one binding standing in for it. One that publishes is given the
+    /// yes to its own statement: the digest that the same line gave first.
+    pub(crate) fn merge(&self, extra: &[&str]) -> Run {
+        skep_agreed(&[&["merge", "--board", &self.origin, "--dir", s(&self.store)], extra].concat())
     }
+
 
     /// The `attest` member over `body` for a write whose `doc` row is `doc`,
     /// signed by the device key — the one composer, `entry_frame`.
@@ -361,7 +367,7 @@ impl Rig {
         let principal = FORKER.to_string();
         let mut args = vec!["merge", "--board", &self.origin, "--dir", s(store), "--principal", &principal, "--key", s(key)];
         args.extend_from_slice(extra);
-        skep(&args, &[], None)
+        skep_agreed(&args)
     }
 
     /// A STRANGER: a second top-level account delegated as the dev seed
@@ -737,15 +743,14 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     );
     assert!(r.err.contains(&format!("found {member} holding this merge")) && !r.err.contains("published version"), "never said as published now: {}", r.err);
 
-    // THE SAME PUBLISH AGAIN, no head named: the feed's head is the merge,
-    // which holds the list, and the daughter is claimed already, so the
-    // shot would mint a version identical to it: there is nothing to
-    // do, exit 0, and nothing landed (P13).
+    // THE SAME PUBLISH AGAIN, no head named: the feed's head is the merge.
+    // It is found by the version that the daughter went into, and named with
+    // its record: there is nothing to do, exit 0, and nothing landed (P13).
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--publish"]);
     let v = report(&r);
-    assert!(r.code == 0 && v["outcome"] == "unchanged" && v["landed"].is_null(), "{r:?}");
-    assert!(r.err.contains(&format!("{member} already holds this merge")), "{}", r.err);
-    assert!(r.err.contains(&format!("run this again with --head {head}, the head that run composed on")) && !r.err.contains("resume"), "the way on in this command's flags: {}", r.err);
+    assert!(r.code == 0 && v["outcome"] == "unchanged", "{r:?}");
+    assert_eq!((v["landed"]["member"].as_str(), v["landed"]["record"].as_str()), (Some(member.as_str()), Some(link.as_str())), "{v}");
+    assert!(r.err.contains(&format!("version 3 of {d} already holds this merge")) && !r.err.contains("resume"), "{}", r.err);
     assert_eq!(position(), before, "nothing landed");
     assert_eq!(rig.publishes_under(&token, &d), publishes, "no second publish");
 
@@ -1034,11 +1039,15 @@ fn each_kind_of_gap_is_published_by_a_line_that_the_command_prints_and_by_nothin
         assert_eq!(words[..2], ["skep", "merge"], "{printed}");
         // A choice of one side's order can bring changes together that did not meet: the
         // lines printed then are typed in turn.
-        let mut r = skep_in(elsewhere.path(), &words[1..], &[], None);
+        let agreed = |line: &[&str]| {
+            let line = with_its_yes(line, |bare| skep_in(elsewhere.path(), bare, &[], None));
+            skep_in(elsewhere.path(), &line.iter().map(String::as_str).collect::<Vec<_>>(), &[], None)
+        };
+        let mut r = agreed(&words[1..]);
         while r.code == 3 {
             let next = r.err.lines().skip_while(|l| !l.contains("side 1's everywhere:")).nth(1).unwrap_or_else(|| panic!("{what}: {}", r.err)).trim().to_string();
             assert_ne!(next, printed, "{what}: no circle");
-            r = skep_in(elsewhere.path(), &next.split_whitespace().skip(1).collect::<Vec<_>>(), &[], None);
+            r = agreed(&next.split_whitespace().skip(1).collect::<Vec<_>>());
         }
         let landed = self::report(&r);
         let member = landed["landed"]["member"].as_str().unwrap_or_else(|| panic!("{what}: {landed}")).to_string();
@@ -1203,11 +1212,11 @@ fn a_moved_head_is_refused_with_the_head_to_run_again_on_and_never_retried() {
     let before = rig.board.health().unwrap().log_position();
     // --PUBLISH against the head the merge was composed from: refused whole.
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind, "--head", &head_s, "--publish"]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
-    assert!(r.err.contains(&format!("the board refused: supersede_refused:the head moved under the merge: the trunk's head is now {d}.3, so the shot would have landed as a daughter")), "{}", r.err);
-    assert!(r.err.contains("nothing was published"), "{}", r.err);
-    assert!(r.err.contains(&format!("run this again with --head {d}.3, or with no --head to take the feed's, to merge against it")), "{}", r.err);
+    assert_eq!(r.code, 3, "seen ahead of the statement, and the board was asked for nothing: {r:?}");
+    assert!(r.out.is_empty(), "no statement and no digest: {}", r.out);
+    assert!(r.err.contains(&format!("nothing was published: {d}.3 was published first, and a merge is published right behind the version that it was composed on, {head_s}, or not at all")), "{}", r.err);
+    let on = r.err.lines().map(str::trim).find(|line| line.starts_with("skep merge ")).unwrap_or_else(|| panic!("{}", r.err));
+    assert!(on.contains(&format!("--head {d}.3 ")) && on.contains("--retries 1 --publish") && !on.contains("--yes"), "the line that composes on that one: {on}");
     assert_eq!(rig.publishes_under(&token, &d), publishes, "no publish from the command");
     assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing committed");
     assert_eq!(rig.read(&token, &frames::in_claims(&daughter_s))["claims"], json!([]), "no claim at the daughter");
@@ -1257,34 +1266,30 @@ fn a_moved_head_is_refused_with_the_head_to_run_again_on_and_never_retried() {
     assert_eq!(rig.publishes_under(&token, &d2), publishes, "nothing published");
     let since = report(&line(&[]))["as_of"].to_string();
     let r = line(&["--as-of", &since, "--resolve", "1=order:1,0", "--publish"]);
-    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.code, 3, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
-    assert!(r.err.contains(&format!("the board refused: supersede_refused:the head moved under the merge: the trunk's head is now {third2}")), "{}", r.err);
-    assert!(
-        r.err.contains(&format!("run this again with --head {third2}, or with no --head to take the feed's, with no --publish and no --resolve, read the gaps that run reports, then land the merge with your choices by that report's numbers")),
-        "{}",
-        r.err
-    );
-    assert!(!r.err.contains("to merge against it"), "never the same line again: {}", r.err);
+    assert!(r.err.contains(&format!("nothing was published: {third2} was published first")) && r.err.contains("read the gaps that it reports"), "{}", r.err);
+    let on = r.err.lines().map(str::trim).find(|line| line.starts_with("skep merge ")).unwrap_or_else(|| panic!("{}", r.err));
+    assert!(on.contains(&format!("--head {third2}")) && !on.contains("--resolve") && !on.contains("--publish"), "its numbers name other gaps there: {on}");
     assert_eq!(rig.publishes_under(&token, &d2), publishes, "nothing published");
     session.close().expect("close");
 }
 
-/// A draft side landed as a daughter names that daughter as the merge to
-/// make next (decision 17; C-46's re-apply).
+/// A merge of a draft that another version came before is published nowhere,
+/// and names the merge to make next (CLIENT-2504; decision 17).
 ///
 /// The draft `S` is staged from the base `D.1` with "fat " typed where the
 /// head `D.2` added "big ": composed, one `order` gap, the talk naming the
 /// draft as what stands where nothing lands. The head then moves (`D.3`),
-/// and `--draft S --head D.2 --publish`, both words kept at the gap, lands as
-/// the head's daughter `D.2.1`, exit 0, `landed.daughter` naming it and the talk naming
-/// `--alternative D.2.1` in place of `--draft S`, `--retries 1` and no
-/// `--head`. Followed, that run composes `D.2.1` with `D.3` — no gap — and
-/// lands `D.4`, its claim marking `D.2.1` superseded and its record keeping
-/// the retry (the mutants that say only `--retries`, or name the
-/// alternative as what stands at a draft side, fail it).
+/// and `--draft S --head D.2 --publish`, both words kept at the gap, publishes
+/// nothing, exit 3: no daughter of `D.2` stands, and the talk gives the line
+/// that composes `S` on `D.3`, with `--retries 1` and with no choice on it,
+/// since a gap's number is of one report. Followed, that run composes and
+/// publishes nothing; with its gaps settled it lands `D.4`, its record
+/// keeping the retry (the mutant that names the alternative as what stands
+/// at a draft side fails it).
 #[test]
-fn a_draft_side_landed_as_a_daughter_names_the_daughter_to_merge_next() {
+fn a_draft_side_that_another_version_came_before_names_the_merge_to_make_next() {
     let dir = tempfile::tempdir().unwrap();
     let rig = Rig::new(dir.path());
     let session = rig.session();
@@ -1304,8 +1309,8 @@ fn a_draft_side_landed_as_a_daughter_names_the_daughter_to_merge_next() {
     assert!(r.err.contains(&format!("settle none, and the draft {s} stands")), "{}", r.err);
     assert!(!r.err.contains("the alternative stands"), "{}", r.err);
 
-    // THE HEAD MOVES, then --PUBLISH on the head it was composed on: the
-    // shot names no daughter, so it lands as the head's daughter.
+    // THE HEAD MOVES, then --PUBLISH on the head it was composed on:
+    // nothing stands behind that head any more.
     let third = rig.shot(
         &session,
         &d,
@@ -1315,26 +1320,24 @@ fn a_draft_side_landed_as_a_daughter_names_the_daughter_to_merge_next() {
     assert_eq!(third.to_string(), format!("{d}.3"));
     let on_the_head = ["--doc", d_s.as_str(), "--draft", &s_s, "--head", &head_s, "--kind", &kind];
     let as_of = report(&rig.merge(&on_the_head))["as_of"].to_string();
+    let publishes = rig.publishes_under(&token, &d);
     let r = rig.merge(&[on_the_head.as_slice(), &["--as-of", &as_of, "--resolve", "1=both", "--publish"]].concat());
-    let v = report(&r);
-    let daughter = v["landed"]["daughter"].as_str().expect("the daughter").to_string();
-    assert_eq!(daughter, format!("{head}.1"), "{}", v["landed"]);
-    assert!(r.err.contains(&format!("the shot landed as the daughter {daughter}")), "{}", r.err);
-    assert!(
-        r.err.contains(&format!("run this again with --alternative {daughter} in place of --draft {s}, with --retries 1 and no --head")),
-        "the daughter named as the merge to make next: {}",
-        r.err
-    );
-    assert!(r.err.contains(&format!("leaves {daughter} standing beside the head")), "{}", r.err);
+    assert!(r.code == 3 && r.out.is_empty(), "{r:?}");
+    assert!(r.err.contains(&format!("nothing was published: {third} was published first")), "{}", r.err);
+    assert_eq!(rig.publishes_under(&token, &d), publishes, "no daughter of {head}");
+    let next = r.err.lines().map(str::trim).find(|line| line.starts_with("skep merge ")).unwrap_or_else(|| panic!("{}", r.err)).to_string();
+    assert!(next.contains(&format!("--draft {s} --head {third} --retries 1")) && !next.contains("--resolve") && !next.contains("--publish"), "{next}");
 
-    // FOLLOWED: the daughter merged with the new head.
-    let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter, "--kind", &kind, "--retries", "1", "--publish"]);
-    let v = report(&r);
-    assert_eq!(v["head"].as_str(), Some(third.to_string().as_str()), "the new head");
-    assert_eq!(v["gaps"], json!([]), "only the new head's words meet this merge's: no gap");
+    // FOLLOWED: composed on the new head, its gaps read, and then published.
+    let words: Vec<&str> = next.split_whitespace().skip(1).collect();
+    let v = report(&skep(&words, &[], None));
+    assert_eq!((v["head"].as_str(), &v["landed"]), (Some(third.to_string().as_str()), &Value::Null), "{v}");
+    let as_of = v["as_of"].to_string();
+    let choices: Vec<String> = (1..=v["gaps"].as_array().expect("gaps").len()).flat_map(|gap| ["--resolve".to_string(), format!("{gap}=both")]).collect();
+    let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let v = report(&skep_agreed(&[&words[..], &["--as-of", &as_of, "--publish"], &choices].concat()));
     assert_eq!(v["landed"]["member"].as_str(), Some(format!("{d}.4").as_str()), "{}", v["landed"]);
     assert_eq!(v["record"]["retries"], json!(1), "the retry kept in the record");
-    assert_eq!(rig.read(&token, &frames::in_claims(&daughter))["claims"][0]["new"].as_str(), Some(format!("{d}.4").as_str()), "the daughter superseded by the merge");
     session.close().expect("close");
 }
 
@@ -1396,16 +1399,18 @@ fn a_stopped_landing_names_this_commands_way_on_and_the_ispan_that_takes_it_on_s
     assert!(r.err.contains(&format!("where this merge was published before the stop, run this again with --head {head}")), "{}", r.err);
     assert_eq!(rig.publishes_under(&token, &d), publishes + 1, "the shot stands");
     drop(permits);
-    // No --head: the feed's head is the version, which holds the merge.
+    // No --head: the feed's head is the version. It is found by the daughter that went
+    // into it, and its record written.
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--publish"]);
-    assert!(r.code == 0 && report(&r)["outcome"] == "unchanged", "{r:?}");
-    assert!(r.err.contains(&format!("{d}.3 already holds this merge")), "{}", r.err);
-    assert!(r.err.contains(&format!("run this again with --head {head}, the head that run composed on: it finds {d}.3 and writes its record")) && !r.err.contains("resume"), "{}", r.err);
-    // --head named: the version found and its record written.
+    let v = report(&r);
+    assert_eq!((v["outcome"].as_str(), v["landed"]["member"].as_str()), (Some("unchanged"), Some(format!("{d}.3").as_str())), "{r:?}");
+    assert!(r.err.contains(&format!("version 3 of {d} already holds this merge")) && !r.err.contains("resume"), "{}", r.err);
+    assert!(v["landed"]["record"].is_string(), "the record, written now: {v}");
+    // --head named: the version found, by that record.
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--head", &head_s, "--publish"]);
     let v = report(&r);
     assert_eq!(v["landed"]["member"].as_str(), Some(format!("{d}.3").as_str()), "{}", v["landed"]);
-    let member_record = v["landed"]["record"].as_str().expect("the record, written now").to_string();
+    let member_record = v["landed"]["record"].as_str().expect("the record").to_string();
     assert!(
         rig.read(&token, &frames::find_links_ftt(&kind_s, &daughter_s))["addrs"].as_array().is_some_and(|links| links.iter().any(|l| l.as_str() == Some(member_record.as_str()))),
         "the record found from the daughter"
@@ -1614,6 +1619,25 @@ fn a_fork_of_a_published_version_is_merged_from_its_served_source() {
     assert_eq!(rig.image(&token, &addr(&member), 11), ispans_of(&v), "the member's image over its placed positions is M");
     let link = v["landed"]["record"].as_str().expect("the record's link").to_string();
     assert_eq!(rig.read(&token, &frames::find_links_ftt(&kind, &fork_s))["addrs"], json!([link]), "the record is found FROM the fork");
+
+    // THE SAME LINE AGAIN, as after a lost answer: no row says into which version a fork
+    // went, and on that version the fork meets the line that its own merge changed. The
+    // version is found all the same, with the yes and without, and once a further version
+    // stands; and nothing is published.
+    let same = ["--doc", &d_s, "--fork", &fork_s, "--kind", &kind, "--publish"];
+    let bare = [&["merge", "--board", &rig.origin, "--dir", s(&rig.store)], &same[..]].concat();
+    for further in [false, true] {
+        if further {
+            rig.shot(&session, &d, Some((&addr(&member), 11)), &[Staged::Fresh { text: "all new" }]);
+        }
+        let publishes = rig.publishes_under(&token, &d);
+        for yes in [&[][..], &["--yes=ab"]] {
+            let r = skep(&[&bare[..], yes].concat(), &[], None);
+            let v = report(&r);
+            assert_eq!((v["outcome"].as_str(), v["landed"]["member"].as_str(), v["landed"]["record"].as_str()), (Some("unchanged"), Some(member.as_str()), Some(link.as_str())), "{r:?}");
+        }
+        assert_eq!(rig.publishes_under(&token, &d), publishes, "nothing published twice");
+    }
     assert!(r.err.contains(&format!("published {member} at position")), "{}", r.err);
     // Composed again, the fork unedited: the prior is that record, its key's
     // states naming the fork's.
@@ -1911,7 +1935,8 @@ fn a_landing_restored_in_a_draft_with_no_recorded_base_still_stands() {
     let free = rig.draft();
     let e = Edited::new(&rig, &session, Some(&free));
     let first_at = e.first["landed"]["position"].as_u64().expect("the first landing's position").to_string();
-    let restore = ["restore", "--board", &rig.origin, "--dir", s(&rig.store), "--draft", &e.l, "--at", &first_at];
+    let seen = rig.board.health().unwrap().log_position().to_string();
+    let restore = ["restore", "--board", &rig.origin, "--dir", s(&rig.store), &e.l, "--at", &first_at, "--as-of", &seen];
     let restored = skep(&restore, &[], None);
     assert_eq!(restored.code, 0, "the restore: {restored:?}");
     let held = rig.image(&token, &addr(&e.l), 11);
@@ -2234,11 +2259,11 @@ fn a_draft_published_by_a_merge_reads_as_the_members_words_and_the_same_publish_
     assert_eq!(rig.publishes_under(&token, &d), publishes, "no second publish");
 
     // The same `--publish` with no head named: composed on the member, the
-    // draft's words its own, so the list is the member's and no daughter
-    // is left to supersede: nothing to do, exit 0, nothing landed.
+    // draft's words its own: the member that the draft went into is found,
+    // exit 0, nothing landed.
     let r = rig.merge(&["--doc", &d_s, "--draft", &s_s, "--kind", &kind, "--publish"]);
-    assert!(r.code == 0 && report(&r)["outcome"] == "unchanged", "{r:?}");
-    assert!(r.err.contains(&format!("{member} already holds this merge")), "{}", r.err);
+    assert!(r.code == 0 && report(&r)["outcome"] == "unchanged" && report(&r)["landed"]["member"] == json!(member), "{r:?}");
+    assert!(r.err.contains(&format!("version 3 of {d} already holds this merge")), "{}", r.err);
     assert_eq!(position(), before, "nothing landed");
     assert_eq!(rig.publishes_under(&token, &d), publishes, "no second publish");
     session.close().expect("close");

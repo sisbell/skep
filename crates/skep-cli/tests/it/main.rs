@@ -108,6 +108,7 @@
 //! that cannot be reached safely, and holds each refusal apart from the others; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
+mod agreeing;
 mod allow;
 mod ceremonies;
 mod change;

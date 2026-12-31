@@ -9,7 +9,7 @@ use skep_client::ceremony::claim::{self as claim_walk, ClaimOutcome, HostedOutco
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::sheet::Facts;
 
-use super::{board_of, data, host_name_and_date, print_facts, read_payload, require_terminal, store_of, talk, BoxDefault, Door, Stop};
+use super::{board_of, data, host_name_and_date, on_the_board, print_facts, read_payload, require_terminal, store_of, talk, BoxDefault, Door, Stop};
 use crate::args::{CommandLine, CLAIM_PRINCIPAL};
 use crate::terminal::Terminal;
 
@@ -53,6 +53,7 @@ pub fn claim(c: &CommandLine) -> Result<(), Stop> {
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
         talk(w);
     }
+    talk(on_the_board(&board));
     let BoxDefault { host_name, date } = host_name_and_date();
     let opts = NotebookOptions {
         principal: Some(principal),

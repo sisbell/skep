@@ -2,13 +2,13 @@
 //! PUB-5.14, PUB-5.108–5.111): THE USAGE FORMS refused before any socket
 //! opens, exit 2 — no form, a share with neither `--to` nor `--privash`,
 //! `--privash` with `--whole-account`, two forms together, a value that is
-//! no address, and `--yes` absent off a terminal at a share, a privash and a
-//! revoke — while each whole form reaches the dead board; THE SHARE on the
+//! no address, and a bare `--yes` at a share and a privash — while each whole
+//! form reaches the dead board; THE SHARE on the
 //! real daemon — the statement on stderr ahead of the one JSON document on
 //! stdout, read off one combined stream, the key-loss clause and the custody
 //! note among its lines, the grantee echoed by address, `--list`'s shape,
 //! a second share refused with nothing written, the revoke with its
-//! keep-clause and a revoke without `--yes` writing nothing, the re-share
+//! keep-clause, the re-share
 //! saying the revocation it follows and naming it in `replaces`, the
 //! whole-account share saying it covers later drafts, and an agent grantee
 //! named in its owner's agent space; and THE PRIVASH — its statement in the
@@ -37,7 +37,7 @@ use skep_identity::Fingerprint;
 use skep_signature::HybridSigner;
 use skepd::Skepd;
 
-use crate::common::{origin, s, scrub, shell_word, skep, spawn, Run};
+use crate::common::{origin, s, scrub, shell_word, skep, skep_agreed, spawn, with_its_yes, Run};
 
 /// The claimant's account and principal on a notebook.
 const ACCOUNT: &str = "1.0.1";
@@ -118,18 +118,21 @@ impl Rig {
     }
 
     /// `skep share --board … --dir …` with `extra`; `--principal` omitted,
-    /// the store's one binding standing in for it.
+    /// the store's one binding standing in for it. A `--yes` in `extra` is that of
+    /// somebody who has read the statement: the digest that the same line gave first.
     pub fn share(&self, extra: &[&str]) -> Run {
-        let mut args = vec!["share", "--board", &self.origin, "--dir", s(&self.store)];
-        args.extend_from_slice(extra);
-        skep(&args, &[], None)
+        skep_agreed(&self.args(extra))
+    }
+
+    fn args<'a>(&'a self, extra: &[&'a str]) -> Vec<&'a str> {
+        [&["share", "--board", &self.origin, "--dir", s(&self.store)], extra].concat()
     }
 
     /// The same run with stderr and stdout on ONE stream, in the order they
     /// were written — so the statement is seen to precede the JSON.
     fn combined(&self, extra: &[&str]) -> (i32, String) {
-        let mut line = format!("{} share --board {} --dir {}", shell_word(env!("CARGO_BIN_EXE_skep")), shell_word(&self.origin), shell_word(s(&self.store)));
-        for arg in extra {
+        let mut line = shell_word(env!("CARGO_BIN_EXE_skep"));
+        for arg in &with_its_yes(&self.args(extra), |bare| skep(bare, &[], None)) {
             line.push(' ');
             line.push_str(&shell_word(arg));
         }
@@ -190,14 +193,13 @@ fn the_usage_forms_are_refused_before_any_socket() {
     refused(&["--doc", "nope", "--to", to, "--yes"], "--doc: 'nope' is not an address");
     refused(&["--doc", doc, "--to", "x.y", "--yes"], "--to: 'x.y' is not an address");
     refused(&["--revoke", "bad", "--yes"], "--revoke: 'bad' is not an address");
-    // THE STATEMENT PRECEDES THE ACT, and off a terminal `--yes` stands for
-    // the answer: without it a share, a privash and a revoke are refused
-    // before any socket.
-    refused(&["--doc", doc, "--to", to], "--yes is required off a terminal");
-    refused(&["--whole-account", "--to", to], "--yes is required off a terminal");
-    refused(&["--doc", doc, "--privash"], "--yes is required off a terminal");
-    refused(&["--revoke", grant], "--yes is required off a terminal");
-    for form in [&["--doc", doc, "--to", to, "--yes"][..], &["--whole-account", "--to", to, "--yes"], &["--doc", doc, "--privash", "--yes"], &["--revoke", grant, "--yes"], &["--list"]] {
+    // A BARE YES names no statement (SOURCE-CLIENT-1294).
+    for form in [&["--doc", doc, "--to", to, "--yes"][..], &["--whole-account", "--to", to, "--yes"], &["--doc", doc, "--privash", "--yes"], &["--yes", "--doc", doc, "--to", to]] {
+        refused(form, "`--yes` needs its value joined to it: it names the statement that it answers, as `--yes=<digest>`");
+    }
+    // Without a yes the line goes on to the board, which says what it would open; and a
+    // revoke takes a yes in either form (SOURCE-CLIENT-1726).
+    for form in [&["--doc", doc, "--to", to][..], &["--doc", doc, "--to", to, "--yes=ab"], &["--whole-account", "--to", to], &["--doc", doc, "--privash"], &["--revoke", grant], &["--revoke", grant, "--yes"], &["--yes=ab", "--revoke", grant], &["--list"]] {
         let mut args = vec!["share", "--board", DEAD, "--dir", s(&store), "--principal", "1"];
         args.extend_from_slice(form);
         let r = skep(&args, &[], None);
@@ -219,8 +221,7 @@ fn assert_right_after_the_history(seen: &str, sentence: &str) {
 
 /// THE SHARE through the binary: the statement ahead of the JSON on one
 /// stream; every clause on stderr; the grant on stdout; the lists; a second
-/// share refused with nothing written; the revoke with its keep-clause, and
-/// without `--yes` nothing written; the re-share naming the revocation; the
+/// share refused with nothing written; the revoke with its keep-clause; the re-share naming the revocation; the
 /// whole account; an agent grantee named in its owner's agent space.
 #[test]
 fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
@@ -261,19 +262,16 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     assert!(r.err.contains("revoke that grant"), "{}", r.err);
     assert!(!r.err.contains("sharing with"), "refused before the statement: {}", r.err);
     assert_eq!(rig.position(), before, "nothing written");
-    // THE REVOKE without `--yes`: refused, nothing written.
+    // THE REVOKE asks for no yes: the keep-clause before and after, the revocation on
+    // stdout. It says of the one grant that it opens nothing more.
     let r = rig.share(&["--revoke", &g1_at]);
-    assert_eq!(r.code, 2, "{r:?}");
-    assert!(r.err.contains("--yes is required off a terminal"), "{}", r.err);
-    assert_eq!(rig.position(), before, "nothing written");
-    // THE REVOKE: the keep-clause before and after, the revocation on stdout.
-    let r = rig.share(&["--revoke", &g1_at, "--yes"]);
     let rev = document(&r);
     assert_eq!((rev["kind"].as_str(), rev["revokes"].as_str(), rev["prefix"].as_str(), rev["grantee"].as_str()), (Some("revocation"), Some(g1_at.as_str()), Some(d.as_str()), Some(READER)));
     let r1_at = rev["at"].as_str().expect("the revocation's address").to_string();
     assert!(r.err.contains("revoking deposits a second permanent public record here, naming 1.0.1.2"), "{}", r.err);
     assert!(r.err.contains("it withdraws future delivery alone: 1.0.1.2 keeps what their client has already fetched"), "{}", r.err);
-    assert!(r.err.contains(&format!("revoked: 1.0.1.2 reads {d} no further from the next read; they keep what their client already fetched")), "{}", r.err);
+    assert!(r.err.contains(&format!("revoked: the grant {g1_at}, by which 1.0.1.2 read {d}, opens nothing from now on; they keep what their client already fetched")), "{}", r.err);
+    assert!(!r.err.contains("no further"), "{}", r.err);
     // Revoked again: the revocation that stands is the answer.
     let r = rig.share(&["--revoke", &g1_at, "--yes"]);
     assert_eq!((r.code, document(&r)["outcome"].as_str(), document(&r)["at"].as_str()), (0, Some("unchanged"), Some(r1_at.as_str())), "{r:?}");
@@ -377,7 +375,7 @@ fn a_privash_states_in_the_tiers_own_words_and_lists_as_privashed() {
     assert_eq!((rev["kind"].as_str(), rev["grantee"].as_str()), (Some("revocation"), Some("privashed")));
     assert!(r.err.contains("revoking deposits a second permanent public record here, naming every account on this board"), "{}", r.err);
     assert!(r.err.contains("any document that links to or quotes it then shows a dead reference"), "{}", r.err);
-    assert!(r.err.contains(&format!("revoked: every account on this board reads {d} no further from the next read")), "{}", r.err);
+    assert!(r.err.contains(&format!("revoked: the grant {g_at}, by which every account on this board read {d}, opens nothing from now on")), "{}", r.err);
     let v = document(&rig.share(&["--list"]));
     assert_eq!(v["privashed"], Value::Array(vec![]), "gone from the set: {v}");
     // The re-privash names the revocation.

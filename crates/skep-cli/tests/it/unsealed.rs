@@ -13,7 +13,7 @@ use skep_client::change::read;
 use skep_client::tree::read::Reader;
 
 use crate::change::{asked, begun, publishes, stranger_on};
-use crate::common::{s, skep, Passing, Run};
+use crate::common::{s, skep, skep_agreed, Passing, Run};
 use crate::import::{op_of, Stand};
 use crate::merge::{report, Rig, Staged};
 use crate::publish::at_a_terminal;
@@ -47,8 +47,9 @@ impl Made {
         Made { rig, dir, project, change, words, draft }
     }
 
+    /// A line that waits for a yes is given the one to its own statement.
     fn run(&self, args: &[&str]) -> Run {
-        skep(&[args, &["--board", &self.rig.origin, "--dir", s(&self.rig.store)]].concat(), &[], None)
+        skep_agreed(&[args, &["--board", &self.rig.origin, "--dir", s(&self.rig.store)]].concat())
     }
 
     fn head(&self) -> u64 {
@@ -56,10 +57,11 @@ impl Made {
     }
 }
 
-/// Types a line that an answer gave.
+/// Types a line that an answer gave, and says yes to what it says where it is a share.
 fn typed(line: &str) -> Run {
-    let words: Vec<&str> = line.split_whitespace().skip(1).collect();
-    skep(&words, &[], None)
+    assert!(!line.contains("--yes"), "no line that is handed on holds a yes: {line}");
+    let words: Vec<&str> = line.split_whitespace().skip(1).chain(["--yes"]).collect();
+    skep_agreed(&words)
 }
 
 /// The draft of the new words is shared with one account as little as with every one: it
@@ -131,7 +133,7 @@ fn a_share_of_it_asks_nothing_and_goes_nowhere_where_the_board_does_not_say() {
             op_of(body) == cut_off && (cut_off == "read_link" || frame["q"]["ty"][0]["start"] == frames::T_STAGES_FOR)
         };
         stand.under(move |_, body| if is_the_looks(body) { Passing::Lost } else { Passing::On });
-        let refused = run(&["share", "--doc", &words, "--privash", "--yes"]);
+        let refused = run(&["share", "--doc", &words, "--privash"]);
         stand.under(|_, _| Passing::On);
         assert!(refused.code != 0 && refused.out.is_empty() && refused.err.contains("is not known") && refused.err.contains("nothing was shared by this"), "{cut_off}: {refused:?}");
         assert_eq!(head(), before, "{cut_off}");

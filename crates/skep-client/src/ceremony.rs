@@ -46,8 +46,9 @@
 //!   cited steps 1–3.
 //! * `payload` — the paste door: a canonical record carried in from the
 //!   device that generated it, parsed and nothing else (AUTH-2.130), an
-//!   anchor-flagged entry refused where the door enrolls device keys alone,
-//!   and the comparison beat (AUTH-5.32; R48); and the hire's own tests of
+//!   anchor-flagged entry and a second key refused where the door enrolls one
+//!   device key, a handoff's record held to its two shapes, and the
+//!   comparison beat over every key (AUTH-5.32; R48); and the hire's own tests of
 //!   an agent's key record — the flag, exactly one device-flagged entry, a
 //!   label that is not empty — with its comparison (AUTH-5.58 step 4).
 //! * `preview` — `preview(removed)`, the one retirement preview (AUTH-5.46).

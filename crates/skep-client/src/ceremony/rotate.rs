@@ -1,32 +1,35 @@
 //! `rotate` (`client.md` §4a.8 T0–T5): AUTH-5.59's device arm as one gesture.
 //!
 //! The old key is held and signing, the new key made here or carried in as
-//! `--payload` and compared as `enroll` compares it. T0 R0's reads, the
-//! admitted read (the old key's enroll link address for T3 and every label)
-//! and the head invariant's enumeration (AUTH-5.59's head). T1 the
-//! device-name box prefilled from the retiring key's label
-//! (AUTH-5.59 step 6; AUTH-5.42; on the payload arm the label rides inside
-//! the record, shown uncorrectable beside the comparison), then
-//! `preview(removed)` over T0's enumeration — no enrollment preview beside
-//! it, the asymmetry with R3 the walks' own (R3 writes into an account an
-//! imported artifact chose). T2
+//! `--payload` and compared as `enroll` compares it: a record of exactly one
+//! key, asked about unless that very key stands enrolled here as a device key
+//! — an earlier run's enrollment, said by its fingerprint and the label it
+//! stands under — and refused where it is the old key itself or a paper of
+//! this account, since no new device key would come in for the one that goes.
+//! T0 R0's reads, the admitted read (the old key's enroll link address for T3
+//! and every label) and the head invariant's enumeration (AUTH-5.59's head). T1
+//! the device-name box prefilled from the retiring key's label (AUTH-5.59 step
+//! 6; AUTH-5.42; on the payload arm the label rides inside the record, shown
+//! uncorrectable beside the comparison), then `preview(removed)` over T0's
+//! enumeration — no enrollment preview beside it, the asymmetry with R3 the
+//! walks' own (R3 writes into an account an imported artifact chose). T2
 //! `first_session(X, the old key's full session, the old key)` (AUTH-5.87;
-//! AUTH-5.90 (iii)) then `DepositKind::Enroll` (or `EnrollVerbatim`) under
-//! the old key's hand at the record grade (AUTH-5.59 step 1). T3 the trail
-//! — `assert_sup` from the old enroll link to the new, homed in `X`'s own
-//! doc 1, `old` the address T0's admitted read returned (at a first rotation
-//! the genesis link's, wherever the genesis registry homes it), `new` T2's
-//! ack, signed by the old key, resumed by reading the trail's presence so a
-//! re-run never writes a second trail (AUTH-5.59 step 2; §4a.5). T4
-//! `DepositKind::Retire` of the old key — the last write its session can
-//! make, no close sent (AUTH-4.63; AUTH-5.59 step 4), `would_empty` armed.
-//! T5 the `closed` as rotation's expected end (AUTH-5.28), the binding
-//! appended for the new key where it is this store's, none on the payload
-//! arm (the three facts printed for `skep bind` on the new device,
-//! AUTH-5.32's return leg), the retired key's file left in place
-//! (§9 item 36). `too_many_enrolled` at T2 faced as the person-class
-//! inversion (AUTH-5.13); a `closed` before T4 faced per AUTH-5.77 with the
-//! hand named, the walk halting at the first undone state.
+//! AUTH-5.90 (iii)) then `DepositKind::Enroll` (or `EnrollVerbatim`) under the
+//! old key's hand at the record grade (AUTH-5.59 step 1). T3 the trail —
+//! `assert_sup` from the old enroll link to the new, homed in `X`'s own doc 1,
+//! `old` the address T0's admitted read returned (at a first rotation the
+//! genesis link's, wherever the genesis registry homes it), `new` T2's ack,
+//! signed by the old key, resumed by reading the trail's presence so a re-run
+//! never writes a second trail (AUTH-5.59 step 2; §4a.5). T4
+//! `DepositKind::Retire` of the old key — the last write its session can make,
+//! no close sent (AUTH-4.63; AUTH-5.59 step 4), `would_empty` armed. T5 the
+//! `closed` as rotation's expected end (AUTH-5.28), the binding appended for
+//! the new key where it is this store's, none on the payload arm (the three
+//! facts printed for `skep bind` on the new device, AUTH-5.32's return leg),
+//! the retired key's file left in place (§9 item 36). `too_many_enrolled` at T2
+//! faced as the person-class inversion (AUTH-5.13); a `closed` before T4 faced
+//! per AUTH-5.77 with the hand named, the walk halting at the first undone
+//! state.
 
 use skep_identity::{Enrollment, Fingerprint, PublicKey};
 
@@ -36,7 +39,7 @@ use crate::ceremony::deposit::{deposit, Deposit, DepositHalt, DepositKind, Depos
 use crate::ceremony::enumerate::head_closure;
 use crate::ceremony::first_session::{first_session, FirstSessionReads};
 use crate::ceremony::handshake::{handshake, Site};
-use crate::ceremony::payload::{compare_payload, parse_payload, payload_text, refuse_anchor_flagged};
+use crate::ceremony::payload::{compare_payload, parse_payload, payload_text, the_one_device_key};
 use crate::ceremony::preview::{declined, preview, Preview, PreviewSite, Previewed, Row};
 use crate::ceremony::reads::{r0, Act, Reads};
 use crate::ceremony::trail::Trail;
@@ -44,7 +47,7 @@ use crate::derive::records::{credential_records, Hand};
 use crate::derive::Mode;
 use crate::halt::Halt;
 use crate::person::{LabelBox, Person, Public};
-use crate::sheet::{render_inert, Facts, Label};
+use crate::sheet::{group_hex, render_inert, Facts, Label};
 use crate::store::{arm4_face, Binding, FileStore, KeyFacts, KeySelector, KeyStore, Purpose, StoreError};
 
 /// The command's inputs.
@@ -90,7 +93,7 @@ pub struct Rotated {
 /// enrolled, T2 standing done (the resume, read off `key_set`); or a fresh
 /// key generated at T2 under the label the box fixed.
 enum NewKey {
-    Payload { text: String, entries: Vec<Enrollment> },
+    Payload { text: String, fp: Fingerprint },
     Resumed(KeyFacts),
     Fresh(Label),
 }
@@ -118,16 +121,17 @@ fn closed_before_t4(board: &Board, reads: &Reads, old: &Fingerprint, own: &[(Fin
 ///
 /// # Errors
 ///
-/// In the walk's order: arm 4's fork where the store selects no key, and
-/// the store's other refusals; the paste's halts on the payload arm; R0's
-/// halts; the old key already retired, or its enroll link not found; the
-/// enumeration; the store's bindings read; the comparison abandoned or
-/// declined; a label refused at the box, or an abandoned box; the preview
-/// declined or unwritable; the handshake; the first-session reads; the
-/// first session's halts, or a `closed` before T4, faced with the hand
-/// named; the new key's generation; the set full at T2, the person-class
-/// inversion; a reconciled enrollment whose link is not found; the trail;
-/// and the deposits' other halts.
+/// In the walk's order: arm 4's fork where the store selects no key, and the
+/// store's other refusals; the paste's halts on the payload arm, a record of
+/// more than one key and the old key's own among them; R0's halts; the old key
+/// already retired, or its enroll link not found; the enumeration; the store's
+/// bindings read; the payload's key standing here as a paper; the comparison
+/// abandoned or declined; a label refused at the box, or an abandoned box; the
+/// preview declined or unwritable; the handshake; the first-session reads; the
+/// first session's halts, or a `closed` before T4, faced with the hand named;
+/// the new key's generation; the set full at T2, the person-class inversion; a
+/// reconciled enrollment whose link is not found; the trail; and the deposits'
+/// other halts.
 ///
 /// # Panics
 ///
@@ -154,8 +158,16 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         Some(bytes) => {
             let text = payload_text(bytes)?;
             let entries = parse_payload(&text)?;
-            refuse_anchor_flagged(&entries, "skep rotate --payload")?;
-            Some((text, entries))
+            let entry = the_one_device_key(&entries, "skep rotate --payload")?.clone();
+            if Fingerprint::of(&entry.key) == old_fp {
+                return Err(Halt::face(
+                    format!("the payload's key is the key this rotation retires, {old_fp}: nothing was written"),
+                    "a rotation puts a NEW key in and takes this machine's out; with this record no new key would come in",
+                    "take the record from the new device (`skep keygen --payload` there) and run this again. Where the new device printed another key than this one, \
+                     the record was changed on its way: bring it another way",
+                ));
+            }
+            Some((text, entry))
         }
         None => None,
     };
@@ -178,7 +190,7 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     };
     let closure = head_closure(board, person, &account, &old_fp)?;
     // The new key's resume read (T2 by `key_set`): on the payload arm its
-    // fingerprint enrolled (`payload_enrolled`); on the generate arm an
+    // key's own fingerprint enrolled, read below; on the generate arm an
     // unbound device key of this store enrolled beside the old one.
     let bound: Vec<Fingerprint> = store.all_bindings()?.into_iter().filter_map(|b| match b {
         Binding::Enrollment { origin, fingerprint, .. } if origin == *board.dialed() => Some(fingerprint),
@@ -191,17 +203,40 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
             .find(|k| k.fingerprint != old_fp && !bound.contains(&k.fingerprint) && reads.walk.set.enrolled(&k.fingerprint).is_some())
             .cloned(),
     };
-    let payload_enrolled = payload.as_ref().is_some_and(|(_, e)| reads.walk.set.enrolled(&Fingerprint::of(&e[0].key)).is_some());
     // T1: the box, prefilled from the retiring key's label — or the payload's
     // label shown uncorrectable beside the comparison.
     let old_label = reads.records.label_of(&old_fp).or_else(|| old_key.label.clone());
     let new_key = match (payload, resumed_new) {
-        (Some((text, entries)), _) => {
-            say(person, "AUTH-5.42", format!("on the payload arm the label rides inside the record — `{}` — uncorrectable once enrolled", entries[0].label().map(render_inert).unwrap_or_else(|| "(none)".into())));
-            if !payload_enrolled && !compare_payload(person, &entries, "skep rotate --payload")? {
-                return Err(Halt::face("the comparison was declined: nothing was written", "the typed answer was `no`", "re-take the payload from the new device and compare again"));
+        (Some((text, entry)), _) => {
+            let fp = Fingerprint::of(&entry.key);
+            match reads.walk.set.enrolled(&fp) {
+                Some(standing) if standing.anchor => {
+                    return Err(Halt::face(
+                        format!("the payload's key {fp} stands at {account} as a PAPER key, and a rotation puts a device key in: nothing was written"),
+                        "this record gives a paper's key as a device's; with it no new device key would come in for this machine's, which goes for good",
+                        "take the record from the new device (`skep keygen --payload` there) and run this again. Where the new device printed another key than this \
+                         one, the record was changed on its way: bring it another way",
+                    ));
+                }
+                // The one skip of the comparison: this very key stands here.
+                Some(_) => say(
+                    person,
+                    "AUTH-5.59 step 1",
+                    format!(
+                        "the payload's key already stands at {account} as a device key, so it is not asked about again and nothing is enrolled:\n  {fp}\n  {}\n  label: \
+                         {}\nIt is the key that takes this machine's place. Where it is not the new device's own, answer `no` at the retirement below.",
+                        group_hex(&fp.to_hex()).replace('\n', "\n  "),
+                        reads.records.label_of(&fp).as_deref().map(render_inert).unwrap_or_else(|| "(none this board serves)".into())
+                    ),
+                ),
+                None => {
+                    say(person, "AUTH-5.42", format!("on the payload arm the label rides inside the record — `{}` — uncorrectable once enrolled", entry.label().map(render_inert).unwrap_or_else(|| "(none)".into())));
+                    if !compare_payload(person, &entry, "skep rotate --payload")? {
+                        return Err(Halt::face("the comparison was declined: nothing was written", "the typed answer was `no`", "re-take the payload from the new device and compare again"));
+                    }
+                }
             }
-            NewKey::Payload { text, entries }
+            NewKey::Payload { text, fp }
         }
         (None, Some(resumed)) => {
             say(person, "AUTH-5.59 step 1", format!("resumed: the new key {} ({}) is already enrolled — T2 stands done, read off `key_set`", resumed.fingerprint, resumed.label.as_deref().map(render_inert).unwrap_or_default()));
@@ -252,10 +287,7 @@ pub fn rotate(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     // `new_stored`: the new key where it is this store's — the one T5 binds.
     let (new_fp, new_stored, new_link): (Fingerprint, Option<KeyFacts>, String) = {
         let (kind, key, fp) = match new_key {
-            NewKey::Payload { text, entries } => {
-                let fp = Fingerprint::of(&entries[0].key);
-                (DepositKind::EnrollVerbatim(text), None, fp)
-            }
+            NewKey::Payload { text, fp } => (DepositKind::EnrollVerbatim(text), None, fp),
             NewKey::Resumed(key) => {
                 let entry = Enrollment::new(key.public.clone(), false, key.label.clone()).expect("a stored label is in the domain");
                 let fp = key.fingerprint;

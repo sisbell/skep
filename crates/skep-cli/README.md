@@ -1001,6 +1001,25 @@ Flag parsing by hand, one file
 per command, a `Person` over the terminal, stdout DATA and stderr TALK,
 and an exit that a script can go by.
 
+## A key from another device
+
+A key made on one device goes into an account by a command on another. The
+command shows each key that would go in and asks for the first 8 hex of its
+fingerprint; read them off the device that made it.
+
+- **`skep enroll --payload`** and **`skep rotate --payload`** take a record of
+  one key, as `skep keygen --payload` prints it. A record of more is refused
+  with nothing written, and so is one that gives `rotate` the key it is to
+  retire, or a paper of the account. `rotate` asks nothing about a key that
+  stands in the account already as a device's, and says which it is.
+- **`skep handoff --payload`** takes one device key, or one device key and two
+  paper keys, as `skep accept` prints them. It says first how many keys the
+  record holds, so that the two of you can compare the number, and asks for
+  each key. Anything else is refused with nothing written.
+- **`skep accept`** lists on stderr every key of the record that it prints, in
+  the order in which the giver is asked for them; so does `--reprint`, which
+  takes both `--anchor` files or none.
+
 ## Exits
 
 | Exit | What it says |

@@ -3,7 +3,8 @@
 //! It is the recipient's beat — the device key and the anchor pair made,
 //! the record printed for the giver; a person door. `--reprint`
 //! re-composes the record from the artifacts' public members and writes
-//! nothing. The beat opens no session: the recipient's first signed
+//! nothing. Either way every key of the record is listed on stderr with its
+//! fingerprint, for the giver's comparison. The beat opens no session: the recipient's first signed
 //! session is `bind`'s, which owes the plaintext warning where it runs
 //! (AUTH-4.53).
 
@@ -15,7 +16,7 @@ use skep_client::halt::Halt;
 use skep_client::person::{Person, Public, Question};
 use skep_client::Origin;
 
-use super::{data, dialer, host_name_and_date, require_terminal, store_of, BoxDefault, Door, Stop};
+use super::{data, dialer, host_name_and_date, require_terminal, store_of, talk, BoxDefault, Door, Stop};
 use crate::args::CommandLine;
 use crate::terminal::Terminal;
 
@@ -49,7 +50,11 @@ pub fn accept(c: &CommandLine) -> Result<(), Stop> {
     if c.switch("--reprint") {
         let key_file = c.key_file()?;
         let anchors: Vec<PathBuf> = c.values("--anchor").iter().map(PathBuf::from).collect();
-        data(accept_walk::reprint(&store, key_file.as_deref(), &anchors, given_origin.as_ref())?)?;
+        let record = accept_walk::reprint(&store, key_file.as_deref(), &anchors, given_origin.as_ref())?;
+        // The record alone on stdout; what the giver compares beside it.
+        let keys = accept_walk::keys_said(&record)?;
+        data(record)?;
+        talk(keys);
         return Ok(());
     }
     require_terminal(Door { form: "accept", moments: "the name boxes and the backup moment, or on the decline arm its typed confirmation" })?;
@@ -92,7 +97,7 @@ pub fn accept(c: &CommandLine) -> Result<(), Stop> {
     };
     let accepted = accept_walk::accept(&board, &store, &mut person, &opts)?;
     // The record first (data for the giver), then the device key's
-    // fingerprint.
+    // fingerprint; the walk has listed every key of the record.
     data(accepted.record)?;
     data(accepted.device.to_hex())?;
     Ok(())

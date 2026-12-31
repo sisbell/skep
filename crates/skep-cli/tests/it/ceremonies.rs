@@ -11,7 +11,9 @@
 //! `keygen --payload`, A's enrollment, `enroll --reply` writing nothing, B's
 //! `bind` and `session`, A's whole-set compare naming B's key a later act); THE
 //! ONE-BINDING TEST after a claim; beat (a) through the binary, idempotent;
-//! `accept --reprint` from the files, writing nothing.
+//! `accept --reprint` from the files, writing nothing; a handoff typed at two
+//! terminals, each answer read off the other's screen, and a record with a key
+//! too many refused at both device doors.
 
 use std::path::Path;
 
@@ -28,7 +30,7 @@ use skep_client::sheet::{KeyFile, Label, Seed};
 use skep_client::sign::{sig_hex, signer_from_seed, Signer};
 use skep_client::store::{FileStore, KeyStore};
 use skep_client::Origin;
-use skep_identity::{entry_body_make_link, entry_frame, parse_enroll, unit_span, DocTerm, Enrollment, EntrySlot, LinkSlots};
+use skep_identity::{encode_enroll, entry_body_make_link, entry_frame, parse_enroll, unit_span, DocTerm, Enrollment, EntrySlot, Fingerprint, LinkSlots};
 
 use crate::common::{origin, s, skep, skep_os, spawn, spawn_keeping_no_past, tree, Run};
 
@@ -371,11 +373,90 @@ fn handoff_beat_a_prints_the_address_twice_and_reprint_composes_from_the_files()
     assert_eq!(entries.len(), 3);
     assert!(entries[0].anchor && entries[1].anchor && !entries[2].anchor);
     assert_eq!(entries[2].label(), Some("tablet"));
+    // Every key of it on stderr, for the giver to compare; the record alone on
+    // stdout.
+    assert_eq!(r.lines().len(), 1, "{}", r.out);
+    assert!(r.err.contains("this record holds 3 keys: one device key and two paper keys"), "{}", r.err);
+    for entry in &entries {
+        let hex = Fingerprint::of(&entry.key).to_hex();
+        assert!(r.err.contains(&format!("{} {} {} {}", &hex[..8], &hex[8..16], &hex[16..24], &hex[24..32])), "{hex}: {}", r.err);
+    }
     assert!(state() == before, "the reprint writes nothing: the store and the anchor files as they were");
     let r = skep(&["accept", "--dir", s(&recipient), "--reprint", "--anchor", s(&dir.path().join("gone.skep-key"))], &[], None);
     assert_eq!(r.code, 3, "{r:?}");
     assert!(r.err.contains("no artifact remains"), "{}", r.err);
+    // One paper of the two makes a record no giver's walk takes.
+    let r = skep(&["accept", "--dir", s(&recipient), "--reprint", "--anchor", s(&pa)], &[], None);
+    assert_eq!((r.code, r.out.as_str()), (3, ""), "{r:?}");
+    assert!(r.err.contains("name both files"), "{}", r.err);
     assert!(state() == before, "nor does a reprint that halts");
+}
+
+/// A HANDOFF TYPED AT TWO TERMINALS: the recipient's `skep accept` shows every
+/// key of the record it prints, and the giver's `skep handoff --payload` asks
+/// for each and takes what that screen shows, in its order. A record with a
+/// key too many is refused at `enroll`, at `rotate` and at the handoff, exit
+/// 3, though the right answers are typed: nothing is asked, and nothing of the
+/// board or of the store is changed.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_handoff_is_typed_from_the_recipients_screen_and_a_key_too_many_is_refused() {
+    use crate::common::{on_a_terminal_typing, shell_word};
+
+    let dir = tempfile::tempdir().unwrap();
+    let sd = spawn(&dir.path().join("board"), false);
+    let origin = origin(sd.port());
+    let (giver, recipient, anchors) = (dir.path().join("giver"), dir.path().join("recipient"), dir.path().join("anchors"));
+    claim_board(&origin, &giver, &anchors);
+    let board = Board::new(Origin::parse(&origin).unwrap(), PlainHttp::new());
+    let run = |store: &Path, args: &[&str], typed: &str| {
+        let (out, code) = (dir.path().join("out"), dir.path().join("code"));
+        let _ = std::fs::remove_file(&code);
+        let words: Vec<String> = args.iter().map(|a| shell_word(a)).collect();
+        let command = format!("{} {} --board {} --dir {} > {}; echo $? > {}", shell_word(env!("CARGO_BIN_EXE_skep")), words.join(" "), shell_word(&origin), shell_word(s(store)), shell_word(s(&out)), shell_word(s(&code)));
+        let seen = on_a_terminal_typing(&command, typed, &code);
+        let exit = std::fs::read_to_string(&code).unwrap_or_else(|e| panic!("the run's exit code: {e}: {seen}"));
+        (exit.trim().parse::<i32>().unwrap(), std::fs::read_to_string(&out).unwrap(), seen)
+    };
+    assert_eq!(skep(&["handoff", "--board", &origin, "--dir", s(&giver), "--account", "1.0.1.2"], &[], None).code, 0);
+    let (exit, out, seen) = run(&recipient, &["accept", "--account", "1.0.1.2", "--label", "phone", "--anchor-out", s(&dir.path().join("ra")), "--anchor-out", s(&dir.path().join("rb"))], "\n\n");
+    assert_eq!(exit, 0, "{seen}");
+    let record = out.lines().next().expect("the record").to_string();
+    let entries = parse_enroll(record.as_bytes()).unwrap();
+    // The screen's own lines, not the record: two of four groups for each key.
+    let listing = &seen[seen.find("this record holds 3 keys").unwrap_or_else(|| panic!("the keys on the recipient's screen: {seen}"))..];
+    let groups: Vec<&str> = listing.lines().map(str::trim).filter(|l| l.split(' ').count() == 4 && l.split(' ').all(|g| g.len() == 8 && g.bytes().all(|b| b.is_ascii_hexdigit()))).step_by(2).map(|l| &l[..8]).collect();
+    assert_eq!(groups.len(), 3, "{listing}");
+
+    // A key too many at each door, the right answers typed all the same.
+    let paper = std::fs::read_dir(anchors.join("a")).unwrap().next().unwrap().unwrap().path();
+    let stranger = Enrollment::new(Signer::public_key(&signer_from_seed(&[42; 32])).clone(), false, Some("phone, spare".into())).unwrap();
+    let file = |name: &str, keys: &[Enrollment]| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, format!("{}\n", encode_enroll(keys))).unwrap();
+        path
+    };
+    let two = file("two.json", &[entries[2].clone(), stranger.clone()]);
+    let four = file("four.json", &[entries.clone(), vec![stranger]].concat());
+    let device = Fingerprint::of(&entries[2].key).to_hex()[..8].to_string();
+    let state = || (tree(&giver), board.health().unwrap().log_position());
+    let before = state();
+    for (args, typed, said) in [
+        (vec!["enroll", "--principal", "1", "--payload", s(&two)], format!("{device}\n"), "the payload holds 2 keys, and `skep enroll` takes a record of ONE"),
+        (vec!["rotate", "--principal", "1", "--payload", s(&two)], format!("{device}\n{device}\n"), "the payload holds 2 keys, and `skep rotate --payload` takes a record of ONE"),
+        (vec!["handoff", "--principal", "1", "--account", "1.0.1.2", "--anchor", s(&paper), "--payload", s(&four)], format!("{}\n1.0.1.2\nk\ny\n", groups.join("\n")), "the payload holds 4 key(s), 2 device and 2 paper"),
+    ] {
+        let (exit, out, seen) = run(&giver, &args, &typed);
+        assert_eq!((exit, out.as_str()), (3, ""), "{args:?}: {seen}");
+        assert!(seen.contains(said) && !seen.contains("to confirm, or `no`"), "{args:?}: {seen}");
+        assert_eq!(state(), before, "{args:?}: nothing was changed");
+    }
+
+    let honest = file("honest.json", &entries);
+    let (exit, out, seen) = run(&giver, &["handoff", "--principal", "1", "--account", "1.0.1.2", "--anchor", s(&paper), "--payload", s(&honest)], &format!("{}\n1.0.1.2\nk\ny\n", groups.join("\n")));
+    assert_eq!(exit, 0, "{seen}");
+    assert!(out.starts_with("account 1.0.1.2\n"), "{out}");
+    assert!(seen.contains("the record before you holds 3 keys") && !seen.contains("is not the first group"), "{seen}");
 }
 
 /// A PERSON DOOR OPENS WHERE BOTH ENDS ARE A TERMINAL, AND ONLY THERE (§2.4;

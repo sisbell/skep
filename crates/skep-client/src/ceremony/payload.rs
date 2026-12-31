@@ -9,6 +9,15 @@
 //! `handoff`'s second invocation take a paste through it, and so does
 //! `hire`, whose paste is an agent's working key (AUTH-5.58 steps 1 and 4).
 //!
+//! **Every key of a record is asked about.** Each door writes the record as
+//! it came, every key of it at once, so a key that no question names would
+//! go in with the ones that were compared. The device doors therefore take a
+//! record of exactly one key (`the_one_device_key`); the handoff takes one
+//! device key, or one and two paper keys (`handoff_keys`), says which it has
+//! before it, and asks for the first group of each (`compare_handoff`), in
+//! the record's order. `accept` lists the same keys by the same names in that
+//! order (`keys_said`), so the recipient has each answer to read out.
+//!
 //! **The hire's own tests.** At the hire the paste is not committed: its one
 //! entry is re-emitted into a record the owner composes (AUTH RES-211). So
 //! the door tests what the comparison alone does not — an anchor-flagged
@@ -54,6 +63,117 @@ pub fn parse_payload(text: &str) -> Result<Vec<Enrollment>, Halt> {
             "re-take the payload from the device that generated it (`skep keygen --payload`); never edit it here (AUTH-5.57 step 3's echo-back)",
         )
     })
+}
+
+/// Returns the one device key of a record brought to a device door.
+///
+/// The device doors are `enroll` and `rotate --payload`. Each writes the
+/// record as it came and asks about one key, so a record of more is refused
+/// whole and never trimmed to the first: its bytes are what the other device
+/// made, or they are not.
+///
+/// # Errors
+///
+/// A record of more than one key halts, saying how many it holds, which they
+/// are and what to do; then an anchor-flagged entry
+/// ([`refuse_anchor_flagged`]).
+///
+/// # Panics
+///
+/// Panics where `entries` is empty; [`parse_payload`]'s entries never are.
+pub fn the_one_device_key<'e>(entries: &'e [Enrollment], door: &str) -> Result<&'e Enrollment, Halt> {
+    if entries.len() > 1 {
+        return Err(Halt::face(
+            format!("the payload holds {} keys, and `{door}` takes a record of ONE: nothing was written", entries.len()),
+            format!("every key of a record goes into the account with it, and one key is compared here; this record holds:\n  {}", listed(entries)),
+            "look at the new device: `skep keygen --payload` prints a record of one key there, and `skep fingerprint --select <fp> --payload` prints it again. \
+             Take that record and run this again. Where the new device printed one key and more arrived here, the record was changed on its way: bring it \
+             another way. Several devices are added one at a time, each with its own record",
+        ));
+    }
+    refuse_anchor_flagged(entries, door)?;
+    Ok(&entries[0])
+}
+
+/// Returns `entries` as the rows a refusal lists, one a line.
+fn listed(entries: &[Enrollment]) -> String {
+    let kind = |e: &Enrollment| if e.anchor { "paper key" } else { "device key" };
+    let rows: Vec<String> = entries.iter().map(|e| format!("{} — {}, label {}", Fingerprint::of(&e.key), kind(e), labelled_or_none(e))).collect();
+    rows.join("\n  ")
+}
+
+/// Returns the entry's label rendered inert, or `(none)`.
+fn labelled_or_none(entry: &Enrollment) -> String {
+    entry.label().map(render_inert).unwrap_or_else(|| "(none)".into())
+}
+
+/// Holds a record to the two shapes a handoff takes.
+///
+/// It is one device key, or one device key and two paper keys, in any order:
+/// what `skep accept` makes without a pair and with one.
+///
+/// # Errors
+///
+/// Any other record halts, saying how many keys it holds, which they are and
+/// what to do.
+pub fn handoff_keys(entries: &[Enrollment]) -> Result<(), Halt> {
+    let papers = entries.iter().filter(|e| e.anchor).count();
+    let devices = entries.len() - papers;
+    if devices == 1 && (papers == 0 || papers == 2) {
+        return Ok(());
+    }
+    Err(Halt::face(
+        format!("the payload holds {} key(s), {devices} device and {papers} paper, and a handoff takes one device key, or one device key and two paper keys: nothing was written", entries.len()),
+        format!("every key of the record opens the account from its first day, and nothing of yours takes one out again; this record holds:\n  {}", listed(entries)),
+        "ask the recipient what their screen says: `skep accept` tells them how many keys the record it printed holds, and `skep accept --reprint` prints the record \
+         again. Where theirs holds other keys than this one, it was changed on its way: have it brought another way",
+    ))
+}
+
+/// Returns what a handoff's record holds, in a person's words.
+///
+/// **Precondition.** The record has passed [`handoff_keys`].
+fn holds(entries: &[Enrollment]) -> &'static str {
+    if entries.iter().any(|e| e.anchor) {
+        "3 keys: one device key and two paper keys"
+    } else {
+        "1 key: one device key, and NO paper key"
+    }
+}
+
+/// Returns the name of each key of a handoff's record, in its order.
+///
+/// Both sides of a handoff name the keys by it.
+fn names(entries: &[Enrollment]) -> Vec<String> {
+    let mut papers = 0;
+    let mut name = |e: &Enrollment| {
+        if !e.anchor {
+            return "device key".to_string();
+        }
+        papers += 1;
+        format!("paper key {papers}")
+    };
+    entries.iter().map(&mut name).collect()
+}
+
+/// Returns what the recipient reads out to the giver: every key of the record.
+///
+/// Each stands under the name the giver's questions call it by, in their
+/// order, beside its label and its grouped fingerprint.
+///
+/// **Precondition.** The record has passed [`handoff_keys`].
+pub fn keys_said(entries: &[Enrollment]) -> String {
+    let rows: Vec<String> = entries
+        .iter()
+        .zip(names(entries))
+        .map(|(e, name)| format!("{name} — label {}\n    {}", labelled_or_none(e), group_hex(&Fingerprint::of(&e.key).to_hex()).replace('\n', "\n    ")))
+        .collect();
+    format!(
+        "this record holds {}. The giver's `skep handoff` says how many keys arrived and asks for the first 8 hex of each, in this order. Tell them the number, \
+         and read each out from here:\n  {}",
+        holds(entries),
+        rows.join("\n  ")
+    )
 }
 
 /// Refuses an anchor-flagged entry at a paste that enrolls device keys.
@@ -170,13 +290,18 @@ pub fn labelled(entry: &Enrollment) -> Result<&str, Halt> {
 /// The device hop's consequence of a substituted payload (AUTH-5.32).
 ///
 /// It is true where the paste is enrolled into a set its holder keeps
-/// acting from — `enroll`, `rotate --payload`, `handoff` — and false at the
+/// acting from — `enroll`, `rotate --payload` — and false at the handoff,
+/// whose giver retires nothing there ([`HANDOFF_CONSEQUENCE`]), and at the
 /// hire, whose own is [`compare_hire_payload`]'s.
 const HOP_CONSEQUENCE: &str = "a substituted payload enrolled here is a permanent co-holder of this account, evictable only by `skep retire`.";
 
-/// Runs the comparison beat (AUTH-5.32; AUTH-4.59; R48).
+/// The handoff's consequence of a substituted key.
+const HANDOFF_CONSEQUENCE: &str = "a substituted key written here opens the account you are giving away from its first day: another party's device key acts there \
+     as the recipient does, and another party's paper key stands above every device key — and nothing of yours takes it out again.";
+
+/// Runs the comparison beat at a device door (AUTH-5.32; AUTH-4.59; R48).
 ///
-/// Each fingerprint is re-derived from the bytes read and shown R42-grouped
+/// The fingerprint is re-derived from the bytes read and shown R42-grouped
 /// beside its label rendered inert with AUTH-5.42's permanence line, one
 /// line says what the parse proves, then the consent: the person compares
 /// against the generating device's display and types the first group.
@@ -186,13 +311,48 @@ const HOP_CONSEQUENCE: &str = "a substituted payload enrolled here is a permanen
 /// # Errors
 ///
 /// An abandoned comparison halts.
-///
-/// # Panics
-///
-/// Panics where `entries` is empty; [`parse_payload`]'s entries never are.
-pub fn compare_payload(person: &mut dyn Person, entries: &[Enrollment], door: &str) -> Result<bool, Halt> {
+pub fn compare_payload(person: &mut dyn Person, entry: &Enrollment, door: &str) -> Result<bool, Halt> {
     let question = format!("`{door}`: does the fingerprint match the generating device's display? type its first 8 hex to confirm, or `no`");
-    compare(person, entries, HOP_CONSEQUENCE, &question)
+    compare(person, &[Asked { entry, which: String::new(), question }], HOP_CONSEQUENCE)
+}
+
+/// Runs the comparison beat at the handoff, over every key of the record.
+///
+/// The person is told first how many keys the record holds and of which
+/// kind, and that the recipient's screen says it too: a record that lost its
+/// paper keys on the way is whole in itself, and the number alone tells.
+/// Each key is then shown, and each asked for by its name. `false` at the
+/// first key declined or answered wrongly three times.
+///
+/// **Precondition.** The record has passed [`handoff_keys`].
+///
+/// # Errors
+///
+/// An abandoned comparison halts.
+pub fn compare_handoff(person: &mut dyn Person, entries: &[Enrollment]) -> Result<bool, Halt> {
+    say(
+        person,
+        "AUTH-5.39",
+        format!(
+            "the record before you holds {}. Ask the recipient what theirs holds: `skep accept` told them. Where theirs holds more or fewer, answer `no` — the \
+             record was changed on its way. You are asked for the first 8 hex of each key",
+            holds(entries)
+        ),
+    );
+    let asked: Vec<Asked<'_>> = entries
+        .iter()
+        .zip(names(entries))
+        .map(|(entry, name)| Asked {
+            entry,
+            question: format!(
+                "`skep handoff`: {name}, label {} — does its fingerprint match the one the recipient's screen shows under that name? type its first 8 hex to \
+                 confirm, or `no`",
+                labelled_or_none(entry)
+            ),
+            which: format!(" ({name})"),
+        })
+        .collect();
+    compare(person, &asked, HANDOFF_CONSEQUENCE)
 }
 
 /// Runs the comparison beat at the hire (AUTH-5.58 step 4; AUTH RES-211).
@@ -232,33 +392,37 @@ pub fn compare_hire_payload(person: &mut dyn Person, entry: &Enrollment, anchorl
          it: every rotation carries the label forward, and a changed label at a later re-key reads as a sign of compromise.",
     );
     let question = "`skep hire`: does the fingerprint match the one the agent's host displays (`skep keygen --payload` prints it there)? type its first 8 hex to confirm, or `no`";
-    compare(person, std::slice::from_ref(entry), consequence, question)
+    compare(person, &[Asked { entry, which: String::new(), question: question.to_string() }], consequence)
 }
 
-/// Runs the comparison beat over `entries` for one door.
+/// One key of a record, with the question that asks for it.
+struct Asked<'e> {
+    entry: &'e Enrollment,
+    /// The key's name where the record holds several, else empty.
+    which: String,
+    /// The consent's text.
+    question: String,
+}
+
+/// Runs the comparison beat over every key in `asked` for one door.
 ///
-/// `consequence` is what a substituted payload costs at that door, and
-/// `question` the consent's text. A wrong answer is asked again and never
-/// shown back, since what was typed may be a seed (SP-15).
+/// All are shown, then each is asked for: a yes to one is never a yes to
+/// another. `consequence` is what a substituted key costs at that door.
 ///
 /// # Errors
 ///
 /// An abandoned comparison halts.
-///
-/// # Panics
-///
-/// Panics where `entries` is empty.
-fn compare(person: &mut dyn Person, entries: &[Enrollment], consequence: &str, question: &str) -> Result<bool, Halt> {
-    for e in entries {
+fn compare(person: &mut dyn Person, asked: &[Asked<'_>], consequence: &str) -> Result<bool, Halt> {
+    for Asked { entry: e, which, .. } in asked {
         let fp = Fingerprint::of(&e.key);
         say(
             person,
             "AUTH-5.32",
             format!(
-                "key to enroll — fingerprint re-derived from the bytes read:\n  {}\n  {}\n  label: {} — {}\n  anchor: {}",
+                "key to enroll — fingerprint re-derived from the bytes read{which}:\n  {}\n  {}\n  label: {} — {}\n  anchor: {}",
                 fp,
                 group_hex(&fp.to_hex()).replace('\n', "\n  "),
-                e.label().map(render_inert).unwrap_or_else(|| "(none)".into()),
+                labelled_or_none(e),
                 "this label is PUBLIC, PERMANENT and UNCORRECTABLE, the byline on every write this key makes; it was typed on the generating device and the hand that commits it here never typed it (AUTH-5.42)",
                 e.anchor
             ),
@@ -268,10 +432,27 @@ fn compare(person: &mut dyn Person, entries: &[Enrollment], consequence: &str, q
         person,
         "R48",
         format!(
-            "what the parse PROVES: that these bytes parsed as a canonical record — and nothing about who composed them. Compare the fingerprint above against the one the generating device displays, over the channel the payload came by, BEFORE anything depends on it (AUTH-5.39's discipline over a pubkey): {consequence}"
+            "what the parse PROVES: that these bytes parsed as a canonical record — and nothing about who composed them. Compare each fingerprint above against the one the generating device displays, over the channel the payload came by, BEFORE anything depends on it (AUTH-5.39's discipline over a pubkey): {consequence}"
         ),
     );
-    let expected = Fingerprint::of(&entries[0].key).to_hex()[..8].to_string();
+    for Asked { entry, question, .. } in asked {
+        if !first_group_typed(person, entry, question)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Asks for the first group of one key's fingerprint, three times at most.
+///
+/// A wrong answer is asked again and never shown back, since what was typed
+/// may be a seed (SP-15).
+///
+/// # Errors
+///
+/// An abandoned comparison halts.
+fn first_group_typed(person: &mut dyn Person, entry: &Enrollment, question: &str) -> Result<bool, Halt> {
+    let expected = Fingerprint::of(&entry.key).to_hex()[..8].to_string();
     for _ in 0..3 {
         let typed = person
             .confirm_typed(Consent(Confirmation {
@@ -306,10 +487,10 @@ mod tests {
     fn the_comparison_consents_to_the_first_group_and_nothing_near_it() {
         let key = crate::sign::signer_from_seed(&[14; 32]).public_key().clone();
         let group = Fingerprint::of(&key).to_hex()[..8].to_string();
-        let entries = [Enrollment::new(key, false, Some("phone".into())).unwrap()];
+        let entry = Enrollment::new(key, false, Some("phone".into())).unwrap();
         let compare = |answers: Vec<Script>| {
             let mut person = Scripted::new(answers);
-            let consented = compare_payload(&mut person, &entries, "skep enroll").expect("answered");
+            let consented = compare_payload(&mut person, &entry, "skep enroll").expect("answered");
             let asked = person.transcript.iter().filter(|l| l.starts_with("CONSENT confirm")).count();
             let reasked = person.transcript.iter().filter(|l| l.contains("is not the first group of the fingerprint shown")).count();
             (consented, asked, reasked)
@@ -323,7 +504,7 @@ mod tests {
         // A seed typed for the group is asked again and never shown back.
         const SEED: &str = "a1b2 c3d4 e5f6 0718 293a 4b5c 6d7e 8f90 1a2b 3c4d 5e6f 7081 92a3 b4c5 d6e7 f809";
         let mut person = Scripted::new(vec![Script::Typed(SEED.into()); 3]);
-        assert_eq!(compare_payload(&mut person, &entries, "skep enroll"), Ok(false));
+        assert_eq!(compare_payload(&mut person, &entry, "skep enroll"), Ok(false));
         let said: Vec<&String> = person.transcript.iter().filter(|line| line.contains("is not the first group of the fingerprint shown")).collect();
         assert_eq!(said.len(), 3, "asked again each time: {said:?}");
         assert!(said.iter().all(|line| line.contains(&group) && !SEED.split(' ').any(|part| line.contains(part))), "{said:?}");
@@ -332,6 +513,38 @@ mod tests {
     fn entry(seed: u8, anchor: bool, label: Option<&str>) -> Enrollment {
         let key = crate::sign::signer_from_seed(&[seed; 32]).public_key().clone();
         Enrollment::new(key, anchor, label.map(str::to_string)).unwrap()
+    }
+
+    /// A device door takes a record of one key, and says of any other what it
+    /// holds and what to do; a lone paper is refused for its flag.
+    #[test]
+    fn a_device_door_takes_one_key_and_counts_the_rest() {
+        let (device, second, paper) = (entry(41, false, Some("phone")), entry(42, false, None), entry(43, true, Some("sheet")));
+        let refused = |entries: &[Enrollment]| the_one_device_key(entries, "skep enroll").expect_err("refused").to_string();
+        assert_eq!(the_one_device_key(std::slice::from_ref(&device), "skep enroll"), Ok(&device));
+        let two = refused(&[device.clone(), second.clone()]);
+        assert!(two.contains("holds 2 keys") && two.contains("device key, label phone") && two.contains("device key, label (none)"), "{two}");
+        let three = refused(&[paper.clone(), device, second]);
+        assert!(three.contains("holds 3 keys") && three.contains("paper key, label sheet"), "{three}");
+        assert!(refused(&[paper]).contains("carries an ANCHOR-flagged entry"));
+    }
+
+    /// Both sides of a handoff call each key by one name, in the record's
+    /// order, wherever the device key stands in it.
+    #[test]
+    fn a_handoffs_keys_have_one_name_on_both_sides() {
+        let entries = [entry(44, true, Some("a")), entry(45, false, Some("phone")), entry(46, true, Some("b"))];
+        assert_eq!(handoff_keys(&entries), Ok(()));
+        let said = keys_said(&entries);
+        let mut giver = Scripted::new(vec![Script::Confirm(true); 3]);
+        assert_eq!(compare_handoff(&mut giver, &entries), Ok(true));
+        let asked: Vec<&String> = giver.transcript.iter().filter(|l| l.starts_with("CONSENT")).collect();
+        let mut from = 0;
+        for (i, name) in ["paper key 1", "device key", "paper key 2"].iter().enumerate() {
+            let at = said[from..].find(&format!("\n  {name} — label ")).unwrap_or_else(|| panic!("{name} after byte {from}: {said}"));
+            from += at + 1;
+            assert!(asked[i].contains(&format!("`skep handoff`: {name}, label ")), "{asked:?}");
+        }
     }
 
     /// The hire's three tests over the paste (AUTH-5.58 step 4; RES-211).
@@ -382,7 +595,7 @@ mod tests {
         let mut person = Scripted::new(vec![Script::Typed(group[..7].to_string()); 3]);
         assert_eq!(compare_hire_payload(&mut person, &device, false), Ok(false), "a group near the fingerprint's never consents");
         let mut hop = Scripted::new(vec![Script::Confirm(true)]);
-        assert_eq!(compare_payload(&mut hop, std::slice::from_ref(&device), "skep enroll"), Ok(true));
+        assert_eq!(compare_payload(&mut hop, &device, "skep enroll"), Ok(true));
         assert!(hop.said("a permanent co-holder of this account, evictable only by `skep retire`"), "the hop's own consequence stands at its door");
     }
 }

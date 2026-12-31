@@ -13,9 +13,11 @@
 //! and a terminus that is another party's a halt (containment is not the
 //! test); the precondition that the recipient's client can dial this board
 //! (RES-187); beat (a) owed where no seat stands; `parse_enroll`; the
-//! latch's test client-side first (AUTH-2.71) with the declined board-wide
-//! check's residue said; `enroll`'s own comparison beat (AUTH-4.59;
-//! AUTH-5.39); the giving account's doc 1 (or beat (b) owed).
+//! record held to one device key, or that and two paper keys; the latch's test
+//! client-side first (AUTH-2.71) with the declined board-wide check's residue
+//! said; the comparison beat (AUTH-4.59; AUTH-5.39), which says how many keys
+//! the record holds and asks for each; the giving account's doc 1 (or beat (b)
+//! owed).
 //! G1 the strings (i)–(iv), (viii)/(ix) by number and the anchorless line
 //! (AUTH-5.16's second arm; AUTH-5.62 (ii)); a typed confirmation.
 //! G3 = beat (b) the giving account's home mint, idempotent by reading
@@ -44,7 +46,7 @@ use crate::ceremony::enumerate::by_reference_cone;
 use crate::ceremony::first_session::{delegate_persisted, document_present, home_frame, persisted, Delegated};
 use crate::ceremony::handshake::{handshake, key_face, Session, Site};
 use crate::ceremony::import::{import_anchor, ImportContext, ImportOutcome, ImportedAnchor, Whose};
-use crate::ceremony::payload::{compare_payload, parse_payload, payload_text};
+use crate::ceremony::payload::{compare_handoff, handoff_keys, parse_payload, payload_text};
 use crate::ceremony::reads::A4Cell;
 use crate::derive::records::credential_records;
 use crate::derive::{precheck, principal_of, walk_to_set, Mode};
@@ -228,17 +230,17 @@ fn g2(board: &Board, store: &FileStore, person: &mut dyn Person, g: &G0, session
 ///
 /// # Errors
 ///
-/// In the walk's order: G0's halts — a top-level `--account`, arm 4's fork
-/// and the store's refusals, the pre-check and the giver's key face, an
-/// address outside the giver's subtree, a set already standing at it, a
-/// terminus that is another party's, and the reads; the store's signer;
-/// the giving account unseated. On the first invocation, the handshake and
-/// G2's halts; on the second, beat (a) owed, the paste's halts, the latch,
-/// the comparison abandoned or declined, the reads, the confirmation
-/// abandoned or not the address, the store's key list, the anchor import —
-/// no anchor handed in at an anchor-grade act — the handshake, the mint
-/// closed or refused, `not_genesis_registry` faced, and the deposit's other
-/// halts.
+/// In the walk's order: G0's halts — a top-level `--account`, arm 4's fork and
+/// the store's refusals, the pre-check and the giver's key face, an address
+/// outside the giver's subtree, a set already standing at it, a terminus that
+/// is another party's, and the reads; the store's signer; the giving account
+/// unseated. On the first invocation, the handshake and G2's halts; on the
+/// second, beat (a) owed, the paste's halts, a record of other keys than a
+/// handoff takes, the latch, the comparison abandoned or declined, the reads,
+/// the confirmation abandoned or not the address, the store's key list, the
+/// anchor import — no anchor handed in at an anchor-grade act — the handshake,
+/// the mint closed or refused, `not_genesis_registry` faced, and the deposit's
+/// other halts.
 pub fn handoff(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &HandoffOptions) -> Result<HandoffOutcome, Halt> {
     let account = opts.account.trim().to_string();
     let g = g0(board, store, person, opts)?;
@@ -269,6 +271,7 @@ pub fn handoff(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
     };
     let text = payload_text(payload)?;
     let entries = parse_payload(&text)?;
+    handoff_keys(&entries)?;
     let payload_fps: Vec<Fingerprint> = entries.iter().map(|e| Fingerprint::of(&e.key)).collect();
     // The latch's test, client-side first (AUTH-2.71), with the declined
     // board-wide check's residue said.
@@ -280,8 +283,8 @@ pub fn handoff(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
         ));
     }
     say(person, "AUTH-5.90", "what the latch does NOT test, said: it reaches the set ABOVE and no other set on this board (a board-wide disjointness test is DECLINED), so a key that already opens ANOTHER account of the recipient's is refused by nothing here — string (vi) at their beat is the whole guard, and such an account is one no recovery of that other account reaches (AUTH-5.89)");
-    // The comparison beat — `enroll`'s own, rendered here.
-    if !compare_payload(person, &entries, "skep handoff")? {
+    // The comparison beat, over every key of the record.
+    if !compare_handoff(person, &entries)? {
         return Err(Halt::face("the comparison was declined: nothing was written", "the typed answer was `no`", "compare with the recipient over the channel the address went out on, and re-run"));
     }
     // G1: the copy, strings by number, before the write.

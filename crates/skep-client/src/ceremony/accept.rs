@@ -21,8 +21,10 @@
 //! (AUTH-5.87); AUTH-5.85's statement scoped by the board's venue; the reply
 //! string (vii) on its arm with `skep bind` and what skipping it costs
 //! (AUTH-5.90 (iii)); the three-key (or one-key) canonical record for the
-//! giver; `--reprint` re-composing the record from the artifacts' public
-//! members alone. A person door; `--reprint` is not.
+//! giver, and every key of it listed by name with its grouped fingerprint, in
+//! the order the giver's questions ask for them; `--reprint` re-composing the
+//! record from the artifacts' public members alone. A person door; `--reprint`
+//! is not.
 
 use std::path::{Path, PathBuf};
 
@@ -33,6 +35,7 @@ use crate::address::{first_child, parent_account};
 use crate::board::{Board, KeySetAnswer};
 use crate::ceremony::backup::{backup_moment, AnchorArtifact, BackupOptions, Venue};
 use crate::ceremony::enumerate::by_reference_cone;
+use crate::ceremony::payload::{self, parse_payload};
 use crate::ceremony::reads::A4Cell;
 use crate::derive::{principal_of, walk_to_set, Mode};
 use crate::halt::Halt;
@@ -272,8 +275,26 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     let mut entries: Vec<Enrollment> = anchors.iter().map(|a| Enrollment::new(a.public.clone(), true, Some(a.label.as_str().to_string())).expect("a label the box admitted")).collect();
     entries.push(Enrollment::new(device.public.clone(), false, Some(label.as_str().to_string())).expect("a label the box admitted"));
     let record = encode_enroll(&entries);
-    say(person, "AUTH-4.59", "hand the record (on stdout) to the giver over the channel the address came by; they compare the fingerprint with you before anything depends on it — the outstanding act is their genesis and their reply, then `skep bind` here (`skep accept --reprint` re-prints this record from the artifacts)");
+    say(person, "AUTH-4.59", "hand the record (on stdout) to the giver over the channel the address came by; they compare the fingerprint of each key with you before anything depends on it — the outstanding act is their genesis and their reply, then `skep bind` here (`skep accept --reprint` re-prints this record from the artifacts)");
+    say(person, "AUTH-5.39", payload::keys_said(&entries));
     Ok(Accepted { record, facts, device: device.fingerprint, anchors, declined_pair })
+}
+
+/// Returns the keys of a record this device hands on, for the giver to compare.
+///
+/// It is the listing [`accept`] says beside its record, for one
+/// [`reprint`] composed: how many keys the record holds, and each by the name
+/// the giver's `skep handoff` asks for it by, its label and its grouped
+/// fingerprint.
+///
+/// # Errors
+///
+/// A text that is no canonical record, and a record of other keys than a
+/// handoff takes.
+pub fn keys_said(record: &str) -> Result<String, Halt> {
+    let entries = parse_payload(record)?;
+    payload::handoff_keys(&entries)?;
+    Ok(payload::keys_said(&entries))
 }
 
 /// Re-composes the record for `--reprint [--anchor <path>]…`.
@@ -287,7 +308,8 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
 ///
 /// An anchor path where no file remains halts — a `--paper` file destroyed
 /// under AUTH-5.41's offer among them: the act is a re-run under a fresh
-/// pair. So do a path naming a device key's file, no unbound device key or
+/// pair. So do a path naming a device key's file, anchor files that are
+/// neither none nor two, which no handoff takes, no unbound device key or
 /// more than one, and the store's refusals.
 ///
 /// # Panics
@@ -310,6 +332,13 @@ pub fn reprint(store: &FileStore, key: Option<&Path>, anchors: &[PathBuf], board
             return Err(Halt::face(format!("{} is a device key's file", path.display()), "`--anchor` names an anchor file", "pass the anchor files the beat wrote"));
         }
         entries.push(Enrollment::new(artifact.public.clone(), true, artifact.label.clone()).expect("a stored label"));
+    }
+    if !matches!(entries.len(), 0 | 2) {
+        return Err(Halt::face(
+            format!("{} anchor file(s) were named, and a handoff takes a record of both papers or of none", entries.len()),
+            "the giver's `skep handoff` refuses a record of any other number of paper keys",
+            "name both files the beat wrote, `--anchor <a> --anchor <b>`, or neither where the pair was declined",
+        ));
     }
     let device: KeyFacts = match key {
         Some(path) => store.select(&KeySelector::Path(path), Purpose::Read)?,

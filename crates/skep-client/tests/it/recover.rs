@@ -619,7 +619,7 @@ fn the_stolen_arm_mints_the_recipients_doc_one_ahead_of_its_first_retirement() {
     let take = AcceptOptions { account: "1.0.1.2".into(), label: None, anchor_out: vec![papers.join("ra"), papers.join("rb")], paper: false, no_anchors: false, hosted: None, host_name: "testhost".into(), date: "2026-10-04".into() };
     let taken = accept(&board, &recipient, &mut Scripted::new(vec![Script::Label("phone".into()), Script::LabelDefault, Script::LabelDefault]), &take).unwrap();
     let (kept, _) = anchor_file(&anchors, "a");
-    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Typed("1.0.1.2".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
+    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Confirm(true), Script::Confirm(true), Script::Typed("1.0.1.2".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
     let HandoffOutcome::Seeded { .. } = handoff(&board, &giver, &mut p, &give(Some(taken.record.clone()), Some(kept))).unwrap_or_else(|h| panic!("{h}\n{}", p.transcript.join("\n"))) else { panic!("the genesis") };
     assert!(!document_present(&board, "1.0.1.2.0.1").unwrap(), "no doc 1 at the recipient's account");
     // The recipient's device is stolen: its key gone from the store, a fresh one made.

@@ -5,16 +5,17 @@
 //! write answers `content_session`. At the paste door (`payload`), ahead of
 //! any read: `parse_enroll` on the pasted bytes (the canonical record and
 //! nothing else; a mangled payload caught at the paste, AUTH-5.57 step 3's
-//! echo-back), and an anchor-flagged entry refused at the paste naming the
-//! walks that exist (AUTH-3.20/3.22). Then the by-reference halt where the
-//! walk's terminus is empty at the principal's own account (AUTH-6.37;
-//! AUTH-3.56's twin); the comparison, a consent moment (§9 item 42) — each
-//! fingerprint re-derived and shown R42-grouped beside its label rendered
-//! inert (AUTH-5.2) with AUTH-5.42's permanence line and one line saying
-//! what the parse proves (R48); `first_session(account, this session, this
-//! key)` ahead of the insert (AUTH-5.87; AUTH-5.90 (iii)); then
-//! `DepositKind::EnrollVerbatim` under the record grade, the pasted bytes
-//! the sig-less body (AUTH-4.58); the return leg's three facts, no binding
+//! echo-back), a record of more than one key refused whole, since every key
+//! of it would be written and one is compared, and an anchor-flagged entry
+//! refused at the paste naming the walks that exist (AUTH-3.20/3.22). Then the
+//! by-reference halt where the walk's terminus is empty at the principal's own
+//! account (AUTH-6.37; AUTH-3.56's twin); the comparison, a consent moment (§9
+//! item 42) — the fingerprint re-derived and shown R42-grouped beside its label
+//! rendered inert (AUTH-5.2) with AUTH-5.42's permanence line and one line
+//! saying what the parse proves (R48); `first_session(account, this session,
+//! this key)` ahead of the insert (AUTH-5.87; AUTH-5.90 (iii)); then
+//! `DepositKind::EnrollVerbatim` under the record grade, the pasted bytes the
+//! sig-less body (AUTH-4.58); the return leg's three facts, no binding
 //! line appended (every fact a read, §3.7); `--reply <fp-prefix>`
 //! re-derives and re-prints with no write, confirming the fingerprint
 //! enrolled first (AUTH-5.32: "the enrolling device offers the reply
@@ -31,7 +32,7 @@ use crate::board::{Board, Scope};
 use crate::ceremony::deposit::{deposit, Deposit, DepositKind, DepositOutcome};
 use crate::ceremony::first_session::{first_session, FirstSessionReads};
 use crate::ceremony::handshake::{handshake, Site};
-use crate::ceremony::payload::{compare_payload, parse_payload, payload_text, refuse_anchor_flagged};
+use crate::ceremony::payload::{compare_payload, parse_payload, payload_text, the_one_device_key};
 use crate::derive::{precheck, principal_of, walk_to_set, Mode};
 use crate::halt::Halt;
 use crate::person::Person;
@@ -64,11 +65,11 @@ pub struct Enrolled {
 ///
 /// # Errors
 ///
-/// In the walk's order: a paste that is not UTF-8, not a canonical record,
-/// or anchor-flagged; arm 4's fork where the store selects no key, and the
-/// store's other refusals; the pre-check; the by-reference halt; the key
-/// face; the comparison abandoned or declined; the handshake; the first
-/// session; and the deposit's halts.
+/// In the walk's order: a paste that is not UTF-8, not a canonical record, of
+/// more than one key, or anchor-flagged; arm 4's fork where the store selects
+/// no key, and the store's other refusals; the pre-check; the by-reference
+/// halt; the key face; the comparison abandoned or declined; the handshake; the
+/// first session; and the deposit's halts.
 ///
 /// # Panics
 ///
@@ -79,8 +80,8 @@ pub fn enroll(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     // The paste, parsed at the door — ahead of any read (P13).
     let text = payload_text(&opts.payload)?;
     let entries = parse_payload(&text)?;
-    refuse_anchor_flagged(&entries, "skep enroll")?;
-    let fps: Vec<Fingerprint> = entries.iter().map(|e| Fingerprint::of(&e.key)).collect();
+    let entry = the_one_device_key(&entries, "skep enroll")?;
+    let fp = Fingerprint::of(&entry.key);
     // The store's device key for (board, n) — §3.5's lookup; the pre-check
     // judges its enrollment.
     let key = match store.select(&KeySelector::Board { origin: board.dialed(), principal: Some(opts.principal) }, Purpose::Sign) {
@@ -104,7 +105,7 @@ pub fn enroll(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     crate::ceremony::handshake::key_face(board, &pre.walk, &key.fingerprint, &[(key.fingerprint, key.public.clone())], Site::Session)?;
     let account = pre.account.clone();
     // The comparison — a consent moment.
-    if !compare_payload(person, &entries, "skep enroll")? {
+    if !compare_payload(person, entry, "skep enroll")? {
         return Err(Halt::face("the comparison was declined: nothing was written", "the typed answer was `no`", "re-take the payload from the generating device and compare again"));
     }
     // The full session this command opens.
@@ -117,7 +118,7 @@ pub fn enroll(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         warnings.push(format!("the home {} was minted ahead of the enrollment (AUTH-5.90 (iii): the first signed session's first act)", reads.home));
     }
     // The deposit: the pasted bytes verbatim as the sig-less body.
-    let id = format!("enroll.{}", &fps[0].to_hex()[..8]);
+    let id = format!("enroll.{}", &fp.to_hex()[..8]);
     let outcome = deposit(board, session.token(), &Deposit { home: &reads.home, subject: &account, kind: DepositKind::EnrollVerbatim(text.clone()), hand: Some(&*signer), id: &id });
     let _ = session.close();
     let outcome = outcome?;
@@ -133,7 +134,7 @@ pub fn enroll(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         "AUTH-5.32",
         "THE RETURN LEG: hand the three facts below to the device that generated the key — `skep bind` lands them there; this device appends no binding line, every fact being a read, and offers the reply again with `skep enroll --reply <fp-prefix>`",
     );
-    Ok(Enrolled { facts: Facts { account, principal: opts.principal, origin: board.dialed().clone() }, fingerprints: fps, reconciled, warnings })
+    Ok(Enrolled { facts: Facts { account, principal: opts.principal, origin: board.dialed().clone() }, fingerprints: vec![fp], reconciled, warnings })
 }
 
 /// Answers `--reply <fp-prefix>`: the three facts re-derived from reads.

@@ -1,13 +1,15 @@
 //! `rotate` (`client.md` §4a.8 T0–T5; AUTH-5.59's device arm): the new key
 //! enrolled, the trail from the OLD enroll link (the genesis link at the
 //! notebook) to the new, the old key retired with no close sent, the binding
-//! appended; a re-run after T3 writes NO second trail; the `--payload` arm;
+//! appended; a re-run after T3 writes NO second trail; the `--payload` arm,
+//! and each record it refuses with nothing left behind;
 //! the box prefilled from the retiring key's label; the reach naming every
 //! account of the closure the gesture will not close, at every level; a
 //! `closed` before T4 faced with the hand named.
 
 use skep_client::board::{frames, Answer, KeySetAnswer, Scope, T_SUPERSEDES};
 use skep_client::ceremony::deposit::{deposit, Deposit, DepositKind, DepositOutcome};
+use skep_client::ceremony::enroll::{enroll, EnrollOptions};
 use skep_client::ceremony::handshake::{handshake, Site};
 use skep_client::ceremony::rotate::{rotate, RotateOptions};
 use skep_client::ceremony::trail::Trail;
@@ -18,7 +20,7 @@ use skep_client::store::{Binding, FileStore, KeyStore};
 use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
-use crate::common::{anchor_file, board, claim, claimed_in, entry_of, fp_of, key_file, keygen, recording_board, spawn, wire_delegate, wire_enroll, wire_home, wire_retire, wire_session, Hooked};
+use crate::common::{anchor_file, board, claim, claimed_in, entry_of, files_in, fp_of, key_file, keygen, recording_board, spawn, wire_delegate, wire_enroll, wire_home, wire_retire, wire_session, Hooked};
 use crate::common::sole;
 
 fn opts(label: Option<&str>, payload: Option<&str>) -> RotateOptions {
@@ -217,4 +219,133 @@ fn the_reach_names_every_level_of_the_closure() {
     for account in ["1.0.1.2", "1.0.1.2.1"] {
         assert!(person.said(&format!("THE REACH: this gesture will NOT close {account} —")), "{account}:\n{t}");
     }
+}
+
+/// A claimed board, the store that rotates there and the new device's key: a
+/// record handed to `rotate --payload` is refused with nothing left behind, or
+/// goes through.
+struct Carried {
+    dir: tempfile::TempDir,
+    _sd: skepd::Skepd,
+    board: skep_client::board::Board,
+    store: FileStore,
+    old: Fingerprint,
+    laptop: FileStore,
+    new: Fingerprint,
+}
+
+impl Carried {
+    fn new() -> Carried {
+        let dir = tempfile::tempdir().unwrap();
+        let (sd, store, old) = claimed_in(dir.path(), false);
+        let laptop = FileStore::open(dir.path().join("laptop"));
+        let new = keygen(&laptop, "new laptop");
+        Carried { board: board(sd.port()), _sd: sd, store, old, laptop, new, dir }
+    }
+
+    fn own(&self) -> Enrollment {
+        entry_of(&key_file(&self.laptop, &self.new), "new laptop")
+    }
+
+    /// A key that stands on the board for all to read, as a device's entry.
+    fn standing(&self, fp: &Fingerprint) -> Enrollment {
+        let KeySetAnswer::Set(set) = self.board.key_set("1.0.1").unwrap() else { panic!() };
+        Enrollment::new(set.enrolled(fp).expect("it stands").key.clone(), false, Some("new laptop".into())).unwrap()
+    }
+
+    /// `record` refused, whatever the person answers: the halt's text. No
+    /// question was asked, and the board and the store are as they were.
+    fn refused(&self, record: &[Enrollment]) -> String {
+        let state = || (self.board.health().unwrap().log_position(), self.board.key_set("1.0.1").unwrap(), files_in(&self.dir.path().join("store/keys")), self.store.all_bindings().unwrap());
+        let before = state();
+        let mut person = Scripted::new(vec![Script::Confirm(true); 4]);
+        let err = rotate(&self.board, &self.store, &mut person, &opts(None, Some(&encode_enroll(record)))).expect_err("refused");
+        assert_eq!(err.exit_code(), 3, "{err}");
+        assert!(!person.said("CONSENT"), "nothing was asked:\n{}", person.transcript.join("\n"));
+        assert_eq!(state(), before, "no key, no retirement and no file: {err}");
+        err.to_string()
+    }
+}
+
+/// A key of neither the account's nor the new device's.
+fn another() -> Enrollment {
+    Enrollment::new(HybridSigner::public_key(&HybridSigner::from_seed(1, &[78; 32]).unwrap()).clone(), false, Some("new laptop, 2".into())).unwrap()
+}
+
+fn holds_two(text: &str) -> bool {
+    text.contains("the payload holds 2 keys") && text.contains("a record of ONE") && text.contains("`skep keygen --payload` prints a record of one key")
+}
+
+/// A record of more than one key is refused whole, though its first key stands
+/// in the account already: that key's standing speaks for no other.
+#[test]
+fn a_second_key_behind_one_that_stands_is_refused_at_the_rotation() {
+    let c = Carried::new();
+    for record in [[c.standing(&c.old), another()], [c.standing(&c.old), c.own()]] {
+        let text = c.refused(&record);
+        assert!(holds_two(&text), "{text}");
+    }
+}
+
+/// EVERY KEY THAT GOES IN WAS ASKED ABOUT, at `rotate --payload`: a record of
+/// more than one key is refused whole, the true key first in it or another;
+/// the true key alone goes in by the two answers it takes.
+#[test]
+fn a_record_of_more_than_one_key_is_refused_whole_at_the_rotation() {
+    let c = Carried::new();
+    for record in [[c.own(), another()], [another(), c.own()]] {
+        let text = c.refused(&record);
+        assert!(holds_two(&text), "{text}");
+    }
+    let mut person = Scripted::new(vec![Script::Typed(c.new.to_hex()[..8].into()), Script::Typed(c.old.to_hex()[..8].into())]);
+    let done = rotate(&c.board, &c.store, &mut person, &opts(None, Some(&encode_enroll(&[c.own()])))).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
+    assert_eq!((done.old, done.new), (c.old, c.new), "one key exchanged, by two answers");
+}
+
+/// A ROTATION PUTS A NEW DEVICE KEY IN: a record of the old key itself brings
+/// none in for the one that goes, and is refused before anything is asked or
+/// written, though that key stands in the account.
+#[test]
+fn a_rotation_to_the_old_key_is_refused() {
+    let c = Carried::new();
+    let text = c.refused(&[c.standing(&c.old)]);
+    assert!(text.contains("is the key this rotation retires") && text.contains("take the record from the new device"), "{text}");
+}
+
+/// A paper of the account given as a device's key stands there too, and is no
+/// device's: it is refused as the old key is, and never taken for a key that
+/// an earlier run let in, which would leave the account no device key at all.
+/// The account has rotated once, so the old key's enrollment is not the
+/// papers' own and the board has no word against the trail.
+#[test]
+fn a_rotation_to_a_paper_of_the_account_is_refused() {
+    let c = Carried::new();
+    let mut person = Scripted::new(vec![Script::LabelDefault, Script::Confirm(true)]);
+    rotate(&c.board, &c.store, &mut person, &opts(None, None)).unwrap_or_else(|h| panic!("{h}"));
+    let paper = anchor_file(&c.dir.path().join("anchors"), "a").1.fingerprint;
+    let text = c.refused(&[c.standing(&paper)]);
+    assert!(text.contains("stands at 1.0.1 as a PAPER key") && text.contains("take the record from the new device"), "{text}");
+}
+
+/// THE ONE SKIP of the comparison: the record's one key stands in the account
+/// already, as a device key — an earlier run's enrollment, or `enroll`'s. It
+/// is not asked about again, and is said by its fingerprint and the label it
+/// stands under, never the record's own; `no` at the retirement leaves all as
+/// it was, and the retirement confirmed ends the rotation.
+#[test]
+fn a_carried_key_that_stands_already_is_named_and_not_asked_about_again() {
+    let c = Carried::new();
+    let mut person = Scripted::new(vec![Script::Typed(c.new.to_hex()[..8].into())]);
+    enroll(&c.board, &c.store, &mut person, &EnrollOptions { principal: 1, payload: encode_enroll(&[c.own()]).into_bytes() }).unwrap_or_else(|h| panic!("{h}"));
+    let relabelled = Enrollment::new(c.own().key.clone(), false, Some("another name".into())).unwrap();
+    let before = c.board.health().unwrap().log_position();
+    let mut person = Scripted::new(vec![Script::Confirm(false)]);
+    rotate(&c.board, &c.store, &mut person, &opts(None, Some(&encode_enroll(&[relabelled])))).expect_err("declined at the retirement");
+    let said = person.transcript.iter().find(|l| l.contains("already stands at 1.0.1 as a device key")).expect("the key is named");
+    assert!(said.contains(&c.new.to_hex()) && said.contains("label: new laptop") && !said.contains("another name"), "{said}");
+    assert!(!person.said("CONSENT confirm: `skep rotate --payload`"), "it is not asked about again");
+    assert_eq!(c.board.health().unwrap().log_position(), before, "nothing was written");
+    let mut person = Scripted::new(vec![Script::Confirm(true)]);
+    let done = rotate(&c.board, &c.store, &mut person, &opts(None, Some(&encode_enroll(&[c.own()])))).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
+    assert_eq!((done.old, done.new), (c.old, c.new));
 }

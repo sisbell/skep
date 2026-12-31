@@ -2,7 +2,8 @@
 //! payload enrolled from store A's own FULL session, the three facts
 //! answered and NO binding appended at A; `--reply` re-derives them with no
 //! write; an anchor-flagged payload refused at the paste; a retired key's
-//! payload I4's halt; the same payload twice reconciled; `too_many_enrolled`
+//! payload I4's halt; a record of more than one key refused whole; the same
+//! payload twice reconciled; `too_many_enrolled`
 //! faced with `skep retire` named, and answered by `deposit` as its armed arm;
 //! the by-reference halt.
 
@@ -17,7 +18,7 @@ use skep_client::store::FileStore;
 use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
-use crate::common::{board, claim, entry_of, fill_to_the_cap, key_file, keygen, spawn};
+use crate::common::{board, claim, claimed_in, entry_of, files_in, fill_to_the_cap, key_file, keygen, spawn};
 
 fn opts(payload: &str) -> EnrollOptions {
     EnrollOptions { principal: 1, payload: format!("{payload}\n").into_bytes() }
@@ -152,4 +153,36 @@ fn the_cap_names_the_act_and_a_by_reference_account_halts_in_the_reads() {
     let mut person = Scripted::new(vec![]);
     let err = enroll(&board, &store, &mut person, &EnrollOptions { principal: space_id, payload: payload.clone().into_bytes() }).expect_err("by reference");
     assert!(err.to_string().contains("opens by reference") && err.to_string().contains("make the act at 1.0.1"), "{err}");
+}
+
+/// EVERY KEY THAT GOES IN WAS ASKED ABOUT: a record of more than one key is
+/// refused whole, wherever the true key stands in it and whatever stands
+/// beside it — how many it holds is said, and what to do — before anything is
+/// asked, though the person holds every right answer. No key, no record and no
+/// file is left behind, and the true key alone still goes in.
+#[test]
+fn a_record_of_more_than_one_key_is_refused_whole_at_the_hop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sd, store, _) = claimed_in(dir.path(), false);
+    let board = board(sd.port());
+    let phone = FileStore::open(dir.path().join("phone"));
+    let fp = keygen(&phone, "phone");
+    let own = || entry_of(&key_file(&phone, &fp), "phone");
+    let other = |seed: u8, anchor: bool| Enrollment::new(signer_from_seed(&[seed; 32]).public_key().clone(), anchor, Some("phone, spare".into())).unwrap();
+    let state = || (board.health().unwrap().log_position(), board.key_set("1.0.1").unwrap(), files_in(&dir.path().join("store/keys")), store.all_bindings().unwrap());
+    let before = state();
+    for (count, record) in [(2, vec![own(), other(77, false)]), (2, vec![other(77, false), own()]), (2, vec![own(), other(77, true)]), (3, vec![other(77, true), other(78, true), own()])] {
+        let mut person = Scripted::new(vec![Script::Confirm(true); 3]);
+        let err = enroll(&board, &store, &mut person, &opts(&encode_enroll(&record))).expect_err("a second key");
+        let text = err.to_string();
+        assert_eq!(err.exit_code(), 3, "{text}");
+        assert!(text.contains(&format!("the payload holds {count} keys")) && text.contains("a record of ONE") && text.contains("`skep keygen --payload` prints a record of one key"), "{text}");
+        assert!(record.iter().all(|e| text.contains(&Fingerprint::of(&e.key).to_hex())), "each key it holds is named: {text}");
+        assert!(!person.said("CONSENT"), "nothing was asked:\n{}", person.transcript.join("\n"));
+        assert_eq!(state(), before, "nothing was written");
+    }
+    let mut person = Scripted::new(vec![Script::Typed(fp.to_hex()[..8].into())]);
+    let done = enroll(&board, &store, &mut person, &opts(&encode_enroll(&[own()]))).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
+    assert_eq!(done.fingerprints, vec![fp]);
+    assert_eq!(person.transcript.iter().filter(|l| l.starts_with("CONSENT")).count(), 1, "one question for one key");
 }

@@ -29,9 +29,9 @@ usage: skep <command> [flags]
                hosted signup here; a genesis another hand wrote is
                compared whole (--anchor, or asked), then the account's
                first signed session runs where one is owed
-  enroll       the hop's signed-in half: enroll another device's payload
-               from a full session this command opens (a person door);
-               --reply <fp-prefix> re-derives the three facts, no write
+  enroll       the hop's signed-in half: enroll another device's payload,
+               one key, from a full session this command opens (a person
+               door); --reply <fp-prefix> re-derives the three facts, no write
   recover      the recovery ceremony (a person door): import one anchor,
                enroll this store's device key, retire the lost one;
                --stolen the thief copy; --anchor-lost the paper-loss arm
@@ -40,10 +40,12 @@ usage: skep <command> [flags]
   rotate       replace this device's key in one gesture: enroll the new
                key, write the trail, retire the old (a person door)
   handoff      the giver's walk: --account delegates and prints the
-               address; with --payload the genesis (a person door)
+               address; with --payload the genesis, each key of the
+               record asked for (a person door)
   accept       the recipient's beat at a handed-off address: the device
-               key and the anchor pair, the record for the giver (a
-               person door); --reprint re-composes the record, no write
+               key and the anchor pair, the record for the giver and
+               its keys to compare (a person door); --reprint re-composes
+               the record, no write
   merge        merge an alternative into its document's head: the base,
                the head and the side read at one position, the merged
                list and its gaps composed under the rules and reported as

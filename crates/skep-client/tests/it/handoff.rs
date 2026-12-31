@@ -10,7 +10,8 @@
 //! recipient's `bind`; the setup act sent not at all where the first child is
 //! another party's; the recipient's first rotation, its trail over the
 //! giver-homed genesis retracted by no session as the recipient; the
-//! top-level halt; the anchorless line.
+//! top-level halt; the anchorless line; the two records a handoff takes, each
+//! key of them asked for and answered from what `accept` printed.
 
 use std::path::{Path, PathBuf};
 
@@ -32,7 +33,7 @@ use skep_client::store::{Binding, FileStore, KeyStore};
 use skep_client::Origin;
 use skep_identity::{encode_enroll, parse_enroll, Enrollment, Fingerprint};
 
-use crate::common::{anchor_file, board, claim, entry_of, files_in, key_file, keygen, origin_of, recording_board, spawn, token_dead, wire_nullify, wire_session, Redirect};
+use crate::common::{anchor_file, board, claim, claimed_in, entry_of, files_in, key_file, keygen, origin_of, recording_board, spawn, token_dead, wire_nullify, wire_session, Redirect};
 
 fn give(account: &str, payload: Option<String>, anchor: Option<std::path::PathBuf>) -> HandoffOptions {
     HandoffOptions { principal: 1, account: account.into(), payload: payload.map(|p| format!("{p}\n").into_bytes()), anchor }
@@ -128,7 +129,7 @@ fn the_door_delegates_idempotently_the_recipient_accepts_the_giver_seeds_and_bin
     // THE GIVER SEEDS — anchor-grade (the set holds anchors): the anchor
     // imported (kept), the comparison, G1's strings, the confirmation.
     let (kept, _) = anchor_file(&anchors, "a");
-    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Typed("1.0.1.2".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
+    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Confirm(true), Script::Confirm(true), Script::Typed("1.0.1.2".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
     let HandoffOutcome::Seeded { facts, grade, reconciled, .. } = handoff(&board, &giver, &mut p, &give("1.0.1.2", Some(taken.record.clone()), Some(kept.clone()))).unwrap_or_else(|h| panic!("{h}\n{}", p.transcript.join("\n"))) else { panic!() };
     let t = p.transcript.join("\n");
     assert_eq!((facts.account.as_str(), facts.principal, grade, reconciled), ("1.0.1.2", principal, Grade::Anchor, false));
@@ -156,7 +157,7 @@ fn the_door_delegates_idempotently_the_recipient_accepts_the_giver_seeds_and_bin
     // The giver's session AS 1.0.1.2 is dead from the commit (AUTH-4.63).
     assert!(token_dead(&board, &as_given), "the giver's session as the given account died at the genesis");
     // G5: a re-sent frame reconciled by containment.
-    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Typed("1.0.1.2".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
+    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Confirm(true), Script::Confirm(true), Script::Typed("1.0.1.2".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
     let err = handoff(&board, &giver, &mut p, &give("1.0.1.2", Some(taken.record.clone()), Some(kept.clone()))).expect_err("already another party's");
     assert!(err.to_string().contains("already another party's"), "G0's own read stops a re-run: {err}");
     // A seeded address at `accept`: halt before anything is generated.
@@ -275,7 +276,7 @@ fn a_depth_two_genesis_is_homed_in_the_giving_accounts_doc_one_and_the_decline_a
     let recipient2 = FileStore::open(dir2.path().join("recipient"));
     let mut p = Scripted::new(vec![Script::Label("r".into()), Script::LabelDefault, Script::LabelDefault]);
     let taken2 = accept(&board2, &recipient2, &mut p, &take("1.0.1.2", dir2.path(), false)).unwrap_or_else(|h| panic!("{h}\n{}", p.transcript.join("\n")));
-    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Typed("1.0.1.2".into())]);
+    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Confirm(true), Script::Confirm(true), Script::Typed("1.0.1.2".into())]);
     let HandoffOutcome::Seeded { grade, facts, .. } = handoff(&board2, &giver2, &mut p, &give("1.0.1.2", Some(taken2.record.clone()), None)).unwrap_or_else(|h| panic!("{h}\n{}", p.transcript.join("\n"))) else { panic!() };
     assert_eq!((grade, facts.principal), (Grade::Device, principal2));
     assert_eq!(grade.to_string(), "device");
@@ -307,7 +308,7 @@ fn handed_off(dir: &Path) -> HandedOff {
     let script = vec![Script::Label("phone".into()), Script::LabelDefault, Script::LabelDefault];
     let taken = accept(&board, &recipient, &mut Scripted::new(script), &take("1.0.1.2", dir, false)).unwrap();
     let (kept, _) = anchor_file(&anchors, "a");
-    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Typed("1.0.1.2".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
+    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Confirm(true), Script::Confirm(true), Script::Typed("1.0.1.2".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
     let seeded = handoff(&board, &giver, &mut p, &give("1.0.1.2", Some(taken.record.clone()), Some(kept))).unwrap_or_else(|h| panic!("{h}\n{}", p.transcript.join("\n")));
     assert!(matches!(seeded, HandoffOutcome::Seeded { .. }), "{seeded:?}");
     HandedOff { _daemon: daemon, board, anchors, recipient, principal, taken }
@@ -452,7 +453,7 @@ fn the_setup_act_is_sent_not_at_all_where_the_first_child_is_another_partys() {
     let script = vec![Script::Label("tablet".into()), Script::LabelDefault, Script::LabelDefault];
     let handed = accept(&h.board, &third, &mut Scripted::new(script), &take("1.0.1.2.1", &dir.path().join("third-papers"), false)).unwrap();
     let (paper, _) = anchor_file(dir.path(), "ra");
-    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Typed("1.0.1.2.1".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
+    let mut p = Scripted::new(vec![Script::Confirm(true), Script::Confirm(true), Script::Confirm(true), Script::Typed("1.0.1.2.1".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
     let seeded = handoff(&h.board, &h.recipient, &mut p, &hand_on(Some(handed.record), Some(paper))).unwrap_or_else(|e| panic!("{e}\n{}", p.transcript.join("\n")));
     assert!(matches!(seeded, HandoffOutcome::Seeded { .. }), "{seeded:?}");
     // The recipient's first signed session, at last.
@@ -508,4 +509,150 @@ fn a_recipients_first_rotation_writes_a_trail_no_session_as_the_recipient_retrac
     h.board.session_close(&full).unwrap();
     h.board.session_close(&as_anchor).unwrap();
     content.close().unwrap();
+}
+
+/// A board whose claimant delegated `1.0.1.2`, and the recipient's own beat
+/// there run to its end, its screen kept: the record is ready for the giver.
+struct Offered {
+    dir: tempfile::TempDir,
+    _sd: skepd::Skepd,
+    board: Board,
+    giver: FileStore,
+    kept: PathBuf,
+    taken: Accepted,
+    screen: Scripted,
+}
+
+impl Offered {
+    fn new(no_anchors: bool) -> Offered {
+        let dir = tempfile::tempdir().unwrap();
+        let (sd, giver, _) = claimed_in(dir.path(), false);
+        let board = board(sd.port());
+        handoff(&board, &giver, &mut Scripted::new(vec![]), &give("1.0.1.2", None, None)).unwrap();
+        let answers = if no_anchors { vec![Script::Typed("decline".into())] } else { vec![Script::LabelDefault, Script::LabelDefault] };
+        let mut screen = Scripted::new([vec![Script::Label("phone".into())], answers].concat());
+        let taken = accept(&board, &FileStore::open(dir.path().join("recipient")), &mut screen, &take("1.0.1.2", dir.path(), no_anchors)).unwrap_or_else(|h| panic!("{h}\n{}", screen.transcript.join("\n")));
+        let (kept, _) = anchor_file(&dir.path().join("anchors"), "a");
+        Offered { board, _sd: sd, giver, kept, taken, screen, dir }
+    }
+
+    fn entries(&self) -> Vec<Enrollment> {
+        parse_enroll(self.taken.record.as_bytes()).unwrap()
+    }
+
+    /// The first group of each key as the recipient's screen shows them, in
+    /// its order: what they can read out.
+    fn read_out(&self) -> Vec<String> {
+        let listing = self.screen.transcript.iter().find(|l| l.contains("this record holds")).expect("`accept` lists the keys of its record");
+        let grouped = |l: &str| l.split_whitespace().count() == 4 && l.split_whitespace().all(|g| g.len() == 8 && g.bytes().all(|b| b.is_ascii_hexdigit()));
+        listing.lines().filter(|l| grouped(l)).step_by(2).map(|l| l.trim()[..8].to_string()).collect()
+    }
+
+    /// The giver's run over `record`, the keys answered with `groups` and
+    /// everything after them with a yes.
+    fn given(&self, record: &[Enrollment], groups: &[String]) -> (Result<HandoffOutcome, skep_client::Halt>, Scripted) {
+        let mut script: Vec<Script> = groups.iter().cloned().map(Script::Typed).collect();
+        script.extend([Script::Typed("1.0.1.2".into()), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)]);
+        let mut p = Scripted::new(script);
+        let out = handoff(&self.board, &self.giver, &mut p, &give("1.0.1.2", Some(encode_enroll(record)), Some(self.kept.clone())));
+        (out, p)
+    }
+
+    /// What a refusal leaves as it was: the board's position, the account's
+    /// set, and the giver's keys, lines and papers.
+    fn state(&self) -> impl PartialEq + std::fmt::Debug {
+        (self.board.health().unwrap().log_position(), self.board.key_set("1.0.1.2").unwrap(), files_in(&self.dir.path().join("store/keys")), self.giver.all_bindings().unwrap(), self.kept.is_file())
+    }
+}
+
+/// THE HONEST HANDOFF, answered from the recipient's screen alone: `accept`
+/// lists every key of its record in the order the giver is asked for them, so
+/// what the recipient reads out is each answer, first time — with papers, and
+/// without. The giver is told which record it is ahead of the first question.
+#[test]
+fn a_handoff_is_answered_from_what_accept_printed() {
+    for (no_anchors, holds, count) in [(false, "3 keys: one device key and two paper keys", 3), (true, "1 key: one device key, and NO paper key", 1)] {
+        let o = Offered::new(no_anchors);
+        assert!(o.screen.said(&format!("this record holds {holds}")), "{}", o.screen.transcript.join("\n"));
+        let groups = o.read_out();
+        assert_eq!(groups.len(), count);
+        let (out, p) = o.given(&o.entries(), &groups);
+        let t = p.transcript.join("\n");
+        assert!(matches!(out, Ok(HandoffOutcome::Seeded { .. })), "{out:?}\n{t}");
+        let told = p.transcript.iter().position(|l| l.contains(&format!("the record before you holds {holds}"))).expect("which record it is");
+        let asked: Vec<usize> = p.transcript.iter().enumerate().filter(|(_, l)| l.starts_with("CONSENT confirm: `skep handoff`")).map(|(i, _)| i).collect();
+        assert_eq!(asked.len(), count, "one question for each key:\n{t}");
+        assert!(told < asked[0], "{t}");
+        assert!(!p.said("is not the first group"), "{t}");
+        let KeySetAnswer::Set(set) = o.board.key_set("1.0.1.2").unwrap() else { panic!() };
+        assert_eq!(set.enrolled.len(), count);
+    }
+}
+
+/// A KEY EXCHANGED ON THE WAY is met by its own question, whichever of the
+/// three it is: the recipient's true answers go no further than that key, and
+/// nothing is written.
+#[test]
+fn a_handoffs_every_key_is_asked_for_and_one_exchanged_stops_it() {
+    let o = Offered::new(false);
+    let before = o.state();
+    let answers: Vec<String> = o.entries().iter().map(|e| Fingerprint::of(&e.key).to_hex()[..8].to_string()).collect();
+    for at in 0..3 {
+        let mut record = o.entries();
+        let theirs = Enrollment::new(signer_from_seed(&[80; 32]).public_key().clone(), record[at].anchor, record[at].label().map(str::to_string)).unwrap();
+        record[at] = theirs;
+        // The true answer to each, the exchanged one's three times over.
+        let mut groups = answers[..at].to_vec();
+        groups.extend(vec![answers[at].clone(); 3]);
+        let (out, p) = o.given(&record, &groups);
+        let err = out.expect_err("a key exchanged").to_string();
+        assert!(err.contains("the comparison was declined: nothing was written"), "{at}: {err}\n{}", p.transcript.join("\n"));
+        assert!(!p.said("CONFIRM THE HANDOFF"), "{at}");
+        assert_eq!(o.state(), before, "{at}: nothing was written");
+    }
+}
+
+/// PAPERS TAKEN OUT ON THE WAY leave a record that is whole in itself, so its
+/// number tells: the giver is told, ahead of the one question, that it holds
+/// one key and no paper, and to ask how many the recipient's holds — which
+/// their own screen said. `no` writes nothing.
+#[test]
+fn a_handoff_whose_papers_are_gone_says_so_before_it_asks() {
+    let o = Offered::new(false);
+    let before = o.state();
+    let record: Vec<Enrollment> = o.entries().into_iter().filter(|e| !e.anchor).collect();
+    let (out, p) = o.given(&record, &["no".into()]);
+    let t = p.transcript.join("\n");
+    assert!(out.expect_err("declined").to_string().contains("nothing was written"), "{t}");
+    let told = p.transcript.iter().position(|l| l.contains("holds 1 key: one device key, and NO paper key") && l.contains("Ask the recipient what theirs holds")).unwrap_or_else(|| panic!("which record it is:\n{t}"));
+    assert!(told < p.transcript.iter().position(|l| l.starts_with("CONSENT")).expect("a question"), "{t}");
+    assert!(o.screen.said("this record holds 3 keys"), "the recipient's screen says otherwise");
+    assert_eq!(o.state(), before);
+}
+
+/// THE TWO SHAPES AND NO OTHER: a record of any other keys is refused before
+/// anything is asked, its keys counted and named, with nothing written.
+#[test]
+fn a_handoff_takes_one_device_key_or_that_and_two_papers_and_nothing_else() {
+    let o = Offered::new(false);
+    let before = o.state();
+    let honest = o.entries();
+    let (a, b, device) = (honest[0].clone(), honest[1].clone(), honest[2].clone());
+    let other = |seed: u8, anchor: bool| Enrollment::new(signer_from_seed(&[seed; 32]).public_key().clone(), anchor, Some("other".into())).unwrap();
+    for (devices, papers, record) in [
+        (2, 0, vec![device.clone(), other(81, false)]),
+        (1, 1, vec![a.clone(), device.clone()]),
+        (0, 2, vec![a.clone(), b.clone()]),
+        (0, 1, vec![a.clone()]),
+        (1, 3, vec![a.clone(), b.clone(), device.clone(), other(81, true)]),
+        (2, 2, vec![a, b, device, other(81, false)]),
+    ] {
+        let groups: Vec<String> = record.iter().map(|e| Fingerprint::of(&e.key).to_hex()[..8].to_string()).collect();
+        let (out, p) = o.given(&record, &groups);
+        let text = out.expect_err("no shape of a handoff's").to_string();
+        assert!(text.contains(&format!("the payload holds {} key(s), {devices} device and {papers} paper", record.len())), "{text}");
+        assert!(text.contains("ask the recipient what their screen says"), "{text}");
+        assert!(!p.said("CONSENT"), "{devices}+{papers}: nothing was asked");
+        assert_eq!(o.state(), before, "{devices}+{papers}: nothing was written");
+    }
 }

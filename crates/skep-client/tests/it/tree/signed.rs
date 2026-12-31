@@ -3,8 +3,9 @@
 //!
 //! [`Publishes`] makes one publication of any shape, signed as its author would by the
 //! builders of `skep_identity`, and never by the reader's own code. `shapes` has every
-//! honest act read by its word; `lies` has a board lie, one thing at a time; `keys` has
-//! the keys that counted; `lost` has rows that lost their record, and what is not there.
+//! honest act read by its word; `lies` has a board lie, one thing at a time; `looks`
+//! holds each look by itself; `keys` has the keys that counted; `lost` has rows that lost
+//! their record, and what is not there.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use crate::common::origin_of;
 
 mod keys;
 mod lies;
+mod looks;
 mod lost;
 mod shapes;
 pub(crate) mod sweep;

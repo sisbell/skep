@@ -8,7 +8,6 @@ use skep_client::derive::principal_of;
 use skep_client::derive::records::credential_records;
 use skep_client::sign::{signer_from_seed, signer_from_seed_under};
 use skep_client::verify::word::{KeyGap, Retired, Side, WayOn};
-use skep_client::store::KeyStore;
 use skep_identity::{Enrollment, Fingerprint};
 
 use super::lies::{link, row, Told};
@@ -231,7 +230,7 @@ fn the_claim_is_found_by_its_type_and_by_whom_it_leads_from() {
     });
     assert!(is_signed(&word(&board, &version)));
     // The claim itself stands where it did, and so does what is above it.
-    let unsigned = rig.lying(row(rig.word(&version).act.unwrap().position, |one| drop(one.as_object_mut().unwrap().remove("attest").map(|_| ()))));
+    let unsigned = rig.lying(row(rig.word(&version).act.unwrap().position, |one| drop(one.as_object_mut().unwrap().remove("attest"))));
     assert!(matches!(met(&word(&unsigned, &version)), Met::RowCut(_)));
     let another = rig.lying(|path, _, told| {
         if path == "/health" {

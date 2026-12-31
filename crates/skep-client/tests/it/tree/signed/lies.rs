@@ -97,7 +97,7 @@ pub(super) fn both(lies: Vec<Told>) -> Told {
 
 /// Serves all of `other` at the address of `version`, but for the position: its page, its
 /// terms, its links and its row.
-fn in_the_place_of(rig: &Rig, version: &str, other: &str) -> Told {
+pub(super) fn in_the_place_of(rig: &Rig, version: &str, other: &str) -> Told {
     let (version, other) = (version.to_string(), other.to_string());
     let at = |address: &str| rig.metadata(address)["at"].as_u64().unwrap();
     let (here, there) = (at(&version), at(&other));

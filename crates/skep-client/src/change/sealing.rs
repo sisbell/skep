@@ -35,7 +35,7 @@
 //! board lets no word of a draft out twice: so a request that comes late, or a second
 //! program, makes no second edition and no second seal.
 //!
-//! **Where no answer says what became of a write** it is looked for ([`made_by`]), and
+//! **Where no answer says what became of a write** it is looked for ([`made_as`]), and
 //! where the look finds nothing the act ends as not known ([`Stopped::may_stand`]). A
 //! board that has halted answers `poisoned`, and what it was sent can stand all the same
 //! once it is started again; so that is no refusal here.
@@ -45,7 +45,7 @@ use skep_identity::{entry_body_empty, ContentFreeOp};
 use super::edit::Asks;
 use super::foreseen::composed::{spelled, Composed};
 use super::foreseen::lines::others;
-use super::foreseen::{edition_of, made_by, Foreseen, Ready};
+use super::foreseen::{edition_of, made_as, Foreseen, Ready};
 use super::sealed::{self, Sealed};
 use super::{acked_addr, acked_at, id, read, types_all, write, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::address::{account_of, document_of};
@@ -321,7 +321,7 @@ impl Run<'_, '_> {
     /// not found.
     fn found(&self, ready: &Ready, else_: Why) -> Result<String, Why> {
         let By { board, account, .. } = *self.by;
-        if let Ok(Some((sealed, _))) = made_by(board, account, self.reader, self.kept, &ready.digest) {
+        if let Ok(Some(sealed)) = made_as(board, account, self.reader, self.kept, &ready.digest) {
             return Ok(sealed.version);
         }
         // Another run's: it is told by its address.

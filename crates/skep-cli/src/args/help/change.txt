@@ -20,7 +20,8 @@ What to know:
   into a folder, and `skep seal` hands it in. It is private until it is handed
   in.
   In a folder of the change each of these goes by the change that the folder's
-  record names, where --change is left out.
+  record names, where --change is left out. Where somebody has judged the last
+  seal of the change each says so, with the line that shows their reason.
   This build puts no new file into a change, and takes none out: it edits the
   files that the project has.
   None of the four makes anything public.

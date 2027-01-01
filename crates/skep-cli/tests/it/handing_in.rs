@@ -169,7 +169,7 @@ fn a_change_is_handed_in_and_anybody_puts_it_together_from_the_project() {
         let page = &new[&seal];
         let at = |words: &str| page.find(words).unwrap_or_else(|| panic!("`{words}`: {page}"));
         assert!(at("Mend the door") < at(SAYS) && at(SAYS) < at("and more"), "{page}");
-        assert!(run.err.contains(&format!("`skep change show {seal} ")) && run.err.contains("did not look whether anything of it is signed") && run.err.contains("Skep itself ran nothing over it"), "{}", run.err);
+        assert!(run.err.contains(&format!("`skep change show {seal} ")) && run.err.contains("did not look whether anything of it is signed") && run.err.contains("skep itself ran nothing over it"), "{}", run.err);
         assert_eq!(kept.document().edition.as_deref(), Some(sealed.edition.as_str()));
         assert_eq!(run.err.contains("can no longer land"), round > 1, "{}", run.err);
     }
@@ -627,7 +627,7 @@ fn a_seal_that_does_not_give_the_change_back_is_not_sent() {
         let kept = read(reader, &made.change).unwrap();
         let found = reader.at_address(&kept.document().state).unwrap();
         let current = found.acted.snapshot.clone();
-        let asked = Asked { board: by.board, token: by.token, account: by.account, kept: &kept, found: &found, current: &current, summary: SAYS, own: &OwnSecrets::none(), commit: None };
+        let asked = Asked { board: by.board, token: by.token, account: by.account, kept: &kept, found: &found, current: &current, summary: SAYS, own: &OwnSecrets::none(), commit: None, words: &Ok(None) };
         let foreseen = foresee(&asked, reader).unwrap();
         for alter in [Alter::AByte, Alter::Executable] {
             let stopped = hand_in_altered(by, reader, &kept, &foreseen, alter).unwrap_err();

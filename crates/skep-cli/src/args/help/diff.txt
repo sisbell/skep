@@ -6,18 +6,23 @@ Show what a change or draft did.
       skep diff <path> --change <change>
   To see what a draft changed since the version that it was made from:
       skep diff <draft> --board <origin>
+  To see what was altered in a change between two times that it was handed in:
+      skep diff <seal> --since <older seal> --board <origin>
 
 Options:
   <path>                one file, from where you stand in the project's folder,
                         or with --tree from its root
   <draft>               in its place: a draft, by its address
+  <seal>                in its place: a change that was handed in, by the address
+                        that `skep seal` gave
   --change <change>     the change, by its address, as `skep change new` gave
                         it; else the one that the folder's record names
   --tree <tree>         its project, by its address; in its folder the folder's
                         own
   --since <address>     beside a draft: another version, a mark or a draft to
                         compare it with. A draft that was made from nothing
-                        needs it
+                        needs it. Beside a seal, required: an older seal of the
+                        same change
 
 What to know:
   A change is compared with the state that it is over. Files that were edited in
@@ -35,7 +40,13 @@ What to know:
   with * before the line's number; --json has the words themselves.
   It says too which lines were typed again word for word, on whose old words a
   link does not lead here; where the change is not whole; and where the project
-  has a later state, with the line that moves the change.
+  has a later state, with the line that moves the change; and where somebody has
+  judged the last seal of the change, with the line that shows their reason.
+  Of two seals it shows what the newer one alters against the older, file by
+  file, each under its path. A line that came from the project, as the change was
+  moved to a later state, has p ahead of its sign, as in p+12; every other line
+  that differs is the maker's. Anybody is shown that, with an account or with
+  none. A seal beside anything else is refused.
   It writes nothing.
 
 What it reads:

@@ -46,6 +46,9 @@ pub struct Change {
     pub address: String,
     /// Its title, once it was read; `None` too where the board holds none.
     pub title: Option<Vec<u8>>,
+    /// The public page on which it was handed in, once it was read; `None` too where its
+    /// document names none.
+    pub edition: Option<String>,
 }
 
 impl Change {
@@ -100,7 +103,7 @@ impl Run<'_> {
     ///
     /// Why the change is not written.
     pub(super) fn laid(&mut self, change: &str, tree: &str, reader: &mut Reader<'_>) -> Result<Laid, NotLaid> {
-        self.answer.change = Some(Change { address: change.to_string(), title: None });
+        self.answer.change = Some(Change { address: change.to_string(), title: None, edition: None });
         let refused = |said: String| (Stop::refused(said), false);
         let read = not_read;
         let maker = account_of(change).unwrap_or_default();
@@ -186,7 +189,7 @@ impl Run<'_> {
     }
 
     fn titled(&self, kept: &Kept, reader: &Reader<'_>) -> Result<Change, Refusal> {
-        Ok(Change { address: kept.address().to_string(), title: kept.title(reader)?.ok() })
+        Ok(Change { address: kept.address().to_string(), title: kept.title(reader)?.ok(), edition: kept.document().edition.clone() })
     }
 
     /// Asks, with every file in hand and none written, that the change is still as it

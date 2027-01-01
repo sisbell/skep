@@ -273,7 +273,7 @@ other; their names are for good (CODE-ORGANIZATION-1149):
 | `title` | list | where the title stands in this version: the first position, from 1, and how many |
 | `summary` | list | where the summary does |
 | `files` | list | each file that the change changes, by path |
-| `ran` | string | `nothing`: that no build and no test was run over the change |
+| `ran` | string | `nothing`: that skep ran no build and no test over the change |
 | `by` | string | the build that wrote it |
 
 A file has `path`, what the project calls it; `file`, its own document; `version`, the

@@ -31,7 +31,7 @@ const SAYS: &str = "It stuck in winter.";
 pub struct Agent {
     pub store: PathBuf,
     pub principal: String,
-    account: String,
+    pub account: String,
 }
 
 pub fn agent(stand: &Stand, name: &str) -> Agent {
@@ -55,11 +55,11 @@ struct Bench {
     read: String,
 }
 
-fn look(stand: &Stand, seal: &str) -> Value {
+pub fn look(stand: &Stand, seal: &str) -> Value {
     document_of(&as_a_guest(stand, &[seal, "--json"]))
 }
 
-fn digest_in(document: &Value) -> String {
+pub fn digest_in(document: &Value) -> String {
     document["digest"].as_str().unwrap_or_else(|| panic!("no digest: {document}")).to_string()
 }
 
@@ -101,7 +101,7 @@ impl Bench {
 
 /// The link that a run which gave a word names on stdout.
 #[track_caller]
-fn judged(run: &Run) -> String {
+pub fn judged(run: &Run) -> String {
     assert!(run.code == 0 && run.out.lines().count() == 1, "{run:?}");
     run.out.trim_end().strip_prefix("judged ").unwrap_or_else(|| panic!("{run:?}")).to_string()
 }

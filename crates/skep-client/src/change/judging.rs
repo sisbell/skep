@@ -24,7 +24,8 @@
 //!
 //! **The digest of the statement** ([`Weighed::digest`]) is what a yes names. It is over the
 //! board, the account, the seal, the digest of what was read there, the word, its reason,
-//! what it corrects, whether it counts, and each cause that keeps the change out. So a
+//! what it corrects, whether it counts, each cause that keeps the change out, and each word on
+//! an earlier seal that is stated with them. So a
 //! cause that comes or goes between the statement and the yes voids the yes
 //! (CHANGE-SETS-1247), and so does another word of the same account; a comment of a
 //! stranger's does not (CHANGE-SETS-1092).
@@ -279,6 +280,11 @@ pub fn weigh(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Weighed, NotJ
     digest.list(corrects.iter(), |digest, one| digest.field(&one.judgment.link));
     digest.field(format!("{:?} {:?} {}", word.is, word.yes, word.no_counts));
     digest.list(standing.causes.iter(), |digest, cause| digest.field(format!("{cause:?}")));
+    // What was said of an earlier seal stands in the statement where there is any.
+    if !(standing.earlier.is_empty() && standing.earlier_not_known.is_empty()) {
+        digest.list(standing.earlier.iter(), |digest, one| digest.field(&one.judged.judgment.link));
+        digest.list(standing.earlier_not_known.iter(), |digest, one| digest.field(format!("{one:?}")));
+    }
     Ok(Weighed { digest: digest.end(), checked: answer.said(), sealed, look, standing, word, corrects, stands, hands, links, says, answer })
 }
 

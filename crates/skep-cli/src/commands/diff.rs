@@ -22,6 +22,12 @@
 //! shown, and it is said how each text is read. With `--json` one document: the
 //! members of the tool's answer, with `said` and `ending`.
 //!
+//! **Two seals of one change** (`seals`). A seal is a page on which the new words of a change
+//! stand one behind another, with no file's name, so rows of that page tell nobody anything.
+//! In the place of a draft the address of a seal, with an older one behind `--since`, asks
+//! what the newer one does otherwise, file by file. A seal beside anything else is refused,
+//! with the line that shows it.
+//!
 //! It writes nothing.
 
 use serde_json::{json, Value};
@@ -40,6 +46,8 @@ use super::reading::{document_text, ended, is_an_address, joined, prints, On, Re
 use super::texting::{cause_of, draft_of, lines, path_of, rows_of, said_otherwise, Under, MASKED};
 use super::{clipped, talk, Stop};
 use crate::args::{CommandLine, Usage};
+
+mod seals;
 
 /// How the line is typed.
 const FORM: &str = "skep diff <draft>";
@@ -72,6 +80,9 @@ fn compares(c: &CommandLine) -> Result<(), Unread> {
     };
     let reading = Reading::of(c, On::Address, UNDONE)?;
     let _patiently = reading.board().patiently();
+    if document_of(draft).is_some_and(|document| document != draft) && seals::shows(c, &reading, draft, since).map_err(|unread| unread.after(&reading.said))? {
+        return Ok(());
+    }
     let under = Under::open(&reading)?;
     let made = shows(c, &reading, &under, draft, since);
     under.close();
@@ -80,10 +91,16 @@ fn compares(c: &CommandLine) -> Result<(), Unread> {
 
 fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, draft: &str, since: Option<&str>) -> Result<(), Unread> {
     let of = entry(reading, under, draft)?;
+    // A version's own address was looked at ahead of this.
+    if of["published"] == true && document_of(draft).as_deref() == Some(draft) {
+        seals::refuses(reading, under, draft)?;
+    }
     let is = if of["published"] == true { "document" } else { "draft" };
     let since = match since {
         Some(since) => {
-            entry(reading, under, since)?;
+            if entry(reading, under, since)?["published"] == true {
+                seals::refuses(reading, under, since)?;
+            }
             since.to_string()
         }
         None => base(reading, under, draft, &of).map_err(|unread| unread.knowing(json!({"doc": draft})))?,

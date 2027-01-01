@@ -698,7 +698,9 @@ answer shows the lines that changed and the line that puts the draft back.
 
 `skep diff <draft>` compares with the version that the draft was made from, and
 `--since <address>` with another version, a mark or a draft; where the board
-records no such version `--since` is asked for, and none is picked. Stdout opens
+records no such version `--since` is asked for, and none is picked. A seal in the place
+of either is refused, since its page names no file; two seals of one change are compared
+file by file, below. Stdout opens
 with a line that names the two and counts the lines. Beneath it `@@` opens each
 part, `+` is a line that is new, `-` one that is gone, `>` one that was moved here
 with its words the same, `<` says where moved lines went, and each has its number.
@@ -712,9 +714,23 @@ write, the same request goes out once more under the same `id`, which is said, a
 then the draft is read: the edit is told as in only where the draft reads so, and
 else as not known, exit 3. A line that is typed again puts nothing in twice.
 
+**Two seals of one change.** `skep diff <seal> --since <older seal>` shows what the newer one
+alters against the older, file by file, each under its path (CHANGE-SETS-1112). A line that
+came from the project, as the change was moved to a later state, has `p` ahead of its sign,
+as in `p+12`: it stands so, whole, in the project, and did not before. Every other line that
+differs is the maker's, one that holds words of both among them. Anybody is shown that, with
+an account or with none. It says whether the summary is the same, which files are alike by
+both, and that a word is given on the whole of a seal and not on this. A seal beside anything
+else, or ahead of a newer one, ends 3 with the line that works. With `--json` each of `files`
+has `path`, `by_the_maker` and `from_the_project`, the lines counted, and `whose`, for each of
+its `rows` `maker`, `project` or null; `edited_by_the_maker` and `alike` stand beside them.
+
 **In a change of a project** a path stands in the draft's place, for these two and for
 `read-lines`. `--change <change>` names the change by the address that `change new`
-gave; in a folder whose record names one it can be left out. The change says its
+gave; in a folder whose record names one it can be left out. Where somebody who is no
+stranger has judged the last seal of the change, each of the three says so, with whose word
+it is and the line that shows the reason, and so do `export`, `seal` and `change update`:
+nobody sends its maker word of it. With `--json` that is `words_on_the_seal`. The change says its
 project and its state, so outside of a folder `--tree` is needed by nobody, and one
 that names another project is refused.
 
@@ -808,16 +824,23 @@ and it ends 3.
 any account or with none. All of it goes to stdout, and it writes nothing. In this order:
 
 - what it is: the title, the summary, the maker, when it was sealed, the project and the
-  state beneath;
+  state beneath; and where the change was handed in before, the seal that this one took the
+  place of, with the line that shows what is altered since (CHANGE-SETS-1111), and the last
+  one that whoever asks has judged, where that is another;
 - where it stands: every cause that keeps it from landing now, and not the first alone
-  (CHANGE-SETS-1404), and whose act comes next (CHANGE-SETS-1048);
+  (CHANGE-SETS-1404), and whose act comes next (CHANGE-SETS-1048). Where no judge counts on
+  the change, an asking for another seal makes it the maker's turn, though that word does not
+  count either;
 - what was said of it: each yes, no and asking with its reason, whether that word counts and
   why not (CHANGE-SETS-1187), and one that was corrected marked so, with the link of what corrects it
   (CHANGE-SETS-1091). These
   are the words of the maker and the accounts above them, of the person whose project it is
   and every account beneath, and of whom the project's record names. Of strangers' words only
-  the number is given, and that it is so (CHANGE-SETS-1252);
-- what nobody has looked at: that nothing was run, what the seal does not speak of, and that
+  the number is given, and that it is so (CHANGE-SETS-1252). Behind them stands each asking
+  and each no of the same accounts on an earlier seal, unless its writer took it back or
+  accepted a later one: with its reason, whether it counts, and whether the maker has edited
+  the change since (CHANGE-SETS-1238);
+- what skep has not looked at: that it ran nothing itself, what the seal does not speak of, and that
   no signature was checked and no size worked out, and of what this build does not tell
   (CHANGE-SETS-1108), with what is left to the reader, the line of `export --seal` that
   writes the change into a folder to be built and tested, and the form of the line of `judge`;
@@ -833,8 +856,8 @@ any account or with none. All of it goes to stdout, and it writes nothing. In th
 It shows the seal and nothing else: what is edited in the change later, or added to its
 public page, is in no answer (CHANGE-SETS-1015). What somebody else wrote stands behind `|`
 on each line, and what goes on from a long line behind `:`, as at a terminal the lines of a
-file do too; a sign that a terminal acts on is
-written by its number.
+file do too. It is broken between two words, and a name of plain signs is not broken at all;
+a sign that a terminal acts on is written by its number.
 
 What is no seal ends 3. The address of a change, of its page or of an older version there
 that is no seal is refused with the newest seal's (SOURCE-CLIENT-1722); and a seal that holds
@@ -844,8 +867,9 @@ wrote the line that shows its seal is given. A change of one's own that is not
 handed in is shown to its maker alone; to anybody else the answer is the one for an address
 where nothing stands. With `--json` it is one document, whose `outcome` is `shown`,
 `unsealed` or `refused`; `causes` has for each `is` and `said`, `turn` says whose act comes
-next, `judged` has the judgments by account, `strangers` the number, and `files` the members
-of a comparison for each file.
+next, `judged` has the judgments by account, `judged_before` those of earlier seals, each with
+`seal`, `no_counts` and `edited_since`, `altered_since` the line that shows what differs,
+`strangers` the number, and `files` the members of a comparison for each file.
 
 `change update` moves a change to the newest state of its project (SOURCE-CLIENT-1601).
 `skep change update` is typed in the folder of the change, or with `--change <change>`,
@@ -932,8 +956,9 @@ then on while the project still has what it mends, and when the project's lander
 anything in; when a judge whom the project names last gave a word on any change
 (CHANGE-SETS-1381); what comes after a seal, with the accounts whose yes would count or why
 nobody's does (CHANGE-SETS-1047, CHANGE-SETS-1365); what the check for secrets found, in each new word with the line that
-it stands on, in the title and in the summary; and the digest of all that would go public,
-which moves with nothing else (CHANGE-SETS-1364).
+it stands on, in the title and in the summary; and the digest of all that would go public. A
+change that was handed in before has each word on its last seal told in the statement too, and
+the digest is over those as well; it moves with nothing else (CHANGE-SETS-1364).
 
 Last stands all that speaks against a seal now (CHANGE-SETS-1369): that it ends the seal
 before it, which can then never land (CHANGE-SETS-1368); a later state of the project;
@@ -947,10 +972,10 @@ looked for, which is said.
 
 **The yes** is given to that very statement: the word `seal`, typed at a terminal, or
 `--yes=<digest>`. Off a terminal with neither the statement is printed on stdout and the
-line ends 3. Where anything that would be public is another by the yes, or a newer seal
-stands, nothing goes out and the statement is said anew. Where the line has the yes the
-statement is said all the same, on stderr, ahead of the publication. `--dry-run`, or `-n`, says it, asks
-nothing and writes nothing.
+line ends 3. Where anything that would be public is another by the yes, a word on the last seal
+came or went since, or a newer seal stands, nothing goes out and the statement is said anew.
+Where the line has the yes the statement is said all the same, on stderr, ahead of the
+publication. `--dry-run`, or `-n`, says it, asks nothing and writes nothing.
 
 **What it prints** once the change is handed in is `sealed` and the address of the seal,
 one version of a public page of the change's own (SOURCE-CLIENT-1722). Stderr says what is
@@ -1007,8 +1032,10 @@ newest seal.
 (CLIENT-2978): the change by its title, maker and time, and that a newer seal has taken its
 place; all that keeps it out, each with whose act mends it (CHANGE-SETS-1404); the word as it
 will stand, with the account and what named it, and the board; which earlier word of the same
-account it corrects, which is looked up (CHANGE-SETS-1090); whether the word counts and, if
-not, why, and what it stops and leaves (CHANGE-SETS-1125); and what nobody has looked at. Of a
+account it corrects, which is looked up (CHANGE-SETS-1090); where the change was handed in
+before, each asking and each no on an earlier seal that was not taken back, as `change show`
+has it, and the line that shows what is altered since (CHANGE-SETS-1238); whether the word counts and, if
+not, why, and what it stops and leaves (CHANGE-SETS-1125); and what skep has not looked at. Of a
 change of the file that names the judges it says who becomes one and who is one no more, which
 files come to wait for the person's own yes, and what a judge's yes can then let in
 (CHANGE-SETS-1243, CHANGE-SETS-1287). No yes lets a change in: no build lands one yet.

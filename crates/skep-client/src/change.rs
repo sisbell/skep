@@ -6,7 +6,7 @@
 //! `foreseen`), and it is handed in (the module `sealing`), which alone publishes
 //! anything of it: what is asked for by hand lets none of it out
 //! ([`unsealed`](crate::unsealed)). What a seal says anybody reads (the module
-//! [`sealed`]), with what it does to each file (`shown`) and where the change stands
+//! [`sealed`]), with what it does to each file (`shown`), what a newer one does otherwise (`since`) and where the change stands
 //! ([`standing`]); and any account can say yes or no to it, or ask for another (the module
 //! `judging`).
 //!
@@ -113,6 +113,8 @@ pub mod sealed;
 pub mod sealing;
 #[cfg(feature = "merge")]
 pub mod shown;
+#[cfg(feature = "merge")]
+pub mod since;
 pub mod standing;
 #[cfg(feature = "merge")]
 pub mod update;

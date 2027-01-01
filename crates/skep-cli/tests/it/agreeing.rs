@@ -707,7 +707,7 @@ fn a_seal_says_its_statement_on_the_run_that_acts() {
     let sealed = line(&[&format!("--yes={digest}")]);
     assert_eq!(sealed.code, 0, "{sealed:?}");
     ahead(&sealed, "What `skep seal` would make public", "is handed in. Its seal is");
-    for words in [format!("  board:    {}", made.stand.at), format!("The digest of this statement: {digest}"), "Skep itself ran nothing over it".to_string()] {
+    for words in [format!("  board:    {}", made.stand.at), format!("The digest of this statement: {digest}"), "skep itself ran nothing over it".to_string()] {
         assert!(sealed.err.contains(&words), "{words}: {}", sealed.err);
     }
     // Found by the same yes, nothing is shown, and nothing says that it was.

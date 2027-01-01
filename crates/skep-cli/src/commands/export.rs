@@ -49,7 +49,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
-use skep_client::address::{document_of, is_address_text};
+use skep_client::address::{account_of, document_of, is_address_text};
 use skep_client::board::Board;
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
@@ -57,12 +57,14 @@ use skep_client::sheet::{shell_path, shell_word};
 use skep_client::tree::export::{export as write_out, halted, record_refused, turned_away, Answer, At, Next, Reads, Seat, Wanted, Where};
 use skep_client::tree::home::trees;
 use skep_client::tree::plan::said;
+use skep_client::change::standing::on_it;
 use skep_client::tree::read::Reader;
 use skep_client::tree::record::{self, Config, Standing, System};
 use skep_client::tree::source::shown;
 use skep_client::Origin;
 
 use super::import::{Asking, EVERY};
+use super::in_change::heard_or_not;
 use super::settled::{behind, told_apart};
 use super::{clipped, data, data_verbatim, dialer, has_terminal, talk, Stop};
 use crate::args::{CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE, TREE_VARIABLE};
@@ -268,6 +270,12 @@ pub fn export(c: &CommandLine) -> Result<(), Stop> {
             if wanted.tree.is_none() && !matches!(wanted.at, At::Seal(_)) {
                 let account = session.as_ref().map(|session| session.account().to_string());
                 answer.said.extend(listed(&asking.board, reads.as_ref(), account.as_deref()));
+            }
+            // Here its maker works, and nobody sends them word of a judgment.
+            if let Some((change, edition)) = answer.change.as_ref().and_then(|change| Some((&change.address, change.edition.as_ref()?))) {
+                let mut reader = Reader::new(&asking.board, reads.as_ref().map(|reads| &reads.token));
+                let words = on_it(&asking.board, &mut reader, edition);
+                answer.said.extend(heard_or_not(&words, &account_of(change).unwrap_or_default(), &wanted.settings.words()));
             }
             (answer, session.and_then(|session| session.close().err()))
         }

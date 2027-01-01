@@ -52,7 +52,7 @@ pub(super) fn before(run: &Run<'_>, reader: &mut Reader<'_>, within: &In) -> Res
 fn declined(run: &Run<'_>, before: &Before, first: &Earlier) -> Unread {
     let words = run.reading.settings.words();
     let mut more = Vec::new();
-    for Earlier { seal, by, judged } in &before.declined {
+    for Earlier { seal, by, judged, .. } in &before.declined {
         let who = if *by == before.whose.person { "the person whose project it is" } else { "a judge whom the project names" };
         more.push(format!("{by} ({who}) said no to the seal {seal}, by the link {}. The reason:", judged.judgment.link));
         more.extend(of_a_reason(&judged.reason));
@@ -76,7 +76,7 @@ fn of_a_reason(reason: &Reason) -> Vec<String> {
 /// asked: a further seal leaves it behind.
 pub(super) fn asked(before: &Before) -> Vec<String> {
     let mut said = Vec::new();
-    for Earlier { seal, by, judged } in &before.asked {
+    for Earlier { seal, by, judged, .. } in &before.asked {
         said.push(format!("{by}, whose word counts, asks for another seal in the place of {seal}, with something altered. What they ask for, in their words, behind `|`:"));
         said.extend(of_a_reason(&judged.reason));
         said.push("This seal starts afresh, and that word stays behind with the last one.".to_string());

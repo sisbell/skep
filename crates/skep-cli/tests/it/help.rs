@@ -250,13 +250,15 @@ fn every_line_on_a_project_does_what_the_help_says() {
     lines.fill("digest", digest(&(shown.out + &shown.err)));
     let sealed = lines.ends(0, "skep seal -m \"<summary>\" --yes=<digest>", &home, &here);
     assert!(sealed.out.starts_with("sealed "), "{sealed:?}");
-    lines.fill("seal", address(&sealed.out));
+    lines.fill("older seal", address(&sealed.out));
     lines.fill("summary", "It stuck in winter, and in summer.");
     let (out, seen) = lines.answered("skep seal -m \"<summary>\"", &home, &here, "seal\n");
     assert!(out.starts_with("sealed "), "{out} {seen}");
     lines.fill("seal", address(&out));
     let looked = lines.ends(0, "skep change show <seal> --board <origin>", &home, &root).out;
     assert!(looked.contains("Mend the door"), "{looked}");
+    let altered = lines.ends(0, "skep diff <seal> --since <older seal> --board <origin>", &home, &root).out;
+    assert!(altered.contains("no file reads otherwise") && altered.contains("The summary is another one"), "{altered}");
     let judged = root.join("judged");
     lines.fill("folder", s(&judged));
     lines.ends(0, "skep export --seal <seal> <folder> --board <origin>", &home, &root);

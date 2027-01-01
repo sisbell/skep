@@ -50,13 +50,21 @@
 //! weigh it is asked for the very publication, but for the words that are still to be
 //! typed, which it could not find; those are added at their size ([`fits`]).
 //!
-//! **The digest moves with what would go public and with nothing else**
+//! **The digest moves with what would go public, and with no state of other things**
 //! (CHANGE-SETS-1364): the board, the account, the change, the seal that this one takes the
 //! place of, the state, the title, the summary, and each file by its path, by the words of
 //! others that it holds and by the bytes of the new ones. So words that were typed twice
 //! give one digest, and what a folder holds, or a later state of the project, gives no
-//! other. It can be worked out again from a seal that stands ([`made_by`]): so the line
-//! whose answer was lost finds its own seal, and asks for no second yes.
+//! other.
+//!
+//! **The yes is to the words on the last seal too** ([`Asked::words`]): the statement tells its
+//! maker of each, so one that comes or goes between the statement and the yes gives another
+//! digest (SOURCE-CLIENT-1616). Of strangers' words the statement tells nothing, and none of
+//! theirs moves it.
+//!
+//! **It can be worked out again from a seal that stands** ([`made_by`]), with the words that
+//! stood on the one before it as it was handed in: so the line whose answer was lost finds its
+//! own seal, and asks for no second yes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -75,7 +83,7 @@ use crate::publication::StoredIspan;
 use crate::text::compare::image;
 use crate::text::draft::{self, Answer};
 use crate::tree::names::File as Named;
-use crate::tree::plan::digest::{Digest, SEALS};
+use crate::tree::plan::digest::{Digest, SEALS, SEALS_OVER_WORDS};
 use crate::tree::plan::statement::by;
 use crate::tree::read::{too_large, Asked as Links, Found, Reader, Refusal};
 use crate::tree::record::Hash;
@@ -86,7 +94,7 @@ use super::edit::Asks;
 use super::sealed::says::{Moved, Part, Says};
 use super::judges::PATH;
 use super::sealed::{self, NoSeal, Sealed};
-use super::standing::new_record;
+use super::standing::{is_judged, new_record, words_on, OnIt};
 use super::{Kept, NoTitle};
 
 pub mod beside;
@@ -179,6 +187,9 @@ pub struct Asked<'a> {
     pub own: &'a OwnSecrets,
     /// The commit that this build is of; `None` where no commit holds what was built.
     pub commit: Option<&'a str>,
+    /// The words on the change's last seal, as the statement tells its maker of them
+    /// ([`on_it`](super::standing::on_it)); or why they were not read, which it tells too.
+    pub words: &'a Result<Option<OnIt>, Refusal>,
 }
 
 /// What the seal of a change would make public.
@@ -253,7 +264,7 @@ pub(super) struct Ready {
     /// The answer of the check for secrets over the files, and that over the page.
     pub(super) of_the_files: Checked,
     pub(super) of_the_page: Checked,
-    /// The digest that names it.
+    /// The digest of what it says, with no word on an earlier seal in it.
     pub(super) digest: String,
 }
 
@@ -423,7 +434,7 @@ impl Stretch {
 /// **Precondition.** `reader` reads under the session of `asked`, which is the maker's,
 /// and the change was found whole.
 pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, NotForeseen> {
-    let Asked { board, token, account, kept, found, current, summary, own, commit } = *asked;
+    let Asked { board, token, account, kept, found, current, summary, own, commit, words } = *asked;
     if kept.has_left_out() {
         return Err(NotForeseen::LeftOut);
     }
@@ -515,7 +526,7 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
         links,
         last_landed: current.time.map(|testimony| testimony.time),
         checked,
-        digest: ready.as_ref().map(|ready| ready.digest.clone()),
+        digest: ready.as_ref().map(|ready| over_words(&ready.digest, &told_of(words))),
         staging,
         beneath: as_beneath,
         ready,
@@ -579,28 +590,106 @@ fn earlier(reader: &Reader<'_>, kept: &Kept) -> Result<Option<Sealed>, NotForese
     }
 }
 
-/// Finds the seal of the change `kept` that the yes `digest` was given to, and whether it
+/// Finds the seal of the change `kept` that the yes `yes` was given to, and whether it
 /// is the newest: the one whose answer was lost, where the same line is typed again.
 ///
 /// **Cost.** [`edition_of`]'s; and one `doc_metadata`, with the reads of each seal from
-/// the newest on back to that one, or to the first.
+/// the newest on back to that one, or to the first. Of a change that was sealed more than once,
+/// one query for whether anybody has judged it; and where somebody has, for each of those
+/// seals but the first the words on the one before it.
 ///
 /// # Errors
 ///
 /// What fails of a read. A seal that this build does not read is passed over.
-pub fn made_by(board: &Board, account: &str, reader: &Reader<'_>, kept: &Kept, digest: &str) -> Result<Option<(Sealed, bool)>, NotForeseen> {
-    let Some(edition) = edition_of(reader, kept)? else { return Ok(None) };
-    let last = sealed::newest(reader, &edition)?.and_then(|newest| sealed::number_of(&edition, &newest)).unwrap_or_default();
-    let term = board.board_term()?.map(|term| hex::encode(&term.chain));
-    let named = NamedBy { term: term.as_deref(), board, account, change: kept.address() };
-    for n in (1..=last).rev() {
-        let Ok(sealed) = sealed::read(reader, &sealed::version(&edition, n))? else { continue };
-        let prior = (n > 1).then(|| sealed::version(&edition, n - 1));
-        if named.digest(prior.as_deref(), &SaysToAll::of(&sealed.says, sealed.page())) == digest {
-            return Ok(Some((sealed, n == last)));
+pub fn made_by(board: &Board, account: &str, reader: &mut Reader<'_>, kept: &Kept, yes: &str) -> Result<Option<(Sealed, bool)>, NotForeseen> {
+    let Some(made) = AllMade::of(board, account, reader, kept)? else { return Ok(None) };
+    let mut judged = None;
+    for n in (1..=made.last).rev() {
+        let Some((sealed, digest)) = made.read(reader, n)? else { continue };
+        if digest == yes {
+            return Ok(Some((sealed, n == made.last)));
+        }
+        if n == 1 {
+            continue;
+        }
+        let is_judged = match judged {
+            Some(known) => known,
+            None => *judged.insert(is_judged(board, &made.edition)?),
+        };
+        // As they stood when it was handed in: a word that was given later is in no statement of it.
+        if is_judged && words_on(board, reader, &sealed::version(&made.edition, n - 1), sealed.at)?.is_some_and(|words| over_words(&digest, &words.names()) == yes) {
+            return Ok(Some((sealed, n == made.last)));
         }
     }
     Ok(None)
+}
+
+/// Finds the seal of the change `kept` that says what the digest `digest` is of, by
+/// [`Ready::digest`]: the one that a run has sent, and had no answer to.
+///
+/// # Errors
+///
+/// As [`made_by`]'s.
+pub(super) fn made_as(board: &Board, account: &str, reader: &Reader<'_>, kept: &Kept, digest: &str) -> Result<Option<Sealed>, NotForeseen> {
+    let Some(made) = AllMade::of(board, account, reader, kept)? else { return Ok(None) };
+    for n in (1..=made.last).rev() {
+        if let Some((sealed, _)) = made.read(reader, n)?.filter(|(_, own)| own == digest) {
+            return Ok(Some(sealed));
+        }
+    }
+    Ok(None)
+}
+
+/// All the seals of a change, to be read one by one.
+struct AllMade<'m> {
+    board: &'m Board,
+    account: &'m str,
+    change: &'m str,
+    term: Option<String>,
+    edition: String,
+    last: u64,
+}
+
+impl<'m> AllMade<'m> {
+    /// Finds them; `None` where the change was never handed in.
+    fn of(board: &'m Board, account: &'m str, reader: &Reader<'_>, kept: &'m Kept) -> Result<Option<AllMade<'m>>, NotForeseen> {
+        let Some(edition) = edition_of(reader, kept)? else { return Ok(None) };
+        let last = sealed::newest(reader, &edition)?.and_then(|newest| sealed::number_of(&edition, &newest)).unwrap_or_default();
+        let term = board.board_term()?.map(|term| hex::encode(&term.chain));
+        Ok(Some(AllMade { board, account, change: kept.address(), term, edition, last }))
+    }
+
+    /// Reads the one of the number `n`, with the digest of what it says; `None` where this
+    /// build does not read it.
+    fn read(&self, reader: &Reader<'_>, n: u64) -> Result<Option<(Sealed, String)>, NotForeseen> {
+        let Ok(sealed) = sealed::read(reader, &sealed::version(&self.edition, n))? else { return Ok(None) };
+        let prior = (n > 1).then(|| sealed::version(&self.edition, n - 1));
+        let named = NamedBy { term: self.term.as_deref(), board: self.board, account: self.account, change: self.change };
+        let digest = named.digest(prior.as_deref(), &SaysToAll::of(&sealed.says, sealed.page()));
+        Ok(Some((sealed, digest)))
+    }
+}
+
+/// Returns what the statement tells of the words on the last seal, for its digest: nothing
+/// where it tells of none.
+fn told_of(words: &Result<Option<OnIt>, Refusal>) -> Vec<String> {
+    match words {
+        Ok(words) => words.as_ref().map(OnIt::names).unwrap_or_default(),
+        // That they were not read is told, and is no yes to what is read later.
+        Err(_) => vec!["not read".to_string()],
+    }
+}
+
+/// Returns the digest that a yes names: `digest`, that of what the seal says, where no word on
+/// an earlier seal is told beside it, and else one over both.
+fn over_words(digest: &str, words: &[String]) -> String {
+    if words.is_empty() {
+        return digest.to_string();
+    }
+    let mut over = Digest::of(SEALS_OVER_WORDS);
+    over.field(digest);
+    over.list(words.iter(), |over, word| over.field(word));
+    over.end()
 }
 
 /// What a seal says to everybody, for two of them to be compared: each part laid out one

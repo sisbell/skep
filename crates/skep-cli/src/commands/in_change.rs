@@ -22,7 +22,9 @@
 //! stopped edit, typed again, and then `skep change mend` (`mend`); or that one alone,
 //! where no such line finishes anything. Ahead of that, what a move left out of it, that
 //! no mark stands in the file, the line that shows and settles each place, and the way back
-//! (`skep_client::change::back`, CHANGE-SETS-1428, CHANGE-SETS-1430). That the project has another
+//! (`skep_client::change::back`, CHANGE-SETS-1428, CHANGE-SETS-1430). That somebody has
+//! judged the newest seal of the change, with the line that shows their reason: nobody sends
+//! the maker word of it, and here is where they work (CHANGE-SETS-1048). That the project has another
 //! state by now, with the files shown that are another there (CODE-ORGANIZATION-1141) and
 //! the line that moves the change; and that the folder shows another state. Where the change holds something that
 //! this build does not know, nothing is written and nothing is shown
@@ -38,6 +40,7 @@ use skep_client::change::back::LeftOut;
 use skep_client::change::document::{Fault, Met, Place};
 use skep_client::change::doubt::{looks, Look, Why as InDoubt};
 use skep_client::change::edit::{put, Counted, NotPut, Put, Target, Why};
+use skep_client::change::standing::{on_it, OnIt};
 use skep_client::change::{self, is_listed, Kept, Unwritten};
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::sheet::shell_word;
@@ -52,6 +55,7 @@ use super::edit_text::{counted, refused};
 use super::read_lines::{gives, on_the_disk, parts, resolved, stands_at, whole_of, Of};
 use super::reading::{a_tree, as_of, document_text, facts, is_a_document, joined, named, position, prints, On, Reading, Unread};
 use super::texting::{rows_of, said_otherwise, Under, MASKED};
+use super::show::told::{heard, heard_as_facts};
 use super::{clipped, data_verbatim, talk};
 use crate::args::{CommandLine, Usage};
 
@@ -113,6 +117,9 @@ pub(super) struct In {
     pub(super) not_looked: Option<Refusal>,
     /// What a move left out of the change, where that is not settled.
     pub(super) left: Option<LeftOut>,
+    /// The words that stand on its newest seal, where it was handed in and anybody has said
+    /// one; or why that was not read.
+    pub(super) words: Result<Option<OnIt>, Refusal>,
     /// Whether the change is the caller's own.
     is_own: bool,
 }
@@ -147,7 +154,9 @@ pub(super) fn find(reading: &Reading, reader: &mut Reader<'_>, account: &str, ch
     let later = if is_current { None } else { Some(reader.current(&tree).map_err(|refusal| reading.refused(reader, refusal))?) };
     let (looks, not_looked) = looks(reader, &kept, found.state.at()).map_err(|refusal| reading.refused(reader, refusal))?;
     let left = LeftOut::of(reader, &kept, later.as_ref());
-    Ok(In { kept, found, later, looks, not_looked, left, is_own: whose == account })
+    // It is said beside the answer, and no answer waits for it.
+    let words = kept.document().edition.as_deref().map_or(Ok(None), |edition| on_it(reading.board(), reader, edition));
+    Ok(In { kept, found, later, looks, not_looked, left, words, is_own: whose == account })
 }
 
 /// Returns the line that writes the change at `change` into a folder of its project.
@@ -229,11 +238,17 @@ impl In {
         }
     }
 
-    /// Returns what is said of the project and of the folder, `shown` the documents of
+    /// Returns what is said of the words on the change's newest seal: nothing where there are
+    /// none.
+    pub(super) fn heard(&self, reading: &Reading) -> Vec<String> {
+        heard_or_not(&self.words, &account_of(self.change()).unwrap_or_default(), &reading.settings.words()).into_iter().collect()
+    }
+
+    /// Returns what is said of the words on the last seal, of the project and of the folder, `shown` the documents of
     /// the files that the answer gives.
     pub(super) fn beside(&self, reading: &Reading, shown: &[&str]) -> Vec<String> {
         let (tree, state) = (self.tree(), self.state());
-        let mut said = Vec::new();
+        let mut said = self.heard(reading);
         if let Some(later) = &self.later {
             let is_later = later.state.at().zip(self.found.state.at()).is_none_or(|(now, own)| now > own);
             let version = |found: &Found, document: &str| found.state.names().of(document).map(|file| (file.path.clone(), file.version.clone()));
@@ -263,6 +278,10 @@ impl In {
     pub(super) fn facts(&self, reading: &Reading, position: Option<u64>) -> Value {
         let not_whole: Vec<Value> = self.looks.iter().map(|look| doubtful(look, self.found.state.names().of(&look.doubt.file.file))).collect();
         let all = joined(joined(facts(&self.found, position), reading.of_the_folder()), json!({"change": self.change(), "whole": self.is_whole(), "not_whole": not_whole}));
+        let all = match &self.words {
+            Ok(Some(on_it)) => joined(all, json!({"words_on_the_seal": heard_as_facts(on_it, &reading.settings.words())})),
+            _ => all,
+        };
         let Some(left) = &self.left else { return all };
         let place = |place: &Place| json!({"path": self.found.state.names().of(&place.file).map(|file| &file.path), "document": place.file, "kind": place.kind.word(), "over": place.state, "older_draft": place.draft, "copy": place.copy.0, "copies": place.copy.1, "addresses": super::places::addresses(place)});
         joined(all, json!({"left_out": {"places": left.places.iter().map(place).collect::<Vec<_>>(), "back": left.open().map(|back| back.line(self.change(), &reading.settings)), "a_mark_in_the_file": false}}))
@@ -274,6 +293,15 @@ impl In {
             Entry::File(file) => Ok(file),
             Entry::Symlink(_) => Err(Unread::refused("a symlink has no words of its own")),
         }
+    }
+}
+
+/// Returns what whoever works in a change of `account`'s is told of `words`, those on its
+/// newest seal, or that they were not read.
+pub(super) fn heard_or_not(words: &Result<Option<OnIt>, Refusal>, account: &str, settings: &str) -> Option<String> {
+    match words {
+        Ok(words) => words.as_ref().map(|on_it| heard(on_it, account, settings)),
+        Err(refusal) => Some(format!("Whether anybody has judged the last seal of this change was not read ({refusal}). `skep change show`, with the address of that seal, says it.")),
     }
 }
 

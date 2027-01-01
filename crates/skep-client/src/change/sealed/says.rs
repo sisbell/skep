@@ -18,7 +18,7 @@
 //! | `title` | place | where the title stands in this version |
 //! | `summary` | place | where the summary does |
 //! | `files` | list | each file that the change changes, by path |
-//! | `ran` | string | `nothing`: that no build and no test was run over the change |
+//! | `ran` | string | `nothing`: that skep ran no build and no test over the change |
 //! | `by` | string | the build that wrote it |
 //!
 //! A *place* is a list of two numbers: the first position, from 1, and how many there are.

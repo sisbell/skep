@@ -163,7 +163,7 @@ fn what_would_go_out_is_shown_as_git_has_it_and_nothing_is_written() {
     assert!(run.out.contains(&format!("The digest of this statement: {}.", one["digest"].as_str().unwrap())) && again.out.contains(one["digest"].as_str().unwrap()), "by the folder's change and by its name");
     // With nothing beside it in the folder, two things alone speak against it.
     let said = against(&run);
-    assert!(said.len() == 2 && said[0].starts_with("This build lands no change, so nobody can let this one in with it yet. And any other change of the project that lands first") && said[1].starts_with("Skep itself ran nothing over it"), "{said:?}");
+    assert!(said.len() == 2 && said[0].starts_with("This build lands no change, so nobody can let this one in with it yet. And any other change of the project that lands first") && said[1].starts_with("skep itself ran nothing over it"), "{said:?}");
     assert!(against(&again).last().unwrap().starts_with("No folder was looked at"), "{again:?}");
     // A statement that nobody reads whole is none.
     let closed = skep_stdout_closed(&["seal", "--dry-run", "-m", "x", "--change", &made.change, "--board", &stand.at, "--dir", s(&stand.store)], b"");

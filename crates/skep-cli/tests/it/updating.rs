@@ -32,7 +32,7 @@ use crate::sealing::{Made, A, B};
 
 /// What a file's next version is put together from: lines of the last one, by their numbers
 /// from 1, or new words, once in a version.
-enum Of<'a> {
+pub enum Of<'a> {
     Lines(usize, usize),
     New(&'a str),
 }
@@ -40,7 +40,7 @@ use Of::{Lines, New};
 
 /// A project whose three files stand at its root, where a state names each by itself, with a
 /// folder in a change of it.
-fn made() -> Made {
+pub fn made() -> Made {
     let stand = Stand::new();
     let folder = stand.folder("project", &[("a.txt", A.as_bytes()), ("b.txt", B.as_bytes()), ("c.txt", b"first\nsecond\nthird\n")]);
     let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
@@ -61,7 +61,7 @@ impl Made {
 
     /// Gives the file at `path` a next version whose kept lines keep their addresses, and the
     /// project the state that has it: that state.
-    fn lands(&self, path: &str, text: &str, parts: &[Of<'_>]) -> String {
+    pub fn lands(&self, path: &str, text: &str, parts: &[Of<'_>]) -> String {
         let (rig, file) = (Rig::over(&self.stand), self.current(path));
         let old = file.version.unwrap();
         let image = asked(&rig.board, Some(&rig.bare), &frames::image(&old, 1, text.len() as u64));
@@ -123,7 +123,7 @@ impl Made {
         self.on(change, &["edit-text", path, "--old", old, "--new", new])
     }
 
-    fn update(&self, change: &str) -> Run {
+    pub fn update(&self, change: &str) -> Run {
         self.on(change, &["change", "update"])
     }
 

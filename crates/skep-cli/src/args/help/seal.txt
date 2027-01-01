@@ -25,7 +25,8 @@ What to know:
   out and move, the link by which everybody finds the change from its project,
   and the page for your links that is made where you have none; that nobody can
   take it back; what the check for secrets found, by its kind and its place and
-  never by its words; and last what speaks against it now: an older seal, which
+  never by its words; where somebody has judged the last seal, whose word that is
+  and what it says; and last what speaks against it now: an older seal, which
   this one ends; a later state of the project; that this build lands no change;
   that skep itself ran no test over it; and, in the project's folder, each file
   whose words are others than the change has, with the line that brings the
@@ -33,8 +34,9 @@ What to know:
   your yes to exactly that: the word seal, typed at a terminal, or
   --yes=<digest>. If you seal because somebody asked you to, an agent say, put
   what it says to that person first, where they are there, and give the yes once
-  they have said it. Where anything that would be public is another by then, or a
-  newer seal stands, nothing goes out, and it is said anew.
+  they have said it. Where anything that would be public is another by then, a
+  word on the last seal has come or gone, or a newer seal stands, nothing goes
+  out, and it is said anew.
   What is handed in is public for good, as a version of a public page of the
   change's own. Your drafts stay private and as they were. What is edited later
   is in no seal until you seal again; a newer seal takes the older one's place,

@@ -13,14 +13,15 @@ Options:
 What to know:
   Anybody can ask, with an account or with none. It says the title, the summary,
   the maker, when it was sealed and over which state; all that keeps it from
-  landing now, and whose turn it is; each yes and no that was given to it, with
-  its reason, whether it counts and whether it was taken back since, by the
-  maker, the person whose project it is, their agents and the judges whom the
-  project names; of strangers' words only how many there are; what nobody has
-  looked at: skep ran nothing over it, and no signature is checked; the digest
-  of all that was read, for `skep judge`; its files, the largest change first;
-  then each line that it changes, as `skep diff` shows them; and the line of
-  `skep export` that writes it into a folder, to be built and tested.
+  landing now, and whose turn it is; each yes and no that was given to it or to
+  an earlier seal, with its reason, whether it counts and whether it was taken
+  back, by the maker, the person whose project it is, their agents and the
+  judges whom the project names; the line of `skep diff` that shows what was
+  altered since an earlier seal; of strangers' words only how many there are;
+  what skep has not looked at: it ran nothing itself, and checks no signature;
+  the digest of all that was read, for `skep judge`; its files, the largest
+  change first; then each line that it changes, as `skep diff` shows them; and
+  the line of `skep export` that writes it into a folder, to be built and tested.
   What somebody else wrote stands behind a | on every line, and a line of a file
   behind its sign and its number.
   One of yours that is not handed in is shown to you alone. The address of a
@@ -29,7 +30,7 @@ What to know:
 
 What it reads:
   Some thirty requests, two or three for each file, and two for each account
-  that judged it. A guest opens no session.
+  that judged it or an earlier seal. A guest opens no session.
 
 @busy
 

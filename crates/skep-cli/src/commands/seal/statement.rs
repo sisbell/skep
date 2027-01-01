@@ -167,11 +167,13 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
             goes_out.push(format!("No file was edited since the last seal of this change, {}. New is what is said of it: the summary.", prior.version));
         }
         goes_out.extend(judges::asked(before));
+        // One that counts and asks is given just above, in its own words.
+        goes_out.extend(within.heard(reading));
         if !prior.no_longer.is_empty() {
             goes_out.push(format!("In the last seal and in this one no more, since the change has it as the state beneath has it by now: {}.", prior.no_longer.iter().map(|path| typed(path)).collect::<Vec<_>>().join(", ")));
         }
     }
-    goes_out.push(format!("The seal says beside this, for programs: the account, the state, when the change was read, of which old and which new words each file is put together and whether it may be run, that nothing was run over it, and which build of skep wrote it{}.", foreseen.written_by().map(|by| format!(", {by}")).unwrap_or_default()));
+    goes_out.push(format!("The seal says beside this, for programs: the account, the state, when the change was read, of which old and which new words each file is put together and whether it may be run, that skep itself ran nothing over it, and which build of skep wrote it{}.", foreseen.written_by().map(|by| format!(", {by}")).unwrap_or_default()));
     let links = match (prior, &foreseen.links) {
         (Some(prior), _) => format!("It is the next version of the page {}, on which the change was handed in before, and takes the place of all that stands there now. The link from the change to its project stands since then.", prior.edition),
         (None, Some(links)) => format!("With it goes one link, by which everybody finds the change from its project. It stands in {links}, your public document of links for this project."),
@@ -210,7 +212,7 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
         }
     }
     check.push(match digest {
-        Some(digest) => format!("The digest of this statement: {digest}. Where anything that would go public changes, so does the digest, and a yes to this one is refused. What a folder holds, or what comes into the project, does not change it."),
+        Some(digest) => format!("The digest of this statement: {digest}. Where anything that would go public changes{}, so does the digest, and a yes to this one is refused. What a folder holds, or what comes into the project, does not change it.", if prior.is_some() { ", or a word that is told here of the last seal comes or goes" } else { "" }),
         None => "It has no digest, since there is no yes to it.".to_string(),
     });
 
@@ -240,7 +242,7 @@ fn all_against(reading: &Reading, within: &In, folder: &Folder) -> Vec<String> {
     let mut said = Vec::new();
     said.extend(behind(reading, within, within.later.as_ref(), false));
     said.push("This build lands no change, so nobody can let this one in with it yet. And any other change of the project that lands first, on whatever lines, leaves this one to be moved to the new state and sealed again.".to_string());
-    said.push("Skep itself ran nothing over it: no build and no test of the project. What you ran yourself skep does not know of, and a seal would say to everybody that nothing was run.".to_string());
+    said.push("skep itself ran nothing over it, no build and no test of the project, and does not know what you ran: that the summary can say, in your words. A seal would say to everybody that skep ran nothing.".to_string());
     said.extend(of_the_folder(reading, within, folder));
     said
 }

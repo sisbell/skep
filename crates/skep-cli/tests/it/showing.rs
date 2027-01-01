@@ -194,7 +194,7 @@ fn anybody_is_shown_what_the_maker_sees_and_what_git_shows() {
     let document = told(&as_a_guest(stand, &[&seal, "--json"]));
     assert_eq!((head(stand), &document["outcome"], &document["ending"]), (stood, &json!("shown"), &json!("done")));
     assert_eq!(for_anybody(&shown(&as_its_maker(stand, &[&seal]))), for_anybody(&text), "the maker is told the same");
-    for words in ["title:\n  | Mend the door\nsummary:\n  | It stuck in winter.\nmaker:    1.0.1\nsealed:   2", "  - Nothing was run over it: no build and no test.", "  - The seal does not say whether anything in it was flagged", "  - No signature was checked by this build", "They are listed so: those that have no new line, or that may now be run or no longer; then the largest change first, by the lines that come and go"] {
+    for words in ["title:\n  | Mend the door\nsummary:\n  | It stuck in winter.\nmaker:    1.0.1\nsealed:   2", "  - skep itself ran nothing over the change, no build and no test,", "  - The seal does not say whether anything in it was flagged", "  - No signature was checked by this build", "They are listed so: those that have no new line, or that may now be run or no longer; then the largest change first, by the lines that come and go"] {
         assert!(text.contains(words), "`{words}`: {text}");
     }
     let order = document["files"].as_array().unwrap().iter().map(|file| file["path"].as_str().unwrap()).collect::<Vec<_>>();
@@ -378,9 +378,14 @@ fn of_strangers_words_only_the_number_is_given() {
     let facts = hired(&stand.past_the_door().0, &stand.store, &payload, &stand.dir.path().join("custody")).facts;
     let outside = Hand::of(&stand, &agent, facts.principal, &facts.account.to_string());
     let (works, shop) = (words_of(&stand, &project, "why.txt", 1, 9), words_of(&stand, &project, "why.txt", 11, 26));
+    // None of it moves the yes to a further seal, whose statement does not tell of it.
+    assert_eq!(by(&["edit-text", "a.txt", "--change", &change, "--old", "grey", "--new", "pink"]).code, 0);
+    let next = || document_of(&by(&["seal", "-m", SAYS, "--change", &change, "--dry-run", "--json"]))["digest"].as_str().unwrap().to_string();
+    let quiet = next();
     for ty in [T_ACCEPTED, T_DECLINED, T_COMMENT] {
         outside.says(&shop, &[&seal], ty);
     }
+    assert_eq!(next(), quiet);
     // One on the change, and not on this seal of it.
     outside.says(&shop, &[seal.rsplit_once('.').unwrap().0], T_COMMENT);
     let above = Hand::of(&stand, &stand.store, 1, "1.0.1");

@@ -94,6 +94,9 @@
 //! somebody with no account, one given to what was looked at and to nothing else, the
 //! person's typed at a terminal, each write stopped, what comes between the statement and
 //! the word, a change of the file that names the judges, and what a further seal heeds;
+//! `looking_again` drives `change show`, `judge` and `diff` over a change that was handed in
+//! more than once — what was asked for at an earlier seal, whose turn it is, and what a newer
+//! seal alters, the maker's words told apart from the project's;
 //! `unsealed` drives the lines that would
 //! let out something of a change by hand — a share of the draft of its new
 //! words, a merge that would publish a passage of it — and types the lines that are
@@ -130,6 +133,7 @@ mod import;
 mod interrupts;
 mod judging;
 mod lines;
+mod looking_again;
 mod mending;
 mod merge;
 mod publish;

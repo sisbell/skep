@@ -307,6 +307,17 @@ impl Sealed {
         Sealed { version: version.to_string(), edition, title: Vec::new(), summary: Vec::new(), at: None, time: None, base: None, statement: says.value().into_bytes(), says, page: page.to_vec() }
     }
 
+    /// Returns the address of the seal that this one took the place of; `None` for a change's
+    /// first.
+    pub fn before(&self) -> Option<String> {
+        number_of(&self.edition, &self.version).and_then(|n| n.checked_sub(1)).filter(|n| *n > 0).map(|n| version(&self.edition, n))
+    }
+
+    /// Returns whether this seal is of the same change as `other`, and was handed in later.
+    pub fn is_later_than(&self, other: &Sealed) -> bool {
+        self.edition == other.edition && number_of(&self.edition, &self.version) > number_of(&other.edition, &other.version)
+    }
+
     /// Returns the project that the change is of, by the state that it is over.
     pub fn project(&self) -> Option<&str> {
         home_of(&self.says.state)
@@ -365,12 +376,7 @@ pub fn files(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Vec<Laid
 /// As [`files`]'.
 pub fn look(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<(Found, Look), NoSeal>, Refusal> {
     let unread = |met: &str| Ok(Err(NoSeal::unknown(met, &sealed.says)));
-    let count = sealed.page.len() as u64 + STATEMENT;
-    let answer = paged_image(&frames::image(&sealed.version, 1, count), |frame, at| match at {
-        None => reader.op(frame),
-        Some(at) => at_document(reader.op_at(at, frame)?).map_err(|refused| Refusal::Halt(Halt::Refused(refused)))?.ok_or(Refusal::SessionEnded),
-    })?;
-    let Some(places) = whole_image(&answer).filter(|image| image.extent() == count) else { return unread("a place of its own that has no address") };
+    let Some(places) = places_of(reader, &sealed.version, sealed.page.len() as u64 + STATEMENT)? else { return unread("a place of its own that has no address") };
     let (found, files) = match both(reader, sealed)? {
         Ok(both) => both,
         Err(no) => return Ok(Err(no)),
@@ -389,6 +395,21 @@ pub fn look(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<(Found, L
     };
     let digest = digest::of(&read);
     Ok(Ok((found, Look { files, digest, places })))
+}
+
+/// Reads the address at each of the first `count` positions of the version `version`; `None`
+/// where not each of them has one.
+///
+/// **Cost.** One `image` for each 4,096 stretches.
+pub(super) fn places_of(reader: &Reader<'_>, version: &str, count: u64) -> Result<Option<Image>, Refusal> {
+    if count == 0 {
+        return Ok(Image::tiled(None));
+    }
+    let answer = paged_image(&frames::image(version, 1, count), |frame, at| match at {
+        None => reader.op(frame),
+        Some(at) => at_document(reader.op_at(at, frame)?).map_err(|refused| Refusal::Halt(Halt::Refused(refused)))?.ok_or(Refusal::SessionEnded),
+    })?;
+    Ok(whole_image(&answer).filter(|image| image.extent() == count))
 }
 
 /// Reads the state beneath `sealed`, and each file that it changes, as it was and as it

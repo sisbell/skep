@@ -9,9 +9,9 @@
 //! gives the digest that was made here (CHANGE-SETS-1486).
 //!
 //! **The statement comes first, on each run that writes** (`statement`, CLIENT-2978): the
-//! change, all that keeps it out, the word as it will stand, what it does and what it does
-//! not, and what nobody has looked at. It is said on stderr where the run goes on, and is
-//! the answer, on stdout, where it does not.
+//! change, all that keeps it out, what was said of an earlier seal of it, the word as it
+//! will stand, what it does and what it does not, and what skep has not looked at. It is said
+//! on stderr where the run goes on, and is the answer, on stdout, where it does not.
 //!
 //! **The yes** is given to that very statement: by the word that the question names, typed
 //! at a terminal, or by `--yes=<digest>`. Behind it all of it is read again, and where any of
@@ -54,6 +54,7 @@ use skep_client::tree::read::Reader;
 use skep_client::tree::typed::{Besides, Settings};
 
 use super::reading::{ended, is_an_address, named, On, Reading, Unread};
+use super::show::before::Before;
 use super::{clipped, has_terminal, store_of, talk, Stop};
 use crate::args::{built_from, CommandLine, Usage};
 use crate::terminal::Terminal;
@@ -191,6 +192,12 @@ impl Run<'_> {
         weigh(&self.asked(), reader).map_err(|not| self.not_judged(reader, not))
     }
 
+    /// Reads what is told of the seals ahead of the one that is judged.
+    fn before(&self, weighed: &Weighed) -> Result<Before, Unread> {
+        let mut reader = Reader::new(self.reading.board(), Some(self.token));
+        Before::of(&mut reader, &weighed.sealed, &weighed.look, &weighed.standing, Some(self.account)).map_err(|refusal| self.reading.refused(&reader, refusal))
+    }
+
     /// Returns the line as a person types it in any shell, with all that this run went by.
     fn for_a_person(&self) -> String {
         let settings = &self.reading.settings;
@@ -227,7 +234,7 @@ impl Run<'_> {
                     if is_anew {
                         talk("Since this was said something of it has changed, so nothing was written. As it is now:");
                     }
-                    statement::lines(self, &weighed, None).iter().for_each(talk);
+                    statement::lines(self, &weighed, &self.before(&weighed)?, None).iter().for_each(talk);
                     if yes.is_none() {
                         self.asks()?;
                     }

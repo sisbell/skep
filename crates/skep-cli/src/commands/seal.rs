@@ -16,7 +16,8 @@
 //! fits has the statement said once more, on stderr, ahead of the first write
 //! (CLIENT-2978): whoever types the line need not have seen it. Behind a
 //! typed word all of it is read again, and where it is another by then it is said anew and
-//! asked anew (SOURCE-CLIENT-1293).
+//! asked anew (SOURCE-CLIENT-1293). The statement tells of each word on the last seal, so one
+//! that came or went since is among what makes it another.
 //!
 //! **The same line again** (CHANGE-SETS-1029). A `--yes` whose seal went out finds that
 //! seal, asks for nothing and says what was edited since, also where that edit was itself
@@ -211,10 +212,10 @@ impl Run<'_> {
     /// change's document name its edition, where a stopped run could not.
     fn gone_out(&self, yes: &str) -> Result<Option<(Sealed, bool)>, Unread> {
         let reading = self.reading;
-        let reader = Reader::new(reading.board(), Some(self.token));
+        let mut reader = Reader::new(reading.board(), Some(self.token));
         // What is wrong with the change is said behind this, by whoever looks for it.
         let Ok(kept) = change::read(&reader, self.change) else { return Ok(None) };
-        match made_by(reading.board(), self.account, &reader, &kept, yes) {
+        match made_by(reading.board(), self.account, &mut reader, &kept, yes) {
             Ok(found) => Ok(found),
             Err(NotForeseen::Refused(refusal)) => Err(reading.refused(&reader, refusal)),
             Err(_) => Ok(None),
@@ -237,7 +238,7 @@ impl Run<'_> {
         }
         let before = judges::before(self, reader, &within)?;
         let current = within.later.as_ref().unwrap_or(&within.found).acted.snapshot.clone();
-        let asked = Asked { board: reading.board(), token: self.token, account: self.account, kept: &within.kept, found: &within.found, current: &current, summary: self.summary, own: &self.own, commit: built_from() };
+        let asked = Asked { board: reading.board(), token: self.token, account: self.account, kept: &within.kept, found: &within.found, current: &current, summary: self.summary, own: &self.own, commit: built_from(), words: &within.words };
         let foreseen = foresee(&asked, reader).map_err(|no| not_foreseen(reading, reader, &within, no))?;
         Ok((within, before, foreseen))
     }

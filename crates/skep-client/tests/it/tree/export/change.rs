@@ -97,7 +97,7 @@ impl<'s> Changing<'s> {
         let answer = self.run(wanted);
         assert_eq!(answer.ending, ending, "{:?}", answer.said);
         self.is_shown(folder, k);
-        assert_eq!(answer.change, Some(Change { address: self.address.clone(), title: Some(self.title.as_bytes().to_vec()) }));
+        assert_eq!(answer.change, Some(Change { address: self.address.clone(), title: Some(self.title.as_bytes().to_vec()), edition: None }));
         let says = format!("holds the change \"{}\" ({}), laid over the state {} of the published tree {}", self.title, self.address, self.states.snapshots[k], self.states.tree);
         assert!(answer.said.iter().any(|line| line.contains(&says)), "{:?}", answer.said);
         answer

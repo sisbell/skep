@@ -3,7 +3,7 @@
 //! All that skep itself says stands ahead of the first line of a file: where the change
 //! stands (CHANGE-SETS-1042), whose act comes next (CHANGE-SETS-1048), each cause that keeps
 //! it out (CHANGE-SETS-1404), each judgment with its reason, and of strangers' words the
-//! number alone (CHANGE-SETS-1252); what nobody has looked at (CHANGE-SETS-1108); and the
+//! number alone (CHANGE-SETS-1252); what skep has not looked at (CHANGE-SETS-1108); and the
 //! list of its files, which says at its head how it is ordered (CHANGE-SETS-1104,
 //! CHANGE-SETS-1106, CHANGE-SETS-1107).
 
@@ -15,7 +15,7 @@ use skep_client::change::judges::PATH;
 use skep_client::change::sealed::says::Moved;
 use skep_client::change::sealed::{Look, Sealed};
 use skep_client::change::shown::{File, Rank};
-use skep_client::change::standing::{Cause, Earlier, Judged, Others, Reason, Said, Standing, Stands, Turn};
+use skep_client::change::standing::{Cause, Judged, OnIt, Others, Reason, Said, Standing, Stands, Turn};
 use skep_client::change::whose::{Is, Nobody, WhyNot, Word, Yes};
 use skep_client::tree::typed::Settings;
 
@@ -24,6 +24,7 @@ use super::super::reading::{as_of, as_typed, joined, named, text_or_hex, Reading
 use super::super::review::utc_time;
 use super::super::seal::statement::{counted, of_lines, of_moves};
 use super::super::texting::{rows_of, said_otherwise};
+use super::before::Before;
 use super::{broken, theirs};
 
 /// What a seal by any build so far says nothing of (CODE-ORGANIZATION-1400).
@@ -40,12 +41,21 @@ pub(in crate::commands) const NOT_LOOKED: [&str; 2] = [
     "This build does not tell of issues, of what the change waits for or what waits for it, of what a checker found, of an auditor, nor of what strangers say. That is no word that there is none.",
 ];
 
+/// What stands ahead of that.
+pub(in crate::commands) const NOT_SKEPS: &str = "What skep itself has not looked at:";
+
+/// That skep ran nothing, said as its own not having looked: a summary can say what its
+/// maker ran, and the two are no contradiction.
+pub(in crate::commands) const NOT_RUN: &str = "skep itself ran nothing over the change, no build and no test, and does not know what its maker or anybody else ran: of that the summary can tell, in the maker's own words. The seal says for programs that skep ran nothing.";
+
 /// All that was read of a seal.
 pub(super) struct Told<'t> {
     pub(super) reading: &'t Reading,
     pub(super) sealed: &'t Sealed,
     pub(super) look: &'t Look,
     pub(super) standing: &'t Standing,
+    /// What is told of its earlier seals.
+    pub(super) before: &'t Before,
     /// Its files, in the order in which they are listed.
     pub(super) files: &'t [File],
     /// The position of the board that the answer is of.
@@ -112,11 +122,53 @@ impl Place<'_> {
             Turn::NotKnown => "not known, since this build does not read all that it goes by. The causes say what it met.".to_string(),
             Turn::WhoDeclined(by) => format!("nobody's, while the no of {by} holds. Its maker stops at that; only {by} can take it back."),
             Turn::Maker(maker) => format!("that of its maker, {maker}: to alter it or to move it, and to hand it in again. A yes that is given now would be left behind with this seal."),
+            Turn::MakerIsAsked { maker, by, person } => format!("that of its maker, {maker}: {} for another seal, with something altered. {} since no judge counts on this change, and nothing is kept out by that. Where the maker leaves the seal as it is, the turn is that of the person whose project it is, {person}.", if let [one] = &by[..] { format!("{} asks", self.who(one)) } else { format!("{} ask", by.join(" and ")) }, if by.len() == 1 { "That word does not count," } else { "Those words do not count," }),
             Turn::Owner(owner) => format!("that of the account that owns the project, {owner}."),
             Turn::Person(person) => format!("that of the person whose project it is, {person}."),
             Turn::Judges(judges) => format!("that of a judge: {}.", judges.join(", ")),
         }
     }
+
+    /// Returns a judgment, a line for what it is and then its reason.
+    pub(in crate::commands) fn judged(&self, account: &str, judged: &Judged, more: &str) -> Vec<String> {
+        let Judged { judgment, stands, reason, corrected_by } = judged;
+        let by = if corrected_by.is_empty() { String::new() } else { format!(" What corrects it is {}.", corrected_by.join(" and ")) };
+        let is = match stands {
+            Stands::Holds => "",
+            Stands::Beside => "Given beside that one, which is the stricter of the two or says the same: ",
+            Stands::Corrected => "CORRECTED since by a later one of the same account, and no longer its word: ",
+        };
+        let at = judgment.at.map(|at| format!(", at position {at}")).unwrap_or_default();
+        let mut said = vec![format!("  - {is}{} {}{at}, by the link {}.{more}{by} Its reason:", self.who(account), verdict(judgment.verdict), judgment.link)];
+        match reason {
+            Reason::Words(words, past) => {
+                said.extend(theirs(words));
+                said.extend((*past > 0).then(|| format!("    ({past} bytes more of it are not shown.)")));
+            }
+            Reason::Unread(why) => said.push(format!("    (not read: {why})")),
+        }
+        said
+    }
+}
+
+/// Returns what whoever works in a change is told of the words on its newest seal, `account`
+/// being theirs and `settings` what stands behind a line.
+pub(in crate::commands) fn heard(OnIt { seal, said, declined }: &OnIt, account: &str, settings: &str) -> String {
+    let who = |by: &str| if by == account { format!("{by}, your own account,") } else { by.to_string() };
+    let counts = |counts: bool| if counts { "that word counts" } else { "that word does not count" };
+    let mut each: Vec<String> = said.iter().map(|one| match one.holds() {
+        Some(holds) => format!("{} {} ({})", who(&one.word.account), verdict(holds.verdict), counts(if holds.verdict == Verdict::Accepted { matches!(one.word.yes, Yes::Counts { .. }) } else { one.word.no_counts })),
+        None => format!("{} says what this build does not know", who(&one.word.account)),
+    }).collect();
+    each.extend(declined.iter().map(|earlier| format!("{} {} to the earlier seal {}, and that holds over this one", who(&earlier.by), verdict(earlier.judged.judgment.verdict), earlier.seal)));
+    format!("The last seal of this change, {seal}, was judged: {}. The reason, and whose turn it is, are shown by `skep change show {seal}{settings}`", each.join("; "))
+}
+
+/// Returns the same as members of a document.
+pub(in crate::commands) fn heard_as_facts(OnIt { seal, said, declined }: &OnIt, settings: &str) -> Value {
+    let mut words: Vec<Value> = said.iter().map(|one| json!({"account": one.word.account, "seal": seal, "says": one.holds().map(|holds| word_of(holds.verdict)), "link": one.holds().map(|holds| &holds.link), "yes_counts": matches!(one.word.yes, Yes::Counts { .. }), "no_counts": one.word.no_counts})).collect();
+    words.extend(declined.iter().map(|one| json!({"account": one.by, "seal": one.seal, "says": word_of(one.judged.judgment.verdict), "link": one.judged.judgment.link, "yes_counts": matches!(one.word.yes, Yes::Counts { .. }), "no_counts": one.word.no_counts})));
+    json!({"seal": seal, "words": words, "command": format!("skep change show {seal}{settings}")})
 }
 
 impl Told<'_> {
@@ -167,6 +219,7 @@ impl Told<'_> {
         said.push(format!("project:  {label}{project}"));
         said.push(format!("over:     the state {}", says.state));
         said.push(format!("page:     {edition}, whose versions are the seals of this change"));
+        said.extend(self.before.lines(&self.at()));
         said
     }
 
@@ -184,39 +237,19 @@ impl Told<'_> {
         said
     }
 
-    /// Returns a judgment, a line for what it is and then its reason.
-    fn judged(&self, account: &str, judged: &Judged, more: &str) -> Vec<String> {
-        let Judged { judgment, stands, reason, corrected_by } = judged;
-        let by = if corrected_by.is_empty() { String::new() } else { format!(" What corrects it is {}.", corrected_by.join(" and ")) };
-        let is = match stands {
-            Stands::Holds => "",
-            Stands::Beside => "Given beside that one, which is the stricter of the two or says the same: ",
-            Stands::Corrected => "CORRECTED since by a later one of the same account, and no longer its word: ",
-        };
-        let at = judgment.at.map(|at| format!(", at position {at}")).unwrap_or_default();
-        let mut said = vec![format!("  - {is}{} {}{at}, by the link {}.{more}{by} Its reason:", self.at().who(account), verdict(judgment.verdict), judgment.link)];
-        match reason {
-            Reason::Words(words, past) => {
-                said.extend(theirs(words));
-                said.extend((*past > 0).then(|| format!("    ({past} bytes more of it are not shown.)")));
-            }
-            Reason::Unread(why) => said.push(format!("    (not read: {why})")),
-        }
-        said
-    }
-
     fn what_was_said(&self) -> Vec<String> {
-        let Standing { said: accounts, earlier, others, .. } = self.standing;
+        let Standing { said: accounts, earlier, earlier_not_known, others, .. } = self.standing;
         let mut said = vec!["What was said of it:".to_string()];
         for Said { word, judged } in accounts {
             match judged {
-                Ok(judged) => judged.iter().for_each(|one| said.extend(self.judged(&word.account, one, &if one.stands == Stands::Holds { format!(" {}", counts(word, &one.judgment)) } else { String::new() }))),
+                Ok(judged) => judged.iter().for_each(|one| said.extend(self.at().judged(&word.account, one, &if one.stands == Stands::Holds { format!(" {}", counts(word, &one.judgment)) } else { String::new() }))),
                 Err(why) => said.push(format!("  - {}: this build does not know what it says: {why}.", self.at().who(&word.account))),
             }
         }
-        for Earlier { seal, by, judged } in earlier {
-            said.extend(self.judged(by, judged, &format!(" That was of an earlier seal, {seal}.")));
+        if said.len() == 1 && !(earlier.is_empty() && earlier_not_known.is_empty()) {
+            said.push("  - Of this very seal nobody who has to do with the project or the change has given a yes or a no.".to_string());
         }
+        said.extend(self.before.said(&self.at()));
         if said.len() == 1 {
             said.push("  - Nobody who has to do with the project or the change has given a yes or a no.".to_string());
         }
@@ -230,7 +263,7 @@ impl Told<'_> {
                     format!("  - Of strangers {least}{} and {} on it, on any of its seals. What they say is not given here, and decides nothing: anybody can write one.{own}", counted(*judgments, "judgment", "judgments"), stand(*comments, "comment", "comments"))
                 }
             }
-            Err(refusal) => format!("  - How much strangers have written on it could not be counted: {refusal}. What they say would not be given here, and decides nothing."),
+            Err(refusal) => format!("  - How much strangers have written on it could not be counted: {refusal}. What they say would not be given here, and decides nothing. So a word can stand on it too of an agent of the person whose project it is, and not be shown here."),
         });
         said
     }
@@ -238,8 +271,8 @@ impl Told<'_> {
     fn what_is_not_known(&self) -> Vec<String> {
         let maker = &self.sealed.says.maker;
         let mut said = vec![
-            "What nobody has looked at:".to_string(),
-            "  - Nothing was run over it: no build and no test. The seal says so itself.".to_string(),
+            NOT_SKEPS.to_string(),
+            format!("  - {NOT_RUN}"),
             format!("  - The seal does not say {}. That is no word that there is none.", SILENT.join("; nor ")),
             format!("  - No signature was checked by this build: not that {maker} signed the seal, nor that anybody signed what was said of it. For who wrote each of them you have the board's word alone."),
         ];
@@ -305,15 +338,7 @@ impl Told<'_> {
     /// Returns the answer as members of a document.
     pub(super) fn document(&self) -> Value {
         let (sealed, standing) = (self.sealed, self.standing);
-        let member = |name: &str, bytes: &[u8]| Value::Object([text_or_hex(name, bytes)].into_iter().collect());
-        let judged = |judged: &Judged| {
-            let Judged { judgment, stands, reason, corrected_by } = judged;
-            let own = json!({"link": judgment.link, "says": word_of(judgment.verdict), "at": judgment.at, "stands": match stands { Stands::Holds => "holds", Stands::Beside => "beside", Stands::Corrected => "corrected" }, "corrects": judgment.corrects, "corrected_by": corrected_by});
-            joined(own, match reason {
-                Reason::Words(words, past) => joined(member("reason", words), json!({"reason_left_out": past})),
-                Reason::Unread(why) => json!({"reason": null, "reason_not_read": why}),
-            })
-        };
+        let member = as_a_member;
         let said: Vec<Value> = standing.said.iter().map(|Said { word, judged: all }| {
             let is = match word.is {
                 Is::ThePersons => "person",
@@ -322,7 +347,7 @@ impl Told<'_> {
             };
             let own = json!({"account": word.account, "is": is, "yes_counts": matches!(word.yes, Yes::Counts { .. }), "no_counts": word.no_counts, "signed": "not_looked_at"});
             joined(own, match all {
-                Ok(all) => json!({"judgments": all.iter().map(judged).collect::<Vec<_>>()}),
+                Ok(all) => json!({"judgments": all.iter().map(as_a_fact).collect::<Vec<_>>()}),
                 Err(why) => json!({"judgments": null, "not_known": why}),
             })
         }).collect();
@@ -359,7 +384,6 @@ impl Told<'_> {
             "causes": standing.causes.iter().map(|cause| joined(cause_of(cause), json!({"said": self.at().cause(cause)}))).collect::<Vec<_>>(),
             "turn": turn_of(&standing.turn),
             "judged": said,
-            "judged_before": standing.earlier.iter().map(|earlier| joined(judged(&earlier.judged), json!({"account": earlier.by, "seal": earlier.seal}))).collect::<Vec<_>>(),
             "strangers": others,
             "comments_of_others": standing.others.as_ref().ok().map(|others| others.own_comments),
             "was_run": false,
@@ -369,8 +393,24 @@ impl Told<'_> {
             "files": files,
         });
         let label = standing.label.as_ref().map_or_else(|| json!({"label": null}), |label| member("label", label));
+        let facts = joined(facts, self.before.facts(&self.at()));
         joined(joined(joined(facts, label), member("title", &sealed.title)), member("summary", &sealed.summary))
     }
+}
+
+/// Returns words as the member `name` of a document.
+fn as_a_member(name: &str, bytes: &[u8]) -> Value {
+    Value::Object([text_or_hex(name, bytes)].into_iter().collect())
+}
+
+/// Returns a judgment as members of a document.
+pub(super) fn as_a_fact(judged: &Judged) -> Value {
+    let Judged { judgment, stands, reason, corrected_by } = judged;
+    let own = json!({"link": judgment.link, "says": word_of(judgment.verdict), "at": judgment.at, "stands": match stands { Stands::Holds => "holds", Stands::Beside => "beside", Stands::Corrected => "corrected" }, "corrects": judgment.corrects, "corrected_by": corrected_by});
+    joined(own, match reason {
+        Reason::Words(words, past) => joined(as_a_member("reason", words), json!({"reason_left_out": past})),
+        Reason::Unread(why) => json!({"reason": null, "reason_not_read": why}),
+    })
 }
 
 /// Returns `1 comment stands` or `3 comments stand`.
@@ -403,7 +443,7 @@ pub(in crate::commands) fn why_not(word: &Word) -> String {
 }
 
 /// Returns whether the judgment that holds counts, as a sentence.
-fn counts(word: &Word, judgment: &Judgment) -> String {
+pub(super) fn counts(word: &Word, judgment: &Judgment) -> String {
     match (&word.yes, word.is, judgment.verdict) {
         (Yes::Counts { .. }, Is::ThePersons, Verdict::Accepted) => format!("That is the person's own yes. By itself it lets in nothing but a change of the file that names the judges, `{PATH}`."),
         (Yes::Counts { .. }, _, Verdict::Accepted) => "That word counts, once it is found to be signed, which this build does not look at.".to_string(),
@@ -436,11 +476,14 @@ pub(in crate::commands) fn cause_of(cause: &Cause) -> Value {
 
 /// Returns whose turn it is as a member of a document.
 pub(in crate::commands) fn turn_of(turn: &Turn) -> Value {
+    if let Turn::MakerIsAsked { maker, by, .. } = turn {
+        return json!({"is": "maker", "accounts": [maker], "asked_by": by});
+    }
     let (whose, accounts) = match turn {
         Turn::Newer(_) => ("newer_seal", vec![]),
         Turn::NotKnown => ("not_known", vec![]),
         Turn::WhoDeclined(by) => ("declined", vec![by]),
-        Turn::Maker(maker) => ("maker", vec![maker]),
+        Turn::Maker(maker) | Turn::MakerIsAsked { maker, .. } => ("maker", vec![maker]),
         Turn::Owner(owner) => ("owner", vec![owner]),
         Turn::Person(person) => ("person", vec![person]),
         Turn::Judges(judges) => ("judge", judges.iter().collect()),

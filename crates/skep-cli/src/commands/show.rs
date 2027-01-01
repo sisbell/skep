@@ -14,14 +14,16 @@
 //!
 //! **The answer is one text on stdout,** in this order (`told`): what it is; where it
 //! stands, with every cause that keeps it out and whose act comes next; what was said of
-//! it; what nobody has looked at, and what is left to the reader; the digest of what was
+//! it, and of an earlier seal of it (`before`); what skep has not looked at, and what is left to the reader; the digest of what was
 //! read; the list of its files; and last, file by file, each line that it changes. All of
 //! skep's own words stand ahead of the first line of a file.
 //!
 //! **What another account wrote passes for nothing of skep's.** A title, a summary and a
 //! reason stand behind `|`, a line each, and a long line is broken here, with `:` ahead of
 //! what goes on, so that no terminal begins a line of its own with their words
-//! (`theirs`). A line of a file stands behind its sign and its number, and at a terminal a
+//! (`theirs`). It is broken between two words, so that each can be read and searched for; one
+//! of plain signs with no blank in it, as the name of a function or a path, stands whole on a
+//! line of its own though that is longer (`pieces`). A line of a file stands behind its sign and its number, and at a terminal a
 //! long one is broken so too (`broken`); in a pipe it is the very row that `skep diff`
 //! gives. A name is written as one word of a shell's line (`reading::named`). A sign that a
 //! terminal acts on is written by its number.
@@ -39,6 +41,7 @@ use super::{clipped, in_change, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::shows_the_data;
 
+pub(super) mod before;
 pub(super) mod told;
 mod unsealed;
 
@@ -118,7 +121,7 @@ fn goes(c: &CommandLine, reading: &Reading, address: &str) -> Result<(), Unread>
             At::NotKnown { version, met } => return Err(not_known(address, &version, &met.to_string())),
             At::Public => return Err(Unread::refused(format!("what stands at {address} is public, and is no seal: nothing there says that a change was handed in. A seal is named by the address that `skep seal` gave.")).knowing(json!({"is": "no_seal"}))),
         };
-        gives(c, reading, reader, &sealed)?;
+        gives(c, reading, reader, account, &sealed)?;
         Ok(Instead::Shown)
     })?;
     match instead {
@@ -169,7 +172,7 @@ fn own(reading: &Reading, reader: &mut Reader<'_>, account: &str, address: &str)
 }
 
 /// Reads all of the seal `sealed` and gives the answer.
-fn gives(c: &CommandLine, reading: &Reading, reader: &mut Reader<'_>, sealed: &Sealed) -> Result<(), Unread> {
+fn gives(c: &CommandLine, reading: &Reading, reader: &mut Reader<'_>, account: Option<&str>, sealed: &Sealed) -> Result<(), Unread> {
     let look = match sealed::look(reader, sealed).map_err(|refusal| reading.refused(reader, refusal))? {
         Ok((_, look)) => look,
         Err(NoSeal::Unknown(met)) => return Err(not_known(&sealed.version, &sealed.version, &met.to_string())),
@@ -177,7 +180,8 @@ fn gives(c: &CommandLine, reading: &Reading, reader: &mut Reader<'_>, sealed: &S
     };
     let standing = standing::read(reading.board(), reader, sealed, &look.files).map_err(|refusal| reading.refused(reader, refusal))?;
     let files = shown::files(sealed, &look, |path, document| standing.waits_for_the_person(path, document));
-    let all = told::Told { reading, sealed, look: &look, standing: &standing, files: &files, at: reader.oldest() };
+    let before = before::Before::of(reader, sealed, &look, &standing, account).map_err(|refusal| reading.refused(reader, refusal))?;
+    let all = told::Told { before: &before, reading, sealed, look: &look, standing: &standing, files: &files, at: reader.oldest() };
     if c.switch("--json") {
         let said: Vec<String> = reading.said.iter().cloned().chain(all.said()).collect();
         prints(&document_text(&joined(all.document(), json!({"said": said, "outcome": "shown", "ending": "done"}))))?;
@@ -187,8 +191,15 @@ fn gives(c: &CommandLine, reading: &Reading, reader: &mut Reader<'_>, sealed: &S
     Ok(())
 }
 
-/// How many columns of a line of somebody else's words stand side by side.
+/// How many columns of a line of a file stand side by side.
 const COLUMNS: usize = 70;
+
+/// How many of a line of somebody else's words, which has less ahead of it: with that it
+/// fills a terminal of 80.
+const OF_WORDS: usize = 76;
+
+/// How many columns a name can have and not be cut. What is longer is none.
+const OF_A_NAME: usize = 240;
 
 /// Returns words that somebody else chose, a line each behind `|`, and what goes on from a
 /// line that is too long behind `:`.
@@ -197,32 +208,61 @@ const COLUMNS: usize = 70;
 /// words and nothing ahead of them.
 pub(super) fn theirs(words: &[u8]) -> Vec<String> {
     let text = words.strip_suffix(b"\n").unwrap_or(words);
-    let line = |line: &[u8]| pieces(&inert(line).0).into_iter().enumerate().map(|(k, own)| format!("  {} {own}", if k == 0 { '|' } else { ':' }).trim_end().to_string()).collect::<Vec<_>>();
+    let line = |line: &[u8]| pieces(&inert(line).0, OF_WORDS).into_iter().enumerate().map(|(k, own)| format!("  {} {own}", if k == 0 { '|' } else { ':' }).trim_end().to_string()).collect::<Vec<_>>();
     text.split(|byte| *byte == b'\n').flat_map(line).collect()
 }
 
 /// Returns the rows of a file for a terminal: what goes on from a long one stands behind
 /// `:`, in the place of its number.
-fn broken(rows: &str) -> String {
+pub(super) fn broken(rows: &str) -> String {
     let row = |row: &str| match row.split_once('\t') {
-        Some((head, words)) => pieces(words).into_iter().enumerate().map(|(k, own)| format!("{}\t{own}\n", if k == 0 { head } else { ":" })).collect(),
+        Some((head, words)) => pieces(words, COLUMNS).into_iter().enumerate().map(|(k, own)| format!("{}\t{own}\n", if k == 0 { head } else { ":" })).collect(),
         None => format!("{row}\n"),
     };
     rows.lines().map(row).collect()
 }
 
-/// Cuts a line into pieces of [`COLUMNS`] columns at most; one, empty, of an empty line.
-fn pieces(line: &str) -> Vec<String> {
+/// Cuts a line into pieces of `most` columns; one, empty, of an empty line. Put together
+/// they are the line.
+///
+/// It is cut ahead of a word that does not fit. A word of plain signs alone is not cut, up to
+/// [`OF_A_NAME`] columns: it has no blank, so where a terminal breaks it nothing that reads as
+/// a sentence begins a line. Any other that is longer than a piece is cut where that is full,
+/// as a text in a script that sets no blanks between words has to be.
+fn pieces(line: &str, most: usize) -> Vec<String> {
+    // A tab reaches to the next stop, and most signs past these stand two wide.
+    let width = |c: char| if c == '\t' { 8 } else if u32::from(c) < 0x1100 { 1 } else { 2 };
     let (mut pieces, mut own, mut wide) = (Vec::new(), String::new(), 0);
-    for c in line.chars() {
-        // A tab reaches to the next stop, and most signs past these stand two wide.
-        let width = if c == '\t' { 8 } else if u32::from(c) < 0x1100 { 1 } else { 2 };
-        if wide + width > COLUMNS {
-            pieces.push(std::mem::take(&mut own));
-            wide = 0;
+    let mut left = line;
+    while let Some(first) = left.chars().next() {
+        let is_blank = first.is_whitespace();
+        let (word, rest) = left.split_at(left.find(|c: char| c.is_whitespace() != is_blank).unwrap_or(left.len()));
+        left = rest;
+        let of_it: usize = word.chars().map(width).sum();
+        let stays_whole = !is_blank && (of_it <= most || (of_it <= OF_A_NAME && word.bytes().all(|byte| byte.is_ascii_graphic())));
+        if stays_whole {
+            if wide > 0 && wide + of_it > most {
+                pieces.push(std::mem::take(&mut own));
+                wide = 0;
+            }
+            own.push_str(word);
+            wide += of_it;
+            continue;
         }
-        own.push(c);
-        wide += width;
+        for c in word.chars() {
+            if wide + width(c) > most {
+                // The blank between two words goes with the first, past the edge.
+                if c == ' ' && !own.ends_with(char::is_whitespace) {
+                    own.push(c);
+                    wide = most + 1;
+                    continue;
+                }
+                pieces.push(std::mem::take(&mut own));
+                wide = 0;
+            }
+            own.push(c);
+            wide += width(c);
+        }
     }
     pieces.push(own);
     pieces
@@ -240,12 +280,33 @@ mod tests {
         for words in ["one\ntwo\r\nthree\u{1b}[2J", &padded, "\u{202e}back", "\u{65e5}\u{672c}\u{8a9e}".repeat(40).as_str(), "", "\n\n", "a\u{85}b\u{2028}c"] {
             for line in theirs(words.as_bytes()) {
                 assert!(line.starts_with("  |") || line.starts_with("  :"), "{line:?}");
-                assert!(!line.contains(|c: char| c.is_control() || matches!(c, '\u{202e}' | '\u{2028}')) && line.chars().map(|c| if u32::from(c) < 0x1100 { 1 } else { 2 }).sum::<usize>() <= COLUMNS + 4, "{line:?}");
+                assert!(!line.contains(|c: char| c.is_control() || matches!(c, '\u{202e}' | '\u{2028}')) && line.chars().map(|c| if u32::from(c) < 0x1100 { 1 } else { 2 }).sum::<usize>() <= OF_WORDS + 4, "{line:?}");
             }
         }
         assert_eq!(theirs(b"one\n\ntwo\n"), ["  | one", "  |", "  | two"]);
-        assert_eq!(theirs(&[b'x'; 80]), [format!("  | {}", "x".repeat(COLUMNS)), format!("  : {}", "x".repeat(80 - COLUMNS))]);
-        let rows = format!("@@ -1,1 +1,2 @@\n+1\t{}\n 2\t\n\\ no line break at the end\n", "y".repeat(COLUMNS + 1));
-        assert_eq!(broken(&rows), format!("@@ -1,1 +1,2 @@\n+1\t{}\n:\ty\n 2\t\n\\ no line break at the end\n", "y".repeat(COLUMNS)));
+        let rows = format!("@@ -1,1 +1,2 @@\n+1\t{} yy\n 2\t\n\\ no line break at the end\n", "y".repeat(COLUMNS - 1));
+        assert_eq!(broken(&rows), format!("@@ -1,1 +1,2 @@\n+1\t{} \n:\tyy\n 2\t\n\\ no line break at the end\n", "y".repeat(COLUMNS - 1)));
+    }
+
+    /// A line is broken between two words and never in one, and no sign of it is lost. A
+    /// name is not broken at all; what is no name, or is longer than any, is.
+    #[test]
+    fn a_long_line_is_broken_between_two_words() {
+        let of_72 = "a line of a summary that somebody wrapped at 72 signs, as a commit has it";
+        assert_eq!(theirs(&of_72.as_bytes()[..72]), [format!("  | {}", &of_72[..72])]);
+        let name = "what_another_wrote_neither_acts_on_the_terminal_nor_passes_for_skeps_words_at_all";
+        let long = format!("after its first write, which stands on the board for good, {name} is red, and then it is said once more");
+        let lines = theirs(long.as_bytes());
+        assert_eq!(lines, ["  | after its first write, which stands on the board for good,".to_string(), format!("  : {name}"), "  : is red, and then it is said once more".to_string()]);
+        for (line, most) in [(long.as_str(), 20), (of_72, 7), ("\tlet x = some::path::to_a(name);", 10), ("   ", 2), ("", 5)] {
+            let all = pieces(line, most);
+            assert_eq!(all.concat(), line);
+            let whole = |word: &str| all.iter().any(|piece| piece.split_whitespace().any(|own| own == word));
+            assert!(line.split_whitespace().all(whole), "{all:?}");
+        }
+        assert_eq!(pieces("ab cd", 2), ["ab ", "cd"]);
+        assert_eq!(pieces(&"x".repeat(OF_A_NAME), 70).len(), 1);
+        assert_eq!(pieces(&"x".repeat(OF_A_NAME + 1), 70)[0].len(), 70);
+        assert_eq!(pieces(&"\u{2800}".repeat(100), 70).len(), 3, "a sign that shows as a blank makes no name");
     }
 }

@@ -128,7 +128,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
     said.push(judges::last_acted(before));
     said.push("This build lands no change. Any other change of the project that lands first leaves this one to be moved to the new state and sealed again.".to_string());
     said.push(STILL.to_string());
-    said.push("Skep itself ran nothing over it, no build and no test, and the seal says that nothing was run. What you ran yourself skep does not know of. This build did not look whether anything of it is signed.".to_string());
+    said.push("skep itself ran nothing over it, and that is all that the seal says of it: what you ran the summary alone can tell. This build did not look whether anything of it is signed.".to_string());
     said.push(shows(run, seal));
     said.push(further(run));
     said.extend(unnamed.as_deref().map(not_named));
@@ -181,6 +181,7 @@ pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: 
             said.push(format!("The change was moved since: it is over the state {} now, and this seal over {}. So this seal can no longer land, and what was moved lands by a new seal alone, with a new yes to it.", within.state(), sealed.says.state));
         }
         said.extend(within.left_out(run.reading));
+        said.extend(within.heard(run.reading));
         said.extend(behind(run.reading, within, within.later.as_ref().filter(|_| !has_left_out), false));
     }
     let unnamed = if run.c.is_a_dry_run() { None } else { run.names(edition) };

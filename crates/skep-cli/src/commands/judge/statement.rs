@@ -3,10 +3,12 @@
 //!
 //! It stands in this order: which change it is, and that a newer seal has taken its place,
 //! where one has; all that keeps it out now, each with whose act mends it
-//! (CHANGE-SETS-1247, CHANGE-SETS-1404); the word as it will stand, for good, with what it
+//! (CHANGE-SETS-1247, CHANGE-SETS-1404); where it was handed in before, what was said of that
+//! and not taken back, and the line that shows what is altered since (CHANGE-SETS-1238,
+//! CHANGE-SETS-1111); the word as it will stand, for good, with what it
 //! corrects (CHANGE-SETS-1124, CHANGE-SETS-1126); what it does and what it leaves
 //! (CHANGE-SETS-1125); of a change of the record of the judges, whom that hands what
-//! (CHANGE-SETS-1243, CHANGE-SETS-1287); what nobody has looked at; and what the check for
+//! (CHANGE-SETS-1243, CHANGE-SETS-1287); what skep has not looked at; and what the check for
 //! secrets says, with the digest.
 //!
 //! A title, a reason and a label are somebody's own words, and stand as `change show` puts
@@ -25,8 +27,9 @@ use skep_client::leak_gate::checked_json;
 use super::super::reading::{document_text, joined, named, prints, text_or_hex, Unread};
 use super::super::review::utc_time;
 use super::super::seal::statement::counted;
+use super::super::show::before::Before;
 use super::super::show::theirs;
-use super::super::show::told::{cause_of, stand, turn_of, verdict, why_not, Place, NOT_LOOKED};
+use super::super::show::told::{cause_of, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS};
 use super::{Run, NOTHING};
 
 /// What is owed for what was shown.
@@ -109,6 +112,24 @@ fn of_its_causes(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
     said.extend(weighed.standing.causes.iter().map(|cause| format!("  - {} {}", place.cause(cause), mends(run, weighed, cause))));
     said.push(format!("Whose turn it is, as long as nothing more is said: {}", place.turn()));
     said
+}
+
+/// Returns what was said of an earlier seal, and the line that shows what is altered since;
+/// nothing where there is none.
+fn of_an_earlier_seal(run: &Run<'_>, weighed: &Weighed, before: &Before) -> Option<Vec<String>> {
+    let place = place(run, weighed);
+    let lines = before.lines(&place);
+    if lines.is_empty() {
+        return None;
+    }
+    let mut said = vec!["The change was handed in before. Each word on an earlier seal that nobody has taken back, an asking or a no:".to_string()];
+    let words = before.said(&place);
+    if words.is_empty() {
+        said.push("  - There is none of anybody who has to do with the project or the change.".to_string());
+    }
+    said.extend(words);
+    said.extend(lines.into_iter().map(|line| format!("  {line}")));
+    Some(said)
 }
 
 fn of_the_word(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
@@ -271,10 +292,10 @@ fn of_the_judges(run: &Run<'_>, weighed: &Weighed, hands: &Hands) -> Vec<String>
     said
 }
 
-fn of_what_nobody_looked_at() -> Vec<String> {
+fn of_what_skep_did_not_look_at() -> Vec<String> {
     let mut said = vec![
-        "What nobody has looked at:".to_string(),
-        "  - Nothing was run over the change: no build and no test. The seal says so itself.".to_string(),
+        NOT_SKEPS.to_string(),
+        format!("  - {NOT_RUN}"),
         "  - This build did not look whether the seal is signed, nor whether anything is that was said of it.".to_string(),
     ];
     said.extend(NOT_LOOKED.iter().map(|one| format!("  - {one}")));
@@ -282,16 +303,18 @@ fn of_what_nobody_looked_at() -> Vec<String> {
 }
 
 /// Returns the statement, a line each; `owed` where it is an answer by itself.
-pub(super) fn lines(run: &Run<'_>, weighed: &Weighed, owed: Option<Owed<'_>>) -> Vec<String> {
-    let mut parts = vec![of_the_change(run, weighed, owed.is_some()), of_its_causes(run, weighed), of_the_word(run, weighed)];
+pub(super) fn lines(run: &Run<'_>, weighed: &Weighed, before: &Before, owed: Option<Owed<'_>>) -> Vec<String> {
+    let mut parts = vec![of_the_change(run, weighed, owed.is_some()), of_its_causes(run, weighed)];
+    parts.extend(of_an_earlier_seal(run, weighed, before));
+    parts.push(of_the_word(run, weighed));
     parts.push([vec!["What it does, and what it leaves:".to_string()], what_it_does(run, weighed).into_iter().map(|one| format!("  - {one}")).collect()].concat());
     parts.extend(weighed.hands.as_ref().map(|hands| of_the_judges(run, weighed, hands)));
-    parts.push(of_what_nobody_looked_at());
+    parts.push(of_what_skep_did_not_look_at());
     let mut check = vec!["Looked through for secrets were the reason and what stands ahead of it:".to_string()];
     check.extend(weighed.checked.told().into_iter().map(|line| format!("  {line}")));
     let is_the_person = run.account == weighed.standing.whose.person;
     if !is_the_person && !matches!(owed, Some(Owed::APerson(_))) {
-        check.push(format!("The digest of this statement, for `--yes`: {}. It is not the one for `--read`, which is of the change. Where the word, its reason, the seal, or what keeps the change out is another by then, so is this digest, and a yes to this one is refused.", weighed.digest));
+        check.push(format!("The digest of this statement, for `--yes`: {}. It is not the one for `--read`, which is of the change. Where the word, its reason, the seal, what was said of an earlier one, or what keeps the change out is another by then, so is this digest, and a yes to this one is refused.", weighed.digest));
     }
     parts.push(check);
     parts.join(&String::new())
@@ -350,7 +373,8 @@ pub(super) fn facts(run: &Run<'_>, weighed: &Weighed) -> Value {
 ///
 /// A stdout that takes no more.
 pub(super) fn prints_it(run: &Run<'_>, weighed: &Weighed, owed: Owed<'_>) -> Result<(), Unread> {
-    let lines = lines(run, weighed, Some(owed));
+    let before = run.before(weighed)?;
+    let lines = lines(run, weighed, &before, Some(owed));
     if !run.c.switch("--json") {
         return Ok(prints(&format!("{}\n", lines.join("\n")))?);
     }
@@ -361,5 +385,5 @@ pub(super) fn prints_it(run: &Run<'_>, weighed: &Weighed, owed: Owed<'_>) -> Res
         Owed::Restated => json!({"outcome": "restated", "ending": "restated", "digest": weighed.digest, "next": null}),
         Owed::APerson(line) => json!({"outcome": "refused", "ending": "waits_for_a_person", "digest": null, "for_a_person": line, "next": null}),
     };
-    Ok(prints(&document_text(&joined(facts(run, weighed), joined(json!({"said": said}), owes))))?)
+    Ok(prints(&document_text(&joined(joined(facts(run, weighed), before.facts(&place(run, weighed))), joined(json!({"said": said}), owes))))?)
 }

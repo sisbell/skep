@@ -295,6 +295,7 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
         said.push("While it is not settled the change is neither written out, moved nor sealed.".to_string());
     }
     said.push(of_the_seal(kept, &seal, moved.is_some()));
+    said.extend(within.iter().flat_map(|within| within.heard(reading)));
     said.push(of_a_folder(reading, kept, moved.map(|moved| moved.from.as_str()), !places.is_empty()));
     said.push(NOT_LOOKED.to_string());
     let moves_on = in_line(reading, change, tree, "change update");

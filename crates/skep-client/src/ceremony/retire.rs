@@ -17,20 +17,26 @@
 //! device key still held ⇒ `skep session`; none ⇒ the keyless face,
 //! `skep recover` with a paper). At an account that opens by reference the
 //! retirement is redirected to the set account, where the key stands as
-//! that account's own (`not_holder_retirement`'s face, AUTH-3.56). The
-//! store's change: none (§9 item 36). The notebook-at-loss face where the
-//! store holds no key that opens a session at `--board` (§4a.1).
+//! that account's own (`not_holder_retirement`'s face, AUTH-3.56). Last of all
+//! every run shows each share that stands of each account that the key opened
+//! (CLIENT-3113; `ceremony::standing`), also where the session ended with the
+//! key; and a run that names a key which is retired already shows them too,
+//! before it ends by finding no such key enrolled, so the same line shows what
+//! a run that was cut short did not. The store's change: none (§9 item 36). The
+//! notebook-at-loss face where the store holds no key that opens a session at
+//! `--board` (§4a.1).
 
 use skep_identity::Fingerprint;
 
 use super::say;
-use crate::board::{Board, KeySetAnswer, Scope};
+use crate::board::{Board, KeySet, KeySetAnswer, Scope};
 use crate::ceremony::deposit::{deposit, Deposit, DepositKind, DepositOutcome};
 use crate::ceremony::enumerate::head_closure;
 use crate::ceremony::first_session::{first_session, FirstSessionReads};
 use crate::ceremony::handshake::{handshake, Site};
 use crate::ceremony::preview::{declined, preview, Preview, PreviewSite, Previewed, Row};
-use crate::ceremony::reads::{r0, Act};
+use crate::ceremony::reads::{r0, Act, Reads};
+use crate::ceremony::standing::{show, show_as_it_stops, After};
 use crate::halt::Halt;
 use crate::person::Person;
 use crate::sheet::render_inert;
@@ -55,8 +61,9 @@ pub enum RetireEnd {
     /// The session's own key was retired: the commit ended the session.
     ///
     /// No close was sent (AUTH-4.63); the expected end's fork (AUTH-5.28) —
-    /// another enrolled device key of this store stands, or none.
-    EndedByCommit { another_held: bool },
+    /// another enrolled device key of this store stands, or none; `None` where the
+    /// account's keys could not be read then ([`Retired::stopped`]).
+    EndedByCommit { another_held: Option<bool> },
 }
 
 /// What was retired.
@@ -72,6 +79,32 @@ pub struct Retired {
     pub end: RetireEnd,
     /// Whether the act had already committed — reconciled from the records.
     pub reconciled: bool,
+    /// What the run says once more at its end: of which accounts not every share that
+    /// stands could be read.
+    pub warnings: Vec<String>,
+    /// What failed behind the retirement, which stands all the same.
+    pub stopped: Option<Halt>,
+}
+
+/// Returns how the walk stands for the list of what is shared.
+fn after<'a>(board: &'a Board, store: &'a FileStore, reads: &'a Reads, retired: &'a [Fingerprint]) -> After<'a> {
+    After { board, store, account: &reads.walk.set_account, principal: reads.set_principal, before: &reads.walk.set, retired, enrolling: false, paper: None, agents: false }
+}
+
+/// Returns whether `prefix` names a key that `set` lists as retired.
+fn names_a_retired_one(set: &KeySet, prefix: &str) -> bool {
+    !prefix.is_empty() && set.retired.iter().any(|key| key.fingerprint.to_hex().starts_with(prefix))
+}
+
+/// Shows the shares that stand where the line names a key that is retired already, for a
+/// run whose store gives it no key to sign with: none is needed for that. Where the
+/// board does not answer, what stopped the run says enough.
+fn shows_what_a_retired_key_left(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &RetireOptions) {
+    let Ok(reads) = r0(board, person, opts.principal, Act::Retirement, &[]) else { return };
+    let prefix = opts.fingerprint_prefix.trim().to_ascii_lowercase();
+    if names_a_retired_one(&reads.walk.set, &prefix) && !reads.walk.set.enrolled.iter().any(|key| key.fingerprint.to_hex().starts_with(&prefix)) {
+        show(person, &after(board, store, &reads, &[]));
+    }
 }
 
 /// Runs the walk.
@@ -80,11 +113,12 @@ pub struct Retired {
 ///
 /// In the walk's order: the notebook-at-loss face where the store holds no
 /// key that opens a session here, and the store's other refusals; R0's
-/// halts; a prefix matching no enrolled key or more than one; an anchor
+/// halts; a prefix matching no enrolled key, behind the shares that stand where
+/// it names a retired one, or more than one; an anchor
 /// match, ahead of any frame; the handshake; the first session; the
-/// enumeration; the preview declined or unwritable (`would_empty`); the
-/// deposit; and, after the session's own key is retired, the `key_set`
-/// read.
+/// enumeration; the preview declined or unwritable (`would_empty`); and the
+/// deposit. Nothing behind the retirement is an error: it is
+/// [`Retired::stopped`].
 ///
 /// # Panics
 ///
@@ -96,6 +130,7 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     let key = match store.select(&KeySelector::Board { origin: board.dialed(), principal: Some(opts.principal) }, Purpose::Sign) {
         Ok(key) => key,
         Err(StoreError::NoSelection { keys }) => {
+            shows_what_a_retired_key_left(board, store, person, opts);
             return Err(Halt::face(
                 format!("this store holds no key that opens a session at {} ({} key(s) in it, none bound to principal {})", board.dialed(), keys.len(), opts.principal),
                 // AUTH-5.60.
@@ -103,7 +138,10 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
                 "the acts at that moment are the VOLUME BACKUP already taken and `skep recover` on a restored board (a paper import); where another device of yours is signed in, retire from it",
             ))
         }
-        Err(e) => return Err(e.into()),
+        Err(e) => {
+            shows_what_a_retired_key_left(board, store, person, opts);
+            return Err(e.into());
+        }
     };
     let signer = store.signer(&KeySelector::Path(&key.path))?;
     let own: Vec<(Fingerprint, skep_identity::PublicKey)> = store.device_keys()?.iter().map(|k| (k.fingerprint, k.public.clone())).collect();
@@ -122,6 +160,9 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     let matches: Vec<_> = reads.walk.set.enrolled.iter().filter(|e| e.fingerprint.to_hex().starts_with(&prefix)).collect();
     let target = match matches.as_slice() {
         [] => {
+            if names_a_retired_one(&reads.walk.set, &prefix) {
+                show(person, &after(board, store, &reads, &[]));
+            }
             let listed: Vec<String> = reads.walk.set.enrolled.iter().map(|e| format!("{} {} {}", e.fingerprint, if e.anchor { "ANCHOR" } else { "device" }, reads.records.label_of(&e.fingerprint).map(|l| render_inert(&l)).unwrap_or_default())).collect();
             return Err(Halt::face(
                 format!("no enrolled key of {set_account} starts with `{prefix}`"),
@@ -177,27 +218,40 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     let id = format!("retire.{}", &target.fingerprint.to_hex()[..8]);
     // A retirement that did not commit leaves the session live, and its drop
     // closes it — the own key's included.
-    let outcome = deposit(board, session.token(), &Deposit { home: &fs_reads.home, subject: &set_account, kind: DepositKind::Retire(vec![target.fingerprint]), hand: Some(&*signer), id: &id })?;
+    let outcome = deposit(board, session.token(), &Deposit { home: &fs_reads.home, subject: &set_account, kind: DepositKind::Retire(vec![target.fingerprint]), hand: Some(&*signer), id: &id });
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(halt) => {
+            drop(session);
+            show_as_it_stops(person, after(board, store, &reads, &[]), &[], false);
+            return Err(halt.into());
+        }
+    };
     let reconciled = matches!(outcome, DepositOutcome::Committed { .. });
     if let DepositOutcome::Committed { reason } = &outcome {
         say(person, "AUTH-5.17", format!("reconciled: {reason}"));
     }
     say(person, "§9 item 36", "the store is unchanged: the key file stays where it was, written once and never rewritten; the board's `retired` list is what the pre-check reads at the next `session` here, and the file's deletion is your act");
+    let mut stopped = None;
     let end = if own_key {
         // AUTH-4.63: the commit ended this session; no close is sent.
         session.ended_by_commit();
-        let another_held = match board.key_set(&set_account)? {
-            KeySetAnswer::Set(s) => own.iter().any(|(f, _)| *f != key.fingerprint && s.enrolled(f).is_some_and(|e| !e.anchor)),
-            KeySetAnswer::NotAnAccount => false,
+        let another_held = match board.key_set(&set_account) {
+            Ok(KeySetAnswer::Set(s)) => Some(own.iter().any(|(f, _)| *f != key.fingerprint && s.enrolled(f).is_some_and(|e| !e.anchor))),
+            Ok(KeySetAnswer::NotAnAccount) => Some(false),
+            Err(halt) => {
+                stopped = Some(halt);
+                None
+            }
         };
         say(
             person,
             "AUTH-5.28",
-            if another_held {
-                "this session's own key was retired: the commit ended the session, no close is sent, and the `closed` any later request meets is the EXPECTED END — the next act is a sign-in with the key you still hold: `skep session`"
-            } else {
+            match another_held {
+                Some(true) => "this session's own key was retired: the commit ended the session, no close is sent, and the `closed` any later request meets is the EXPECTED END — the next act is a sign-in with the key you still hold: `skep session`",
                 // AUTH-5.32.
-                "this session's own key was retired: the commit ended the session, no close is sent, and the `closed` any later request meets is the EXPECTED END; no enrolled key is held here, so the next act is the keyless face's — `skep keygen`, then `skep recover` with a paper"
+                Some(false) => "this session's own key was retired: the commit ended the session, no close is sent, and the `closed` any later request meets is the EXPECTED END; no enrolled key is held here, so the next act is the keyless face's — `skep keygen`, then `skep recover` with a paper",
+                None => "this session's own key was retired: the commit ended the session, no close is sent, and the `closed` any later request meets is the EXPECTED END; whether another key of this store still opens the account could not be read, and `skep session` tells",
             },
         );
         RetireEnd::EndedByCommit { another_held }
@@ -205,5 +259,8 @@ pub fn retire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         let _ = session.close();
         RetireEnd::CloseSent
     };
-    Ok(Retired { account: set_account, fingerprint: target.fingerprint, label, end, reconciled })
+    // Last, so that what the key wrote until its end is in it.
+    let retired = [target.fingerprint];
+    let shown = show(person, &after(board, store, &reads, &retired));
+    Ok(Retired { account: set_account, fingerprint: target.fingerprint, label, end, reconciled, warnings: shown.warning.into_iter().collect(), stopped })
 }

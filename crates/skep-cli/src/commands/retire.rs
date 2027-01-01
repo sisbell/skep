@@ -3,7 +3,8 @@
 //! The session is one this command opens, and the retirement follows the
 //! preview and a typed answer — a person door, and no flag stands for the
 //! answer (AUTH-5.46). The walk says the next act where the retirement
-//! ended its own session (AUTH-5.28); the command prints what was retired.
+//! ended its own session (AUTH-5.28), and behind that each share that still
+//! stands (CLIENT-3113); the command prints what was retired.
 
 use skep_client::ceremony::retire::{self as retire_walk, RetireOptions};
 use skep_client::dial::plaintext_non_loopback_warning;
@@ -25,6 +26,9 @@ pub fn retire(c: &CommandLine) -> Result<(), Stop> {
     }
     talk(on_the_board(&board));
     let retired = retire_walk::retire(&board, &store, &mut Terminal, &RetireOptions { principal, fingerprint_prefix })?;
+    for warning in &retired.warnings {
+        talk(warning);
+    }
     data(format!("retired {} at {}", retired.fingerprint, retired.account))?;
-    Ok(())
+    retired.stopped.map_or(Ok(()), |halt| Err(Stop::Halt(halt)))
 }

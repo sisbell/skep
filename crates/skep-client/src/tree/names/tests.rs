@@ -46,7 +46,7 @@ fn a_sealed_change_gives_its_own_files_their_modes() {
 
 #[test]
 fn only_words_in_an_honored_record_are_offered_again() {
-    let link = |from: Vec<LinkSpan>, to: Vec<LinkSpan>, ty: &str| LinkValue { from, to, ty: vec![span(ty, 1)], at: Some(1), retracted_at: None };
+    let link = |from: Vec<LinkSpan>, to: Vec<LinkSpan>, ty: &str| LinkValue { from, to, ty: vec![span(ty, 1)], at: Some(1), time: None, retracted_at: None };
     let to_file = || vec![span("1.0.1.0.5", 1)];
     let (stopped, honored_one, two) = ("1.0.1.0.20.0.1.4", "1.0.1.0.21.0.1.7", "1.0.1.0.22.0.1.2");
     let links = [

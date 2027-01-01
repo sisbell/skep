@@ -408,7 +408,7 @@ fn the_i_map_is_bounded_by_its_ispans_and_the_extent_asked() {
 /// A link whose `to` and type slots hold the unit span at each address.
 fn link(to: &[&str], ty: &[&str]) -> LinkValue {
     let unit = |a: &&str| LinkSpan { start: a.to_string(), width: format!("{}1", "0.".repeat(a.split('.').count() - 1)) };
-    LinkValue { from: Vec::new(), to: to.iter().map(unit).collect(), ty: ty.iter().map(unit).collect(), at: None, retracted_at: None }
+    LinkValue { from: Vec::new(), to: to.iter().map(unit).collect(), ty: ty.iter().map(unit).collect(), at: None, time: None, retracted_at: None }
 }
 
 /// The default keeps a link only where its `to` is at or under the address.

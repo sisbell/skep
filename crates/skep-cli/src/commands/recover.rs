@@ -1,7 +1,9 @@
 //! `skep recover` (`client.md` §2.2): the recovery ceremony, a person door.
 //!
 //! One anchor is imported, this store's device key enrolled, the lost one
-//! retired; `--stolen` the thief copy, `--anchor-lost` the paper-loss arm.
+//! retired; `--stolen` the thief copy, `--anchor-lost` the paper-loss arm. Where
+//! a key may have been in somebody's hands, the walk itself shows each share that
+//! still stands (PUB-3028).
 
 use std::path::PathBuf;
 
@@ -55,5 +57,6 @@ pub fn recover(c: &CommandLine) -> Result<(), Stop> {
     for fp in &recovered.retired {
         data(format!("retired {fp}"))?;
     }
-    Ok(())
+    // What the walk did is told by then, whatever it could not do behind that.
+    recovered.stopped.map_or(Ok(()), |halt| Err(Stop::Halt(halt)))
 }

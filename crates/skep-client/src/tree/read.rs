@@ -1431,7 +1431,7 @@ fn kept_of(bytes: &[u8], chain: &str, tree: &str) -> Option<Kept> {
     }
     let position = |at: &Value| if at.is_null() { Some(None) } else { at.as_u64().map(Some) };
     let slot = |spans: &Value| -> Option<Vec<LinkSpan>> { spans.as_array()?.iter().map(|span| Some(LinkSpan { start: span[0].as_str()?.to_string(), width: span[1].as_str()?.to_string() })).collect() };
-    let link = |v: &Value| Some(LinkValue { from: slot(&v["from"])?, to: slot(&v["to"])?, ty: slot(&v["ty"])?, at: position(&v["at"])?, retracted_at: None });
+    let link = |v: &Value| Some(LinkValue { from: slot(&v["from"])?, to: slot(&v["to"])?, ty: slot(&v["ty"])?, at: position(&v["at"])?, time: None, retracted_at: None });
     let member = |v: &Value| Some(Member { document: v["document"].as_str()?.to_string(), published: true, at: position(&v["at"])? });
     let links = v["links"].as_object()?.iter().map(|(address, v)| Some((address.clone(), link(v)?))).collect::<Option<BTreeMap<_, _>>>()?;
     let members = v["members"].as_object()?.iter().map(|(address, v)| Some((address.clone(), member(v)?))).collect::<Option<_>>()?;

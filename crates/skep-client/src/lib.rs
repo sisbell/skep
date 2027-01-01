@@ -326,6 +326,8 @@ pub mod allow;
 #[cfg(feature = "acting")]
 pub mod ceremony;
 #[cfg(feature = "acting")]
+mod clock;
+#[cfg(feature = "acting")]
 pub mod leak_gate;
 #[cfg(feature = "acting")]
 pub mod person;

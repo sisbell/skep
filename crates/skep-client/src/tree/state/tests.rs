@@ -46,7 +46,7 @@ impl Given {
     }
 
     fn put(&mut self, n: u32, from: Vec<LinkSpan>, to: Vec<LinkSpan>, ty: &str) -> &mut Given {
-        self.links.insert(at(n), LinkValue { from, to, ty: vec![span(ty, 1)], at: Some(u64::from(n)), retracted_at: None });
+        self.links.insert(at(n), LinkValue { from, to, ty: vec![span(ty, 1)], at: Some(u64::from(n)), time: None, retracted_at: None });
         self
     }
 

@@ -122,7 +122,7 @@ pub(super) fn link<'w>(word: &'w Word, address: &str) -> Option<&'w LinkRead> {
 
 /// Returns a link that was verified in the form in which one is read.
 pub(super) fn as_read(link: &LinkRead) -> LinkValue {
-    LinkValue { from: link.from.clone(), to: link.to.clone(), ty: link.ty.clone(), at: None, retracted_at: None }
+    LinkValue { from: link.from.clone(), to: link.to.clone(), ty: link.ty.clone(), at: None, time: None, retracted_at: None }
 }
 
 /// Returns a stretch of `count` addresses of `span` from `into` on.

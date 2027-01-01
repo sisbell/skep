@@ -93,7 +93,7 @@ pub(in crate::tree) fn read_back(reader: &mut Reader<'_>, tree: &Tree, names: &[
     let above = names.iter().filter(|name| home_of(name).is_some()).max_by(|a, b| order(a, b)).and_then(|last| next_link(last));
     let address = above.unwrap_or_else(|| format!("{}.0.2.1", tree.address));
     // It stands above everything that is written, as its own commit will.
-    let value = LinkValue { from: Vec::new(), to: names.iter().map(|name| unit(name)).collect(), ty: vec![unit(T_SNAPSHOT)], at: Some(u64::MAX), retracted_at: None };
+    let value = LinkValue { from: Vec::new(), to: names.iter().map(|name| unit(name)).collect(), ty: vec![unit(T_SNAPSHOT)], at: Some(u64::MAX), time: None, retracted_at: None };
     reader.state(tree, &address, &value)
 }
 

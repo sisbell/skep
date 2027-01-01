@@ -54,6 +54,9 @@
 //! * `preview` — `preview(removed)`, the one retirement preview (AUTH-5.46).
 //! * `enumerate` — the head invariant's enumeration (AUTH-5.59's head) and
 //!   the by-reference cone (AUTH-5.89).
+//! * `standing` — the shares that stand once a key was retired, shown to
+//!   whoever retired it, each with the key that wrote it and the line that ends
+//!   it, and at an agent's account taken back by the person's yes (PUB-3028).
 //! * [`trail`] — the supersession trail, `assert_sup` with its attest
 //!   (AUTH-5.59 step 2), resumed by reading.
 //! * `import` — the anchor import step (§4a.2 R1), never a command.
@@ -134,6 +137,7 @@ pub(crate) mod preview;
 pub(crate) mod reads;
 pub mod registration;
 pub mod registry_record;
+pub(crate) mod standing;
 pub mod trail;
 
 // The walks.

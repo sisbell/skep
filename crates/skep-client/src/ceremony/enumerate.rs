@@ -219,7 +219,7 @@ pub fn by_reference_cone(board: &Board, person: &mut dyn Person, roots: &[String
 ///
 /// A frontier naming no child of `parent` is no answer the namespace gives:
 /// the walk halts on it rather than count children of another account.
-fn frontier_children(parent: &str, frontier: &str) -> Result<u64, Halt> {
+pub(super) fn frontier_children(parent: &str, frontier: &str) -> Result<u64, Halt> {
     let n = frontier
         .strip_prefix(parent)
         .and_then(|rest| rest.strip_prefix('.'))

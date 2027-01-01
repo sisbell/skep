@@ -28,7 +28,7 @@ fn span(start: &str, width: u64) -> LinkSpan {
 
 /// Returns a link's value with these slots.
 fn link(from: Vec<LinkSpan>, to: Vec<LinkSpan>, ty: Vec<LinkSpan>) -> LinkValue {
-    LinkValue { from, to, ty, at: Some(9), retracted_at: None }
+    LinkValue { from, to, ty, at: Some(9), time: None, retracted_at: None }
 }
 
 /// Returns the stored span `width` wide at `start`, as the entry's composer

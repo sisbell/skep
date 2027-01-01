@@ -119,9 +119,12 @@
 //! commands wrote by the library's reader of signatures; `landing` asks what a landing would
 //! do, as the owner and as others, where it would land and where it waits; `to_git` puts landings into a git repository
 //! and holds each commit to what git lists and to an export; `secure` dials servers of `https`
-//! that cannot be reached safely, and holds each refusal apart from the others; `tidy` reads the crate's own source for the
+//! that cannot be reached safely, and holds each refusal apart from the others; `after_a_theft`
+//! has a stolen key share, ends it at a pseudo-terminal by `skep retire` and by `skep recover`, and
+//! types each line that these give in a folder of its own, held to what the reader reads then; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
+mod after_a_theft;
 mod agreeing;
 mod allow;
 mod bringing;

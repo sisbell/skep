@@ -35,8 +35,17 @@
 //! stolen arm AUTH-5.89's recovery read over the closure and the cone
 //! (every returned genesis shown with its hand and label, unattributable
 //! below the floor; the witness question with its bounds, RES-184; the
-//! seized class; the report per A4 cell, RES-174's rider) and AUTH-5.28's
-//! expected end.
+//! seized class; the report per A4 cell, RES-174's rider), behind it each share
+//! that stands of each account that a retired key opened (CLIENT-3112), and
+//! AUTH-5.28's expected end.
+//!
+//! **The shares come last** (`ceremony::standing`), once the walk has retired its
+//! last key: on the stolen arm, behind the containment, whose walk offers to take
+//! each back while it still holds the paper key (CLIENT-2001), and on the loss arm
+//! where the sheet may be in somebody's hands. A walk of these that stops once it has
+//! retired a key shows them before it ends; the stolen arm does so also where the
+//! key was retired before it began. Nothing that fails behind the last retirement
+//! hides what was done: it is handed back in [`Recovered::stopped`].
 
 use std::path::PathBuf;
 
@@ -53,6 +62,8 @@ use crate::ceremony::handshake::{handshake, Session, Site};
 use crate::ceremony::import::{import_anchor, no_artifact_face, whose_account, ImportContext, ImportOutcome, ImportedAnchor, Whose};
 use crate::ceremony::preview::{declined, preview, Preview, PreviewSite, Previewed, Row};
 use crate::ceremony::reads::{r0, A4Cell, Act, Reads};
+use crate::ceremony::standing::{offer, show, show_as_it_stops, After};
+use crate::derive::hirer_of;
 use crate::derive::records::{credential_records, credential_records_from, Hand, Placed, Records};
 use crate::halt::Halt;
 use crate::person::{Confirmation, Consent, Person, Public, Question};
@@ -128,8 +139,15 @@ pub struct Recovered {
     ///
     /// Among them, on the stolen arm, the containment act and the loss arm's
     /// race rounds, is one that names each key still enrolled at the walk's
-    /// last look, where a hand was enrolling past the last round.
+    /// last look, where a hand was enrolling past the last round, and one that says
+    /// of which accounts not every share that stands could be read.
     pub warnings: Vec<String>,
+    /// What the walk could not do behind its last retirement, where there is such a
+    /// thing: what it says it retired and enrolled stands all the same.
+    ///
+    /// It is the recovery read that failed or was left, or, at an agent's account, a
+    /// share that the person said yes to ending and that was not ended.
+    pub stopped: Option<Halt>,
 }
 
 fn abandoned() -> Halt {
@@ -501,9 +519,11 @@ fn recovery_read(board: &Board, person: &mut dyn Person, reads: &Reads, stolen: 
 /// containment declined, or its mint's and retirements' halts; R4's
 /// targets'; on the stolen arm the first session and R4's rounds; the
 /// enrollment declined or abandoned; on the lost arm the first session; the
-/// deposits' halts, a closed session faced by its trigger; R4's rounds after
-/// R3, the lost arm's and the stolen arm's completion read; and the recovery
-/// read's.
+/// deposits' halts, a closed session faced by its trigger; and R4's rounds
+/// after R3, the lost arm's and the stolen arm's completion read. Where one of
+/// them comes once a key is retired, on the stolen arm and at an agent's
+/// account, the shares that stand are shown first. What the recovery read halts
+/// by ends nothing: it is [`Recovered::stopped`].
 ///
 /// # Panics
 ///
@@ -539,12 +559,21 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
             "the acts that exist: the enroll hop from a device still signed in (`skep keygen --payload` here, `skep enroll` there, `skep bind` here); where none is, nothing on this account — the succession, a fresh board (its residue per mode: draft-only forever in CLAIMED-PERMISSIVE, read-only forever in ENFORCING; everything shared stays shared)",
         ));
     }
-    let (device, resumed) = pick_device(devices, &reads.walk.set)?;
-    if resumed {
+    // Where no one key of the store can be picked to enroll, an agent's account is
+    // contained all the same, which enrolls none; any other is not recovered.
+    let (device, not_picked) = match pick_device(devices, &reads.walk.set) {
+        Ok(picked) => (Some(picked), None),
+        Err(halt) if hirer_of(board, &account).is_ok_and(|hirer| hirer.is_some()) => (None, Some(halt)),
+        Err(halt) => return Err(halt),
+    };
+    if let Some((device, true)) = &device {
         say(person, "AUTH-5.56", format!("resumed: the device key {} is already enrolled at {} — the enrollment stands done, read off `key_set`; the walk continues at the retirement", device.fingerprint, reads.walk.set_account));
     }
     // R1: whose account, then the import.
     let whose = whose_account(person, &account, opts.principal)?;
+    if let Some(halt) = not_picked.filter(|_| whose != Whose::Agent) {
+        return Err(halt);
+    }
     let cx = ImportContext { board, store, account: &account, principal: opts.principal, set_account: &reads.walk.set_account, set: &reads.walk.set, records: &reads.records, own: &own, anchor_path: opts.anchor.as_deref(), whose, cell: &reads.cell };
     let anchor: ImportedAnchor = match import_anchor(person, &cx)? {
         ImportOutcome::Anchor(a) => *a,
@@ -554,7 +583,10 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
     let session = handshake(board, Scope::Full, &anchor.signer, opts.principal, Site::Recover)?;
     say(person, "§4a.3", "the anchor session is open; the seed is held for the records this walk signs with it and dropped at the last of them; a crash before the close leaves this anchor-grade token standing until the daemon restarts (your act at a notebook; the operator's reach at a hosted board)");
     let mut retired: Vec<Fingerprint> = Vec::new();
+    let mut enrolled: Vec<Fingerprint> = Vec::new();
+    let mut enrolling = false;
     let mut warnings = Vec::new();
+    let after = After { board, store, account: &reads.walk.set_account, principal: opts.principal, before: &reads.walk.set, retired: &[], enrolling: false, paper: None, agents: whose == Whose::Agent };
     let result = (|| -> Result<Recovered, Halt> {
         let fs_reads = FirstSessionReads::take(board, &account, &anchor.fingerprint, Some(store))?;
         // R3's class answer first: an agent's ⇒ the containment act.
@@ -564,8 +596,8 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
                 "AUTH-5.64",
                 format!(
                     // I4; AUTH-4.63.
-                    "THE ENROLLMENT IS REFUSED: this is an AGENT's account and enrolling this store's device key ({}) into its set would be a half burn with the wrong key — permanent, with the agent's working key retired and no fresh working pubkey fetched (no fetch channel ships). The ANCHORED ARM's act for this hour, offered from the session this walk holds: RETIRE THE NON-ANCHOR SET AND ENROLL NOTHING — the commit kills that party's sessions and leaves nothing it can open, the account inert-but-alive under papers the compromise never touched; then remediate or provision, then RETURN AND ENROLL over a host you have remediated. This is not the burn: no working pubkey is fetched, the host is not remediated by it, nothing already written is undone.",
-                    device.fingerprint
+                    "THE ENROLLMENT IS REFUSED: this is an AGENT's account and enrolling this store's device key{} into its set would be a half burn with the wrong key — permanent, with the agent's working key retired and no fresh working pubkey fetched (no fetch channel ships). The ANCHORED ARM's act for this hour, offered from the session this walk holds: RETIRE THE NON-ANCHOR SET AND ENROLL NOTHING — the commit kills that party's sessions and leaves nothing it can open, the account inert-but-alive under papers the compromise never touched; then remediate or provision, then RETURN AND ENROLL over a host you have remediated. This is not the burn: no working pubkey is fetched, the host is not remediated by it, nothing already written is undone.",
+                    device.as_ref().map_or_else(String::new, |(device, _)| format!(" ({})", device.fingerprint))
                 ),
             );
             let take = person.yes_no(Public(Question { text: "retire every enrolled non-anchor fingerprint of this account now, enrolling nothing?".into() })).map_err(|_| abandoned())?;
@@ -602,8 +634,15 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
                 say(person, "AUTH-5.64 (residual)", residual.clone());
                 warnings.push(residual);
             }
-            return Ok(Recovered { facts: Facts { account: account.clone(), principal: opts.principal, origin: board.dialed().clone() }, enrolled: Vec::new(), retired: retired.clone(), binding_line: None, containment: true, recovery_read: Vec::new(), warnings: warnings.clone() });
+            // The shares, while the paper key is still held: no other is left to
+            // end one with (CLIENT-2001).
+            let after = After { retired: &retired, enrolling: !standing.is_empty(), paper: Some(anchor.fingerprint), ..after };
+            let shown = show(person, &after);
+            let stopped = offer(person, &after, &shown, &session, &anchor.signer);
+            warnings.extend(shown.warning);
+            return Ok(Recovered { facts: Facts { account: account.clone(), principal: opts.principal, origin: board.dialed().clone() }, enrolled: Vec::new(), retired: retired.clone(), binding_line: None, containment: true, recovery_read: Vec::new(), warnings: warnings.clone(), stopped });
         }
+        let Some((device, resumed)) = device.as_ref().map(|(device, resumed)| (device, *resumed)) else { unreachable!("a walk with no device picked ended above") };
         // The R4 rounds (a closure over the shared state).
         let mut set = reads.walk.set.clone();
         let mut records = reads.records.clone();
@@ -711,23 +750,35 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
                 Err(DepositHalt::SessionClosed(_)) => return Err(closed_arm(board, &reads, &session.fingerprint())),
                 Err(other) => return Err(other.into()),
             }
+            enrolled.push(device.fingerprint);
         }
         // The lost arm keeps R3 → R4; on the stolen arm, completion is the
         // read made after R3's enroll commits. This pass is the last, so what
         // it leaves standing is what the walk leaves: an earlier pass's keys
         // are its first round's.
         let last_targets = if stolen { Vec::new() } else { picked.clone() };
-        warnings.extend(r4(person, &mut set, &mut records, last_targets, &mut retired)?);
-        Ok(Recovered { facts: Facts { account: account.clone(), principal: opts.principal, origin: board.dialed().clone() }, enrolled: vec![device.fingerprint], retired: retired.clone(), binding_line: None, containment: false, recovery_read: Vec::new(), warnings: warnings.clone() })
+        let residual = r4(person, &mut set, &mut records, last_targets, &mut retired)?;
+        enrolling = residual.is_some();
+        warnings.extend(residual);
+        Ok(Recovered { facts: Facts { account: account.clone(), principal: opts.principal, origin: board.dialed().clone() }, enrolled: vec![device.fingerprint], retired: retired.clone(), binding_line: None, containment: false, recovery_read: Vec::new(), warnings: warnings.clone(), stopped: None })
     })();
     // R5: the mirror's close — the session, and the placed copy destroyed.
     let _ = session.close();
     anchor.dispose(person);
     say(person, "AUTH-5.54 step 3", "the anchor session is closed and the imported seed dropped (the Ed25519 half wiped; the ML-DSA half's wipe is open work)");
-    let mut done = result?;
+    let mut done = match result {
+        Ok(done) => done,
+        Err(halt) => {
+            if stolen || whose == Whose::Agent {
+                show_as_it_stops(person, After { retired: &retired, ..after }, &enrolled, stolen);
+            }
+            return Err(halt);
+        }
+    };
     if done.containment {
         return Ok(done);
     }
+    let Some((device, _)) = device else { unreachable!("a walk with no device picked ended above") };
     // R6: the binding, the three facts, the stolen arm's recovery read.
     let line = Binding::Enrollment { origin: board.dialed().clone(), principal: opts.principal, account: account.clone(), fingerprint: device.fingerprint };
     if let Err(w) = store.bind(&line) {
@@ -735,7 +786,16 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
     }
     done.binding_line = Some(line.to_string());
     if stolen {
-        done.recovery_read = recovery_read(board, person, &reads, &done.retired, &own)?;
+        match recovery_read(board, person, &reads, &done.retired, &own) {
+            Ok(read) => done.recovery_read = read,
+            Err(halt) => {
+                say(person, "AUTH-5.89", format!("THE RECOVERY READ STOPPED: {}. Every key that this run retired stays retired, and the new device's key stays enrolled; the read alone is left, and `skep recover --stolen` makes it again", halt.in_a_line()));
+                done.stopped = Some(halt);
+            }
+        }
+        // Once the walk above is over (CLIENT-3112), and also where it was not.
+        let shown = show(person, &After { retired: &done.retired, enrolling, ..after });
+        done.warnings.extend(shown.warning);
     }
     say(person, "AUTH-5.28", "THE EXPECTED END: sign in with the new key — `skep session` — never an anchor import");
     Ok(done)

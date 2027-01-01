@@ -678,6 +678,9 @@ pub struct LinkValue {
     /// The position of the commit that minted the link; `None` where the
     /// board serves `null` — a link a build before the position map minted.
     pub at: Option<u64>,
+    /// The time of that commit, in milliseconds since the Unix epoch; `None`
+    /// where the board serves `null`, having lost it.
+    pub time: Option<u64>,
     /// The position of the link's earliest retraction, across every home
     /// that retracted it; `None` where the board serves `null` — an active
     /// link, or one whose every retraction a build before the position map
@@ -826,7 +829,7 @@ pub fn link_value(v: &Value) -> Option<Option<LinkValue>> {
             .map(|s| Some(LinkSpan { start: s["start"].as_str()?.to_string(), width: s["width"].as_str()?.to_string() }))
             .collect()
     };
-    Some(Some(LinkValue { from: slot(0)?, to: slot(1)?, ty: slot(2)?, at: v["at"].as_u64(), retracted_at: v["retracted_at"].as_u64() }))
+    Some(Some(LinkValue { from: slot(0)?, to: slot(1)?, ty: slot(2)?, at: v["at"].as_u64(), time: v["time"].as_u64(), retracted_at: v["retracted_at"].as_u64() }))
 }
 
 /// The board's price of a publication: a `publish_cost` answer (wire.md

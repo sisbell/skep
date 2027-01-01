@@ -434,7 +434,8 @@ impl Shell {
                 "retired": r.retired.iter().map(|f| f.to_hex()).collect::<Vec<_>>(),
                 "containment": r.containment,
                 "recovery_read": r.recovery_read,
-                "warnings": r.warnings,
+                // What failed behind the last retirement: the walk is done all the same.
+                "warnings": r.warnings.into_iter().chain(r.stopped.map(|halt| halt.in_a_line())).collect::<Vec<_>>(),
             })),
             Err(h) => Err(person.walk_refusal(h, None)),
         }
@@ -477,7 +478,9 @@ impl Shell {
     /// Answers `retire(board, principal, fingerprint)` with `{}`.
     ///
     /// The preview and its typed confirmation are the dev arm's — or refused
-    /// where the run holds none.
+    /// where the run holds none. Each share that still stands goes to the page as
+    /// the walk says it, a statement each; a line that names the store is said in
+    /// the shell's own window.
     ///
     /// # Errors
     ///

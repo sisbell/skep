@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use skep_address::Address;
-use skep_identity::{parse_record_value, BoardTerm, CredentialRecord, Enrollment, FilteredTable, Fingerprint, RecordKind, Until};
+use skep_identity::{parse_record_value, Admission, BoardTerm, CredentialRecord, Enrollment, FilteredTable, Fingerprint, Outcome, RecordKind, Until};
 
 use super::door::{Door, Stop};
 use super::places::Stretch;
@@ -62,12 +62,24 @@ struct Gap {
     why: KeyGap,
 }
 
+/// The first key record of an account that counts: what gave it keys of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FirstKeys {
+    /// The key that signed it; `None` for the record that claimed the board, which none
+    /// did.
+    pub(crate) by: Option<Fingerprint>,
+    /// Its position.
+    pub(crate) at: u64,
+}
+
 /// The keys of an account and of whoever its own rest on.
 #[derive(Debug)]
 pub(super) struct Keys {
     /// The table.
     pub(super) table: FilteredTable,
     gaps: Vec<Gap>,
+    /// The first record of each account that counts.
+    first: HashMap<String, FirstKeys>,
     /// The board's position before the records were read.
     pub(super) head: u64,
 }
@@ -84,21 +96,41 @@ impl Keys {
         }
     }
 
-    /// Returns whether `key`, which counted for `account` at `position`, was retired
-    /// since.
-    pub(super) fn retired(&self, account: &Address, position: u64, key: &Fingerprint) -> Retired {
+    /// Returns the first record that gave `account` keys of its own; `None` where there is
+    /// none, and where one before it was not read.
+    pub(super) fn first(&self, account: &str) -> Option<FirstKeys> {
+        let first = self.first.get(account)?;
+        (!self.gaps.iter().any(|gap| gap.account == account && gap.from <= first.at)).then_some(*first)
+    }
+
+    /// Returns the name under which `key`, which counted for `account` at `position`, was
+    /// enrolled: whatever its enroller typed.
+    pub(super) fn name(&self, account: &Address, position: u64, key: &Fingerprint) -> Option<String> {
+        self.counted(account, position, key)?.1.label.clone()
+    }
+
+    /// Returns the admission of `key` that counted for `account` at `position`, with the
+    /// account that it stands at: this one, or one above it.
+    fn counted(&self, account: &Address, position: u64, key: &Fingerprint) -> Option<(Address, &Admission)> {
         let mut opens = Some(account.clone());
         while let Some(at) = opens {
             if let Some(admission) = self.table.as_of(&at, position).find(|admission| admission.fingerprint == *key) {
-                return match admission.until {
-                    Until::RetiredAt(since) => Retired::Since(since),
-                    _ if self.gaps.iter().any(|gap| gap.account == at.to_string()) => Retired::NotKnown,
-                    _ => Retired::No,
-                };
+                return Some((at, admission));
             }
             opens = parent_account(&at.to_string()).as_deref().and_then(parse_address);
         }
-        Retired::NotKnown
+        None
+    }
+
+    /// Returns whether `key`, which counted for `account` at `position`, was retired
+    /// since.
+    pub(super) fn retired(&self, account: &Address, position: u64, key: &Fingerprint) -> Retired {
+        let Some((at, admission)) = self.counted(account, position, key) else { return Retired::NotKnown };
+        match admission.until {
+            Until::RetiredAt(since) => Retired::Since(since),
+            _ if self.gaps.iter().any(|gap| gap.account == at.to_string()) => Retired::NotKnown,
+            _ => Retired::No,
+        }
     }
 }
 
@@ -271,9 +303,18 @@ fn table(mut records: Vec<Record>, claim: &Claim, term: BoardTerm, head: u64) ->
     records.sort_by_cached_key(|record| (record.at, parse_address(&record.link)));
     let mut table = FilteredTable::new(parse_address(&claim.claimant).map(|claimant| (claim.at, claimant)));
     let mut gaps = Vec::new();
+    let mut first = HashMap::new();
     for record in &records {
         let Some(subject) = parse_address(&record.subject) else { continue };
-        let Some(why) = admit(&mut table, record, &subject, term) else { continue };
+        let why = match admit(&mut table, record, &subject, term) {
+            Ok(outcome) => {
+                if let (Outcome::Admitted { signer }, RecordKind::Enroll, Some(at)) = (outcome, record.kind, record.at) {
+                    first.entry(record.subject.clone()).or_insert(FirstKeys { by: signer, at });
+                }
+                continue;
+            }
+            Err(why) => why,
+        };
         // Above an account that holds a key, nobody enrols one for it (AUTH-2.71), so what
         // such a record holds changes nothing.
         if record.home != doc_1_of(&record.subject) && table.current(&subject).next().is_some() {
@@ -283,27 +324,27 @@ fn table(mut records: Vec<Record>, claim: &Claim, term: BoardTerm, head: u64) ->
         table.missing(&subject, from);
         gaps.push(Gap { account: record.subject.clone(), from, record: record.link.clone(), why });
     }
-    Keys { table, gaps, head }
+    Keys { table, gaps, first, head }
 }
 
-/// Hands `record` to the table, or says why it was not read.
-fn admit(table: &mut FilteredTable, record: &Record, subject: &Address, term: BoardTerm) -> Option<KeyGap> {
-    let Some(at) = record.at else { return Some(if record.bytes.is_some() { KeyGap::NoPosition } else { KeyGap::NotServed }) };
-    let Some(bytes) = &record.bytes else { return Some(KeyGap::NotServed) };
+/// Hands `record` to the table and returns what that made of it, or why it was not read.
+fn admit(table: &mut FilteredTable, record: &Record, subject: &Address, term: BoardTerm) -> Result<Outcome, KeyGap> {
+    let Some(at) = record.at else { return Err(if record.bytes.is_some() { KeyGap::NoPosition } else { KeyGap::NotServed }) };
+    let Some(bytes) = &record.bytes else { return Err(KeyGap::NotServed) };
     let (enrolled, retired, sig, sigless) = match record.kind {
         RecordKind::Enroll => match parse_record_value::<Enrollment>(bytes) {
             Ok(value) => {
                 let sigless = value.sigless_canonical_record();
                 (value.entries, Vec::new(), value.sig, sigless)
             }
-            Err(_) => return Some(KeyGap::Unread),
+            Err(_) => return Err(KeyGap::Unread),
         },
         RecordKind::Retire => match parse_record_value::<Fingerprint>(bytes) {
             Ok(value) => {
                 let sigless = value.sigless_canonical_record();
                 (Vec::new(), value.entries, value.sig, sigless)
             }
-            Err(_) => return Some(KeyGap::Unread),
+            Err(_) => return Err(KeyGap::Unread),
         },
     };
     let ty = match record.kind {
@@ -312,10 +353,9 @@ fn admit(table: &mut FilteredTable, record: &Record, subject: &Address, term: Bo
     };
     let account = crate::address::account_of(&record.home);
     let addresses = (parse_address(&record.link), parse_address(&record.home), account.as_deref().and_then(parse_address), parse_address(ty));
-    let (Some(link), Some(home), Some(home_account), Some(ty)) = addresses else { return Some(KeyGap::Unread) };
+    let (Some(link), Some(home), Some(home_account), Some(ty)) = addresses else { return Err(KeyGap::Unread) };
     let credential = CredentialRecord { kind: record.kind, link: &link, home: &home, home_account: &home_account, subject, ty: &ty, sigless: sigless.as_bytes(), sig: sig.as_deref(), enrolled: &enrolled, retired: &retired, position: Some(at) };
     // What the table refuses adds no key and takes none away; one that it cannot judge for
     // a gap above, it marks itself.
-    table.admit(&credential, Some(term), |tag, key, message, blob| skep_signature::verify(tag, key, message, blob).is_ok());
-    None
+    Ok(table.admit(&credential, Some(term), |tag, key, message, blob| skep_signature::verify(tag, key, message, blob).is_ok()))
 }

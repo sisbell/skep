@@ -52,7 +52,7 @@ use skep_registry::{t_allow_line, t_binding, t_disavowal, t_endpoint, Registrati
 
 use super::door::{Door, Stop};
 use super::places::Stretch;
-use super::keys::{home_of, KeyReader};
+use super::keys::{home_of, FirstKeys, KeyReader};
 use super::landing::{self, Spelled};
 use super::publication::{base_fits, link_read, spans, written_at, Lineage, Rides, Shot};
 use super::word::{Act, AtThisAddress, Before, Begins, Beside, Covers, FirstWentOut, Judged, Landing, LandingUnfit, LinkRead, Met, NotDeterminable, Other, Publication, Signed, WhatWasThere, WhyUnfit, Word, RESTS_ON};
@@ -70,6 +70,8 @@ pub struct Reader<'b> {
     door: Door<'b>,
     keys: KeyReader,
     every: bool,
+    /// Whether it tells the key of a signature and looks for no disavowal.
+    key_alone: bool,
     /// The publications judged in this reading, by their versions.
     acts: RefCell<HashMap<String, Once>>,
     /// Whether a word was given, and whether what they rest on was said.
@@ -102,7 +104,7 @@ enum Came {
 }
 
 /// Many questions asked in one go, for as long as this lives.
-pub(super) struct Go<'r, 'b>(&'r Reader<'b>);
+pub(crate) struct Go<'r, 'b>(&'r Reader<'b>);
 
 impl Drop for Go<'_, '_> {
     fn drop(&mut self) {
@@ -134,6 +136,21 @@ pub(crate) struct Heard {
     pub(crate) act: Option<Act>,
     /// The word.
     pub(crate) word: Rc<Word>,
+}
+
+/// What is told of one link by the link itself and by its own signature.
+#[derive(Debug, Clone)]
+pub(crate) struct Written {
+    /// When it was written, in milliseconds since the Unix epoch, where the board gives it.
+    pub(crate) time: Option<u64>,
+    /// The word of its signature.
+    ///
+    /// # Errors
+    ///
+    /// The request that failed.
+    pub(crate) word: Result<Word, Halt>,
+    /// The name under which the key that signed was enrolled: whatever its enroller typed.
+    pub(crate) name: Option<String>,
 }
 
 /// What a board answered, or the limit that kept it from being told.
@@ -201,7 +218,7 @@ fn shown(row: &Value, at: u64) -> Result<Shown, Met> {
 impl<'b> Reader<'b> {
     /// Returns a reader over `board`, which asks under `token` where there is one.
     pub fn new(board: &'b Board, token: Option<&'b Token>) -> Reader<'b> {
-        Reader { door: Door::new(board, token), keys: KeyReader::default(), every: false, acts: RefCell::default(), given: Cell::new(false), said: Cell::new(false), landings: RefCell::default(), disavowals: RefCell::default(), goes: Cell::new(0) }
+        Reader { door: Door::new(board, token), keys: KeyReader::default(), every: false, key_alone: false, acts: RefCell::default(), given: Cell::new(false), said: Cell::new(false), landings: RefCell::default(), disavowals: RefCell::default(), goes: Cell::new(0) }
     }
 
     /// Returns the board that it reads, and the session that it asks under.
@@ -211,7 +228,7 @@ impl<'b> Reader<'b> {
     }
 
     /// Begins a go: until what it returns is dropped, nothing is asked for twice.
-    pub(super) fn one_go(&self) -> Go<'_, 'b> {
+    pub(crate) fn one_go(&self) -> Go<'_, 'b> {
         if self.goes.replace(self.goes.get() + 1) == 0 {
             self.forget();
             self.door.keeps(true);
@@ -233,6 +250,52 @@ impl<'b> Reader<'b> {
     pub fn with_every_version(mut self) -> Reader<'b> {
         self.every = true;
         self
+    }
+
+    /// Has the reader say by which key an act was signed whether or not the account has
+    /// disavowed it: a signature's key is a fact of its own, and whoever once held a key of
+    /// the account can have left a disavowal there, which would hide it.
+    ///
+    /// Its *signed* is no word to go by on what an account stands behind.
+    pub(crate) fn by_the_key_alone(mut self) -> Reader<'b> {
+        self.key_alone = true;
+        self
+    }
+
+    /// Returns what is told of the link at `address` by the link itself and by its own
+    /// signature.
+    pub(crate) fn written(&self, address: &str) -> Written {
+        let link = self.door.links(&[address.to_string()]).ok().and_then(|mut links| links.pop().flatten());
+        let word = self.word_of(address).map(|judged| judged.word);
+        let name = match (&word, link.as_ref().and_then(|link| link.at)) {
+            (Ok(Word::Signed(signed)), Some(at)) => self.name_of(&signed.account, at, &signed.key),
+            _ => None,
+        };
+        Written { time: link.and_then(|link| link.time), word, name }
+    }
+
+    fn name_of(&self, account: &str, at: u64, key: &skep_identity::Fingerprint) -> Option<String> {
+        let term = self.door.term().ok()?;
+        self.keys.of(&self.door, account, at, term).ok()?.name(&parse_address(account)?, at, key)
+    }
+
+    /// Reads the links at `addresses`, and the one behind each, in lists, so that a go which
+    /// asks about each of them next asks for none by itself. What fails here is asked for
+    /// again there, and is told there.
+    pub(crate) fn reads_ahead(&self, addresses: &[String]) {
+        let behind = addresses.iter().filter_map(|address| home_of(address).map(|(home, number)| format!("{home}.0.2.{}", number + 1)));
+        let _ = self.door.links(&addresses.iter().cloned().chain(behind).collect::<Vec<_>>());
+    }
+
+    /// Returns the first record that gave `account` keys of its own, by the records as they
+    /// stood at `position` or later; `None` where that cannot be told.
+    ///
+    /// # Errors
+    ///
+    /// A request that failed.
+    pub(crate) fn first_keys_of(&self, account: &str, position: u64) -> Result<Told<Option<FirstKeys>>, Halt> {
+        let read = || Ok(self.keys.of(&self.door, account, position, self.door.term()?)?.first(account));
+        self.told(read())
     }
 
     /// Has the reader make one reading of all that it is asked from here on: it asks the
@@ -784,7 +847,7 @@ impl<'b> Reader<'b> {
 
     /// Returns *signed* with what it rests on, once no disavowal was found.
     fn signed(&self, account: &str, at: u64, key: skep_identity::Fingerprint, covers: Covers, beside: Beside) -> Result<Word, Stop> {
-        let disavowals = self.disavowals_of(account)?;
+        let disavowals = if self.key_alone { Vec::new() } else { self.disavowals_of(account)? };
         if !disavowals.is_empty() {
             return Err(Met::Disavowals(disavowals).into());
         }

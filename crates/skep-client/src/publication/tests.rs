@@ -8295,7 +8295,7 @@ fn the_panels_span_readings_judge_by_search_at_the_ispan_count_one_request_carri
 /// bounds).
 #[test]
 fn the_opens_walks_judge_by_search_at_the_ispan_count_one_request_carries() {
-    let value_of = |spans: &[StoredIspan]| LinkValue { from: spans.iter().map(|s| stored_span(s.chain.strip_suffix(".0.1").expect("a content chain"), s.first, s.width)).collect(), to: Vec::new(), ty: Vec::new(), at: None, retracted_at: None };
+    let value_of = |spans: &[StoredIspan]| LinkValue { from: spans.iter().map(|s| stored_span(s.chain.strip_suffix(".0.1").expect("a content chain"), s.first, s.width)).collect(), to: Vec::new(), ty: Vec::new(), at: None, time: None, retracted_at: None };
     let chain = format!("{O}.0.1");
     for n in [4_096u64, 1 << 16] {
         let search = u64::from((n + 2).next_power_of_two().trailing_zeros());

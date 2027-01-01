@@ -110,12 +110,12 @@
 
 use serde_json::{json, Value};
 use skep_address::Address;
-use skep_client::address::{is_held, parse_address};
+use skep_client::address::parse_address;
 use skep_client::board::{Board, Token};
 use skep_client::ceremony::handshake::Session;
 use skep_client::halt::Halt;
 use skep_client::person::{Confirmation, Consent, Person};
-use skep_client::share::{self, agent_space_of, Grant, GrantState, Grantee, Issuer, KeyState, NotKnown, Privashed, Record, Refusal, Revocation, Shared, Unanswered};
+use skep_client::share::{self, agent_space_of, Grant, GrantState, Grantee, Issuer, KeyState, NotKnown, Privashed, Record, Refusal, Revocation, Shared, Unanswered, CUSTODY_NOTE};
 use skep_client::sign::Signer;
 use skep_client::tree::home;
 use skep_client::tree::read::{Reader, Refusal as Unread};
@@ -124,9 +124,6 @@ use super::settled::{Acting, SignedIn};
 use super::{closed, data_verbatim, has_terminal, refused_under, talk, Stop};
 use crate::args::{CommandLine, Usage, GIVEN_WITH_IT};
 use crate::terminal::Terminal;
-
-/// The custody note every surface showing a grant states (PUB-5.4).
-const CUSTODY_NOTE: &str = "a grant to an agent is a grant to whoever controls it, and its operator: an agent keeps no secret of its own";
 
 /// What whoever runs a command that waits for a yes does first, where somebody asked them
 /// to run it: an agent can give the digest by itself, and nobody would have seen what the
@@ -714,7 +711,7 @@ fn list(run: &Run<'_>) -> Result<(), Stop> {
         privashed.as_ref().ok().map(|privashed| format!("{} prefix{} privashed on this board", privashed.len(), if privashed.len() == 1 { "" } else { "es" })),
     ];
     talk(counted.into_iter().flatten().collect::<Vec<_>>().join("; "));
-    for (grant, _) in issued.iter().flatten().filter(|(grant, state)| *state == GrantState::Live && names_a_long_one(grant)) {
+    for (grant, _) in issued.iter().flatten().filter(|(grant, state)| *state == GrantState::Live && grant.names_a_long_one()) {
         talk(format!("the grant {} names an address with a number too long for any account or document to have, so nothing is there. The grant stands all the same. To take it back: `{}`", grant.at, run.takes_back(&grant.at)));
     }
     talk(CUSTODY_NOTE);
@@ -739,12 +736,6 @@ fn list(run: &Run<'_>) -> Result<(), Stop> {
         talk(format!("the list of {what} could not be read, and is not in the answer. That is not to say that it is empty: {}", halt.in_a_line()));
     }
     not_read.into_iter().next().map_or(Ok(()), |(_, _, halt)| Err(Stop::Halt(halt)))
-}
-
-/// Returns whether a grant names an address longer than this client holds, at which
-/// nothing stands.
-fn names_a_long_one(grant: &Grant) -> bool {
-    !is_held(&grant.prefix) || grant.grantee.account().is_some_and(|reader| !is_held(reader))
 }
 
 /// Returns what a share reaches, as the talk names it.
@@ -1030,7 +1021,7 @@ fn issued_json(run: &Run<'_>, g: &Grant, state: &GrantState) -> Value {
     };
     v["state"] = Value::from(name);
     v["revoked_by"] = by.map_or(Value::Null, Value::from);
-    if *state == GrantState::Live && names_a_long_one(g) {
+    if *state == GrantState::Live && g.names_a_long_one() {
         v["take_back"] = json!(run.takes_back(&g.at));
     }
     v

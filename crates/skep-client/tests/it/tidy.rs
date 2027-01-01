@@ -71,7 +71,7 @@ const WALKS: &[&str] = &["accept", "claim", "console", "enroll", "handoff", "hir
 
 /// The compositions every walk runs over.
 const COMPOSITIONS: &[&str] =
-    &["allow_line", "backup", "deposit", "enumerate", "first_session", "handshake", "import", "payload", "policy", "preview", "reads", "registration", "registry_record", "trail"];
+    &["allow_line", "backup", "deposit", "enumerate", "first_session", "handshake", "import", "payload", "policy", "preview", "reads", "registration", "registry_record", "standing", "trail"];
 
 #[test]
 fn a_walk_names_no_other_walk_and_a_composition_names_none() {

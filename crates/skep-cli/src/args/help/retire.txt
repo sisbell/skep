@@ -10,12 +10,14 @@ Options:
 What to know:
   It says first what the key opens and what ends with it, and has you type an
   answer. A retired key opens nothing ever again, and that is on the public
-  record for good. What it signed stays.
+  record for good. What it signed stays, and so does each share that it wrote:
+  last of all it shows every share that still stands, with its day, the key that
+  signed it and the line that ends it. What a reader has fetched they keep.
   It takes this device's own key from the store, and no --key.
 
 The same line again:
   A key that is retired already is not found among the account's keys any more:
-  nothing is written, and it ends 3.
+  nothing is written, it shows the shares again, and it ends 3.
 
 How it ends:
 @ends

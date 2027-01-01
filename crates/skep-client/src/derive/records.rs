@@ -619,7 +619,7 @@ pub(crate) fn sole_subject(link: &str, entry: &Value, ty: &str) -> Result<Option
         return Ok(None);
     }
     let (Some(to), Some(typed)) = (slot_spans(entry, 1), slot_spans(entry, 2)) else { return Err(unread_link(link, entry)) };
-    let value = LinkValue { from: Vec::new(), to, ty: typed, at: None, retracted_at: None };
+    let value = LinkValue { from: Vec::new(), to, ty: typed, at: None, time: None, retracted_at: None };
     Ok(value.to.first().map(|span| span.start.clone()).filter(|subject| value.typed_exactly(ty) && value.to_exactly(subject)))
 }
 

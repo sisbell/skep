@@ -49,6 +49,9 @@
 //! module — a file sent and fetched back, a line cut under it, a limit that
 //! refuses it as it is written, a board that takes no uploads, and the upload's
 //! whole vector set by the module's own acts — over a claimed permissive board;
+//! `standing` has a thief share by a stolen key alone and holds what each walk that ends
+//! the key shows of it against the board's answer, each request of it refused, cut off and
+//! damaged in turn, and at an agent's account what the person's yes ends;
 //! `heavy_links` runs each walk that reads an account's credential records, and
 //! the two that read a supersession trail, beside links another account wrote
 //! too heavy for any answer; `leak_gate` drives the check for secrets — a
@@ -84,6 +87,7 @@ mod retire;
 mod rotate;
 mod search;
 mod share;
+mod standing;
 mod tidy;
 mod tree;
 mod verifier;

@@ -244,9 +244,10 @@ impl MomentKind {
 /// offer to destroy it (the offer, a question, names none), and the file
 /// destroyed; §4.1 S3's read-back of an anchor file; AUTH-5.54 step 3's
 /// placed copy and kept artifact; §3a's key file written into the store;
-/// and §9 item 36's key file a retirement leaves in place. A statement is
+/// §9 item 36's key file a retirement leaves in place; and the line that ends a
+/// share, where it names the store or a key file (CLIENT-1102). A statement is
 /// classed by its rule, the one handle a `Public<Statement>` carries.
-const NATIVE_RULES: [&str; 6] = ["AUTH-5.40", "AUTH-5.41", "§4.1 S3", "AUTH-5.54 step 3", "§3a", "§9 item 36"];
+const NATIVE_RULES: [&str; 7] = ["AUTH-5.40", "AUTH-5.41", "§4.1 S3", "AUTH-5.54 step 3", "§3a", "§9 item 36", "PUB-3028 (line)"];
 
 /// Returns the refusal for an `answer` or a `cancel` no moment waits for.
 fn no_such_moment(id: &str) -> Refusal {

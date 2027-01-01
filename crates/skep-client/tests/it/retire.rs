@@ -80,7 +80,7 @@ fn retire_another_devices_key_then_the_sessions_own_without_a_close() {
     let (rb, log) = recording_board(plain.dialed().clone());
     let mut person = Scripted::new(vec![Script::Confirm(true)]);
     let done = retire(&rb, &store, &mut person, &opts(&fp.to_hex()[..8])).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
-    assert_eq!(done.end, RetireEnd::EndedByCommit { another_held: false });
+    assert_eq!(done.end, RetireEnd::EndedByCommit { another_held: Some(false) });
     let t = person.transcript.join("\n");
     assert!(person.said("THE LAST DEVICE KEY") && person.said("skep recover"), "{t}");
     assert!(person.said("this session's own key was retired") && person.said("skep keygen`, then `skep recover`"), "{t}");
@@ -110,7 +110,7 @@ fn the_own_key_fork_names_session_where_another_key_is_held_and_an_anchorless_ac
     full.close().unwrap();
     let mut person = Scripted::new(vec![Script::Confirm(true)]);
     let done = retire(&board, &store, &mut person, &opts(&fp.to_hex()[..8])).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
-    assert_eq!(done.end, RetireEnd::EndedByCommit { another_held: true });
+    assert_eq!(done.end, RetireEnd::EndedByCommit { another_held: Some(true) });
     assert!(person.said("the next act is a sign-in with the key you still hold: `skep session`"), "{}", person.transcript.join("\n"));
     assert!(!person.said("THE LAST DEVICE KEY"), "another device key stands");
 

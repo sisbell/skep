@@ -22,10 +22,15 @@ What to know:
   It reads one paper key, lets this device's key in and retires the lost one,
   each after you have typed the answer to what it says first. A retired key
   opens nothing ever again, and all of this is on the public record for good.
+  A share that a stolen key wrote outlives the key. So where the key may have
+  been in somebody's hands, and at an agent's account, it shows last each share
+  that still stands, with its day, the key that signed it and the line that ends
+  it. At an agent's account it asks which of them to end, and ends those.
+  What a reader has fetched by then they keep.
   --principal is the account's number, which stands on the paper.
 
 The same line again:
-  It reads what stands, and goes on from there.
+  It reads what stands, and goes on from there. It shows the shares again.
 
 How it ends:
 @ends

@@ -504,3 +504,47 @@ fn another_hands_retirement_is_answered_own_unknown_where_the_store_cannot_be_li
     second_answerer.join().unwrap();
     sd.shutdown();
 }
+
+/// Checks that a retirement hands the page each share that still stands, and never where
+/// the keys do (CLIENT-3113, CLIENT-1102).
+///
+/// A second device's key shares the account with the account of its agents, and the first
+/// device retires it. The page's statements name the share, its reader and the key that
+/// signed it, and `retire` still answers `{}`; the line that ends the share names the store,
+/// so it is said in the shell's own window alone (the mutant that drops its rule from
+/// `NATIVE_RULES`, or that says the line beside the share, hands the page the store's folder).
+#[test]
+fn a_retirement_hands_the_page_each_share_and_never_the_stores_place() {
+    let dir = TempDir::new().unwrap();
+    let sd = spawn(&dir.path().join("board"), true);
+    let origin = format!("http://127.0.0.1:{}", sd.port());
+    let store = dir.path().join("store");
+    claim_board(&origin, &store);
+    let (shell, said) = open_shell(&origin, &store, SessionMode::Signed { principal: 1 });
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let answerer = answer_moments(shell.subscribe(), Arc::clone(&shell.pending), Arc::clone(&seen));
+    let board = shell.board_references().remove(0);
+    let phone = shell.call("keygen", &json!({"label": "phone"})).unwrap();
+    shell.call("enroll", &json!({"board": board, "payload": phone["payload"]})).unwrap_or_else(|r| panic!("{r}"));
+    let wire = Board::new(Origin::parse(&origin).unwrap(), skep_client::PlainHttp::new());
+    let keys = skep_client::store::FileStore::open(&store);
+    let theirs = keys.device_keys().unwrap().into_iter().find(|key| key.fingerprint.to_hex() == phone["fingerprint"]).unwrap();
+    let signer = skep_client::store::KeyStore::signer(&keys, &skep_client::store::KeySelector::Path(&theirs.path)).unwrap();
+    let session = skep_client::ceremony::handshake::handshake(&wire, skep_client::board::Scope::Content, &*signer, 1, skep_client::ceremony::handshake::Site::Session).unwrap();
+    let address = |text: &str| skep_client::address::parse_address(text).unwrap();
+    let grant = skep_client::share::share(&wire, &skep_client::share::Issuer { token: session.token(), account: "1.0.1", signer: &*signer }, &address("1.0.1"), &address("1.0.1.1")).unwrap();
+    session.close().unwrap();
+    let retired = shell.call("retire", &json!({"board": board, "fingerprint": phone["fingerprint"]})).unwrap_or_else(|r| panic!("{r}\n{}", said.lock().unwrap().join("\n")));
+    assert_eq!(retired, json!({}));
+    shell.shutdown();
+    drop(shell);
+    answerer.join().unwrap();
+    let page: Vec<String> = seen.lock().unwrap().iter().map(|event| event.data.to_string()).collect();
+    let shown = page.iter().find(|event| event.contains(&format!(": {}", grant.at))).unwrap_or_else(|| panic!("the page is given the share: {page:?}"));
+    assert!(shown.contains("to: 1.0.1.1") && shown.contains(phone["fingerprint"].as_str().unwrap()) && shown.contains("RETIRED BY THIS RUN") && shown.contains("in its own window"), "{shown}");
+    let place = store.to_str().unwrap();
+    assert!(!page.iter().any(|event| event.contains(place)), "the store's folder crossed: {page:?}");
+    let line = format!("skep share --revoke {} --board {origin} --dir {place}", grant.at);
+    assert!(said.lock().unwrap().iter().any(|spoken| spoken.contains(&line)), "the line is said in the shell's own window: {:?}", said.lock().unwrap());
+    sd.shutdown();
+}

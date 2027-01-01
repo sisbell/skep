@@ -94,7 +94,9 @@
 //! state halts, with no part given, and a share writes nothing after it. A
 //! revoke is the exception. It needs the one grant that it is to take back, and
 //! asks for that one alone ([`grant_at`]), so no other page stops it. A board
-//! that does not know the read is faced as just that.
+//! that does not know the read is faced as just that. The one list that gives what it has
+//! and says what it lacks is the one behind the retirement of a key that may have been
+//! stolen ([`standing`]; PUB-3028): there a share that is shown is worth more than none.
 //!
 //! **No record shuts a list** (PUB-2965). Any account may write an address with
 //! a number longer than this client takes of one
@@ -123,6 +125,9 @@ pub use crate::board::frames::{T_GRANT, T_REPLACES};
 
 #[cfg(test)]
 mod tests;
+
+/// The custody note that every surface showing a grant states (PUB-1246).
+pub const CUSTODY_NOTE: &str = "a grant to an agent is a grant to whoever controls it, and its operator: an agent keeps no secret of its own";
 
 /// Who a grant opens its prefix to (PUB-5.4, PUB-5.7).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,6 +198,12 @@ impl Grant {
     pub fn is_over(&self, address: &str) -> bool {
         let prefix = self.prefix.to_string();
         address == prefix || address.strip_prefix(&prefix).is_some_and(|rest| rest.starts_with('.'))
+    }
+
+    /// Returns whether it names an address longer than this client holds, at which nothing
+    /// stands.
+    pub fn names_a_long_one(&self) -> bool {
+        !is_held(&self.prefix) || self.grantee.account().is_some_and(|reader| !is_held(reader))
     }
 }
 
@@ -740,6 +751,41 @@ fn just_before(at: &Address) -> Option<Address> {
 /// fault, faced, where `account` is no address.
 pub fn issued(board: &Board, token: Option<&Token>, account: &str) -> Result<Vec<(Grant, GrantState)>, Halt> {
     Ok(ledger(board, token, account)?.grants)
+}
+
+/// Why the list of what stands at an account ends before its end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Short {
+    /// The board does not know the read, for this account or for any.
+    TooOld,
+    /// This page was not read.
+    Page(Halt),
+}
+
+/// Returns each grant of `account` that stands, in address order, as far as the board
+/// answers it, and why it ends there where it ends early.
+///
+/// It is for whoever has just retired a key that wrote some of them, and for nobody else
+/// (PUB-2964): every other list gives no part. No session is asked for (PUB-3050).
+pub(crate) fn standing(board: &Board, account: &str) -> (Vec<Grant>, Option<Short>) {
+    let issuer = match address_of(account) {
+        Ok(issuer) => issuer,
+        Err(halt) => return (Vec::new(), Some(Short::Page(halt))),
+    };
+    let (mut grants, mut past) = (Vec::new(), None);
+    loop {
+        match page_of(board, None, &issuer, past.as_ref(), PAGE) {
+            Ok(page) => {
+                grants.extend(page.grants.into_iter().filter(|(_, state)| *state == GrantState::Live).map(|(grant, _)| grant));
+                past = page.next;
+            }
+            Err(halt) if halt == does_not_know(account) => return (grants, Some(Short::TooOld)),
+            Err(halt) => return (grants, Some(Short::Page(halt))),
+        }
+        if past.is_none() {
+            return (grants, None);
+        }
+    }
 }
 
 /// Returns what is shared with `account`.

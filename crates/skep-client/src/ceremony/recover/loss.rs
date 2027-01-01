@@ -13,10 +13,12 @@
 //! the lost anchor retired — on the race arm every key enrolled since L0
 //! too, for eight rounds at most, each key that still stands past them named
 //! and carried by one warning off the last look — and the end face, which
-//! says what that look found. The surviving anchor is disposed of with the
-//! person ahead of every halt the arm takes after its import, so a placed
-//! copy's removal is never left to the drop, which can say nothing. The
-//! device arm's helpers it shares are its parent's.
+//! says what that look found. Where the sheet may be in somebody's hands, the
+//! shares that stand are shown before that face, and where the walk stops once
+//! it has retired a key that could have written one (PUB-3028). The surviving
+//! anchor is disposed of with the person ahead of every halt the arm takes
+//! after its import, so a placed copy's removal is never left to the drop,
+//! which can say nothing. The device arm's helpers it shares are its parent's.
 
 use skep_identity::{Enrollment, Fingerprint, PublicKey};
 use skep_util::file;
@@ -31,12 +33,13 @@ use crate::ceremony::import::{import_anchor, no_artifact_face, whose_account, Im
 use crate::ceremony::preview::PreviewSite;
 use crate::ceremony::reads::{r0, Act};
 use crate::ceremony::say;
+use crate::ceremony::standing::{says_where_it_is_shown, show, show_as_it_stops, After};
 use crate::ceremony::trail::Trail;
 use crate::derive::records::{credential_records, credential_records_from, Hand, Placed};
 use crate::halt::Halt;
 use crate::person::{LabelBox, Person, Public, Question};
 use crate::sheet::{read_key_file, render_inert, Facts, KeyFile, Label};
-use crate::store::{FileStore};
+use crate::store::FileStore;
 
 /// Runs the loss arm, L0–L7 (`client.md` §4a.6).
 ///
@@ -59,7 +62,9 @@ use crate::store::{FileStore};
 /// and the deposit's halts; a reconciled enrollment whose link is not found;
 /// the re-import's and the probe's, and the failure arm's retirements;
 /// three fresh pairs in a row failing; the lost anchor's enroll link not
-/// found; the trail's; and the retirements'.
+/// found; the trail's; and the retirements'. On the race arm, one that comes once
+/// a key was retired, other than a fresh one that did not read back, is answered
+/// behind the shares that stand.
 ///
 /// # Panics
 ///
@@ -80,6 +85,12 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
         return Err(Halt::face(format!("no anchor is enrolled at {}", reads.walk.set_account), "no paper exists to lose or to survive", "the loss arm does not run here"));
     }
     say(person, "AUTH-5.47", "LOSS IS NOT RETIREMENT: until this arm runs the lost paper OUTRANKS EVERY DEVICE SESSION PERMANENTLY, and one paper stands between this account and the both-lost state — this is the only recovery from a single anchor's loss this design has");
+    // A run that stopped behind a retirement may have shown no share: no answer below
+    // names a paper key that is retired, so this walk does not come to them by itself.
+    let after = After { board, store, account: &reads.walk.set_account, principal: opts.principal, before: &reads.walk.set, retired: &[], enrolling: false, paper: None, agents: false };
+    if let Some(key) = reads.walk.set.retired.iter().find(|key| key.anchor) {
+        says_where_it_is_shown(person, &after, &key.fingerprint);
+    }
     // Every enrolled anchor, with the record that enrolled it.
     let shown: Vec<String> = anchors
         .iter()
@@ -214,6 +225,9 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
     let mut retired: Vec<Fingerprint> = Vec::new();
     let mut enrolled_pair: Vec<Fingerprint> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    // The fresh keys that did not read back: nobody ever held one.
+    let mut dead: Vec<Fingerprint> = Vec::new();
+    let mut enrolling = false;
     let result = (|| -> Result<(String, Vec<AnchorArtifact>, Vec<String>), Halt> {
         let fs_reads = FirstSessionReads::take(board, &account, &surviving.fingerprint, Some(store))?;
         let mut new_link: Option<String> = None;
@@ -265,6 +279,7 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
                 for a in &backup.anchors {
                     retire_one(board, person, &session, &surviving.signer, &reads, &set, &records, &a.fingerprint, &held, PreviewSite::LossArm)?;
                     retired.push(a.fingerprint);
+                    dead.push(a.fingerprint);
                 }
                 // The dead pair's files destroyed, each removal read and
                 // said: a file the volume keeps is a findable paper of a
@@ -350,6 +365,7 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
                 );
                 say(person, "AUTH-5.64 (residual)", residual.clone());
                 warnings.push(residual);
+                enrolling = true;
             }
         }
         // The anchors the last look found beside the surviving paper and the
@@ -360,7 +376,21 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
     // L7: the close; the end face.
     let _ = session.close();
     surviving.dispose(person);
-    let (trail, artifacts, beside) = result?;
+    let could_write: Vec<Fingerprint> = retired.iter().filter(|key| !dead.contains(key)).copied().collect();
+    let (trail, artifacts, beside) = match result {
+        Ok(done) => done,
+        Err(halt) => {
+            if race && !could_write.is_empty() {
+                let fresh: Vec<Fingerprint> = enrolled_pair.iter().filter(|key| !dead.contains(key)).copied().collect();
+                show_as_it_stops(person, After { retired: &could_write, ..after }, &fresh, false);
+            }
+            return Err(halt);
+        }
+    };
+    if race {
+        let shown = show(person, &After { retired: &could_write, enrolling, ..after });
+        warnings.extend(shown.warning);
+    }
     let noun = if opts.paper { "sheets" } else { "anchor files" };
     let pair = artifacts.iter().map(|a| format!("{} ({})", a.fingerprint, a.label)).collect::<Vec<_>>().join(", ");
     let anchors = if beside.is_empty() {
@@ -376,5 +406,5 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
             "THE END: {anchors} — the trail at {trail}. Keep the fresh {noun} apart from each other (statement (b)) and the OLD sheet apart from both, as senior as they are and still outranking every device session, or destroy it — never discard it where it can be found. The LOST sheet, retired, opens nothing, ever, if it turns up: destroy it so it is not filed beside the sheets that replaced it. NO COMMAND IN THIS VERSION RETIRES THE SURVIVING OLD PAPER — that is the anchor REPLACEMENT run under its own session, LATER. No `closed` arrives and nothing waits for one."
         ),
     );
-    Ok(Recovered { facts, enrolled: artifacts.iter().map(|a| a.fingerprint).collect(), retired, binding_line: None, containment: false, recovery_read: Vec::new(), warnings })
+    Ok(Recovered { facts, enrolled: artifacts.iter().map(|a| a.fingerprint).collect(), retired, binding_line: None, containment: false, recovery_read: Vec::new(), warnings, stopped: None })
 }

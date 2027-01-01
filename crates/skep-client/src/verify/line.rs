@@ -740,7 +740,7 @@ impl Project<'_, '_> {
     /// Holds the name that the link at `address` gives to the words that first went out.
     fn name_signed(&mut self, address: &str, state: &State) -> Result<(), Lacks> {
         let read = self.link_signed(address)?;
-        let value = LinkValue { from: read.from, to: read.to, ty: read.ty, at: None, retracted_at: None };
+        let value = LinkValue { from: read.from, to: read.to, ty: read.ty, at: None, time: None, retracted_at: None };
         let (words, target) = match Link::of(&value) {
             Some(Link::Path { words, .. }) => (words, Vec::new()),
             Some(Link::Symlink { words, target }) => (words, target),

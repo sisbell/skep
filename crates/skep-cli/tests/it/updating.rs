@@ -10,12 +10,14 @@
 //! each of its writes, a lost answer and a board that has halted among it; and AN EDIT BY A
 //! SECOND PROGRAM at each of them, which is never lost unsaid.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use skep_client::board::frames;
+use skep_client::change::mend::{settle, How};
 use skep_client::change::{read, Kept};
 use skep_client::tree::names::{Entry, File};
 use skep_client::tree::read::Reader;
@@ -24,6 +26,7 @@ use crate::change::{asked, begun, head, later_state, lines_of, new, publishes};
 use crate::common::{s, Passing, Run};
 use crate::handing_in::{as_a_guest, second_program};
 use crate::import::{document_of, op_of, typed, Stand};
+use crate::mending::inserted;
 use crate::merge::{addr, Rig, Staged};
 use crate::sealing::{Made, A, B};
 
@@ -713,6 +716,107 @@ fn stopped_at(met: Met, meeting: bool) {
         let restored = made.types(&line(&again, "skep restore"));
         assert_eq!((restored.code, made.as_it_is(&change)), (0, was), "{what}: {restored:?}");
     });
+}
+
+/// A move makes its new drafts ahead of the write that moves the change. At each ending
+/// that leaves the change where it was, or that does not know, each draft that stands is
+/// named by its address, once, and nowhere is it said that nothing was written; and where
+/// nothing was, that is said.
+#[test]
+fn the_drafts_of_a_move_that_was_not_made_are_named() {
+    let all = [
+        ("refused at once", 1, 0, "the board refused a write (not_owner"),
+        ("refused", 3, 1, "the board refused a write (not_owner"),
+        ("not filled", 3, 1, "no answer came to a write ahead of the one that moves the change"),
+        ("moving", 3, 2, "as often as it was tried"),
+        ("closed", 3, 2, "the board ended the session meanwhile"),
+        ("lost", 3, 2, "is not known: no answer says it"),
+        ("busy", 3, 2, "the change was not moved: the board is busy"),
+        ("not whole", 3, 2, "a change is moved only while it is whole"),
+        ("stopped by", 3, 2, "since this build cannot move all of it"),
+    ];
+    side_by_side(all.into_iter().flat_map(|one| [(one, false), (one, true)]).collect(), |((what, code, drafts, words), as_json)| {
+        let (made, state) = behind(false);
+        let (change, file) = (made.change.clone(), made.current("a.txt").document);
+        let (was, (board, token)) = (made.as_it_is(&change), made.stand.past_the_door());
+        let (theirs, older) = (change.clone(), was.iter().find(|one| one.0 == file).expect("a.txt").1.clone());
+        let (mut filled, mut entered) = (0, 0);
+        made.stand.under(move |line, body| {
+            let op = op_of(body);
+            let rejected = |code: &str| Passing::Answered(200, json!({"resp": "rejected", "op": op, "code": code, "disposition": "permanent"}).to_string());
+            filled += usize::from(op == "set_arrangement");
+            entered += usize::from(op == "edit");
+            match (what, op.as_str()) {
+                ("refused at once", "stage") | ("refused", "set_arrangement") => rejected("not_owner"),
+                ("not filled", "set_arrangement") => Passing::Lost,
+                ("closed", "edit") => Passing::SessionEnded,
+                ("lost", "edit") => Passing::Lost,
+                // The look at the older drafts behind the last of the new ones.
+                ("busy", op) if filled == 2 && op != "set_arrangement" && line.starts_with("POST /op ") => Passing::Answered(503, r#"{"error":"busy"}"#.to_string()),
+                ("moving", "edit") => rejected("arrangement_moved"),
+                ("not whole" | "stopped by", "edit") => {
+                    if entered == 1 {
+                        let at = inserted(&board, &token, &older, if what == "not whole" { "nought\n" } else { "\0\n" });
+                        if what == "stopped by" {
+                            settle(&board, &token, &Reader::new(&board, Some(&token)), &theirs, &file, at, How::Keep).expect("kept");
+                        }
+                    }
+                    rejected("arrangement_moved")
+                }
+                _ => Passing::On,
+            }
+        });
+        let run = made.on(&change, &["change", "update", "--json"][..if as_json { 3 } else { 2 }]);
+        made.stand.under(|_, _| Passing::On);
+        let what = format!("{what}, {as_json}: {run:?}");
+        assert!(run.code == code && run.err.contains(words), "{what}");
+        assert_ne!(made.change_as_kept(&change).document().state, state, "{what}");
+        let told = if as_json { document_of(&run)["said"].as_array().expect("said").iter().map(|line| format!("{}\n", line.as_str().unwrap())).collect() } else { run.err.clone() };
+        for said in [&run.err, &told] {
+            let named: Vec<&str> = said.split("standing: a private draft, ").skip(1).map(|rest| rest.split(',').next().unwrap()).collect();
+            assert_eq!((named.len(), named.iter().collect::<BTreeSet<_>>().len()), (drafts, drafts), "{what}");
+            assert_eq!(said.contains("othing was written"), drafts == 0, "{what}");
+            for draft in named {
+                assert!(was.iter().all(|one| one.1 != draft), "{what}: {draft} is the change's own");
+                let flags = ["--board", &made.stand.at, "--dir", s(&made.stand.store)];
+                assert_eq!(crate::common::skep(&[&["read-lines", draft][..], &flags].concat(), &[], None).code, 0, "{what}: {draft}");
+            }
+        }
+    });
+}
+
+/// A run names as many of its writes as [`Sent::lines`](skep_client::sent::Sent::lines) has
+/// room for, and a move makes two for each file. Of a change of more files each new draft
+/// is named all the same.
+#[test]
+fn each_draft_of_a_large_move_that_was_not_made_is_named() {
+    let text = |n: usize| format!("one {n}\ntwo red\nthree\nfour\nfive\n");
+    let (stand, paths) = (Stand::new(), (0..14).map(|n| format!("f{n:02}.txt")).collect::<Vec<_>>());
+    let texts: Vec<String> = (0..14).map(text).collect();
+    let files: Vec<(&str, &[u8])> = paths.iter().zip(&texts).map(|(path, text)| (path.as_str(), text.as_bytes())).collect();
+    let folder = stand.folder("project", &files);
+    let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
+    let change = begun(&new(&stand, &["--hidden", "-m", "x", "--tree", &project]));
+    let made = Made { stand, folder, project, change };
+    for (path, text) in paths.iter().zip(&texts) {
+        made.edit(path, "red", "blue");
+        made.lands(path, text, &[Lines(1, 4), New("FIVE\n")]);
+    }
+    let staged = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&staged);
+    made.stand.under(move |_, body| match op_of(body).as_str() {
+        "edit" => Passing::Answered(200, json!({"resp": "rejected", "op": "edit", "code": "arrangement_moved", "disposition": "permanent"}).to_string()),
+        op => {
+            count.fetch_add(usize::from(op == "stage"), Ordering::SeqCst);
+            Passing::On
+        }
+    });
+    let run = made.update(&made.change);
+    made.stand.under(|_, _| Passing::On);
+    let singly = run.err.split("standing: a private draft, ").skip(1).map(|rest| rest.split(',').next().unwrap());
+    let rest = run.err.lines().find_map(|line| line.trim().strip_prefix("private drafts among those that are counted: ")).unwrap_or_else(|| panic!("{run:?}"));
+    let named: Vec<&str> = singly.chain(rest.split(", ")).collect();
+    assert_eq!((run.code, named.len(), named.iter().collect::<BTreeSet<_>>().len()), (3, staged.load(Ordering::SeqCst), 14), "{run:?}");
 }
 
 /// Runs `one` for each of `all`, a few at one time.

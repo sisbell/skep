@@ -71,11 +71,14 @@ pub(super) struct Unread {
     /// Of a command whose outcome is one of six words: the line itself, where one was read
     /// whole ([`Unread::in_six_words`]).
     six_words: Option<Option<String>>,
+    /// Of a request that got no answer: why, by itself. What the line did not do, and what
+    /// it wrote, is said of the line's own ending, and of no answer that goes on.
+    cause: Option<String>,
 }
 
 impl From<Stop> for Unread {
     fn from(stop: Stop) -> Unread {
-        Unread { stop: Box::new(stop), facts: json!({}), before: Vec::new(), printed: false, six_words: None }
+        Unread { stop: Box::new(stop), facts: json!({}), before: Vec::new(), printed: false, six_words: None, cause: None }
     }
 }
 
@@ -128,7 +131,7 @@ impl Unread {
     pub(super) fn with_what_stands(mut self) -> Unread {
         if let Stop::Ended { said, code: 3 } | Stop::NotKnown(said) = &mut *self.stop {
             for line in sent().lines() {
-                if !said.contains(&line) {
+                if !said.lines().any(|one| one.trim() == line) {
                     said.push_str(&format!("\n  {line}"));
                 }
             }
@@ -177,8 +180,12 @@ impl Unread {
         *self.stop
     }
 
-    /// Returns why, in one line.
+    /// Returns why, in one line: of a request that got no answer the cause alone, since the
+    /// answer that it is put into goes on, and its act can stand.
     pub(super) fn in_a_line(&self) -> String {
+        if let Some(cause) = &self.cause {
+            return cause.clone();
+        }
         let told = match &*self.stop {
             Stop::Usage(usage) => usage.to_string(),
             Stop::Halt(halt) => halt.to_string(),
@@ -207,7 +214,7 @@ pub(super) fn joined(one: Value, other: Value) -> Value {
 /// Once the run has written, or may have, `outcome` is `stopped` or `unknown`, as its
 /// exit is 3 ([`end_of`]), and a finer word that the command has of it is the `ending`.
 pub(super) fn ended(c: &CommandLine, came: Result<(), Unread>) -> Result<(), Stop> {
-    let Err(Unread { stop, facts, before, printed, six_words }) = came else { return Ok(()) };
+    let Err(Unread { stop, facts, before, printed, six_words, .. }) = came else { return Ok(()) };
     if c.switch("--json") && !printed {
         let word = match &*stop {
             Stop::Usage(_) => "usage",
@@ -587,7 +594,8 @@ impl Reading {
             Refusal::Halt(halt) => self.no_answer(halt),
             Refusal::SessionEnded => {
                 let again = if sent().is_nothing() { "Nothing was changed: the same line can be typed again." } else { "The same line can be typed again." };
-                Unread::refused(format!("{undone}: the board ended the session meanwhile. {again}")).also(&sent().lines())
+                let ended = "the board ended the session meanwhile";
+                Unread { cause: Some(ended.to_string()), ..Unread::refused(format!("{undone}: {ended}. {again}")).also(&sent().lines()) }
             }
             Refusal::Withheld { address } => Unread::by_the_board(match &self.guest {
                 Some(why) => format!("the board does not let a guest read {address}, and says nothing of what is in it. It was asked as a guest: {why}. An account that may read it is named by its key, with `--dir` or `--key`."),
@@ -617,7 +625,8 @@ const NO_KEY: &str = "neither the line nor the key store names a key for this bo
 /// Returns how a read ends that `halt` stopped, `undone` what did not come of
 /// it: by that read nothing is changed, whatever the board did with the request.
 fn no_answer(halt: Halt, undone: &str, origin: &str) -> Unread {
-    // A read behind a write says nothing of that one, which is said beneath.
+    // A read behind a write says nothing of that one, which is said beneath: here where the
+    // board is busy, and else by `end_of`, which adds it to each ending but one of 3.
     let again = if sent().is_nothing() { "Nothing was changed: the same line can be typed again." } else { "That request changed nothing; what this run had sent before it is said here too." };
     let (why, code) = match &halt {
         Halt::Refused(refused) if refused.is_busy() && refused.is_the_boards() => (format!("the board is busy. It was asked again {} times, to the same end", PAUSES.len()), 3),
@@ -628,7 +637,8 @@ fn no_answer(halt: Halt, undone: &str, origin: &str) -> Unread {
         Halt::Halt(_) | Halt::Blocked(_) => return halt.into(),
     };
     let is = if code == 3 { json!({"is": "busy"}) } else { json!({}) };
-    Unread::from(Stop::Ended { said: format!("{undone}: {why}. {again}"), code }).knowing(is)
+    let said = format!("{undone}: {why}. {again}");
+    Unread { cause: Some(why), ..Stop::Ended { said, code }.into() }.with_what_stands().knowing(is)
 }
 
 // ── what an answer says of the state ──────────────────────────────────────

@@ -72,7 +72,7 @@ fn by_another(made: &Made, draft: &str, words: &str) -> u64 {
     made.stand.asked(|board, token| inserted(board, token, draft, words))
 }
 
-fn inserted(board: &Board, token: &Token, draft: &str, words: &str) -> u64 {
+pub fn inserted(board: &Board, token: &Token, draft: &str, words: &str) -> u64 {
     let frame = json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": [words], "as_of": board.health().unwrap().log_position()});
     asked(board, Some(token), &frame)["at"].as_u64().expect("written")
 }

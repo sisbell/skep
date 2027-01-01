@@ -18,6 +18,11 @@
 //!
 //! **What it cannot move it names**, all of it, and writes nothing.
 //!
+//! **Where it did not move the change, or that is not known, it says what it wrote**
+//! (CLIENT-2960). The new drafts are made ahead of the write that moves the change, and a
+//! move that began again can have made some before it met what stops it. Each that stands is
+//! named by its address, however many they are.
+//!
 //! **What it prints.** On stdout a sentence that names the change and both states; beneath
 //! it each place, and then a row for each file. On stderr the rest. Of a text with more
 //! lines than are shown of one, and of a long line, a part is shown and the rest is said to
@@ -33,7 +38,7 @@ use super::in_change::{asked, exports, find, none, of_the_folder, unknown, In};
 use super::places::{counted, place_fact, placed, Whose};
 use super::reading::{a_tree, document_text, joined, named, prints, On, Reading, Unread};
 use super::texting::Under;
-use super::{clipped, talk};
+use super::{clipped, sent, talk};
 use crate::args::{CommandLine, Usage};
 
 /// How the line is typed.
@@ -44,6 +49,21 @@ const UNDONE: &str = "the change was not moved";
 
 /// What is said beneath a refusal.
 const NOTHING: &str = "Nothing was written.";
+
+/// Returns the same, or, once the run has written ahead of the change's document, what that
+/// was. Each draft's address is said beneath the ending ([`naming_each`]).
+fn nothing_or_drafts() -> &'static str {
+    if sent().is_nothing() { NOTHING } else { "What was written before, or may have been, is private drafts that nothing names: they are no part of the change. They are said here too." }
+}
+
+/// Returns `unread` with what the run wrote beneath it, each draft by its address: also
+/// those that are past as many writes as are said one by one.
+fn naming_each(unread: Unread) -> Unread {
+    let lines = sent().lines();
+    let rest: Vec<String> = sent().drafts().into_iter().filter(|draft| !lines.iter().any(|line| line.contains(&format!(" a private draft, {draft},")))).collect();
+    let unread = unread.with_what_stands();
+    if rest.is_empty() { unread } else { unread.also([&format!("private drafts among those that are counted: {}", rest.join(", "))]) }
+}
 
 /// That nobody looked further than the file.
 const NOT_LOOKED: &str = "This build did not look whether lines were moved to another file. An edit of lines that were counts as one that met, at the place that they left.";
@@ -81,8 +101,8 @@ fn moves(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str) ->
     match came {
         Ok(Came::There(kept)) => tells(c, reading, under, &kept, None, looks().ok()),
         Ok(Came::Moved(moved)) => tells(c, reading, under, &moved.kept, Some(&moved), looks().ok()),
-        Err(NotMoved { why: Why::NotWhole(_), .. }) => Err(looks().map_or_else(|unread| unread, |within| if within.is_whole() { moving(change) } else { not_whole(reading, &within) })),
-        Err(no) => Err(not_moved(reading, under, &within, no)),
+        Err(NotMoved { why: Why::NotWhole(_), .. }) => Err(naming_each(looks().map_or_else(|unread| unread, |within| if within.is_whole() { moving(change) } else { not_whole(reading, &within) }))),
+        Err(no) => Err(naming_each(not_moved(reading, under, &within, no.why))),
     }
 }
 
@@ -91,18 +111,17 @@ fn moves(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str) ->
 /// Returns the refusal of a change that is not whole (CODE-ORGANIZATION-1127).
 fn not_whole(reading: &Reading, within: &In) -> Unread {
     let there = if within.later.is_none() { " It is over the project's newest state already, so once it is whole there is nothing to move." } else { "" };
-    Unread::refused(format!("a change is moved only while it is whole, so the change {} stays where it is, over the state {}.{there} {NOTHING}", within.change(), within.state())).also(&within.not_whole(reading)).knowing(joined(within.facts(reading, None), json!({"is": "not_whole"})))
+    Unread::refused(format!("a change is moved only while it is whole, so the change {} stays where it is, over the state {}.{there} {}", within.change(), within.state(), nothing_or_drafts())).also(&within.not_whole(reading)).knowing(joined(within.facts(reading, None), json!({"is": "not_whole"})))
 }
 
 fn moving(change: &str) -> Unread {
-    Unread::refused(format!("other runs wrote in the change {change}, or in its project, as often as it was tried, so the change stays where it is. The same line can be typed again.")).knowing(json!({"is": "moving"}))
+    Unread::refused(format!("other runs wrote in the change {change}, or in its project, as often as it was tried, so the change stays where it is. {} The same line can be typed again.", nothing_or_drafts())).knowing(json!({"is": "moving"}))
 }
 
 /// Returns how a line ends that did not move the change, or of which that is not known.
-fn not_moved(reading: &Reading, under: &Under<'_>, within: &In, NotMoved { why, wrote }: NotMoved) -> Unread {
+fn not_moved(reading: &Reading, under: &Under<'_>, within: &In, why: Why) -> Unread {
     let (change, over) = (within.change(), within.state());
-    let left = if wrote { " What was written before is private drafts that nothing names: they are no part of the change." } else { " Nothing was written." };
-    let stays = format!("The change {change} stands where it was, over the state {over}.{left}");
+    let stays = format!("The change {change} stands where it was, over the state {over}. {}", nothing_or_drafts());
     let again = "The same line can be typed again.";
     let end = match why {
         Why::NotWhole(_) | Why::Moving => moving(change),
@@ -143,7 +162,7 @@ fn stops(reading: &Reading, within: &In, over: &str, to: &str, causes: &[Cause])
     };
     let each: Vec<String> = causes.iter().map(|cause| format!("- {}", one(cause))).collect();
     let (shows, edits) = (within.line(reading, "diff", "", ""), within.line(reading, "edit-text", "<path>", " --old <words> --new <words>"));
-    let stays = format!("{NOTHING} The change is whole where it was, over the state {over}, and can be worked on there: `{shows}` shows what it did, and `{edits}` edits a file in it.");
+    let stays = format!("{} The change is whole where it was, over the state {over}, and can be worked on there: `{shows}` shows what it did, and `{edits}` edits a file in it.", nothing_or_drafts());
     Unread::refused(format!("the change {} was not moved to the newest state of its project, {to}, since this build cannot move all of it:", within.change()))
         .also(&each)
         .also([&stays])

@@ -86,6 +86,20 @@ fn a_read_writes_nothing_and_a_refusal_is_the_boards_where_it_said_so() {
     assert!(sent.board_said("withheld") && !sent.board_said("not_owner") && sent.is_nothing());
 }
 
+/// Every private draft that stands is told by its address, past the bound of what is said
+/// one by one: none that is public, was refused, or of which no answer came.
+#[test]
+fn each_private_draft_that_stands_is_told_by_its_address() {
+    let makes = |n: usize, op: &str| json!({"op": op, "doc": "1.0.1.0.64", "id": n.to_string()});
+    let made = |n: usize| Ok(answer(200, json!({"resp": "ack_addr", "addr": format!("1.0.1.0.{n}"), "at": n})));
+    let mut asked: Vec<Asked> = (100..100 + NAMED + 3).map(|n| (makes(n, "stage"), made(n))).collect();
+    asked.extend([(makes(1, "stage"), lost()), (makes(2, "stage"), rejected("not_owner")), (makes(3, "insert"), made(3))]);
+    asked.push((json!({"op": "create_new_document", "account": "1.0.1", "published": true, "id": "4"}), made(4)));
+    asked.push((json!({"op": "create_new_document", "account": "1.0.1", "id": "5"}), made(5)));
+    let of: Vec<String> = (100..100 + NAMED + 3).chain([5]).map(|n| format!("1.0.1.0.{n}")).collect();
+    assert_eq!(after(asked).drafts(), of);
+}
+
 /// One act that is over leaves nothing to the next.
 #[test]
 fn an_act_that_is_over_is_forgotten() {

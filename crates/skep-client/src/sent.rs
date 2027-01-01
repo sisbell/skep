@@ -218,6 +218,14 @@ impl Sent {
         said
     }
 
+    /// Returns the address of each private draft that the run made and that stands, in the
+    /// order in which they were made: all of them, where [`lines`](Sent::lines) counts what
+    /// is past its bound.
+    pub fn drafts(&self) -> Vec<String> {
+        let makes = |op: &str| matches!(op, "create_new_document" | "stage" | "fork" | "version");
+        self.told().writes.iter().filter(|write| write.became == Became::Stands && !write.public && makes(&write.op)).filter_map(|write| write.made.clone()).collect()
+    }
+
     /// Keeps what became of `write`.
     fn keep(&self, mut write: Write, answered: &Result<Response, DialError>) {
         let mut told = self.told();

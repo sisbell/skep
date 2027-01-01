@@ -9,7 +9,8 @@
 //!   written, and neither does one that got no answer to a write;
 //! - so where it ends 1 or 4, the board has not moved, and a halted board is no refusal;
 //! - what it says was written stands at the position that it names;
-//! - a request that was let by after the act, the close of its session, changes nothing.
+//! - a request that was let by after the act, the close of its session, changes nothing;
+//! - one that says that it names what it sent does name it, on a busy board too.
 
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -47,6 +48,10 @@ enum Met {
     Halted,
     /// The board halts at this write, which stands.
     HaltedAfter,
+    /// The board is busy from this write on: it takes neither it nor anything after it.
+    Busy,
+    /// This write stands, and the board is busy from then on.
+    BusyAfter,
 }
 
 const EACH: [Met; 4] = [Met::Lost, Met::AnswerLost, Met::Halted, Met::HaltedAfter];
@@ -89,7 +94,8 @@ fn stops_at(n: usize, met: Met, writes: bool, seen: &Arc<Seen>) -> Judge {
             if at < n {
                 return Passing::On;
             }
-            seen.at_a_write.store(is_write, Ordering::SeqCst);
+            // What a busy board took nothing of is in no doubt.
+            seen.at_a_write.store(is_write && !matches!(met, Met::Busy | Met::BusyAfter), Ordering::SeqCst);
             seen.at_the_close.store(line.contains("/session/close"), Ordering::SeqCst);
         }
         let poisoned = || json!({"resp": "rejected", "op": op, "code": "poisoned", "disposition": "halt"}).to_string();
@@ -97,9 +103,11 @@ fn stops_at(n: usize, met: Met, writes: bool, seen: &Arc<Seen>) -> Judge {
             Met::Lost => Passing::Lost,
             Met::AnswerLost if at == n => Passing::AnswerLost,
             Met::AnswerLost => Passing::Lost,
+            Met::BusyAfter if at == n => Passing::On,
+            Met::Busy | Met::BusyAfter => Passing::Answered(503, json!({"error": "busy"}).to_string()),
             _ if !is_write => Passing::On,
             Met::HaltedAfter if at == n => Passing::AnsweredAfter(200, poisoned()),
-            Met::Halted | Met::HaltedAfter => Passing::Answered(200, poisoned()),
+            _ => Passing::Answered(200, poisoned()),
         }
     })
 }
@@ -126,6 +134,10 @@ fn holds(what: &str, run: &Run, seen: &Seen, n: usize, met: Met, before: u64, af
         for untrue in ["othing was written", "othing was settled", "othing was changed", "othing was sent", published, "never landed", "the board refused"] {
             assert!(!said.contains(untrue), "{what}: `{untrue}`, and the board went from {before} to {after}, by a write with no answer {in_doubt}: {}", run.err);
         }
+    }
+    assert!(run.code != 0 || !said.contains("no word was given"), "{what}: the act is done, and it says that it is not: {}", run.err);
+    if said.contains("said here too") {
+        assert!(said.contains("written by this run before it stopped, and standing: ") || said.contains("sent by this run "), "{what}: it names nothing of what it sent: {}", run.err);
     }
     if matches!(met, Met::Halted | Met::HaltedAfter) {
         assert_ne!(run.code, 1, "{what}: a halted board has refused nothing: {}", run.err);
@@ -277,13 +289,34 @@ fn a_change_that_is_handed_in() {
         let (stand, _, project) = project();
         (stand, project)
     };
-    sweeps("seal", &[Met::AnswerLost, Met::Halted], false, ready, |(stand, _), judge| stand.under(judge), |(stand, _)| stand._daemon.port(), |(stand, project), _| {
-        let (change, edit) = changes(stand, project);
-        assert_eq!(edit().code, 0);
-        let seal = |more: &[&str]| line(stand, &[&["seal", "-m", "x", "--change", &change, "--tree", project], more].concat());
-        let digest = document_of(&seal(&["--dry-run", "--json"])())["digest"].as_str().unwrap().to_string();
-        seal(&[&format!("--yes={digest}")])
-    }, false);
+    sweeps("seal", &[Met::AnswerLost, Met::Halted], false, ready, |(stand, _), judge| stand.under(judge), |(stand, _)| stand._daemon.port(), |(stand, project), _| hands_in(stand, project), false);
+}
+
+/// The line that hands in a new change of `project` with one edit, with the yes to it.
+fn hands_in(stand: &Stand, project: &str) -> Box<dyn FnOnce() -> Run> {
+    let (change, edit) = changes(stand, project);
+    assert_eq!(edit().code, 0);
+    let seal = |more: &[&str]| line(stand, &[&["seal", "-m", "x", "--change", &change, "--tree", project], more].concat());
+    let digest = document_of(&seal(&["--dry-run", "--json"])())["digest"].as_str().unwrap().to_string();
+    seal(&[&format!("--yes={digest}")])
+}
+
+/// A BOARD THAT STAYS BUSY behind a write of a change: the run ends 3, and names what it
+/// sent before.
+#[test]
+fn a_change_on_a_board_that_stays_busy() {
+    let ready = || {
+        let (stand, _, project) = project();
+        (stand, project)
+    };
+    let over = |what: &str, line: &(dyn Fn(&(Stand, String), usize) -> Box<dyn FnOnce() -> Run> + Sync)| {
+        sweeps(what, &[Met::Busy, Met::BusyAfter], true, ready, |(stand, _), judge| stand.under(judge), |(stand, _)| stand._daemon.port(), line, true);
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| over("change new, busy", &|(stand, project), _| line(stand, &["change", "new", "--hidden", "-m", "x", "--tree", project])));
+        scope.spawn(|| over("edit-text --change, busy", &|(stand, project), _| changes(stand, project).1));
+        scope.spawn(|| over("seal, busy", &|(stand, project), _| hands_in(stand, project)));
+    });
 }
 
 /// An agent's word on a new change of `project`, with the yes to it.

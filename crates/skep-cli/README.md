@@ -881,7 +881,9 @@ of which a seal has landed; and a project that follows a git branch by now.
 
 Of its writes the last alone moves the change (CODE-ORGANIZATION-1138): a stop leaves it as
 it was, or moved whole, and the same line ends with one move. Where the answer to that
-write is lost, or the board has halted, it says that this is not known, exit 3. An edit
+write is lost, or the board has halted, it says that this is not known, exit 3. Where the
+change was not moved, or that is not known, each private draft that the line had made by
+then is named by its address; they are no part of the change (CLIENT-2960). An edit
 that another program makes meanwhile goes along, or one of the two says that it is not in
 the change, and which draft holds it. With `--json` it is one document, whose `outcome` is
 `moved`, `there`, `stopped`, `refused`, or `unknown`; `places` has for each its `before`,

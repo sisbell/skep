@@ -99,6 +99,9 @@
 //! `looking_again` drives `change show`, `judge` and `diff` over a change that was handed in
 //! more than once — what was asked for at an earlier seal, whose turn it is, and what a newer
 //! seal alters, the maker's words told apart from the project's;
+//! `lost_share` drives `skep share` where an answer is lost on the way, or another device acts
+//! meanwhile — what is said of the reader held to what the reader reads, each line that is
+//! given typed, and a board that is claimed between two requests of a run;
 //! `meanwhile` drives `judge` and `seal` while others write words on the change between the
 //! statement and the yes — which of them void it, and how the answer tells of the rest;
 //! `unsealed` drives the lines that would
@@ -146,6 +149,7 @@ mod landed;
 mod landing;
 mod lines;
 mod looking_again;
+mod lost_share;
 mod meanwhile;
 mod mending;
 mod merge;

@@ -84,7 +84,14 @@ is taken back all the same: it is said that the rest is not known, and `still_op
 `null`, never an empty list. The
 grant, with the line that takes it back, the revocation or the lists come back as one JSON document on
 stdout, and so does a grant that stands already, or a revocation that was made
-before, with `outcome` `unchanged`, nothing written and exit 0. And `restore`, over the library's `history` module (B3-S7): a
+before, with `outcome` `unchanged`, nothing written and exit 0. Where the answer to a
+share, a privash or a revoke is lost, the same request is asked for once more, and then it
+is said what was found: a reader reads only by a share that stands, one that was taken back
+meanwhile ends 3, `refused`, and what is still not known ends 3, `unknown`, with the list as
+its `next` and with how to be sure that a share opens nothing. Where the grant that stands
+may be this run's or another's, `written_by_this_run` is `null`. A board that is claimed
+while the command is at work ends it with nothing written and `claimed_meanwhile`; the same
+line then signs. And `restore`, over the library's `history` module (B3-S7): a
 draft put back as it stood at an earlier position (`skep restore <draft>
 --at <n> --as-of <n>`), its state read as of
 that position and set as the draft's whole arrangement in one write,

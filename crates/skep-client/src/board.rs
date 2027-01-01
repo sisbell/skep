@@ -66,7 +66,8 @@
 //! A write whose answer the transport lost is asked again by one function,
 //! `send_write`, behind `merge` and `tree`: once, and under the id the frame
 //! carries, so nothing lands twice. It tells its caller which ask answered
-//! (`Asked`).
+//! (`Asked`). `share` asks again by itself, since there a gateway's answer is a lost one
+//! too (PUB-1295).
 
 use std::fmt;
 use std::io::Read;

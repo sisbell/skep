@@ -179,7 +179,8 @@
 //!   `issued`, `held` (R78's discovery read) and `privashed` (the board's
 //!   universal set). Each write reads the state it acts on first — the
 //!   key's for a grant, the grant's for a revocation — and sends no
-//!   duplicate; a lost acknowledgement is read back, never re-sent. Beside
+//!   duplicate; a lost answer is asked for once more, under the same id, and
+//!   what is still not known then is answered as that. Beside
 //!   the ceremonies and naming none: a grant is no credential.
 //! * [`leak_gate`] — the check for secrets that every act which publishes
 //!   asks first, on the person's own machine (PUB-2831, PUB-2976): `look`,

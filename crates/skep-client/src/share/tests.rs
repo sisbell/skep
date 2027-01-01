@@ -274,61 +274,193 @@ fn a_claimed_board_serving_no_head_record_sends_no_grant_and_an_unclaimed_one_se
     assert!(links(&raced)[0]["attest"]["sig"].is_string(), "the premise: the link went signed: {:?}", raced.log());
 }
 
-/// A CLAIM PAST THE HEAD'S READ IS MET BY ONE SIGNED SEND: the link goes
-/// unsigned to a board read as no one's, a claim lands ahead of it with its
-/// head written, and the board refuses it `attestation_required` before
-/// its transaction; `privash` and `revoke` each read the head again and
-/// send the same link once more, signed over the pair now read, and answer
-/// the record it wrote. That send's answer is a signed write's —
-/// `attestation_required` again this library's own fault and
-/// `signed_session_required` its own arm, never a third link — and where
-/// the head read again serves no record, the refusal halts naming `H.1`,
-/// one link sent and never as this library's fault.
+/// A CLAIM PAST THE HEAD'S READ ENDS THE ACT WITH NOTHING WRITTEN (PUB-3057): the link goes
+/// unsigned to a board read as no one's, a claim lands ahead of it, and the board refuses it
+/// for want of a signature. `privash` and `revoke` each say that, and send nothing a second
+/// time. It is the same where the first answer was lost and the second asking is refused so.
+/// A signed link that is refused so is this library's own fault, as ever.
 #[test]
-fn a_claim_past_the_head_read_sends_the_link_once_more_signed() {
+fn a_claim_past_the_head_read_ends_it_with_nothing_sent_again() {
     let token = Token::parse(TOKEN).expect("a token");
     let signer = crate::sign::signer_from_seed(&[42; 32]);
     let issuer = Issuer { token: &token, account: ISSUER, signer: &signer };
-    let acked = json!({"resp": "ack_addr", "addr": at(2).to_string(), "at": 10});
-    let standing = Grant { at: at(1), issuer: a(ISSUER), prefix: a(DOC), grantee: grantee(), replaces: None, opens: None };
-    let cells = [("the grant", grant_frame(&a(HOME), &a(DOC), &Grantee::Privashed, None).1), ("the revocation", revocation_frame(&a(HOME), &standing).1)];
-    for (what, body) in cells {
-        let racing = racing_board(acked.clone());
+    for what in ["the grant", "the revocation"] {
+        let racing = racing_board(json!({"resp": "ack_addr", "addr": at(2).to_string(), "at": 10}));
         let board = fake::board(&racing);
-        let answer = match what {
-            "the grant" => privash(&board, &issuer, &a(DOC)).map(|g| g.at),
-            _ => revoke(&board, &issuer, &at(1)).map(|r| r.at),
+        let refused = match what {
+            "the grant" => privash(&board, &issuer, &a(DOC)).expect_err(what),
+            _ => revoke(&board, &issuer, &at(1)).expect_err(what),
         };
-        assert_eq!(answer, Ok(at(2)), "{what}");
+        assert_eq!(refused, Refusal::ClaimedMeanwhile, "{what}");
+        assert!(refused.to_string().contains("was claimed while this was at work") && refused.to_string().contains("nothing was written"), "{refused}");
         let sent = links(&racing);
-        assert_eq!(sent.len(), 2, "{what}: one signed send after the unsigned one: {:?}", racing.log());
-        assert!(sent[0].get("attest").is_none(), "{what}: the first went unsigned: {}", sent[0]);
-        let mut resent = sent[1].clone();
-        let attest = resent.as_object_mut().unwrap().remove("attest").expect("the second send signed");
-        assert_eq!(resent, sent[0], "{what}: the same link, signed");
-        let term = board.board_term().unwrap().expect("the pair read after the claim");
-        let alg = Signer::public_key(&signer).alg();
-        let expected = entry_frame(alg, term, &a(ISSUER), DocTerm::One(&a(HOME)), &body);
-        let sig = crate::hex::decode(attest["sig"].as_str().unwrap()).unwrap();
-        assert_eq!(skep_signature::verify(Signer::tag(&signer), Signer::public_key(&signer), &expected, &sig), Ok(()), "{what}: signed over the pair read after the claim");
+        assert!(sent.len() == 1 && sent[0].get("attest").is_none(), "{what}: one link, unsigned: {:?}", racing.log());
+        assert_eq!(racing.log().last().map(String::as_str), Some("POST /op make_link"), "{what}: nothing is asked behind it");
     }
-    // The signed send's answer is a signed write's, and never sent again.
-    let required = json!({"resp": "rejected", "code": "credential_refused", "detail": "attestation_required", "disposition": "reorder", "op": "make_link"});
-    let racing = racing_board(required.clone());
-    let answer = privash(&fake::board(&racing), &issuer, &a(DOC));
+    for required in ["attestation_required", "signed_session_required"] {
+        let fake = answers_in_turn(Shares::default(), vec![Err(cut()), Ok(rejected("credential_refused", Some(required)))]);
+        assert_eq!(privash(&fake::board(&fake), &issuer, &a(DOC)), Err(Refusal::ClaimedMeanwhile), "{required}");
+        assert_eq!(links(&fake).len(), 2, "the lost one was asked for again");
+    }
+    let signed = ledger_board(true, Some(ISSUER), json!({"resp": "rejected", "code": "credential_refused", "detail": "attestation_required", "disposition": "reorder", "op": "make_link"}));
+    let answer = privash(&fake::board(&signed), &issuer, &a(DOC));
     let Err(Refusal::Halt(Halt::Halt(face))) = &answer else { panic!("{answer:?}") };
     assert!(face.state.contains("the record's attest") && face.act.contains("fault in this library"), "{face}");
-    assert_eq!(links(&racing).len(), 2, "never a third link: {:?}", racing.log());
-    let racing = racing_board(json!({"resp": "rejected", "code": "signed_session_required", "disposition": "permanent", "op": "make_link"}));
-    assert_eq!(privash(&fake::board(&racing), &issuer, &a(DOC)), Err(Refusal::NeedsSignedSession));
-    assert_eq!(links(&racing).len(), 2, "{:?}", racing.log());
-    // No head the second read finds: the refusal halts naming `H.1`.
-    let unclaimed = ledger_board(false, None, required);
-    let answer = privash(&fake::board(&unclaimed), &issuer, &a(DOC));
-    let Err(Refusal::Halt(Halt::Halt(face))) = &answer else { panic!("{answer:?}") };
-    assert!(face.state.contains("H.1") && face.cause.contains("attestation_required"), "{face}");
-    assert!(face.act.contains("nothing was written") && !face.act.contains("fault in this library"), "{face}");
-    assert_eq!(links(&unclaimed).len(), 1, "nothing sent after the second read: {:?}", unclaimed.log());
+    assert_eq!(links(&signed).len(), 1, "{:?}", signed.log());
+}
+
+/// A connection that broke once the request was written.
+fn cut() -> DialError {
+    DialError::Io(CUT.to_string())
+}
+
+fn unconnected() -> DialError {
+    DialError::Connect("refused".to_string())
+}
+
+fn rejected(code: &str, detail: Option<&str>) -> Response {
+    fake::json(200, json!({"resp": "rejected", "code": code, "detail": detail, "disposition": "permanent", "op": "make_link"}))
+}
+
+fn acked_at_40() -> Response {
+    fake::json(200, json!({"resp": "ack_addr", "addr": at(40).to_string(), "at": 10}))
+}
+
+/// Returns the board of `shares` that answers one `make_link` after the other by `writes`,
+/// and panics at one more.
+fn answers_in_turn(shares: Shares, writes: Vec<Result<Response, DialError>>) -> Arc<Fake> {
+    let (beneath, writes) = (shares_board(shares), std::sync::Mutex::new(writes.into_iter()));
+    Fake::failing(move |req| match fake::frame(req)["op"] == "make_link" {
+        true => writes.lock().unwrap().next().expect("no write more than the test answers"),
+        false => crate::dial::Dialer::exchange(&*beneath, &fake::origin(), req),
+    })
+}
+
+/// WHAT IS ASKED FOR AGAIN, AND WHAT THEN IS KNOWN (PUB-1295), at a share and at a revoke: each
+/// answer to the first asking, each to the second, how many were sent, and what came of it.
+/// The two requests are one, to the byte, under one session. No read behind a write names a
+/// session.
+#[test]
+fn a_lost_answer_is_asked_for_once_more_and_no_other_answer_is() {
+    let token = Token::parse(TOKEN).expect("a token");
+    let signer = crate::sign::signer_from_seed(&[42; 32]);
+    let issuer = Issuer { token: &token, account: ISSUER, signer: &signer };
+    let busy = || Ok(fake::json(503, json!({"error": "busy"})));
+    let failed = || Ok(fake::json(500, json!({"error": "internal_panic"})));
+    let gateway = |status| move || Ok(Response { status, headers: Default::default(), body: b"<html>".to_vec() });
+    let (bad_gateway, no_time, full) = (gateway(502), gateway(504), gateway(503));
+    let halted = || Ok(rejected(HALTED, None));
+    let lost = || Err(cut());
+    let none = || Err(unconnected());
+    type Answers = Vec<Result<Response, DialError>>;
+    let cells: Vec<(&str, Answers, &str)> = vec![
+        ("taken", vec![Ok(acked_at_40())], "taken"),
+        ("refused", vec![Ok(rejected("publish_rate", None))], "1"),
+        ("busy", vec![busy()], "3"),
+        ("the session ended", vec![Ok(fake::closed())], "3"),
+        ("the board failed", vec![failed()], "not known"),
+        ("halted", vec![halted()], "halted"),
+        ("lost, taken", vec![lost(), Ok(acked_at_40())], "taken again"),
+        ("lost, refused", vec![lost(), Ok(rejected("publish_rate", None))], "1"),
+        ("a 502, taken", vec![bad_gateway(), Ok(acked_at_40())], "taken again"),
+        ("a 504, taken", vec![no_time(), Ok(acked_at_40())], "taken again"),
+        ("a gateway's 503, taken", vec![full(), Ok(acked_at_40())], "taken again"),
+        ("no answer of the wire's, taken", vec![Ok(fake::json(200, json!({"hello": 1}))), Ok(acked_at_40())], "taken again"),
+        ("lost, lost", vec![lost(), lost()], "not known"),
+        ("lost, no connection", vec![lost(), none()], "not known"),
+        ("lost, busy", vec![lost(), busy()], "not known"),
+        ("lost, failed", vec![lost(), failed()], "not known"),
+        ("lost, a 502", vec![lost(), bad_gateway()], "not known"),
+        ("lost, halted", vec![lost(), halted()], "halted"),
+        ("lost, the session ended", vec![lost(), Ok(fake::closed())], "not known"),
+        ("no connection, taken", vec![none(), Ok(acked_at_40())], "taken"),
+        ("no connection, lost", vec![none(), lost()], "not known"),
+        ("no connection, busy", vec![none(), busy()], "3"),
+        ("no connection, twice", vec![none(), none()], "4"),
+    ];
+    for (what, writes, ends) in cells {
+        for act in ["share", "revoke"] {
+            let rows = if act == "share" { Vec::new() } else { vec![row(1, DOC, json!(GRANTEE), "stands")] };
+            let (asked, answers) = (writes.len(), writes.clone());
+            let fake = answers_in_turn(Shares { rows, ..Shares::default() }, answers);
+            let board = fake::board(&fake);
+            let (came, unanswered) = match act {
+                "share" => match share_over(&board, &issuer, &a(DOC), &grantee(), &KeyState::Empty) {
+                    Ok(Shared { record: Record::Taken { at: here, again }, .. }) if here == at(40) => (if again { "taken again" } else { "taken" }.to_string(), None),
+                    Ok(Shared { record: Record::NotKnown(unanswered), found, .. }) => {
+                        assert_eq!(found, Ok(Found { standing: None, own: None, ended: None }), "{what}");
+                        (String::new(), Some(unanswered))
+                    }
+                    Err(Refusal::Halt(halt)) => (halt.exit_code().to_string(), None),
+                    other => panic!("{what}: {other:?}"),
+                },
+                _ => match revoke(&board, &issuer, &at(1)) {
+                    Ok(revocation) => {
+                        assert_eq!(revocation.at, at(40));
+                        (ends.to_string(), None)
+                    }
+                    Err(Refusal::NotKnown(what)) => {
+                        assert_eq!(what.not_read, None);
+                        (String::new(), Some(what.unanswered))
+                    }
+                    Err(Refusal::Halt(halt)) => (halt.exit_code().to_string(), None),
+                    other => panic!("{what}: {other:?}"),
+                },
+            };
+            let came = unanswered.as_ref().map_or(came, |unanswered| if unanswered.is_halted() { "halted" } else { "not known" }.to_string());
+            assert_eq!(came, ends, "{what}, {act}");
+            assert_eq!(unanswered.is_some_and(|unanswered| unanswered.second.is_none()), ["not known", "halted"].contains(&ends) && asked == 1, "{what}, {act}");
+            let sent = fake.sent.lock().unwrap();
+            let is_write = |req: &DialRequest| fake::frame(req)["op"] == "make_link";
+            let writes: Vec<&DialRequest> = sent.iter().map(|(_, req)| req).filter(|req| is_write(req)).collect();
+            assert_eq!(writes.len(), asked, "{what}, {act}");
+            assert!(writes.iter().all(|one| one.body == writes[0].body && one.headers == writes[0].headers), "{what}, {act}: one request");
+            assert!(fake::frame(writes[0])["id"].as_str().is_some_and(|id| id.len() > 16), "{what}, {act}");
+            let behind = sent.iter().map(|(_, req)| req).skip_while(|req| !is_write(req)).filter(|req| !is_write(req));
+            for read in behind {
+                assert!(!read.headers.iter().any(|(name, _)| name == "Skepd-Session"), "{what}, {act}: a read behind the write names no session");
+            }
+        }
+    }
+}
+
+/// WHAT IS FOUND BEHIND A SHARE OF WHICH NO ANSWER CAME, in the library's two short forms too:
+/// the grant that stands, whosever it is; one that was taken back; nothing, which is no proof;
+/// and a read that fails is told as that, and not as one that found nothing.
+#[test]
+fn what_is_found_behind_a_lost_share_is_what_is_answered() {
+    let token = Token::parse(TOKEN).expect("a token");
+    let signer = crate::sign::signer_from_seed(&[42; 32]);
+    let issuer = Issuer { token: &token, account: ISSUER, signer: &signer };
+    // The rows stand there only once the write was sent.
+    let behind = |rows: Vec<Value>, lost: bool| {
+        let (before, after) = (shares_board(Shares::default()), shares_board(Shares { rows, instead: lost.then(|| (None, json!(CUT))), ..Shares::default() }));
+        let sent = AtomicBool::new(false);
+        Fake::failing(move |req| {
+            if fake::frame(req)["op"] == "make_link" {
+                sent.store(true, Ordering::SeqCst);
+                return Err(cut());
+            }
+            crate::dial::Dialer::exchange(if sent.load(Ordering::SeqCst) { &*after } else { &*before }, &fake::origin(), req)
+        })
+    };
+    let naming = |k: u64, by: u64, state: &str| {
+        let mut row = row(k, DOC, json!(GRANTEE), state);
+        row["replaces"] = json!(at(by).to_string());
+        row
+    };
+    let shares = |fake: &Arc<Fake>| share(&fake::board(fake), &issuer, &a(DOC), &a(GRANTEE));
+    let first = || row(1, DOC, json!(GRANTEE), &taken_back(2));
+    assert_eq!(shares(&behind(vec![row(1, DOC, json!(GRANTEE), "stands")], false)).map(|grant| grant.at), Ok(at(1)));
+    assert_eq!(shares(&behind(vec![first(), naming(3, 2, "stands")], false)).map(|grant| grant.at), Ok(at(3)), "made after the first was taken back");
+    assert_eq!(shares(&behind(vec![first()], false)), Err(Refusal::TakenBack { by: at(2) }));
+    assert_eq!(shares(&behind(vec![first(), naming(3, 2, &taken_back(4))], false)), Err(Refusal::TakenBack { by: at(2) }), "the one that names what this names");
+    for others in [vec![], vec![row(1, OTHER_DOC, json!(GRANTEE), "stands"), row(2, DOC, json!("1.0.8"), "stands"), row(3, DOC, Value::Null, &taken_back(4)), row(5, DOC, json!(GRANTEE), "counts_for_nothing")]] {
+        let Err(Refusal::NotKnown(what)) = shares(&behind(others, false)) else { panic!("nothing of this share's stands") };
+        assert!(what.not_read.is_none() && what.to_string().contains("no proof") && what.to_string().contains("may still come in"), "{what}");
+    }
+    let Err(Refusal::NotKnown(what)) = shares(&behind(Vec::new(), true)) else { panic!("the read was cut") };
+    assert!(what.not_read.is_some() && what.to_string().contains("could not be read either") && !what.to_string().contains("not there"), "{what}");
 }
 
 /// What the board of [`shares_board`] holds, and how it answers.

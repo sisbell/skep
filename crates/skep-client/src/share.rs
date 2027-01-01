@@ -40,7 +40,8 @@
 //! refuse it and gives the key's state, which the caller's statement names; [`digest`] is
 //! what the yes names that statement by; and [`share_over`] writes the share over that very
 //! state or not at all (PUB-3030), and reads the key once more behind the write, since of
-//! two shares over one state the board honours one (PUB-3032).
+//! two shares over one state the board honours one (PUB-3032). [`Shared`] keeps the two
+//! apart: what became of the write, and what then stands.
 //!
 //! **The signature.** Every record this module writes is homed in the
 //! issuer's published doc 1 and carries its entry signature over `H.1`'s
@@ -50,26 +51,31 @@
 //! nothing sent. The board's own `attestation_invalid:board_unavailable` —
 //! a head owed past that read — is faced the same, never as this library's
 //! fault: the act is a retry once the board has written its head. A record
-//! sent unsigned to a board read as no one's and refused
-//! `attestation_required` met a claim that landed past that read, its head
-//! written, and was refused before its transaction (wire.md §Credential
-//! refusals, a reorder): the head is read again and the record sent once
-//! more, signed over that pair, its answer the write's; a second read that
-//! finds no head to sign over halts naming `H.1`, and a signed record
-//! refused so is this library's own fault.
+//! sent unsigned to a board read as no one's, and refused for want of a
+//! signature, met a claim that landed past that read. The board refused it
+//! before its transaction, so nothing of it stands. It is not sent again:
+//! [`Refusal::ClaimedMeanwhile`], and the next run reads a claimed board and
+//! signs (PUB-3057).
 //!
-//! **No retract, and no automatic re-issue.** A share is withdrawn by
+//! **A lost answer is asked for once more** (PUB-1295). Each write has a fresh id of its own
+//! (CLIENT-2386). Where its answer is lost, or what came in its place is no answer of a
+//! board's, the same request goes once more: the same bytes, under the same id, on the same
+//! session. The board answers a repeat with what it answered first, and writes nothing
+//! (PUB-1787); what it says to it is the write's answer. There is no third. A failure of the
+//! board's own, and a board that has halted, are no lost answer: after the first a repeat
+//! may run anew (wire.md §Correlation and idempotency), and after the second none runs, so
+//! neither is asked again. Where no answer says what became of the write ([`Unanswered`])
+//! the module reads what the account has shared, and a read that finds nothing is no proof
+//! (CLIENT-2961). That read, and each one behind a write, names no session: it needs none
+//! (PUB-3050), and the session may have ended by then.
+//!
+//! **No retract, and no share made anew.** A share is withdrawn by
 //! revoking it, never by retracting its record — the board refuses a
 //! `nullify` of a grant-typed link (`nullify_not_revocation`), and this
-//! module offers no retract. A write whose acknowledgement is lost is never
-//! re-sent: the module reads the key's state and reports what stands — the
-//! grant where it landed, the transport halt where nothing did — because a
-//! blind re-issue after an issuer's deliberate revocation would return a
-//! withdrawn share as a third permanent record (the PUB spec's part 08,
-//! RES-246). A re-share happens only on a fresh, explicit call. The one
-//! signed send after a claim is none of these: the board answered the first
-//! frame, refusing it before its transaction, so nothing of it stands to be
-//! issued twice.
+//! module offers no retract. A share is made anew only by a fresh, explicit
+//! call. The repeat of a lost one names the state that the first named, so
+//! neither of them, however late it lands, opens what was taken back since
+//! (PUB-1270).
 //!
 //! **The three lists.** [`issued`], what the board answers of the caller's
 //! account, its pages together; [`held`], R78's discovery read, made in two
@@ -108,8 +114,8 @@ use skep_identity::{entry_body_make_link, entry_body_make_link_replacing, entry_
 use crate::address::{doc_1_of, document_of, first_child, is_held, parent_account, parse_address};
 use crate::board::answers::IssuedState;
 use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, Rejection, Token};
-use crate::halt::Halt;
-use crate::sign::{sig_hex, Signer};
+use crate::halt::{Halt, HALTED};
+use crate::sign::{fresh_bytes, sig_hex, Signer};
 use crate::unsealed::{self, no_share_of_a_change, NoShare, NotShared};
 use crate::yes::{Digest, SHARES};
 
@@ -348,6 +354,18 @@ pub enum Refusal {
     OfAChange(Box<NotShared>),
     /// `signed_session_required`: the session is bare.
     NeedsSignedSession,
+    /// The board was claimed between the read that found it no one's and the write, which
+    /// went unsigned and was refused for that. Nothing was written, and nothing was sent a
+    /// second time (PUB-3057).
+    ClaimedMeanwhile,
+    /// A share of this kind landed, and was taken back by the record at `by`. Whether it was
+    /// the one that this call sent is not known ([`share`], [`privash`]).
+    TakenBack {
+        /// The withdrawal.
+        by: Address,
+    },
+    /// Whether the record was written is not known: it may stand, or still come to.
+    NotKnown(Box<NotKnown>),
     /// Every other refusal and halt.
     ///
     /// It carries the board's other refusals, verbatim or faced, this
@@ -401,6 +419,9 @@ impl fmt::Display for Refusal {
             Refusal::AlreadyRevoked { grant, by } => write!(f, "{grant} is revoked already, by the record at {by}; nothing was written"),
             Refusal::NotStanding(a) => write!(f, "the grant {a} counts for nothing on this board and opens nothing to anybody, so there is nothing to revoke there; nothing was written — the list of what you shared says which grants stand"),
             Refusal::OfAChange(refused) => refused.fmt(f),
+            Refusal::ClaimedMeanwhile => f.write_str("this board was claimed while this was at work, and a claimed board takes no record without its signature; nothing was written — run this again, and it is signed"),
+            Refusal::TakenBack { by } => write!(f, "a share of this kind landed and was taken back, by the record at {by}; whether it was this one is not known"),
+            Refusal::NotKnown(what) => what.fmt(f),
             Refusal::NeedsSignedSession => f.write_str("a signed session is needed to share on a claimed board (signed_session_required)"),
             Refusal::Halt(h) => h.fmt(f),
         }
@@ -408,6 +429,58 @@ impl fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+/// A write of which no answer of the board's says what became of it (PUB-1295).
+///
+/// It may stand, or may still come in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unanswered {
+    /// What came in the place of the answer.
+    pub first: Halt,
+    /// What came in its place once the same request was asked again; `None` where it was
+    /// not.
+    pub second: Option<Halt>,
+}
+
+impl Unanswered {
+    /// Returns whether the board says that it has halted: what it was sent may stand once it
+    /// is started again, and no read before that settles it (SOURCE-CLIENT-1270).
+    pub fn is_halted(&self) -> bool {
+        [Some(&self.first), self.second.as_ref()].into_iter().flatten().any(|halt| matches!(halt, Halt::Refused(refused) if refused.is_halted()))
+    }
+}
+
+/// What came, in one line.
+impl fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "no answer says what became of it ({})", self.first.in_a_line())?;
+        match &self.second {
+            Some(second) => write!(f, ", and none came when it was asked for once more ({})", second.in_a_line()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A record that may have been written: nobody answered, and a read settled nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotKnown {
+    /// What came in the place of an answer.
+    pub unanswered: Unanswered,
+    /// Why what stands could not be read either; `None` where it was read, and the record
+    /// was not found.
+    pub not_read: Option<Halt>,
+}
+
+impl fmt::Display for NotKnown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "whether the record was written is not known: {}", self.unanswered)?;
+        match &self.not_read {
+            Some(halt) => write!(f, ". What stands could not be read either ({})", halt.in_a_line())?,
+            None => f.write_str(". It was looked for and is not there yet, which is no proof that it will not be")?,
+        }
+        f.write_str(if self.unanswered.is_halted() { ". The board has halted: it may stand once the board is started again, and nothing settles it before" } else { ". It may still come in: read what stands" })
+    }
+}
 
 // ── the pure half: the ledger, the frames ────────────────────────────────
 
@@ -434,6 +507,28 @@ impl Ledger {
             None => KeyState::Empty,
         }
     }
+
+    /// Returns what stands for the key of `sent`, a share that was written at `own` where
+    /// that is known.
+    fn found(&self, sent: &Sent<'_>, own: Option<&Address>) -> Found {
+        let of_the_key = || self.grants.iter().filter(|(grant, _)| grant.prefix == *sent.prefix && grant.grantee == *sent.grantee);
+        let withdrawal = |(grant, state): &(Grant, GrantState)| match state {
+            GrantState::Revoked { by } if grant.replaces == sent.replaces => Some(Revocation { at: by.clone(), revokes: grant.at.clone(), issuer: self.issuer.clone() }),
+            _ => None,
+        };
+        Found {
+            standing: of_the_key().find(|(_, state)| *state == GrantState::Live).map(|(grant, _)| grant.clone()),
+            own: own.and_then(|own| self.grants.iter().find(|(grant, _)| grant.at == *own)).map(|(_, state)| state.clone()),
+            ended: of_the_key().find_map(withdrawal),
+        }
+    }
+}
+
+/// A share as it was sent: its key, and the state that it names.
+struct Sent<'s> {
+    prefix: &'s Address,
+    grantee: &'s Grantee,
+    replaces: Option<Address>,
 }
 
 /// Returns the grant's frame and the entry body its attest signs.
@@ -746,27 +841,30 @@ pub fn may_be_shared(board: &Board, token: &Token, document: &Address) -> Result
 /// read first, then one grant-class link is written, homed in the issuer's
 /// doc 1, with `replaces` naming the revocation it follows where one is the
 /// key's latest record, and its entry signature over `H.1`'s pair (the
-/// module's doc) — sent once more, signed, where a claim landed past the
-/// head's read. Never a duplicate: a live grant for the key is refused,
-/// naming it. A lost acknowledgement is never re-sent: the key's state is
-/// read again, and the grant answered where it landed.
+/// module's doc). Never a duplicate: a live grant for the key is refused,
+/// naming it. A lost answer is asked for once more, and where that brings none
+/// either, what stands is read, and the grant that stands for the key is
+/// answered, whosever it is.
+///
+/// The board's acknowledgement is taken at its word here: whether the grant is the
+/// one that counts is what [`share_over`] says.
 ///
 /// # Errors
 ///
 /// In this order: [`Refusal::NoSuchAccount`], [`Refusal::ToYourself`];
 /// [`Refusal::NotAPrefix`], [`Refusal::AVersion`], [`Refusal::NoSuchDocument`],
 /// [`Refusal::NotOwner`]; [`Refusal::AlreadyShared`]; [`may_be_shared`]'s; a claimed board
-/// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent
-/// past the read before the frame or before its signed re-send;
-/// the board's [`Refusal::NeedsSignedSession`]; every other refusal and
+/// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent;
+/// [`Refusal::ClaimedMeanwhile`];
+/// the board's [`Refusal::NeedsSignedSession`]; where no answer came and no grant
+/// stands, [`Refusal::TakenBack`] or [`Refusal::NotKnown`]; every other refusal and
 /// halt as [`Refusal::Halt`], a page of the board's answer of what the issuer
-/// has shared that is refused or does not read, nothing sent past it, and a lost acknowledgement
-/// whose read-back finds no grant standing with the `replaces` it sent among
-/// them.
+/// has shared that is refused or does not read, nothing sent past it, and a board that
+/// neither request reached among them.
 pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Address) -> Result<Grant, Refusal> {
     let grantee = Grantee::Account(grantee.clone());
     let over = may_open(board, issuer, prefix, &grantee)?;
-    grant(board, issuer, prefix, &grantee, &over)
+    granted(board, issuer, prefix, &grantee, &over)
 }
 
 /// Privashes `document` (PUB-5.108).
@@ -775,8 +873,8 @@ pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Add
 /// that join later included and never a guest (PUB-5.109) — the
 /// any-principal grant, a grant-class link with an empty `to` (PUB-5.7,
 /// PUB-5.8), composed here and nowhere else — with the same read of the
-/// key's state, the same `replaces` and the same entry signature as
-/// [`share`], the same signed re-send after a claim among it. An account
+/// key's state, the same `replaces`, the same entry signature and the same
+/// second asking after a lost answer as [`share`]. An account
 /// prefix is refused: privashing a whole account is not available.
 ///
 /// # Errors
@@ -785,14 +883,11 @@ pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Add
 /// [`Refusal::AVersion`];
 /// [`Refusal::NoSuchDocument`], [`Refusal::NotOwner`],
 /// [`Refusal::NotADraft`]; [`Refusal::AlreadyShared`]; [`may_be_shared`]'s; a claimed board
-/// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent
-/// past the read before the frame or before its signed re-send;
-/// the board's [`Refusal::NeedsSignedSession`]; every other refusal and
-/// halt as [`Refusal::Halt`], a page of the board's answer of what the issuer
-/// has shared that is refused or does not read, nothing sent past it, among them.
+/// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent;
+/// and from the write on, [`share`]'s.
 pub fn privash(board: &Board, issuer: &Issuer<'_>, document: &Address) -> Result<Grant, Refusal> {
     let over = may_open(board, issuer, document, &Grantee::Privashed)?;
-    grant(board, issuer, document, &Grantee::Privashed, &over)
+    granted(board, issuer, document, &Grantee::Privashed, &over)
 }
 
 /// Asks everything that would refuse a share of `prefix` with `grantee`, or a privash of
@@ -903,31 +998,51 @@ pub fn digest(board: &Board, account: &str, prefix: &Address, grantee: &Grantee,
     Ok(digest.end())
 }
 
-/// A share that the board took, and what stands of it.
+/// A share that was sent: what became of the write, and what then stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shared {
-    /// The record that was written.
-    pub grant: Grant,
-    /// What its key's state was once it was read again.
-    pub stands: Stands,
+    /// The account that shares.
+    pub issuer: Address,
+    /// What is shared.
+    pub prefix: Address,
+    /// Whom it is shared with.
+    pub grantee: Grantee,
+    /// The state that the share names: the withdrawal it follows, or none.
+    pub replaces: Option<Address>,
+    /// What became of the write.
+    pub record: Record,
+    /// What was found once the key was read again, or why it could not be.
+    pub found: Result<Found, Halt>,
 }
 
-/// What stands for a key once a share of it was taken (PUB-3032).
+/// What became of the write of a share.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Stands {
-    /// The share that was written.
-    Own,
-    /// Another one, which the board took first: the one that was written counts for
-    /// nothing.
-    Another(Box<Grant>),
-    /// None: the share was taken back already, by this record, where one is named, or
-    /// counts for nothing.
-    None {
-        /// The withdrawal that is the key's newest record.
-        by: Option<Address>,
+pub enum Record {
+    /// The board took it.
+    Taken {
+        /// The record's address.
+        at: Address,
+        /// Whether the board said so at the second asking, and the first may have reached it
+        /// too: then a grant at another address may be this call's as well, where the board
+        /// no longer had its first answer.
+        again: bool,
     },
-    /// The read failed, so it is not known.
-    NotKnown(Halt),
+    /// No answer says it: it may stand, or still come in.
+    NotKnown(Unanswered),
+}
+
+/// What is found of a share's key behind its write (PUB-3032, PUB-1295).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The grant that stands for the key, whosever it is. Only by one that stands does
+    /// anybody read.
+    pub standing: Option<Grant>,
+    /// The state of this call's own record; `None` where its address is not known, or the
+    /// board does not list it.
+    pub own: Option<GrantState>,
+    /// The withdrawal of the grant that counted over the state this share names. Once there
+    /// is one, no share that names that state ever opens anything (PUB-1270).
+    pub ended: Option<Revocation>,
 }
 
 /// Shares `prefix` with `grantee`, or privashes it, over the state `over` of its key: the
@@ -936,46 +1051,57 @@ pub enum Stands {
 /// Everything that would refuse it is asked again first. Where the key's state is another
 /// by then nothing is written: the yes was given to a share that follows that state and no
 /// other. The record names that state in its signed bytes, so one that lands after a later
-/// move counts for nothing. Once the board has taken it, the key is read again, and what
-/// stands is answered (PUB-3032).
+/// move counts for nothing. Behind the write, whatever was answered to it, the key is read
+/// again, and what was found is answered beside what became of the write (PUB-3032,
+/// PUB-1295).
 ///
 /// # Errors
 ///
-/// [`may_open`]'s; [`Refusal::Moved`]; the write's, as [`share`]'s.
+/// [`may_open`]'s; [`Refusal::Moved`]; the board's refusal of the write, and
+/// [`Refusal::ClaimedMeanwhile`]; and the halt of a board that neither request reached. Once
+/// the record may stand there is none.
 pub fn share_over(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Grantee, over: &KeyState) -> Result<Shared, Refusal> {
     if may_open(board, issuer, prefix, grantee)? != *over {
         return Err(Refusal::Moved);
     }
-    let grant = grant(board, issuer, prefix, grantee, over)?;
-    let stands = match key_state(board, Some(issuer.token), issuer.account, prefix, grantee) {
-        Ok(KeyState::Live(standing)) if standing.at == grant.at => Stands::Own,
-        Ok(KeyState::Live(standing)) => Stands::Another(Box::new(standing)),
-        Ok(KeyState::Revoked(revocation)) => Stands::None { by: Some(revocation.at) },
-        Ok(KeyState::Empty) => Stands::None { by: None },
-        Err(halt) => Stands::NotKnown(halt),
+    let (sent, record) = grant(board, issuer, prefix, grantee, over)?;
+    let found = found(board, issuer, &sent, &record);
+    Ok(Shared { issuer: address_of(issuer.account)?, prefix: prefix.clone(), grantee: grantee.clone(), replaces: sent.replaces, record, found })
+}
+
+/// Reads what stands for the key of `sent` behind its write, under no session.
+///
+/// # Errors
+///
+/// [`ledger`]'s.
+fn found(board: &Board, issuer: &Issuer<'_>, sent: &Sent<'_>, record: &Record) -> Result<Found, Halt> {
+    let own = match record {
+        Record::Taken { at, .. } => Some(at),
+        Record::NotKnown(_) => None,
     };
-    Ok(Shared { grant, stands })
+    Ok(ledger(board, None, issuer.account)?.found(sent, own))
 }
 
 /// Revokes the grant at `grant` (PUB-5.13, PUB-5.14).
 ///
 /// It writes one grant-class link homed in the issuer's doc 1 whose `from`
 /// names the grant, with its entry signature over `H.1`'s pair as a
-/// grant's (the module's doc), sent once more, signed, where a claim landed
-/// past the head's read — the one way a share is withdrawn, never a
+/// grant's (the module's doc) — the one way a share is withdrawn, never a
 /// retract of its record. The grant must be the issuer's own and standing,
 /// which is asked of that one alone ([`grant_at`]): no other page of what the
-/// issuer has shared is read, so none stops it (PUB-2964). A lost acknowledgement is never re-sent: the record is read again, and
-/// the revocation answered where it landed.
+/// issuer has shared is read, so none stops it (PUB-2964).
+///
+/// A lost answer is asked for once more. Where that brings none either the grant is read
+/// again, and where it reads as revoked the withdrawal that counts is answered, whosever it
+/// is. Nothing else says that it is withdrawn (PUB-1260).
 ///
 /// # Errors
 ///
 /// In this order: [`Refusal::NotYours`]; [`Refusal::NotAGrant`];
 /// [`Refusal::AlreadyRevoked`], [`Refusal::NotStanding`]; a claimed board
-/// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent
-/// past the read before the frame or before its signed re-send;
-/// the board's [`Refusal::NeedsSignedSession`]; every other refusal and
-/// halt as [`Refusal::Halt`].
+/// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent;
+/// [`Refusal::ClaimedMeanwhile`]; the board's [`Refusal::NeedsSignedSession`];
+/// [`Refusal::NotKnown`]; every other refusal and halt as [`Refusal::Halt`].
 pub fn revoke(board: &Board, issuer: &Issuer<'_>, grant: &Address) -> Result<Revocation, Refusal> {
     let account = address_of(issuer.account)?;
     if issuer_of_record(grant).as_ref() != Some(&account) {
@@ -989,39 +1115,26 @@ pub fn revoke(board: &Board, issuer: &Issuer<'_>, grant: &Address) -> Result<Rev
     };
     let home = home_of(&account);
     let (frame, body) = revocation_frame(&home, &standing);
-    match send_link(board, issuer, &account, &home, frame, &body, "the revocation")? {
-        Ok(Answer::Document(v)) => match acked_addr(&v) {
-            Some(at) => Ok(Revocation { at: address_of(at)?, revokes: grant.clone(), issuer: account }),
-            None => Err(refused_write(&v, "the revocation")),
-        },
-        Ok(Answer::Closed) => Err(closed("revoking").into()),
-        Err(Halt::Dial(e)) => {
-            // The lost answer: read, never re-send.
-            match grant_at(board, Some(issuer.token), grant)? {
-                Some((_, GrantState::Revoked { by })) => Ok(Revocation { at: by, revokes: grant.clone(), issuer: account }),
-                _ => Err(nothing_landed(Halt::Dial(e), "the revocation")),
-            }
-        }
-        Err(h) => Err(h.into()),
-    }
+    let revoked = |at: Address| Revocation { at, revokes: grant.clone(), issuer: account.clone() };
+    let unanswered = match send_link(board, issuer, &account, &home, frame, &body, &REVOCATION)? {
+        Record::Taken { at, .. } => return Ok(revoked(at)),
+        Record::NotKnown(unanswered) => unanswered,
+    };
+    let not_read = match grant_at(board, None, grant) {
+        Ok(Some((_, GrantState::Revoked { by }))) => return Ok(revoked(by)),
+        Ok(_) => None,
+        Err(halt) => Some(halt),
+    };
+    Err(Refusal::NotKnown(Box::new(NotKnown { unanswered, not_read })))
 }
 
-/// Makes the one grant write, over the state `over` of its key.
-///
-/// It sends the frame with its `replaces` and its
-/// attest through `send_link` — once more, signed, where a claim landed
-/// past the head's read — and reads the answer, or, after a lost
-/// acknowledgement, the read-back.
+/// Makes the one grant write, over the state `over` of its key, and returns what was sent
+/// with what became of it.
 ///
 /// # Errors
 ///
-/// A claimed board
-/// serving no head record, faced, with nothing sent, before the frame or before its signed re-send; the
-/// write's refusal as `refused_write` dispatches it; a lost acknowledgement
-/// whose read-back finds no grant standing with the `replaces` it sent, and
-/// the death signal, each faced; every halt of the reads and of the write
-/// as [`Refusal::Halt`].
-fn grant(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Grantee, over: &KeyState) -> Result<Grant, Refusal> {
+/// [`Refusal::AlreadyShared`] where `over` is a grant that stands; [`send_link`]'s.
+fn grant<'s>(board: &Board, issuer: &Issuer<'_>, prefix: &'s Address, grantee: &'s Grantee, over: &KeyState) -> Result<(Sent<'s>, Record), Refusal> {
     let account = &address_of(issuer.account)?;
     let replaces = match over {
         KeyState::Live(standing) => return Err(Refusal::AlreadyShared(Box::new(standing.clone()))),
@@ -1030,56 +1143,117 @@ fn grant(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Grantee
     };
     let home = home_of(account);
     let (frame, body) = grant_frame(&home, prefix, grantee, replaces.as_ref());
-    let standing = |at: Address| Grant { at, issuer: account.clone(), prefix: prefix.clone(), grantee: grantee.clone(), replaces: replaces.clone(), opens: None };
-    match send_link(board, issuer, account, &home, frame, &body, "the grant")? {
-        Ok(Answer::Document(v)) => match acked_addr(&v) {
-            Some(at) => Ok(standing(address_of(at)?)),
-            None => Err(refused_write(&v, "the grant")),
-        },
-        Ok(Answer::Closed) => Err(closed("sharing").into()),
-        Err(Halt::Dial(e)) => {
-            // The lost answer: read, never re-send (the module's doc).
-            match ledger(board, Some(issuer.token), issuer.account)?.key_state(prefix, grantee) {
-                KeyState::Live(g) if g.replaces == replaces => Ok(g),
-                _ => Err(nothing_landed(Halt::Dial(e), "the grant")),
-            }
-        }
-        Err(h) => Err(h.into()),
-    }
+    let record = send_link(board, issuer, account, &home, frame, &body, &GRANT)?;
+    Ok((Sent { prefix, grantee, replaces }, record))
 }
 
-/// Sends one grant-class link homed in `home`, answering the board's answer.
-///
-/// The frame carries its `attest` over `body` where `H.1` stands, and none on
-/// a board no one has claimed. A frame sent unsigned and refused
-/// `attestation_required` met a claim that landed between the head's read
-/// and its turn, its head written: the board refused the link before its
-/// transaction (wire.md §Credential refusals, a reorder), so the head is
-/// read again and the link sent ONCE more, signed over that pair, its
-/// answer the write's. Nothing of the first frame was written, so the
-/// re-send is no re-issue after a lost answer (the module's doc).
+/// Makes the grant write, and returns the grant: the one that the board acknowledged, or,
+/// where no answer came, the one that is found standing for the key.
 ///
 /// # Errors
 ///
-/// The outer error is the head's, nothing sent past it: `attest`'s, before
-/// the frame or before the re-send, and a board that refused the frame for
-/// want of its signature and whose head the second read does not find,
-/// faced as the head it owes, naming `what`. The inner result is
-/// [`Board::op`]'s answer to the last frame sent.
-fn send_link(board: &Board, issuer: &Issuer<'_>, account: &Address, home: &Address, mut frame: Value, body: &EntryBody, what: &str) -> Result<Result<Answer, Halt>, Halt> {
-    if let Some(a) = attest(board, issuer, account, home, body, what)? {
-        frame["attest"] = a;
-        return Ok(board.op(Some(issuer.token), &frame));
+/// [`grant`]'s; [`Refusal::TakenBack`] and [`Refusal::NotKnown`] where none is found.
+fn granted(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Grantee, over: &KeyState) -> Result<Grant, Refusal> {
+    let (sent, record) = grant(board, issuer, prefix, grantee, over)?;
+    let unanswered = match record {
+        Record::Taken { at, .. } => return Ok(Grant { at, issuer: address_of(issuer.account)?, prefix: prefix.clone(), grantee: grantee.clone(), replaces: sent.replaces, opens: None }),
+        Record::NotKnown(ref unanswered) => unanswered.clone(),
+    };
+    let not_read = match found(board, issuer, &sent, &record) {
+        Ok(Found { standing: Some(standing), .. }) => return Ok(standing),
+        Ok(Found { ended: Some(ended), .. }) => return Err(Refusal::TakenBack { by: ended.at }),
+        Ok(_) => None,
+        Err(halt) => Some(halt),
+    };
+    Err(Refusal::NotKnown(Box::new(NotKnown { unanswered, not_read })))
+}
+
+/// How a record is named where its write is refused, and where its session ends.
+struct Called {
+    what: &'static str,
+    doing: &'static str,
+}
+
+const GRANT: Called = Called { what: "the grant", doing: "sharing" };
+const REVOCATION: Called = Called { what: "the revocation", doing: "revoking" };
+
+/// What one asking of a write came to.
+enum Asking {
+    /// The board acknowledged it: the record's address.
+    Taken(Address),
+    /// The board refused the write.
+    Refused(Refusal),
+    /// This asking left nothing on the board: it did not arrive, or was turned away before
+    /// the write was judged. It says nothing of an earlier one.
+    LeftNothing(Halt),
+    /// The board failed on it, or has halted. It may stand, and another asking settles
+    /// nothing.
+    Failed(Halt),
+    /// What came is no answer of a board's, or nothing did. It may stand.
+    Lost(Halt),
+}
+
+/// Sends one grant-class link homed in `home`, and returns what became of it.
+///
+/// The frame carries its `attest` over `body` where `H.1` stands, and none on
+/// a board no one has claimed; and a fresh id. Where its answer is lost, or no connection
+/// stood to carry it, the same frame goes once more, and there is no third (the module's
+/// doc).
+///
+/// # Errors
+///
+/// [`attest`]'s, nothing sent past it; [`Refusal::ClaimedMeanwhile`]; the board's refusal
+/// as [`refused_write`] dispatches it; and, where nothing that was sent can stand, the halt
+/// that the last asking met: no connection, a busy board, a session that has ended.
+fn send_link(board: &Board, issuer: &Issuer<'_>, account: &Address, home: &Address, mut frame: Value, body: &EntryBody, called: &Called) -> Result<Record, Refusal> {
+    let attest = attest(board, issuer, account, home, body, called.what)?;
+    let is_signed = attest.is_some();
+    if let Some(attest) = attest {
+        frame["attest"] = attest;
     }
-    let answer = board.op(Some(issuer.token), &frame);
-    let Ok(Answer::Document(v)) = &answer else { return Ok(answer) };
-    let Some(r) = Rejection::of(v).filter(|r| r.key() == "attestation_required") else { return Ok(answer) };
-    match attest(board, issuer, account, home, body, what)? {
-        Some(a) => {
-            frame["attest"] = a;
-            Ok(board.op(Some(issuer.token), &frame))
+    frame["id"] = json!(format!("share.{}", crate::hex::encode(&fresh_bytes(16))));
+    let asks = || asking(board.op(Some(issuer.token), &frame), is_signed, called);
+    let (first, may_stand) = match asks() {
+        Asking::Taken(at) => return Ok(Record::Taken { at, again: false }),
+        Asking::Refused(refusal) => return Err(refusal),
+        Asking::Failed(first) => return Ok(Record::NotKnown(Unanswered { first, second: None })),
+        Asking::Lost(first) => (first, true),
+        Asking::LeftNothing(first @ Halt::Dial(_)) => (first, false),
+        Asking::LeftNothing(first) => return Err(first.into()),
+    };
+    match asks() {
+        Asking::Taken(at) => Ok(Record::Taken { at, again: may_stand }),
+        Asking::Refused(refusal) => Err(refusal),
+        Asking::LeftNothing(second) if !may_stand => Err(second.into()),
+        Asking::LeftNothing(second) | Asking::Failed(second) | Asking::Lost(second) => Ok(Record::NotKnown(Unanswered { first, second: Some(second) })),
+    }
+}
+
+/// Reads what came to one asking of a write, which went signed where `is_signed`.
+fn asking(answer: Result<Answer, Halt>, is_signed: bool, called: &Called) -> Asking {
+    let v = match answer {
+        Ok(Answer::Document(v)) => v,
+        // It was judged as nobody's, so nothing of it was written.
+        Ok(Answer::Closed) => return Asking::LeftNothing(closed(called.doing)),
+        Err(halt) => {
+            return match &halt {
+                Halt::Dial(fault) if !fault.reached() => Asking::LeftNothing(halt),
+                Halt::Refused(refused) if !refused.is_the_boards() => Asking::Lost(halt),
+                Halt::Refused(refused) if refused.is_busy() || refused.status < 500 => Asking::LeftNothing(halt),
+                Halt::Refused(_) => Asking::Failed(halt),
+                _ => Asking::Lost(halt),
+            }
         }
-        None => Err(head_owed(what, format!("{}: the board refused {what} for want of its entry signature and serves no head record (`H.1`) to sign it over", r.token()))),
+    };
+    if let Some(at) = acked_addr(&v).and_then(parse_address) {
+        return Asking::Taken(at);
+    }
+    match Rejection::of(&v) {
+        None => Asking::Lost(shape_face("make_link", &v)),
+        Some(rejection) if rejection.code() == HALTED => Asking::Failed(rejection.refused(&v)),
+        // Only a claimed board wants a signature, or a signed session.
+        Some(rejection) if !is_signed && ["attestation_required", "signed_session_required"].contains(&rejection.key()) => Asking::Refused(Refusal::ClaimedMeanwhile),
+        Some(rejection) => Asking::Refused(refused_write(&rejection, &v, called.what)),
     }
 }
 
@@ -1176,13 +1350,11 @@ fn issuer_of_record(at: &Address) -> Option<Address> {
 ///
 /// Its arms are the session's grade, a home not yet registered, the head
 /// the board owes, this library's own frame faults, and the rest verbatim
-/// (wire.md §Rejections); an answer that is no rejection is faced as one
-/// without the wire's shape. `what` names the record refused.
-fn refused_write(v: &Value, what: &str) -> Refusal {
-    let Some(r) = Rejection::of(v) else { return shape_face("make_link", v).into() };
+/// (wire.md §Rejections). `what` names the record refused.
+fn refused_write(r: &Rejection, v: &Value, what: &str) -> Refusal {
     match r.key() {
         "signed_session_required" => Refusal::NeedsSignedSession,
-        "not_owner" => own_fault("this session does not own its doc 1", &r),
+        "not_owner" => own_fault("this session does not own its doc 1", r),
         "doc_not_registered" => Refusal::Halt(Halt::face(
             "your account has no home document yet",
             // PUB-5.17.
@@ -1194,7 +1366,7 @@ fn refused_write(v: &Value, what: &str) -> Refusal {
         "attestation_invalid:board_unavailable" => {
             Refusal::Halt(head_owed(what, format!("{}: the board refused {what}, serving no head record (`H.1`) to verify its entry signature over — a head the board owes, not your keys", r.token())))
         }
-        k if k.starts_with("attestation_") => own_fault("the record's attest", &r),
+        k if k.starts_with("attestation_") => own_fault("the record's attest", r),
         _ => Refusal::Halt(r.refused(v)),
     }
 }
@@ -1218,23 +1390,6 @@ fn head_owed(what: &str, cause: String) -> Halt {
 fn closed(during: &str) -> Halt {
     // wire.md §Sessions.
     Halt::face(format!("the session ended while {during}"), "the board answered `Skepd-Session: closed`", "open a session again and run this again: it reads what stands before it writes")
-}
-
-/// Faces a lost acknowledgement whose read-back found nothing standing.
-///
-/// Where the request never left, it is the transport halt. Else the face says what the
-/// read found, and that it is no proof (CLIENT-2961): the board carries out a request
-/// that it has read, whatever becomes of the connection. The one act is to run it
-/// again, which reads first.
-fn nothing_landed(dial: Halt, what: &str) -> Refusal {
-    if matches!(&dial, Halt::Dial(fault) if !fault.reached()) {
-        return Refusal::Halt(dial);
-    }
-    Refusal::Halt(Halt::face(
-        format!("whether {what} stands is not known: the board's answer to it was lost"),
-        format!("{dial}; the record was looked for in the doc 1 and is not there yet, which is no proof that it will not be: a request that was on its way may still come in. It was not sent again"),
-        "run this again: it reads what stands before it writes, so nothing is written twice",
-    ))
 }
 
 /// Faces an answer without the shape the wire promises.

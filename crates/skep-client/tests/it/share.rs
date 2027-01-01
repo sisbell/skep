@@ -13,8 +13,8 @@
 //! it; a privash opens a draft to a third account that was never named and
 //! never to a guest, the board's privashed set lists it, its revocation
 //! closes it, and a privash over an account prefix is refused; and a share
-//! whose acknowledgement is lost is read back and never re-sent — one record
-//! in the doc 1.
+//! whose acknowledgement is lost is asked for once more, one record in the
+//! doc 1, and one that comes in late opens nothing that was taken back.
 
 use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,7 +26,7 @@ use skep_client::address::parse_address;
 use skep_client::board::{acked_addr, frames, Answer, Board, Scope, Token};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
-use skep_client::share::{self, held, issued, may_open, privash, privashed, revoke, share, share_over, Grant, GrantState, Grantee, Issuer, KeyState, Refusal, Revocation, Stands, T_GRANT, T_REPLACES};
+use skep_client::share::{self, held, issued, may_open, privash, privashed, revoke, share, share_over, Found, Grant, GrantState, Grantee, Issuer, KeyState, Record, Refusal, Revocation, T_GRANT, T_REPLACES};
 use skep_client::sign::{sig_hex, signer_from_seed, Signer};
 use skep_client::Origin;
 use skep_identity::{entry_body_empty, entry_body_make_link, entry_frame, unit_span, ContentFreeOp, DocTerm, EntryBody, EntrySlot, LinkSlots};
@@ -387,20 +387,20 @@ fn a_share_is_written_over_the_state_that_its_statement_named_or_not_at_all() {
         assert_ne!(digest, of, "{what}");
     }
     let shared = share_over(&rig.board, &issuer_a, &d, &to_b, &now).expect("shared again");
-    assert_eq!((shared.grant.replaces.as_ref(), &shared.stands), (Some(&r.at), &Stands::Own));
+    assert_eq!((shared.replaces.as_ref(), shared.found.as_ref().map(|found| &found.own)), (Some(&r.at), Ok(&Some(GrantState::Live))));
     assert!(rig.reads(Some(b.token()), &d));
     for (prefix, grantee) in [(&d, Grantee::Account(addr(&rig.a.account))), (&addr(&rig.b.account), to_b.clone()), (&addr(&format!("{}.0.1", rig.a.account)), Grantee::Privashed)] {
         assert!(may_open(&rig.board, &issuer_a, prefix, &grantee).is_err(), "{prefix}");
     }
 }
 
-/// (ix) THE LOST ANSWER: the share lands and its acknowledgement is lost;
-/// the library sends nothing again — it reads the key's state and answers
-/// the grant standing — and the doc 1 holds ONE grant record; the same for
-/// a revocation. Where the read finds nothing, a write that never left is the transport's
-/// halt, and one whose answer was lost is said not to be known (CLIENT-2961).
+/// (ix) THE LOST ANSWER (PUB-1295): the share lands and its acknowledgement is lost; the
+/// library asks for it once more, the same request to the byte, and the board answers with
+/// what it answered first, so the doc 1 holds one grant record; the same for a revocation.
+/// Where no answer comes to either asking, and nothing is found, it is not known; where no
+/// connection stood for either, it is the transport's halt.
 #[test]
-fn a_share_whose_acknowledgement_is_lost_is_read_back_and_never_resent() {
+fn a_share_whose_acknowledgement_is_lost_is_asked_for_once_more_and_stands_once() {
     let dir = tempfile::tempdir().expect("tempdir");
     let rig = Rig::new(dir.path());
     let (a, b) = (rig.session(&rig.a), rig.session(&rig.b));
@@ -409,18 +409,26 @@ fn a_share_whose_acknowledgement_is_lost_is_read_back_and_never_resent() {
     let dropping = Arc::new(Dropping { inner: PlainHttp::patient(), to_drop: AtomicUsize::new(1), grant_writes: AtomicUsize::new(0) });
     let lossy = Board::new(rig.board.dialed().clone(), dropping.clone());
     let issuer_a = Issuer { token: a.token(), account: a.account(), signer: &rig.a.signer };
-    let g = share(&lossy, &issuer_a, &d, &b_account).expect("the grant read back as standing");
+    let g = share(&lossy, &issuer_a, &d, &b_account).expect("the grant acknowledged at the second asking");
     assert_eq!((g.prefix.clone(), g.grantee.clone(), g.replaces.clone()), (d.clone(), Grantee::Account(b_account.clone()), None));
-    assert_eq!(dropping.grant_writes.load(Ordering::SeqCst), 1, "the write was sent once and never re-sent");
+    assert_eq!(dropping.grant_writes.load(Ordering::SeqCst), 2, "asked for once more");
     assert_eq!(rig.records(a.token(), &rig.a), vec![g.at.to_string()], "ONE grant record in the doc 1");
     assert!(rig.reads(Some(b.token()), &d), "and it stands");
-    // The revocation's lost answer, read back the same way.
     dropping.to_drop.store(1, Ordering::SeqCst);
-    let r = revoke(&lossy, &issuer_a, &g.at).expect("the revocation read back");
+    let r = revoke(&lossy, &issuer_a, &g.at).expect("the revocation acknowledged at the second asking");
     assert_eq!(r.revokes, g.at);
-    assert_eq!(dropping.grant_writes.load(Ordering::SeqCst), 2, "one revocation write, never re-sent");
+    assert_eq!(dropping.grant_writes.load(Ordering::SeqCst), 4);
     assert_eq!(rig.records(a.token(), &rig.a).len(), 2, "the grant and its revocation");
     assert!(!rig.reads(Some(b.token()), &d));
+    // Lost twice, each is found by the read behind it.
+    dropping.to_drop.store(2, Ordering::SeqCst);
+    let g = share(&lossy, &issuer_a, &d, &b_account).expect("the grant read back as standing");
+    assert_eq!(g.replaces, Some(r.at));
+    assert!(rig.reads(Some(b.token()), &d));
+    dropping.to_drop.store(2, Ordering::SeqCst);
+    assert_eq!(revoke(&lossy, &issuer_a, &g.at).expect("the revocation read back").revokes, g.at);
+    assert!(!rig.reads(Some(b.token()), &d));
+    assert_eq!(rig.records(a.token(), &rig.a).len(), 4, "each of the four once");
     // The dialer fails at the write, before it left or behind it, and the
     // read-back finds no grant.
     struct Refusing(DialError);
@@ -436,18 +444,176 @@ fn a_share_whose_acknowledgement_is_lost_is_read_back_and_never_resent() {
             PlainHttp::patient().stream(origin, head, body, on_interim)
         }
     }
-    for (fault, code, said) in [(DialError::Connect("refused".into()), 4, "transport: connect: refused"), (DialError::NotQuantumSafe("refused".into()), 4, "nothing of this request was sent"), (DialError::Io("cut".into()), 3, "whether the grant stands is not known: the board's answer to it was lost")] {
-        let refusing = Board::new(rig.board.dialed().clone(), Refusing(fault));
-        match share(&refusing, &issuer_a, &d, &b_account) {
-            Err(Refusal::Halt(h)) => {
-                let text = h.to_string();
-                assert!(text.contains(said) && !text.contains("never landed"), "{text}");
-                assert_eq!(h.exit_code(), code);
-            }
+    let other = rig.draft(&a);
+    for (fault, said) in [(DialError::Connect("refused".into()), "transport: connect: refused"), (DialError::NotQuantumSafe("refused".into()), "nothing of this request was sent")] {
+        match share(&Board::new(rig.board.dialed().clone(), Refusing(fault)), &issuer_a, &other, &b_account) {
+            Err(Refusal::Halt(h)) => assert!(h.to_string().contains(said) && h.exit_code() == 4, "{h}"),
             other => panic!("{other:?}"),
         }
     }
-    assert_eq!(rig.records(a.token(), &rig.a).len(), 2, "nothing written");
+    let cut = share(&Board::new(rig.board.dialed().clone(), Refusing(DialError::Io("cut".into()))), &issuer_a, &other, &b_account).expect_err("nobody knows");
+    assert!(matches!(&cut, Refusal::NotKnown(what) if what.not_read.is_none()), "{cut:?}");
+    assert!(cut.to_string().contains("whether the record was written is not known") && !cut.to_string().contains("never landed"), "{cut}");
+    assert_eq!(rig.records(a.token(), &rig.a).len(), 4, "nothing written");
     a.close().expect("close");
     b.close().expect("close");
+}
+
+/// A dialer that keeps each write of a record of the grants class back, or loses its answer:
+/// what it does with each in turn, and everything that was sent so.
+struct Keeping {
+    board: Board,
+    acts: std::sync::Mutex<std::collections::VecDeque<Kept>>,
+    sent: std::sync::Mutex<Vec<Request>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kept {
+    /// The board has it, and its answer is lost.
+    AnswerLost,
+    /// It is on its way still.
+    Held,
+    /// As [`Kept::AnswerLost`], and the session ends behind it.
+    SessionEnds,
+}
+
+impl Keeping {
+    fn board(rig: &Rig) -> (Arc<Keeping>, Board) {
+        let keeping = Arc::new(Keeping { board: board(rig._sd.port()), acts: Default::default(), sent: Default::default() });
+        (keeping.clone(), Board::new(rig.board.dialed().clone(), keeping))
+    }
+
+    fn next(&self, acts: &[Kept]) {
+        *self.acts.lock().unwrap() = acts.iter().copied().collect();
+    }
+}
+
+impl Dialer for Keeping {
+    fn exchange(&self, origin: &Origin, req: &Request) -> Result<Response, DialError> {
+        let frame: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        if frame["op"] != "make_link" {
+            return PlainHttp::patient().exchange(origin, req);
+        }
+        self.sent.lock().unwrap().push(req.clone());
+        let act = self.acts.lock().unwrap().pop_front();
+        if act != Some(Kept::Held) {
+            let answer = PlainHttp::patient().exchange(origin, req)?;
+            if act.is_none() {
+                return Ok(answer);
+            }
+            if act == Some(Kept::SessionEnds) {
+                let token = &req.headers.iter().find(|(name, _)| name == "Skepd-Session").expect("a session").1;
+                self.board.session_close(&Token::parse(token).expect("a token")).expect("closed");
+            }
+        }
+        Err(DialError::Io("the connection broke".into()))
+    }
+
+    fn stream(&self, origin: &Origin, head: &RequestHead, body: &mut dyn Read, on_interim: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+        PlainHttp::patient().stream(origin, head, body, on_interim)
+    }
+}
+
+/// NO TWO REQUESTS SHARE AN ID WITHIN A SESSION (PUB-1788): two drafts shared, one revoked and
+/// shared again, each with its first answer lost. Each is answered its own record, and each
+/// pair is one request to the byte.
+#[test]
+fn each_act_of_a_session_has_an_id_of_its_own() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let rig = Rig::new(dir.path());
+    let (a, b) = (rig.session(&rig.a), rig.session(&rig.b));
+    let (issuer_a, to_b) = (issuer(&a, &rig.a), addr(&rig.b.account));
+    let (one, other) = (rig.draft(&a), rig.draft(&a));
+    let (keeping, lossy) = Keeping::board(&rig);
+    let lost = || keeping.next(&[Kept::AnswerLost]);
+    lost();
+    let first = share(&lossy, &issuer_a, &one, &to_b).expect("shared");
+    lost();
+    let second = share(&lossy, &issuer_a, &other, &to_b).expect("shared");
+    lost();
+    let taken = revoke(&lossy, &issuer_a, &first.at).expect("taken back");
+    assert!(!rig.reads(Some(b.token()), &one) && rig.reads(Some(b.token()), &other));
+    lost();
+    let again = share(&lossy, &issuer_a, &one, &to_b).expect("shared again");
+    assert_eq!(again.replaces, Some(taken.at.clone()));
+    assert!(rig.reads(Some(b.token()), &one));
+    let mut records = rig.records(a.token(), &rig.a);
+    records.sort();
+    let mut answered = [&first.at, &second.at, &taken.at, &again.at].map(ToString::to_string).to_vec();
+    answered.sort();
+    assert_eq!(records, answered, "each once, and each answered with its own address");
+    let sent = keeping.sent.lock().unwrap();
+    assert_eq!(sent.len(), 8);
+    let mut ids = std::collections::BTreeSet::new();
+    for pair in sent.chunks(2) {
+        assert!(pair[0].body == pair[1].body && pair[0].headers == pair[1].headers, "one request");
+        ids.insert(serde_json::from_slice::<Value>(&pair[0].body).unwrap()["id"].as_str().expect("an id").to_string());
+    }
+    assert_eq!(ids.len(), 4, "{ids:?}");
+}
+
+/// A REQUEST THAT COMES IN LATE OPENS NOTHING THAT WAS TAKEN BACK (PUB-1270), on a session that
+/// is open still. Both askings are on their way when nobody knows; the share is made once
+/// more and taken back, which is the way to be sure of it; then the two come in. And where
+/// the second asking was answered, the first one writes nothing more.
+#[test]
+fn a_share_that_comes_in_late_opens_nothing_once_it_was_taken_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let rig = Rig::new(dir.path());
+    let (a, b) = (rig.session(&rig.a), rig.session(&rig.b));
+    let (issuer_a, to_b) = (issuer(&a, &rig.a), addr(&rig.b.account));
+    let (keeping, slow) = Keeping::board(&rig);
+    let comes_in = || {
+        for req in keeping.sent.lock().unwrap().drain(..) {
+            let answer = PlainHttp::patient().exchange(rig.board.dialed(), &req).expect("an answer");
+            assert!(acked_addr(&serde_json::from_slice(&answer.body).unwrap()).is_some(), "the board takes it");
+        }
+    };
+    for grantee in [Grantee::Account(to_b), Grantee::Privashed] {
+        let doc = rig.draft(&a);
+        keeping.next(&[Kept::Held, Kept::Held]);
+        let shared = share_over(&slow, &issuer_a, &doc, &grantee, &KeyState::Empty).expect("sent");
+        assert!(matches!(shared.record, Record::NotKnown(_)) && shared.found == Ok(Found { standing: None, own: None, ended: None }), "{shared:?}");
+        assert!(!rig.reads(Some(b.token()), &doc));
+        let sure = share_over(&rig.board, &issuer_a, &doc, &grantee, &KeyState::Empty).expect("made once more");
+        let standing = sure.found.expect("read").standing.expect("it stands");
+        assert!(rig.reads(Some(b.token()), &doc));
+        let taken = revoke(&rig.board, &issuer_a, &standing.at).expect("taken back");
+        let before = rig.records(a.token(), &rig.a).len();
+        comes_in();
+        assert!(rig.records(a.token(), &rig.a).len() > before, "the premise: it is carried out");
+        assert!(!rig.reads(Some(b.token()), &doc), "and opens nothing");
+        // The first asking on its way, and the second answered.
+        keeping.next(&[Kept::Held]);
+        let shared = share_over(&slow, &issuer_a, &doc, &grantee, &KeyState::Revoked(taken)).expect("shared again");
+        assert!(matches!(&shared.record, Record::Taken { again: true, .. }) && shared.found.as_ref().is_ok_and(|found| found.own == Some(GrantState::Live)), "{shared:?}");
+        revoke(&rig.board, &issuer_a, &shared.found.unwrap().standing.unwrap().at).expect("taken back");
+        let before = rig.records(a.token(), &rig.a).len();
+        comes_in();
+        assert_eq!(rig.records(a.token(), &rig.a).len(), before, "the board still has its answer to it");
+        assert!(!rig.reads(Some(b.token()), &doc));
+    }
+}
+
+/// WHERE THE SESSION ENDED behind a lost answer, the second asking is a stranger's and says
+/// nothing of the first. What stands is read all the same, and is what is told (PUB-3050).
+#[test]
+fn what_stands_is_read_though_the_session_has_ended() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let rig = Rig::new(dir.path());
+    let b = rig.session(&rig.b);
+    let (keeping, lossy) = Keeping::board(&rig);
+    let first = rig.session(&rig.a);
+    let doc = rig.draft(&first);
+    keeping.next(&[Kept::SessionEnds]);
+    let shared = share_over(&lossy, &issuer(&first, &rig.a), &doc, &Grantee::Account(addr(&rig.b.account)), &KeyState::Empty).expect("sent");
+    assert!(matches!(&shared.record, Record::NotKnown(unanswered) if unanswered.second.as_ref().is_some_and(|halt| halt.to_string().contains("the session ended"))), "{shared:?}");
+    let standing = shared.found.expect("it is read").standing.expect("it stands");
+    assert!(rig.reads(Some(b.token()), &doc));
+    let second = rig.session(&rig.a);
+    keeping.next(&[Kept::SessionEnds]);
+    let taken = revoke(&lossy, &issuer(&second, &rig.a), &standing.at).expect("it reads as revoked");
+    assert_eq!(taken.revokes, standing.at);
+    assert!(!rig.reads(Some(b.token()), &doc));
+    assert_eq!(keeping.sent.lock().unwrap().len(), 4);
 }

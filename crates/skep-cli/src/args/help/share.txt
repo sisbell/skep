@@ -42,6 +42,14 @@ The same line again:
   stand: nothing is written, and it ends 0. Once a share was taken back, the line
   that made it opens nothing: it says anew what it would do, and waits for a yes.
 
+Where the answer is lost:
+  The same request goes once more, and nothing is written twice by that. Then it
+  says what it found. That somebody reads is said only of a share that stands.
+  Where it is still not known what became of it, it ends 3, unknown: what was
+  sent may still come in, and --list shows it once it has. It says too how to be
+  sure that a share opens nothing. A revoke can be typed again and does no harm.
+  Each request waits some seconds for its answer, so this can take a minute.
+
 @quiet
 
 How it ends:

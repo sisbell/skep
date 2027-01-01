@@ -324,7 +324,7 @@ impl Reading<'_> {
             Seal::Another { seal, .. } => ends(Brought::Otherwise { snapshot: state.snapshot.clone(), what: Otherwise::AnotherSeal { seal } }),
             // What is wrong with the seal is told by whoever reads it here.
             Seal::NotCompared { seal, why: NotCompared::NoDigest(why) } => Ok(Ok((seal, Some(why)))),
-            Seal::NotCompared { why: NotCompared::Record(fault), .. } => unknown(format!("the statement of its record is not read ({fault:?}), so whether the seal is the one that it landed from could not be determined")),
+            Seal::NotCompared { why: NotCompared::Record(fault), .. } => unknown(format!("the statement of its record is not read ({fault}), so whether the seal is the one that it landed from could not be determined")),
             Seal::Two(several) => unknown(two(several.len())),
             // An act behind it, as an undo, says nothing of the record before its own. So no
             // record speaks of this landing, as none does of one of several acts, and its own
@@ -333,7 +333,7 @@ impl Reading<'_> {
                 [seal] => Ok(Ok((seal.clone(), None))),
                 _ => unknown(two(sealed.len())),
             },
-            Seal::NotDeterminable(limit) => unknown(format!("which seal it landed from could not be determined ({:?})", limit.met)),
+            Seal::NotDeterminable(limit) => unknown(format!("which seal it landed from could not be determined: {}", limit.met)),
             Seal::NoLanding => unknown("which seal it landed from could not be determined: the board serves no landing there now".to_string()),
         }
     }

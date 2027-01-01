@@ -167,7 +167,7 @@ impl<'b> Seals<'b> {
             Seal::NotDeterminable(NotDeterminable { met, .. }) if is_of_another(&met, state) => self.by_itself(state),
             Seal::NotDeterminable(NotDeterminable { met: Met::NotSigned { word, .. }, .. }) => unknown(format!("it {}", Reads::of(&word, state))),
             Seal::NotDeterminable(NotDeterminable { met: Met::RecordDoesNotHold { why, .. }, .. }) => unknown(unread(&why)),
-            Seal::NotDeterminable(limit) => unknown(format!("what was sealed for it could not be determined ({:?})", limit.met)),
+            Seal::NotDeterminable(limit) => unknown(format!("what was sealed for it could not be determined: {}", limit.met)),
         }
     }
 

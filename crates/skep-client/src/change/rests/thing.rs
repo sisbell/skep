@@ -242,7 +242,7 @@ impl fmt::Display for Reads {
                 if unfit.a_link_may_be_kept_back { f.write_str(", and the board may have kept one of its links back") } else { Ok(()) }
             }
             Reads::Unsigned(_) => f.write_str("reads unsigned: no key of the account fits its signature"),
-            Reads::NotDeterminable(limit) => write!(f, "could not be determined ({:?})", limit.met),
+            Reads::NotDeterminable(limit) => write!(f, "could not be determined: {}", limit.met),
         }
     }
 }

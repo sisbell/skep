@@ -9,8 +9,11 @@
 //! which one is found is not determinable here (SIGNED-OPS-1560).
 //!
 //! **Everything here is a fact, and a program goes by it**: no sentence is spelled, but
-//! for [`RESTS_ON`]. What a signature cannot show stands in [`Beside`] and is never left
+//! for [`RESTS_ON`], and for what stood in the way of a word, which a person is told as a
+//! clause (`said`). What a signature cannot show stands in [`Beside`] and is never left
 //! out: the words say less than they seem to where a caller drops it.
+
+mod said;
 
 use std::sync::Arc;
 

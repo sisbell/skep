@@ -65,7 +65,7 @@ use crate::address::is_address_text;
 use crate::board::Board;
 use crate::hex;
 use crate::verify::reader::Reader as Signatures;
-use crate::verify::word::{FileDiffers, Met, RecordFault, WhatWasThere, Word};
+use crate::verify::word::Met;
 
 pub use file::{Known, NotKept, FOLDER};
 
@@ -390,34 +390,11 @@ impl From<Refusal> for Fault {
     }
 }
 
-/// Says what stood in the way of a state on the way, for a person.
-fn met(why: &Met) -> String {
-    match why {
-        Met::NotSigned { address, word } => format!("{address} {}.", word_of(word)),
-        Met::Unsaid { paths, .. } => format!("It holds otherwise than the state before it, and its record does not say so: {}.", paths.iter().map(|path| shown(path.as_bytes())).collect::<Vec<_>>().join(", ")),
-        Met::RecordDoesNotHold { state, why } => format!("The record of {state} does not hold: {}.", match why {
-            RecordFault::Misspelt(why) => format!("its statement does not stand in the one spelling that counts, since {why}"),
-            RecordFault::LaterForm(form) => format!("it is of the form {form}, which this build does not know"),
-            RecordFault::BaseIsNotTheReplaced { .. } => "the state that it names as the one beneath is not the one that was replaced".to_string(),
-            RecordFault::AnotherThanRecorded { by } => format!("it has not the SHA-256 that the record of {by} gives"),
-            _ => "it does not fit the record after it or the state beneath it".to_string(),
-        }),
-        Met::NotAsRecorded { path, differs, .. } => format!("{} is not as its record says{}.", shown(path.as_bytes()), if differs.contains(&FileDiffers::Mode) { ", in whether it may be run" } else { "" }),
-        other => format!("What was met: {other:?}."),
-    }
-}
-
-/// Says by which word an act reads, for a person.
-fn word_of(word: &Word) -> String {
-    match word {
-        Word::Signed(_) => "reads signed".to_string(),
-        Word::BeforeAttestation => "stands at or below the board's claim, where nothing was signed".to_string(),
-        // An honest owner's landing reads so too where a board hides a link of it.
-        Word::Unsigned(WhatWasThere::OverALanding(unfit)) if unfit.a_link_may_be_kept_back => "reads unsigned: a signature is there, and no key of the account fits it. One of its links may have been kept back by the board".to_string(),
-        Word::Unsigned(WhatWasThere::Nothing) => "reads unsigned: no signature is there".to_string(),
-        Word::Unsigned(_) => "reads unsigned: a signature is there, and it does not fit".to_string(),
-        Word::NotDeterminable(told) => format!("cannot be told here: {:?}", told.met),
-    }
+/// Says what stood in the way of a state on the way, for a person: a sentence.
+pub(crate) fn met(why: &Met) -> String {
+    let said = why.to_string();
+    let mut letters = said.chars();
+    letters.next().map_or_else(String::new, |first| format!("{}{}.", first.to_uppercase(), letters.as_str()))
 }
 
 /// Returns a path as a person reads it.

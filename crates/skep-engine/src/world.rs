@@ -879,14 +879,14 @@ impl HasLinks for World {
 // can sit beside only one of them, so it sits here with the World's other
 // role impls.
 
-/// M10's `PublicationWorld` seam: the two class lookups its reads are built on.
+/// M10's `PublicationWorld` seam: the three lookups its reads are built on.
 ///
-/// M10 is generic over its world and names no `World`, so it reaches the two
-/// class lookups its publication reads are built on through this trait, off
+/// M10 is generic over its world and names no `World`, so it reaches the
+/// lookups its publication reads are built on through this trait, off
 /// its own snapshot, and applies its own rules per row. Each method forwards
 /// to the inherent read that is the real one — the edition-claim lookup in
-/// `crate::editions`, the grant fold's any-principal index in
-/// `crate::grants` — and neither decides anything on this side of the seam.
+/// `crate::editions`, the grant fold's any-principal index and its walk of
+/// one account's grants in `crate::grants` — and none decides anything on this side of the seam.
 impl skep_febe::PublicationWorld for World {
     /// Returns the edition-claim lookup as M10's capability.
     ///
@@ -943,6 +943,14 @@ impl skep_febe::PublicationWorld for World {
                 }
             })
             .collect()
+    }
+
+    /// Returns what one account has shared as M10's capability (PUB-1289).
+    ///
+    /// It is [`World::issued_grants`]'s walk, boxed: lazy on this side of the
+    /// seam as on the other, since it is M10 that ends a page.
+    fn issued_grants<'w>(&'w self, account: &Address, past: Option<&Address>) -> Box<dyn Iterator<Item = skep_febe::IssuedLink> + 'w> {
+        Box::new(World::issued_grants(self, account, past))
     }
 }
 

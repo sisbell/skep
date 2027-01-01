@@ -13,7 +13,7 @@ use skep_kernel::{Attestation, Kernel, WorldState};
 use skep_links::{HasLinks, LinkWriter, Visibility};
 use skep_namespace::{HasM3, Namespace, PrincipalId};
 
-use crate::response::EditionClaim;
+use crate::response::{EditionClaim, IssuedState};
 
 /// *The* read predicate as a capability of M10's world (PUB-1.31, PUB-6.39).
 ///
@@ -48,11 +48,13 @@ pub trait ReadableWorld {
 /// [`ReadableWorld`] rather than inside it, because the two answer unrelated
 /// questions — one is the predicate the whole operation surface answers
 /// through, these are class lookups each asked by one operation — and each
-/// should be nameable by a consumer that wants only it. Two lookups: the
-/// edition-claim class over a target, [`Op::EditionClaims`]'s input, and the
+/// should be nameable by a consumer that wants only it. Three lookups: the
+/// edition-claim class over a target, [`Op::EditionClaims`]'s input; the
 /// grant fold's live any-principal index (PUB-8.47),
-/// [`Op::UniversalGrants`]'s.
+/// [`Op::UniversalGrants`]'s; and the grants one account wrote, each with the
+/// fold's state (PUB-1289), [`Op::IssuedGrants`]'s.
 ///
+/// [`Op::IssuedGrants`]: crate::Op::IssuedGrants
 /// [`Op::EditionClaims`]: crate::Op::EditionClaims
 /// [`Op::UniversalGrants`]: crate::Op::UniversalGrants
 pub trait PublicationWorld {
@@ -118,6 +120,48 @@ pub trait PublicationWorld {
     /// [`Op::UniversalGrants`]: crate::Op::UniversalGrants
     /// [`UniversalGrant`]: crate::UniversalGrant
     fn universal_grant_index(&self) -> Vec<UniversalIndexRow>;
+
+    /// Returns the grants-class links of `account`'s doc 1 past `past`, in
+    /// address order, each with the grant it is and the fold's state of it
+    /// (PUB-1289).
+    ///
+    /// A link of the class that is no grant by its form is handed over too,
+    /// with no grant, since a page is ended by the links it looked at
+    /// (PUB-3051); a link of another type is not. The walk is read as it is
+    /// taken, so that a page pays for its own links and for none behind them,
+    /// and it is empty where the account has no doc 1. The state is the fold's
+    /// word alone: whether the issuer owns what a grant names is M10's to ask,
+    /// as it is of the index above. Principal-blind.
+    fn issued_grants<'w>(&'w self, account: &Address, past: Option<&Address>) -> Box<dyn Iterator<Item = IssuedLink> + 'w>;
+}
+
+/// One link of the grants class in an account's doc 1, as
+/// [`PublicationWorld::issued_grants`] hands it over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssuedLink {
+    /// The link's address.
+    pub at: Address,
+    /// The grant it is; `None` where its form is no grant's: a withdrawal, or
+    /// a record of neither kind.
+    pub grant: Option<IssuedGrantRecord>,
+}
+
+/// What a grant of an account's doc 1 says, and the fold's state of it.
+///
+/// A record as it was written, and never an answer: M10 narrows it by who owns
+/// what it names before a client sees it, as it narrows a
+/// [`UniversalIndexRow`], and serves an [`IssuedGrant`](crate::IssuedGrant).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssuedGrantRecord {
+    /// The document or the account that the grant names.
+    pub content_prefix: Address,
+    /// The one account it is to; `None` for every principal.
+    pub grantee: Option<Address>,
+    /// The state its `replaces` names: the withdrawal it follows. `None` where
+    /// it names none, and where what stands there names no one state.
+    pub replaces: Option<Address>,
+    /// What the fold makes of it.
+    pub state: IssuedState,
 }
 
 /// One stored row of the grant fold's live any-principal index (PUB-8.47).

@@ -567,6 +567,10 @@ impl ClassScans {
 /// * `edition_claims` — one `match_links` at a single-span `to` range
 ///   against the edition class, the constraint with the fewest homes
 ///   driving: the claims on the target, which its depositors choose;
+/// * `issued_grants` — the links of the grants class in one account's first
+///   document, past a cursor: no more of them than
+///   [`skep_febe::MAX_ISSUED_LINKS`] a page, whatever the account holds
+///   behind them and however many accounts share;
 /// * `image`, `project` and `discoverable_from` walk no link store — their
 ///   work is a walk of one document's ispan-list, or a join of one link's
 ///   coverage against that document's ispans, a page of them a frame, each

@@ -240,6 +240,7 @@ pub fn deposits_credential_link(op: &Op) -> bool {
         | Op::EffectiveOwner { .. }
         | Op::PublishCost { .. }
         | Op::UniversalGrants
+        | Op::IssuedGrants { .. }
         | Op::Insert { .. }
         | Op::Delete { .. }
         | Op::Copy { .. }

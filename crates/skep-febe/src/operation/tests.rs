@@ -108,6 +108,10 @@ impl crate::PublicationWorld for World {
     fn universal_grant_index(&self) -> Vec<crate::UniversalIndexRow> {
         Vec::new()
     }
+    // Nor does it hold any account's grants.
+    fn issued_grants<'w>(&'w self, _: &Address, _: Option<&Address>) -> Box<dyn Iterator<Item = crate::IssuedLink> + 'w> {
+        Box::new(std::iter::empty())
+    }
 }
 impl From<M3Rec> for Record {
     fn from(r: M3Rec) -> Record {

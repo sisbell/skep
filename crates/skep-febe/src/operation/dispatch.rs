@@ -29,7 +29,7 @@ use skep_retrieval::{ComparePage, DeliveryItem, Overweight, Query, MAX_DELIVERY_
 use super::door::{consult_entries, consult_read, home_readable};
 use super::{OperationSurface, WriteCtx};
 use crate::lower::{lower_paged_read, lower_read, lower_txn};
-use crate::publication::{birth_version, covered_universal_grants, require_registered_document};
+use crate::publication::{birth_version, covered_universal_grants, is_an_account, issued_page, require_registered_document, IssuedPage};
 use crate::reject::{rejection, FaultSite, RejectCode, Rejection};
 use crate::request::{AskedIspan, Op};
 use crate::response::{
@@ -436,7 +436,8 @@ where
             | Op::DocMetadata { .. }
             | Op::EditionClaims { .. }
             | Op::PublishCost { .. }
-            | Op::UniversalGrants => Err(rejection(kind, RejectCode::Malformed)),
+            | Op::UniversalGrants
+            | Op::IssuedGrants { .. } => Err(rejection(kind, RejectCode::Malformed)),
         }
     }
 
@@ -988,6 +989,19 @@ where
                     Some(_) => covered_universal_grants(world.m3(), world.universal_grant_index()),
                 };
                 Ok(Response::UniversalGrants { rows, as_of })
+            }
+            // PUB-1289: the world walks the one account's records with the
+            // fold's states, lazily; the page, and who owns what a grant
+            // names, are `issued_page`'s. Nobody is asked who they are: the
+            // answer is one for the guest and for every principal (PUB-3050).
+            Op::IssuedGrants { account, cur, n } => {
+                let m3 = world.m3();
+                if !is_an_account(m3, &account) {
+                    return Err(rejection(kind, RejectCode::NotAnAccount));
+                }
+                let links = world.issued_grants(&account, cur.as_ref());
+                let IssuedPage { rows, next, exhausted } = issued_page(m3, &account, links, cur, n);
+                Ok(Response::IssuedGrants { rows, next, exhausted, as_of })
             }
             // ── the publication's price (→ M7) ──
             // The price of a publication: M7's own price over this snapshot

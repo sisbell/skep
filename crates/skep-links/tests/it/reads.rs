@@ -747,6 +747,42 @@ fn a_homes_first_link_of_a_type_is_its_own_and_of_that_type_alone() {
     assert_eq!(looked(&doc1(), View::Active), None, "none that stands");
 }
 
+/// Checks that the walk past a cursor is the home's own links of the type, each once, in
+/// address order, whatever is asked past: none, one of them, an address that holds no
+/// link, one ahead of the home's links and one behind them.
+#[test]
+fn a_homes_links_of_a_type_past_a_cursor_are_its_own_in_order() {
+    let k = kernel();
+    let w = writer(&k);
+    let (sought, ty) = (unregistered_ta(1), unregistered_ty(1));
+    deposit_in(&k, &doc2(), &[ca(1)], &[ca(2)], &sought);
+    let mut mine = Vec::new();
+    for n in 0..6 {
+        mine.push(open_deposit(&w, &[ca(1)], &[ca(2)], std::slice::from_ref(&sought)));
+        open_deposit(&w, &[ca(1)], &[ca(2)], &[if n % 2 == 0 { beneath(&sought) } else { unregistered_ta(2) }]);
+    }
+    let twice = open_deposit(&w, &[ca(1)], &[ca(2)], &[sought.clone(), sought.clone()]);
+    mine.push(twice);
+    let walked = |past: Option<&Address>, view: View| k.snapshot().world().links().typed_in_past(&doc1(), &ty, past, view).collect::<Vec<_>>();
+    assert_eq!(walked(None, View::Audit), mine);
+    for (i, at) in mine.iter().enumerate() {
+        assert_eq!(walked(Some(at), View::Audit), mine[i + 1..], "past {at}");
+        assert_eq!(walked(Some(&beneath(at)), View::Audit), mine[i + 1..], "past an address beneath {at}");
+    }
+    assert_eq!(walked(Some(&doc1()), View::Audit), mine, "a cursor ahead of the home's links");
+    assert_eq!(walked(Some(&doc2()), View::Audit), Vec::new(), "and one behind them");
+    w.nullify(P1, &doc1(), &mine[2]).expect("retract one");
+    assert_eq!(walked(None, View::Audit), mine);
+    mine.remove(2);
+    assert_eq!(walked(None, View::Active), mine);
+    assert_eq!(k.snapshot().world().links().typed_in_past(&doc1(), &unregistered_ty(3), None, View::Audit).count(), 0);
+    // It costs the links that are taken, and none that stands behind them.
+    let snap = k.snapshot();
+    let (taken, cost) = LinkState::counted(None, || snap.world().links().typed_in_past(&doc1(), &ty, None, View::Audit).take(2).count());
+    assert_eq!(taken, 2);
+    assert_eq!(cost.iter().map(|(_, n)| n).sum::<u64>(), 2, "{cost:?}");
+}
+
 /// Checks that an address that is no document is refused by the look: its
 /// key range would be no home's, and an answer off it would read as one's.
 #[test]

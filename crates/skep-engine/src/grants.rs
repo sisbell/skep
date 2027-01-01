@@ -137,6 +137,13 @@
 //! with a record standing it names a state that is not current and is of
 //! neither kind (PUB-4.15).
 //!
+//! ## What an account has shared
+//!
+//! The fold answers whether a grant counts, and keeps nothing by account:
+//! [`World::issued_grants`] walks the records of one account's doc 1 and
+//! gives each would-be grant the state the fold holds for it (the `issued`
+//! child module). It adds no fold state.
+//!
 //! ## The query indexes
 //!
 //! `grant_exists(doc, p)` walks up from doc through its ancestor prefixes,
@@ -181,6 +188,8 @@ use skep_namespace::{first_document_address, M3State};
 use crate::publication::{is_published, Drafts};
 use crate::types::{t_grant, t_replaces};
 use crate::world::World;
+
+mod issued;
 
 /// One stored row of the fold's any-principal index.
 ///
@@ -1172,7 +1181,8 @@ fn classify(prev: &Grants, home: &Address, value: LinkView<'_>) -> Kind {
 ///
 /// It is the whole of PUB-5.15's third outcome, asked of the record alone.
 /// A `from` on the ladder is no link's address, so a record this answers names
-/// no earlier record, and its form says by itself that it is a would-be grant.
+/// no earlier record, and its form says by itself that it is a would-be grant:
+/// that is what lets [`World::issued_grants`] tell one with no fold beside it.
 fn would_be_grant(from: Address, value: LinkView<'_>) -> Option<(Address, Option<Address>)> {
     if !on_the_ladder(&from) {
         return None; // neither a document nor an account

@@ -14,7 +14,7 @@ use skep_arrangement::{Base, Change, Marker, Placed, Ispan, ShotIspan, VPos, VSp
 use skep_content::Val;
 use skep_discovery::{FourSet, GoOn, LinkRow, LinkValueRow, SlotSpec, SupClaim, Window};
 use skep_febe::{
-    Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, IValue, AskedIspan, LinkRead, MintTime, Op,
+    Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, IValue, AskedIspan, IssuedGrant, IssuedState, LinkRead, MintTime, Op,
     OpKind, RejectCode, Rejection, Response, SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
 };
 use skep_identity::{KeySet, SigAlgRow};
@@ -679,6 +679,10 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
             (op_name(OpKind::EditionClaims), vec![("target", j_addr(target))])
         }
         Op::UniversalGrants => (op_name(OpKind::UniversalGrants), Vec::new()),
+        Op::IssuedGrants { account, cur, n } => (
+            op_name(OpKind::IssuedGrants),
+            vec![("account", j_addr(account)), ("cur", j_cursor(cur)), ("n", j_usize(*n))],
+        ),
     }
 }
 
@@ -915,6 +919,17 @@ pub(super) fn response_bytes(r: &Response) -> Vec<u8> {
         Response::UniversalGrants { rows, as_of } => {
             ("universal_grants", vec![("rows", j_universal_grants(rows)), ("as_of", j_seq(*as_of))])
         }
+        // What an account has shared (PUB-1289): a row a grant, in address
+        // order, and `next` and `exhausted` as a `page`'s window carries them.
+        Response::IssuedGrants { rows, next, exhausted, as_of } => (
+            "issued_grants",
+            vec![
+                ("rows", Value::Array(rows.iter().map(j_issued_grant).collect())),
+                ("next", j_cursor(next)),
+                ("exhausted", Value::Bool(*exhausted)),
+                ("as_of", j_seq(*as_of)),
+            ],
+        ),
         // The price of a publication (wire.md §The response envelope,
         // `publish_cost`): the price's seven figures, a member each, then
         // the five budgets — the three the reads, the entries' reads among
@@ -1892,6 +1907,30 @@ fn j_universal_grants(gs: &[UniversalGrant]) -> Value {
     Value::Array(gs.iter().map(j_universal_grant).collect())
 }
 
+/// Renders one grant of an account, with its state (wire.md §The response
+/// envelope, `issued_grants`).
+///
+/// Every member is always there. `grantee` is `null` for every account on the
+/// board, which is the widest thing a row can say: a reader that finds no such
+/// member has not been told that, and so none is ever left out.
+fn j_issued_grant(g: &IssuedGrant) -> Value {
+    let maybe = |a: &Option<Address>| a.as_ref().map_or(Value::Null, j_addr);
+    let (state, by) = match &g.state {
+        IssuedState::Stands => ("stands", Value::Null),
+        IssuedState::TakenBack { by } => ("taken_back", j_addr(by)),
+        IssuedState::CountsForNothing => ("counts_for_nothing", Value::Null),
+    };
+    obj(vec![
+        ("at", j_addr(&g.at)),
+        ("prefix", j_addr(&g.prefix)),
+        ("opens", maybe(&g.opens)),
+        ("grantee", maybe(&g.grantee)),
+        ("replaces", maybe(&g.replaces)),
+        ("state", Value::from(state)),
+        ("taken_back_by", by),
+    ])
+}
+
 /// Renders one `retrieve_endsets` pair: the 1-based slot and its endset.
 fn j_endset_pair(slot: usize, e: &Endset) -> Value {
     obj(vec![("slot", j_usize(slot)), ("endset", j_endset(e))])
@@ -2010,6 +2049,7 @@ pub fn op_name(k: OpKind) -> &'static str {
         OpKind::OutClaims => "out_claims",
         OpKind::EditionClaims => "edition_claims",
         OpKind::UniversalGrants => "universal_grants",
+        OpKind::IssuedGrants => "issued_grants",
         OpKind::PublishCost => "publish_cost",
         OpKind::LandPreview => super::land::LAND_PREVIEW,
         OpKind::Land => super::land::LAND,

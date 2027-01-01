@@ -58,7 +58,7 @@ use serde_json::{json, Map, Value};
 pub const EMBEDDED: &str = include_str!("../tools.json");
 
 /// The wire operations this adapter maps: every op of wire.md but `publish`,
-/// `publish_cost`, `land_preview` and `land`.
+/// `publish_cost`, `issued_grants`, `land_preview` and `land`.
 ///
 /// They are the ops of wire.md §Operations, each spelled exactly as the wire
 /// spells it, since the tool name *is* the frame's `op`. No general `op` tool
@@ -71,7 +71,8 @@ pub const EMBEDDED: &str = include_str!("../tools.json");
 /// `publication.price`, which composes the request an open would and asks
 /// its price, or prices a publication's own frame as it is given.
 /// `land_preview` and `land` have none: no tool makes up a landing yet, nor
-/// signs one.
+/// signs one. `issued_grants`, the read of what an account has shared, has none
+/// yet: no tool shares, and none lists.
 /// `set_arrangement` has none: it is `edit`'s
 /// operation under the name a frame placing ispans by identity is sent as, and
 /// `edit` takes that form (`EditForm`), so one tool is the one operation.

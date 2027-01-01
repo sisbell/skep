@@ -333,6 +333,7 @@ pub fn media_door<W: FebeWorld>(
         | Op::EffectiveOwner { .. }
         | Op::PublishCost { .. }
         | Op::UniversalGrants
+        | Op::IssuedGrants { .. }
         | Op::Delete { .. }
         | Op::Copy { .. }
         | Op::Reinstate { .. }

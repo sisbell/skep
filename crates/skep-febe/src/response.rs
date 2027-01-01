@@ -163,6 +163,50 @@ pub struct UniversalGrant {
     pub issuers: BTreeSet<Address>,
 }
 
+/// One grant that an account wrote, as [`Op::IssuedGrants`] answers it
+/// (PUB-3048).
+///
+/// It says what the record says and what the board makes of it, and of the
+/// document it names nothing but the address (PUB-3049): a guest who reads the
+/// record learns as much.
+///
+/// [`Op::IssuedGrants`]: crate::Op::IssuedGrants
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssuedGrant {
+    /// The grant's own address, which a withdrawal of it names.
+    pub at: Address,
+    /// The document or the account that it names.
+    pub prefix: Address,
+    /// Where that is wider than the issuer's own account, that account: the
+    /// documents the grant opens are those the issuer owns, and no others
+    /// (PUB-2081). `None` where the two do not differ.
+    pub opens: Option<Address>,
+    /// Its one reader; `None` for every principal.
+    pub grantee: Option<Address>,
+    /// The withdrawal that it was written over; `None` where it names none.
+    pub replaces: Option<Address>,
+    /// What the board makes of it.
+    pub state: IssuedState,
+}
+
+/// What the board makes of one grant that an account wrote (PUB-1289).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IssuedState {
+    /// It stands: its reader reads what it opens.
+    Stands,
+    /// It stood, and the withdrawal at `by` ended it: the first one that named
+    /// it, the only one that counts.
+    TakenBack {
+        /// The withdrawal's address.
+        by: Address,
+    },
+    /// It opens nothing, so there is nothing of it to take back: the state it
+    /// names was not its key's (PUB-1270), or its issuer owns nothing of what
+    /// it names (PUB-1236), and may have owned it once, before an account was
+    /// seated there.
+    CountsForNothing,
+}
+
 /// When a minted address's position committed: the daemon's testimony.
 ///
 /// It rides the two reads that answer an address's age beside the position
@@ -298,6 +342,11 @@ const ITEM_SEPARATOR: usize = 1;
 /// text, its width's digits and its value: its three members' names and
 /// punctuation, and the separator after the item.
 const I_ITEM_FRAME: usize = 30;
+
+/// The frame of one row of an account's grants: its seven members' names, a
+/// state at its longest, the marks around six addresses, each of them counted
+/// whether or not the row gives it, and the separator.
+const ISSUED_ROW_FRAME: usize = 144;
 
 /// What stands for no value in an item of a delivery by identity: `null`.
 const ABSENT_FRAME: usize = 4;
@@ -460,6 +509,14 @@ pub(crate) fn row_weight(row: &LinkValueRow) -> usize {
 /// the address it spells, none where it names none.
 pub(crate) fn cursor_weight(next: Option<&Address>) -> usize {
     next.map_or(0, |a| text_bytes(a.tumbler()))
+}
+
+/// Returns what one row of an account's grants weighs: its frame, and the text
+/// of each address it gives.
+pub(crate) fn issued_row_weight(row: &IssuedGrant) -> usize {
+    let IssuedGrant { at, prefix, opens, grantee, replaces, state } = row;
+    let by = if let IssuedState::TakenBack { by } = state { Some(by) } else { None };
+    ISSUED_ROW_FRAME + [Some(at), Some(prefix), opens.as_ref(), grantee.as_ref(), replaces.as_ref(), by].into_iter().map(cursor_weight).sum::<usize>()
 }
 
 impl LinkRead {
@@ -907,6 +964,16 @@ pub enum Response {
     /// — the daemon applies the same live set itself at serve — so the answer
     /// changes what a client shows and never what it can read.
     UniversalGrants { rows: Vec<UniversalGrant>, as_of: Seq },
+    /// issued_grants (PUB-1289): one page of what an account has shared.
+    ///
+    /// `rows` holds the account's grants in address order, past the cursor
+    /// asked, each with its state; `next` is the last link of the class that
+    /// the page looked at, a grant or none, which the next page is asked past,
+    /// or the request's own cursor where it looked at none; and `exhausted`
+    /// says that no link of the class stands past it, so that this page is the
+    /// last. Where it is unset more may follow, however few rows the page has,
+    /// none among them (PUB-3051).
+    IssuedGrants { rows: Vec<IssuedGrant>, next: Cursor, exhausted: bool, as_of: Seq },
     /// publish_cost: what a publication is priced at, before the act.
     ///
     /// `price` is M7's [`ReadPrice`] of the request as the caller, whole and
@@ -1028,6 +1095,7 @@ impl Response {
             | Response::DocMetadata { as_of, .. }
             | Response::EditionClaims { as_of, .. }
             | Response::UniversalGrants { as_of, .. }
+            | Response::IssuedGrants { as_of, .. }
             | Response::PublishCost { as_of, .. } => Some(*as_of),
             Response::Ack { .. }
             | Response::AckAddr { .. }
@@ -1073,6 +1141,7 @@ impl Response {
             | Response::DocMetadata { as_of, .. }
             | Response::EditionClaims { as_of, .. }
             | Response::UniversalGrants { as_of, .. }
+            | Response::IssuedGrants { as_of, .. }
             | Response::PublishCost { as_of, .. } => Some(as_of),
             Response::Ack { .. }
             | Response::AckAddr { .. }
@@ -1086,9 +1155,10 @@ impl Response {
     /// (wire.md §Transport), which is the most a client of this wire reads
     /// of one answer.
     ///
-    /// Four answers are held to it, each as it is built ([`Response::weight`]):
+    /// Five answers are held to it, each as it is built ([`Response::weight`]):
     /// a `read_link` list is refused `TooManyItems` whole where its entries
-    /// pass it; a page of links' values ends before the row that would; and a
+    /// pass it; a page of links' values ends before the row that would, and a
+    /// page of an account's grants too, its first row let in; and a
     /// delivery, by position or by identity, is refused `TooManyItems` whole
     /// at the item that would, saying how many of the positions asked fit
     /// ([`FaultSite::fits`](crate::FaultSite::fits)), its first position let
@@ -1099,14 +1169,16 @@ impl Response {
 
     /// Returns what this answer weighs, where it is one M10 holds to
     /// [`Response::MAX_ANSWER_BYTES`]: a `read_link` list's, a page of links'
-    /// values' and the two deliveries'; `None` for every other shape.
+    /// values', a page of an account's grants' and the two deliveries'; `None`
+    /// for every other shape.
     ///
     /// **The weight is M10's count of an answer's bytes**, made without a
     /// byte format: the text M1 writes each tumbler in — the one rendering a
     /// tumbler has, components in decimal with a dot between — and a frame
     /// around it, the same for every answer of a shape. A span weighs its
     /// two tumblers' text and 24 bytes; a slot 3; an entry of a link list
-    /// 136, a row of a page 56 and its address's text; and the answer 1,024,
+    /// 136, a row of a page 56 and its address's text, a row of an account's
+    /// grants 144 and the text of each address it gives; and the answer 1,024,
     /// with a page's cursor's text beside it. An entry's frame holds its
     /// time at its longest whether or not the transport has filled it, so
     /// the weight an answer is admitted at is the weight it still has once
@@ -1142,6 +1214,9 @@ impl Response {
             Response::LinkValue { links, .. } => Some(ANSWER_FRAME + links.iter().map(LinkRead::weight).sum::<usize>()),
             Response::LinkValuePage { links, next, .. } => {
                 Some(ANSWER_FRAME + cursor_weight(next.as_ref()) + links.iter().map(row_weight).sum::<usize>())
+            }
+            Response::IssuedGrants { rows, next, .. } => {
+                Some(ANSWER_FRAME + cursor_weight(next.as_ref()) + rows.iter().map(issued_row_weight).sum::<usize>())
             }
             _ => None,
         }
@@ -1236,6 +1311,7 @@ impl Response {
             | Response::DocMetadata { .. }
             | Response::EditionClaims { .. }
             | Response::UniversalGrants { .. }
+            | Response::IssuedGrants { .. }
             | Response::PublishCost { .. }
             | Response::Rejected(_) => None,
         }

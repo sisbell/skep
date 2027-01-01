@@ -537,6 +537,32 @@ impl M3State {
             .map(|(seat, id)| (&**seat, *id))
     }
 
+    /// Returns whether the account seated at `seat` is ω of `a`, by one
+    /// lookup where [`M3State::effective_owner_prefix`] walks Π.
+    ///
+    /// It is the question of a reader that holds the account and asks whether
+    /// an address is its own, once for each of many addresses: the seat covers
+    /// `a`, and no account is seated between the two. One lookup settles the
+    /// second half, whatever the depth of `a`: an account is seated only under
+    /// a registered parent ([`crate::Namespace::delegate`]), and every
+    /// registered account holds its seat, so where the seat's own child on the
+    /// way to `a` holds none, nothing beneath that child does. It agrees with
+    /// ω on every state M3's own ops produce, and the suite holds it to that.
+    ///
+    /// **Precondition.** `seat` is an account that holds a seat.
+    pub fn is_owned_from(&self, seat: &Address, a: &Address) -> bool {
+        if !prefix_contains(seat, a) {
+            return false;
+        }
+        let (depth, user) = (seat.tumbler().len(), a.account_field().unwrap_or_default());
+        if a.node_field().len() + 1 + user.len() <= depth {
+            return true; // `a`'s own account is the seat
+        }
+        let child = Tumbler::new(a.tumbler().iter().take(depth + 1).cloned()).expect("a seat's tumbler is nonempty");
+        let child = validate(child).expect("an account's prefix of an account is an account, one component longer");
+        !self.principals.contains_key(&child)
+    }
+
     /// Returns whether `id` is the effective owner ω of `a`.
     ///
     /// This is the authorization predicate. An absent ω is not-owner, never a

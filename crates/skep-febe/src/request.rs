@@ -937,6 +937,40 @@ pub enum Op {
     /// list, not PUB-8.43's bound). Total, like every read that neither names
     /// nor derives a document.
     UniversalGrants,
+    /// What one account has shared (PUB-1289, PUB-3047 to PUB-3055).
+    ///
+    /// It is every grant that `account` wrote in its doc 1, each with the
+    /// state the grant fold gives it, in the order of the grants' addresses,
+    /// which is the order they were written in; a page at a time, as a
+    /// window's is: up to `n` of them past `cur`, `0` read as `1`. The answer
+    /// is [`Response::IssuedGrants`](crate::Response::IssuedGrants), and what
+    /// a row says [`IssuedGrant`](crate::IssuedGrant).
+    ///
+    /// **A page ends** at `n` rows; at the row that would take it past what an
+    /// answer may weigh
+    /// ([`Response::MAX_ANSWER_BYTES`](crate::Response::MAX_ANSWER_BYTES)),
+    /// its first row let in whatever that weighs; or once it has looked at
+    /// [`MAX_ISSUED_LINKS`](crate::MAX_ISSUED_LINKS) links of the class, grants
+    /// or none. Whoever once held a key of the account may have left any number
+    /// of records there that are no grants, and nobody can take one away
+    /// (PUB-3051), so a page may be short, or empty, and not be the last.
+    ///
+    /// **Anybody is answered alike**, a guest among them, of any account, so
+    /// nothing is consulted and nothing withheld (PUB-3050): the records are
+    /// links of a published document, which everybody may read. A row names a
+    /// document by its address and says nothing of it: not that it stands, nor
+    /// whether it is published (PUB-3049).
+    ///
+    /// **The state is the fold's**, but in one place: a grant that nothing has
+    /// taken back and whose issuer ω-owns nothing of what it names counts for
+    /// nothing, where the fold, which asks who owns a document only as it is
+    /// read, holds it as standing. Where the prefix is wider than the issuer's
+    /// own account the row says so beside it.
+    ///
+    /// An `account` that holds no seat, a document's address and a node's
+    /// among them, is refused `NotAnAccount`; one that has shared nothing is
+    /// answered an empty last page, also before its doc 1 stands (PUB-3055).
+    IssuedGrants { account: Address, cur: Cursor, n: usize },
     // ── the publication's price (→ M7): a read that carries a write's
     //    members and forwards them to the one function that prices them ──
     /// The price of a publication, asked before the act (the link-sets
@@ -1228,6 +1262,8 @@ pub enum OpKind {
     EditionClaims,
     /// The kind of [`Op::UniversalGrants`].
     UniversalGrants,
+    /// The kind of [`Op::IssuedGrants`].
+    IssuedGrants,
     /// The kind of [`Op::PublishCost`].
     PublishCost,
     /// A frame that never parsed into an `Op`.
@@ -1307,7 +1343,8 @@ impl Op {
             | Op::OutClaims { .. }
             | Op::EditionClaims { .. }
             | Op::PublishCost { .. }
-            | Op::UniversalGrants => true,
+            | Op::UniversalGrants
+            | Op::IssuedGrants { .. } => true,
             Op::CreateNewDocument { .. }
             | Op::Delegate { .. }
             | Op::RegisterNode { .. }
@@ -1396,6 +1433,7 @@ impl Op {
             Op::OutClaims { .. } => OpKind::OutClaims,
             Op::EditionClaims { .. } => OpKind::EditionClaims,
             Op::UniversalGrants => OpKind::UniversalGrants,
+            Op::IssuedGrants { .. } => OpKind::IssuedGrants,
             Op::PublishCost { .. } => OpKind::PublishCost,
         }
     }
@@ -1491,6 +1529,7 @@ impl Op {
             | Op::InClaims { .. }
             | Op::OutClaims { .. }
             | Op::UniversalGrants
+            | Op::IssuedGrants { .. }
             | Op::CreateNewDocument { .. }
             | Op::Delegate { .. }
             | Op::RegisterNode { .. }
@@ -1602,6 +1641,7 @@ impl Op {
             | Op::DocMetadata { .. }
             | Op::EditionClaims { .. }
             | Op::UniversalGrants
+            | Op::IssuedGrants { .. }
             | Op::CreateNewDocument { .. }
             | Op::Delegate { .. }
             | Op::RegisterNode { .. }
@@ -1768,7 +1808,8 @@ impl Op {
             | Op::DocMetadata { .. }
             | Op::EditionClaims { .. }
             | Op::PublishCost { .. }
-            | Op::UniversalGrants => Vec::new(),
+            | Op::UniversalGrants
+            | Op::IssuedGrants { .. } => Vec::new(),
         }
     }
 }

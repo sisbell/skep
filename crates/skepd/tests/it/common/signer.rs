@@ -126,12 +126,12 @@ pub fn account_of(port: u16, token: &str, principal: u64) -> Option<String> {
 }
 
 fn parse_addr(s: &str) -> Option<Address> {
-    let comps: Option<Vec<Nat>> = s.split('.').map(|c| c.parse::<u64>().ok().map(Nat::from)).collect();
+    let comps: Option<Vec<Nat>> = s.split('.').map(|c| c.parse::<Nat>().ok()).collect();
     validate(Tumbler::new(comps?).ok()?).ok()
 }
 
 fn parse_tumbler(s: &str) -> Option<Tumbler> {
-    let comps: Option<Vec<Nat>> = s.split('.').map(|c| c.parse::<u64>().ok().map(Nat::from)).collect();
+    let comps: Option<Vec<Nat>> = s.split('.').map(|c| c.parse::<Nat>().ok()).collect();
     Tumbler::new(comps?).ok()
 }
 

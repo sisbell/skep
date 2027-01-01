@@ -33,7 +33,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   link deposit, never checkpointed. The fold also enumerates the
   change feed's grant keys (`World::universal_grants`,
   `World::issuers_for`), and the stored index M10's any-principal
-  discovery read narrows.
+  discovery read narrows. `World::issued_grants` walks the grants one
+  account wrote, each with the state the fold gives it, for M10's read of
+  what an account has shared.
 - **The edition-claim lookup** — `World::edition_claims`, the
   audit-view lookup over the edition-claim class, composed from the
   link store's own reads and answered unfiltered, for the operation

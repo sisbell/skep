@@ -1043,6 +1043,47 @@ impl LinkState {
             .map(|t| lift(t))
     }
 
+    /// Returns `home`'s own links of type `ty` that `view` admits, strictly
+    /// past `past`, in M1's address order, read as they are asked for.
+    ///
+    /// It is [`LinkState::first_typed_in`]'s walk, gone on with: the links of
+    /// the home that [`LinkState::type_slice`] would answer, each lifted as
+    /// the walk yields it, from the one after `past`, or from the first with
+    /// no cursor or with one that sorts before the home's links. So a reader
+    /// that takes `n` of them pays the seek, `n` lifts and, under `Active`,
+    /// the nullified ones it steps over, whatever else the home holds and
+    /// however many other homes hold links of the type. A cursor is cut at,
+    /// never looked up, and need name no link that stands. What is of the type
+    /// is told as there. `view ∈ {Audit, Active}` only (`Default` reads as
+    /// `Active`).
+    ///
+    /// # Panics
+    ///
+    /// Panics where [`LinkState::first_typed_in`] does.
+    pub fn typed_in_past<'s>(&'s self, home: &Address, ty: &Endset, past: Option<&Address>, view: View) -> impl Iterator<Item = Address> + 's {
+        assert!(
+            document_of(home).as_ref() == Some(home),
+            "typed_in_past: `home` is a document address, a link's home"
+        );
+        let active = default_to_active(view) == View::Active;
+        let (lo, hi) = link_chain_bounds(home);
+        let from = match past {
+            Some(cursor) if *cursor.tumbler() >= lo => Excluded(cursor.tumbler().clone()),
+            _ => Included(lo),
+        };
+        // The end is asked of each key, and never given to the range: a cursor
+        // may stand past it.
+        self.hints
+            .type_slices
+            .get(&coverage_class(ty))
+            .into_iter()
+            .flat_map(move |slice| slice.range::<_, Tumbler>((from.clone(), Unbounded)))
+            .take_while(move |t| ***t < hi)
+            .inspect(|_| count_typed_key())
+            .filter(move |t| !(active && self.nullified(t)))
+            .map(|t| lift(t))
+    }
+
     /// Returns the homes holding a link whose address `home` covers.
     ///
     /// They are the documents — version members among them, a member being a

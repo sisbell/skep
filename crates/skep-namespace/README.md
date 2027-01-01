@@ -14,7 +14,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   account delegated beneath it, so several principals' prefixes contain
   one address and only the longest match owns it. Every ω call walks
   every seat; for a registered document or account, `account_seat`
-  answers the same owner by one lookup — the seat at its own account.
+  answers the same owner by one lookup — the seat at its own account —
+  and `is_owned_from` whether one account owns any address at all.
 - **The frontier allocator** — one frontier per chain, keyed by
   `(anchor, generator)`: account, document, version, content and link
   addresses are minted as the next ordinal on the chain their anchor

@@ -14,6 +14,7 @@ mod fires;
 mod folds;
 mod genesis;
 mod grants;
+mod issued;
 mod lifecycle;
 mod publication;
 mod recovery_dump;

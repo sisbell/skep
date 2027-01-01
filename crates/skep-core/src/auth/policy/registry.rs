@@ -229,6 +229,7 @@ pub fn deposits_registry_link(op: &Op) -> bool {
         | Op::EffectiveOwner { .. }
         | Op::PublishCost { .. }
         | Op::UniversalGrants
+        | Op::IssuedGrants { .. }
         | Op::Insert { .. }
         | Op::Delete { .. }
         | Op::Copy { .. }

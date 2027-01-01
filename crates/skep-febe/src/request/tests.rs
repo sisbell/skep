@@ -223,6 +223,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
         (Op::OutClaims { x: doc(), view: View::Active }, true),
         (Op::EditionClaims { target: doc() }, true),
         (Op::UniversalGrants, true),
+        (Op::IssuedGrants { account: doc(), cur: None, n: 1 }, true),
         // The price read: a publication's members, its rendering draft and
         // an `also` draft named, an original among its deposits.
         (
@@ -237,7 +238,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
 }
 
 /// §1: the read/write partition is exhaustive and two-sided
-/// (`is_write == !is_read`), with 34 reads and 20 writes (the publish
+/// (`is_write == !is_read`), with 35 reads and 20 writes (the publish
 /// shot joining the fourteen of the design, lane 3.2; the write by
 /// identity, `reinstate`, the sixteenth — the replacement act's record;
 /// the staging act, `stage`, the seventeenth — B3-S10; the landing,
@@ -252,13 +253,14 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
 /// read the twenty-ninth and thirtieth, AUTH-6.38–6.40; the count by home
 /// the thirty-first, the link-sets design's W10 (a); the retracted-links
 /// read the thirty-second, the design's lane 7; the line read the
-/// thirty-third, skep #1075; the price read the thirty-fourth).
+/// thirty-third, skep #1075; the price read the thirty-fourth; what an
+/// account has shared the thirty-fifth, PUB-1289).
 #[test]
 fn partition_matches_the_design_grouping() {
     let ops = all_ops();
-    assert_eq!(ops.len(), 54);
+    assert_eq!(ops.len(), 55);
     let reads = ops.iter().filter(|(_, r)| *r).count();
-    assert_eq!(reads, 34);
+    assert_eq!(reads, 35);
     for (op, expect_read) in &ops {
         assert_eq!(op.is_read(), *expect_read);
         assert_eq!(op.is_write(), !*expect_read);
@@ -280,7 +282,7 @@ fn kind_is_injective_and_never_unparseable() {
         assert_ne!(kind, OpKind::Unparseable);
         assert!(seen.insert(kind), "{kind:?} is produced by two variants");
     }
-    assert_eq!(seen.len(), 54);
+    assert_eq!(seen.len(), 55);
 }
 
 /// [`SuccessorSpec`] is a VALUE, and the comparison macros are what a
@@ -416,6 +418,7 @@ fn doc_arguments_run_in_declaration_order() {
                     | Op::InClaims { .. }
                     | Op::OutClaims { .. }
                     | Op::UniversalGrants
+                    | Op::IssuedGrants { .. }
             );
         assert_eq!(names_a_document, expects, "{:?}: the doc-argument row", op.kind());
     }

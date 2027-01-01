@@ -32,7 +32,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 - **Queries** — `readlink`, `followlink`, the typed reads over active
   and audit views, a home's links read as one key range of the store,
   the first link of a type in one home, found by one seek
-  (`first_typed_in`),
+  (`first_typed_in`), and the rest of them past any address
+  (`typed_in_past`),
   and the overlap matcher [skep-discovery](../skep-discovery) presents:
   a coverage index grouped by home, with a directory naming the homes a
   query could meet before any link is touched, so a reader stabs the

@@ -151,10 +151,11 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         Op::DocMetadata { docs: vec![draft.clone()] },
         Op::EditionClaims { target: draft.clone() },
         Op::UniversalGrants,
+        Op::IssuedGrants { account: fx.account.clone(), cur: None, n: 1 },
     ];
 
     let kinds: Vec<OpKind> = reads.iter().map(Op::kind).collect();
-    assert_eq!(kinds.len(), 31, "this law visits 31 of the read half's operations");
+    assert_eq!(kinds.len(), 32, "this law visits 32 of the read half's operations");
     for (i, a) in kinds.iter().enumerate() {
         for b in &kinds[i + 1..] {
             assert_ne!(a, b, "{a:?} is covered twice");
@@ -174,6 +175,6 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         );
         shapes.insert(std::mem::discriminant(&r));
     }
-    assert_eq!(shapes.len(), 23, "the 31 reads answer in every one of the twenty-three read shapes");
+    assert_eq!(shapes.len(), 24, "the 32 reads answer in every one of the twenty-four read shapes");
     assert_eq!(fx.febe.log_position(), head, "no read moves the log");
 }

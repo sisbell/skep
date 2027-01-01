@@ -302,6 +302,17 @@ fn the_account_seat_is_omega_by_one_lookup_and_never_climbs() {
         assert_eq!(seat, m3.effective_owner_pair(probe), "{probe:?}");
     }
 
+    // Whether one seat owns an address, by one lookup, is ω's answer too: of
+    // each account at each probe, and at addresses nothing was minted at, a
+    // sub-account's space that nobody holds among them.
+    let unseated = a(&[1, 0, 1, 99]);
+    let unminted = [unseated.clone(), a(&[1, 0, 1, 99, 4, 0, 7]), a(&[1, 0, 1, 0, 999]), a(&[1, 0, 1, 1, 0, 999]), a(&[1, 0, 77]), a(&[1])];
+    for probe in probes.iter().chain(&unminted) {
+        for seat in [&acct, &last_sub_acct, &system_account()] {
+            assert_eq!(m3.is_owned_from(seat, probe), m3.effective_owner_prefix(probe) == Some(seat), "{seat:?} and {probe:?}");
+        }
+    }
+
     // Where ω climbs past the probe's own account, this answers nobody. To an
     // ancestor ACCOUNT — account-tier, so a tier check on ω's answer passes
     // it, and a memo of it would admit every principal seated under the

@@ -471,7 +471,8 @@ impl Op {
             | Op::DocMetadata { .. }
             | Op::EditionClaims { .. }
             | Op::PublishCost { .. }
-            | Op::UniversalGrants => WriteConsult::NotTaken,
+            | Op::UniversalGrants
+            | Op::IssuedGrants { .. } => WriteConsult::NotTaken,
         }
     }
 
@@ -554,7 +555,8 @@ impl Op {
             | Op::DocMetadata { .. }
             | Op::EditionClaims { .. }
             | Op::PublishCost { .. }
-            | Op::UniversalGrants => None,
+            | Op::UniversalGrants
+            | Op::IssuedGrants { .. } => None,
         }
     }
 
@@ -639,7 +641,8 @@ impl Op {
             | Op::DocMetadata { .. }
             | Op::EditionClaims { .. }
             | Op::PublishCost { .. }
-            | Op::UniversalGrants => None,
+            | Op::UniversalGrants
+            | Op::IssuedGrants { .. } => None,
         }
     }
 }

@@ -1551,6 +1551,7 @@ impl Commits {
             | Response::EditionClaims { .. }
             | Response::PublishCost { .. }
             | Response::UniversalGrants { .. }
+            | Response::IssuedGrants { .. }
             | Response::Rejected(_) => return None,
         };
         // The post-commit snapshot, the head this record is classified
@@ -2786,6 +2787,7 @@ pub fn write_meta(op: &Op) -> Option<FrameMeta> {
         | Op::EffectiveOwner { .. }
         | Op::PublishCost { .. }
         | Op::UniversalGrants
+        | Op::IssuedGrants { .. }
         | Op::ReadLink { .. }
         | Op::FollowLink { .. }
         | Op::RetrieveV { .. }

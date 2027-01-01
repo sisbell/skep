@@ -231,6 +231,9 @@ Each of these slots names its one address alone and once. A link whose
 revocation: it opens nothing and takes nothing back. The `to` of a
 revocation is never read, whatever it holds.
 
+`issued_grants` answers which grants an account wrote and what each of
+them is now (§Grants).
+
 How a masked read answers:
 
 - **A document argument you may not read is refused `withheld`**
@@ -260,8 +263,9 @@ How a masked read answers:
 - **A line read masks per ispan too** (§Content & provenance reads,
   `line_numbers`).
 - The namespace reads (`next_account_prefix`, `principal_prefix`,
-  `effective_owner`) and `key_set` (§Identity reads) consult nothing.
-  They answer a guest and a bound principal alike.
+  `effective_owner`), `key_set` (§Identity reads) and `issued_grants`
+  (§Grants) consult nothing. They answer a guest and a bound principal
+  alike.
 - `in_claims` and `out_claims` leave out a claim homed in a document you
   may not read. Their `y` or `x` is never consulted.
 
@@ -1805,6 +1809,70 @@ content prefix, a document or an account, in prefix order. A row's
 {"as_of":9,"resp":"universal_grants","rows":[]}
 ```
 
+**`issued_grants`** — issued_grants (§Grants): one page of what an
+account has shared. `rows` holds one row a grant that the account wrote,
+in ascending address order, which is the order they were written in, all
+past the cursor. Every member of a row is always there:
+
+- `at` is the grant's own address. A revocation names it in its `from`;
+- `prefix` is the document or the account that the grant names;
+- `opens` is `null` where the account owns what `prefix` names. Where
+  `prefix` is an account above the one that wrote the grant, `opens` is
+  the writer's own account: the grant reaches that account's documents
+  and no others;
+- `grantee` is the one account that the grant is to. `null` is every
+  account on the board, and never a guest;
+- `replaces` is the revocation that the grant was written over, or `null`
+  where it names none;
+- `state` is `stands`, `taken_back` or `counts_for_nothing`;
+- `taken_back_by` is the revocation that ended the grant, where `state` is
+  `taken_back`. It is `null` in the other two.
+
+The states:
+
+- `stands`: the grantee reads what the grant opens;
+- `taken_back`: it stood once, and opens nothing now;
+- `counts_for_nothing`: it opens nothing, and a revocation of it would
+  change nothing. It repeats a grant that stood when it was written, or
+  names in `replaces` another state than the one that held then, or its
+  account owns nothing of what `prefix` names.
+
+A row tells of a document its address alone. It does not say whether a
+document stands there, nor whether it is published.
+
+`exhausted` is `true` on the last page alone. Where it is `false`, ask for
+the next page with `next` as `cur`. A page that is not the last may hold
+fewer rows than were asked, or none. `next` is the last link that the page
+looked at, which may be no grant. Where it looked at none, it is the
+cursor that was asked, or `null`.
+
+<!-- wire: response issued_grants -->
+```json
+{"as_of":9,"exhausted":true,"next":"1.0.1.0.1.0.2.5","resp":"issued_grants","rows":[{"at":"1.0.1.0.1.0.2.1","grantee":"1.0.7","opens":null,"prefix":"1.0.1.0.64","replaces":null,"state":"taken_back","taken_back_by":"1.0.1.0.1.0.2.2"},{"at":"1.0.1.0.1.0.2.3","grantee":"1.0.7","opens":null,"prefix":"1.0.1.0.64","replaces":"1.0.1.0.1.0.2.2","state":"stands","taken_back_by":null},{"at":"1.0.1.0.1.0.2.5","grantee":null,"opens":null,"prefix":"1.0.9.0.64","replaces":null,"state":"counts_for_nothing","taken_back_by":null}]}
+```
+
+A grant that `1.0.1.1` wrote over the account above it:
+
+<!-- wire: response issued_grants_wider -->
+```json
+{"as_of":9,"exhausted":true,"next":"1.0.1.1.0.1.0.2.1","resp":"issued_grants","rows":[{"at":"1.0.1.1.0.1.0.2.1","grantee":"1.0.7","opens":"1.0.1.1","prefix":"1.0.1","replaces":null,"state":"stands","taken_back_by":null}]}
+```
+
+A page that found no grant among the links it looked at, and is not the
+last:
+
+<!-- wire: response issued_grants_more -->
+```json
+{"as_of":9,"exhausted":false,"next":"1.0.1.0.1.0.2.4100","resp":"issued_grants","rows":[]}
+```
+
+An account that has shared nothing:
+
+<!-- wire: response issued_grants_empty -->
+```json
+{"as_of":9,"exhausted":true,"next":null,"resp":"issued_grants","rows":[]}
+```
+
 **`publish_cost`** — publish_cost (§Arrangement): the price of a
 publication, before it is sent. Six figures are those a `publish` is
 refused `publication_over_budget` on (§The publish shot and head-float,
@@ -2048,7 +2116,7 @@ Namespace/authority:
 
 - `not_owner`: the caller is not the effective owner the write requires.
 - `not_an_account`: a document mint's target is not a registered
-  account.
+  account, or a read of what an account has shared names none.
 - `system_account_no_well_known`: a well-known creation names the system
   account. Permanent. The daemon's door answers
   `credential_refused:system_account_no_well_known` first (§Credential
@@ -6186,6 +6254,59 @@ positions at `p` in `d` orphan? Nothing is written. → `orphans`.
 <!-- wire: request universal_grants -->
 ```json
 {"op":"universal_grants"}
+```
+
+**`issued_grants`** — what one account has shared: each grant that it
+wrote, with what the board makes of it now. → `issued_grants`.
+
+- `account` is the account asked about. `cur` and `n` are a window's: up
+  to `n` grants past the address `cur`. `cur` is `null` at the start. `0`
+  for `n` reads as `1`.
+- The answer is the same for a guest and for every principal, whichever
+  account is asked about. It tells no more than that account's first
+  document, which everybody may read.
+- A row is a link of the grants class in the account's first document
+  (§The read predicate) that is a grant by its form: its `from` is one
+  document or one account, and its `to` is one account or empty. A
+  retracted one is a row too.
+- No row are: a revocation; a link that gives one address twice in its
+  `ty`, its `from` or its `to`; one of a type beneath the grants class;
+  one whose `from` is the address of a version; and a link homed in any
+  other document. None of them changes a row but a revocation that
+  counts, the first one that names a grant that stands.
+- To read all of it, ask with `cur` `null`. While `exhausted` is `false`,
+  ask again with the page's `next` as `cur`. Each grant that stood when
+  the first page was asked comes once. One that is written meanwhile comes
+  behind them. What is taken back behind you is not told again: ask each
+  page on `/op-at` at one position for all of one moment.
+- A page ends at `n` rows; once it has looked at 4,096 links of the
+  grants class (`MAX_ISSUED_LINKS`), grants or none; or before the row
+  that would take the answer past 8,454,144 bytes (`MAX_ANSWER_BYTES`),
+  head and body. Its first row is always in, so no grant stops the pages
+  behind it.
+- To ask about one grant, give the address just before it as `cur`, or
+  `null` where its last number is `1`, and `1` as `n`. It is a grant of
+  the account where the one row's `at` is its address. `cur` may be any
+  address, whether or not a link stands there.
+- An account that has shared nothing is answered one empty page, the last,
+  also before its first document stands.
+- It is refused `not_an_account` (`reorder`) where `account` names no
+  registered account: a document's address, a node's, and one that nobody was given
+  yet.
+- It takes no permit (§Link discovery reads).
+- It is served on `/op-at` too. It answers the grants and the states of
+  that position.
+
+<!-- wire: request issued_grants -->
+```json
+{"account":"1.0.1","cur":null,"n":100,"op":"issued_grants"}
+```
+
+The next page, past the last link that the page before looked at:
+
+<!-- wire: request issued_grants -->
+```json
+{"account":"1.0.1","cur":"1.0.1.0.1.0.2.4100","n":100,"op":"issued_grants"}
 ```
 
 ### Landings

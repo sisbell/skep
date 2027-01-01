@@ -17,7 +17,7 @@ use skep_discovery::{FourSet, GoOn, LinkRow, LinkValueRow, OrphanReport, SlotSpe
 use skep_febe::{
     AlsoPlaces, BirthVersion, Codec, Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, AskedIspan,
     IItem, IValue, LinkRead, MintTime, Op, OpKind, ParseError, RejectCode, Rejection, ReqId, Request, Response, ShotTerms,
-    SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
+    IssuedGrant, IssuedState, SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
 };
 use skep_kernel::Seq;
 use skep_links::{
@@ -779,6 +779,8 @@ fn all_requests() -> Vec<Request> {
         // without the idempotency id.
         rq(None, Op::UniversalGrants),
         rq(Some("poll-1"), Op::UniversalGrants),
+        rq(None, Op::IssuedGrants { account: a(&[1, 0, 1]), cur: None, n: 64 }),
+        rq(Some("list-1"), Op::IssuedGrants { account: a(&[1, 0, 1]), cur: Some(a(&[1, 0, 1, 0, 1, 0, 2, 7])), n: 0 }),
     ];
     // The price read carries a publication's members under its own name:
     // every `publish` above, as the `publish_cost` that prices it.
@@ -865,6 +867,7 @@ const OP_NAMES: &[&str] = &[
     "edition_claims",
     "universal_grants",
     "publish_cost",
+    "issued_grants",
 ];
 
 /// Each `OpKind`'s place in [`OP_NAMES`] — an exhaustive match, so a new
@@ -928,6 +931,7 @@ fn op_index(kind: OpKind) -> usize {
         OpKind::EditionClaims => 51,
         OpKind::UniversalGrants => 52,
         OpKind::PublishCost => 53,
+        OpKind::IssuedGrants => 54,
         OpKind::Unparseable | OpKind::LandPreview | OpKind::Land => {
             unreachable!("`Op::kind` answers none of them: no `Op` asks for a landing, or what one would make")
         }
@@ -2460,6 +2464,16 @@ fn all_responses() -> Vec<(&'static str, Response)> {
             },
         ),
         ("universal_grants_empty", Response::UniversalGrants { rows: Vec::new(), as_of: Seq(9) }),
+        (
+            "issued_grants",
+            Response::IssuedGrants {
+                rows: vec![issued(false, IssuedState::Stands), issued(true, IssuedState::TakenBack { by: a(&[1, 0, 1, 0, 1, 0, 2, 4]) }), issued(false, IssuedState::CountsForNothing)],
+                next: Some(a(&[1, 0, 1, 0, 1, 0, 2, 3])),
+                exhausted: false,
+                as_of: Seq(9),
+            },
+        ),
+        ("issued_grants_empty", Response::IssuedGrants { rows: Vec::new(), next: None, exhausted: true, as_of: Seq(9) }),
         (
             "rejected",
             Response::Rejected(Rejection {
@@ -4449,6 +4463,19 @@ fn the_link_and_metadata_reads_take_their_lists_alone_and_answer_each_entry_in_p
     assert!(withheld["docs"][0].get("as_of").is_none() && withheld["docs"][0].get("resp").is_none(), "`as_of` once, on the answer: {withheld}");
 }
 
+/// A row of an account's grants: a draft of `1.0.1`'s, to every account or,
+/// `named`, over a wider prefix, to one and after a withdrawal.
+fn issued(named: bool, state: IssuedState) -> IssuedGrant {
+    IssuedGrant {
+        at: a(&[1, 0, 1, 0, 1, 0, 2, 3]),
+        prefix: if named { a(&[1]) } else { a(&[1, 0, 1, 0, 64]) },
+        opens: named.then(|| a(&[1, 0, 1])),
+        grantee: named.then(|| a(&[1, 0, 7])),
+        replaces: named.then(|| a(&[1, 0, 1, 0, 1, 0, 2, 2])),
+        state,
+    }
+}
+
 /// The codec renders an answer M10 weighs in no more than its weight, with
 /// room for a head beside it: a `read_link` list and a page of links'
 /// values, over entries of every shape — an absent address, a link of one
@@ -4511,6 +4538,21 @@ fn the_codec_renders_a_weighed_answer_within_its_weight() {
     let next = rows.last().map(|row| row.a.clone());
     within(&Response::LinkValuePage { links: rows, next, exhausted: false, as_of: Seq(u64::MAX) }, "the page of every row");
     within(&Response::LinkValuePage { links: Vec::new(), next: Some(address(256)), exhausted: true, as_of: Seq(u64::MAX) }, "the empty page at a deep cursor");
+    // An account's grants: each row alone at its longest, every address of it
+    // deep, and at its shortest; and many of the longest, so that a row a byte
+    // past its frame shows.
+    let deep_grant = IssuedGrant {
+        at: address(256),
+        prefix: address(200),
+        opens: Some(address(64)),
+        grantee: Some(address(256)),
+        replaces: Some(address(256)),
+        state: IssuedState::TakenBack { by: address(256) },
+    };
+    for (what, row) in [("the longest grant", &deep_grant), ("a grant of a short one", &issued(false, IssuedState::Stands)), ("one that counts for nothing", &issued(false, IssuedState::CountsForNothing))] {
+        within(&Response::IssuedGrants { rows: vec![row.clone()], next: Some(row.at.clone()), exhausted: false, as_of: Seq(u64::MAX) }, what);
+        within(&Response::IssuedGrants { rows: vec![row.clone(); 2_000], next: Some(row.at.clone()), exhausted: false, as_of: Seq(u64::MAX) }, &format!("many of {what}"));
+    }
     assert_eq!(Response::Count { n: 1, as_of: Seq(9) }.weight(), None, "no other answer is weighed");
 
     // The two deliveries, every kind of item at its longest and its shortest:

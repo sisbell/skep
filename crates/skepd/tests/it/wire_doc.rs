@@ -18,7 +18,7 @@ use skep_content::Val;
 use skep_discovery::{GoOn, LinkRow, OrphanReport, SupClaim, Window};
 use skep_febe::{
     BirthVersion, Codec, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, IValue, LinkRead, Marker, MintTime, OpKind,
-    ParseError, RejectCode, Rejection, Response, ShotTerms, TimeSource, UniversalGrant,
+    IssuedGrant, IssuedState, ParseError, RejectCode, Rejection, Response, ShotTerms, TimeSource, UniversalGrant,
 };
 use skep_kernel::Seq;
 use skep_links::{Endset, Invalid, Link};
@@ -31,7 +31,7 @@ use skepd::JsonCodec;
 
 use crate::fuzz_common::{blocks, wire_md};
 
-const OP_NAMES: [&str; 54] = [
+const OP_NAMES: [&str; 55] = [
     "create_new_document",
     "delegate",
     "register_node",
@@ -85,6 +85,7 @@ const OP_NAMES: [&str; 54] = [
     "out_claims",
     "edition_claims",
     "universal_grants",
+    "issued_grants",
     "publish_cost",
 ];
 
@@ -579,6 +580,31 @@ fn fixture(name: &str) -> Response {
             as_of: Seq(9),
         },
         "universal_grants_empty" => Response::UniversalGrants { rows: Vec::new(), as_of: Seq(9) },
+        // What an account has shared: a grant that stands, one that was taken
+        // back, and one that counts for nothing; a page that looked at none of
+        // them and is not the last; and the account that has shared nothing.
+        "issued_grants" => {
+            let row = |k: u64, prefix: Address, grantee: Option<Address>, replaces: Option<Address>, state: IssuedState| IssuedGrant { at: a(&[1, 0, 1, 0, 1, 0, 2, k]), prefix, opens: None, grantee, replaces, state };
+            let record = |k: u64| a(&[1, 0, 1, 0, 1, 0, 2, k]);
+            Response::IssuedGrants {
+                rows: vec![
+                    row(1, a(&[1, 0, 1, 0, 64]), Some(a(&[1, 0, 7])), None, IssuedState::TakenBack { by: record(2) }),
+                    row(3, a(&[1, 0, 1, 0, 64]), Some(a(&[1, 0, 7])), Some(record(2)), IssuedState::Stands),
+                    row(5, a(&[1, 0, 9, 0, 64]), None, None, IssuedState::CountsForNothing),
+                ],
+                next: Some(record(5)),
+                exhausted: true,
+                as_of: Seq(9),
+            }
+        }
+        "issued_grants_wider" => Response::IssuedGrants {
+            rows: vec![IssuedGrant { at: a(&[1, 0, 1, 1, 0, 1, 0, 2, 1]), prefix: a(&[1, 0, 1]), opens: Some(a(&[1, 0, 1, 1])), grantee: Some(a(&[1, 0, 7])), replaces: None, state: IssuedState::Stands }],
+            next: Some(a(&[1, 0, 1, 1, 0, 1, 0, 2, 1])),
+            exhausted: true,
+            as_of: Seq(9),
+        },
+        "issued_grants_more" => Response::IssuedGrants { rows: Vec::new(), next: Some(a(&[1, 0, 1, 0, 1, 0, 2, 4100])), exhausted: false, as_of: Seq(9) },
+        "issued_grants_empty" => Response::IssuedGrants { rows: Vec::new(), next: None, exhausted: true, as_of: Seq(9) },
         // The price of a publication: the seven figures, a member each, the
         // five budgets beside them.
         "publish_cost" => Response::PublishCost {
@@ -658,9 +684,9 @@ fn daemon_list(name: &str) -> Option<Vec<u8>> {
     Some(doc_metadata_reply(Seq(9), &[EntryReply::Rejected(&withheld), EntryReply::Refused { code, members }]))
 }
 
-/// The 35 response shapes every client must decode; each must appear as a
+/// The 36 response shapes every client must decode; each must appear as a
 /// doc marker (variant markers like `follow_invalid` are extra coverage).
-const REQUIRED_SHAPES: [&str; 35] = [
+const REQUIRED_SHAPES: [&str; 36] = [
     "ack",
     "ack_addr",
     "ack_edit",
@@ -693,6 +719,7 @@ const REQUIRED_SHAPES: [&str; 35] = [
     "doc_metadata",
     "edition_claims",
     "universal_grants",
+    "issued_grants",
     "publish_cost",
     "land_preview",
     "rejected",

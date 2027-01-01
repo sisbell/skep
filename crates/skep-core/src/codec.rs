@@ -989,6 +989,9 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         // No argument (PUB-8.47): `finish` refuses any field beside `op` and
         // the idempotency `id`, as everywhere.
         "universal_grants" => Op::UniversalGrants,
+        // What an account has shared (wire.md §Grants): `cur` and `n` as a
+        // window's are.
+        "issued_grants" => Op::IssuedGrants { account: fields.addr("account")?, cur: fields.cursor("cur")?, n: fields.usize("n")? },
         other => return Err(PErr(format!("unknown op '{}'", bounded(other))).into()),
     })
 }

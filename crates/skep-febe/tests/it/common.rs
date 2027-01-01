@@ -19,7 +19,7 @@ use skep_discovery::{FourSet, OrphanReport, SlotSpec, SupClaim, Window};
 use skep_febe::{
     Base, BirthVersion, Deposit, Disposition, DocumentMetadata, EditionClaim, Op, OpKind, OperationSurface,
     PublishDeposits, PublishTarget, RejectCode, Rejection, ReqId, Request, Response, SessionId,
-    Shot, ShotIspan, SlotArg, Stores, SuccessorSpec, UniversalGrant, UniversalIndexRow,
+    Shot, ShotIspan, SlotArg, Stores, SuccessorSpec, IssuedLink, UniversalGrant, UniversalIndexRow,
 };
 use skep_kernel::{
     Attestation, BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim,
@@ -172,6 +172,23 @@ pub fn universal_grant_index_enumerations() -> usize {
     UNIVERSAL_GRANT_INDEX_ENUMERATIONS.with(Cell::get)
 }
 
+thread_local! {
+    /// The links `Op::IssuedGrants` is answered from, and how many of them the
+    /// last walk handed over. This world names no account's own.
+    static ISSUED_LINKS: RefCell<Vec<IssuedLink>> = const { RefCell::new(Vec::new()) };
+    static ISSUED_LINKS_TAKEN: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Seeds the links that any account's grants are read from, in address order.
+pub fn seed_issued_links(links: Vec<IssuedLink>) {
+    ISSUED_LINKS.with(|held| *held.borrow_mut() = links);
+}
+
+/// How many links the last read of an account's grants took.
+pub fn issued_links_taken() -> usize {
+    ISSUED_LINKS_TAKEN.with(Cell::get)
+}
+
 impl skep_febe::PublicationWorld for World {
     /// The seeded rows, for ANY target — once the one precondition the seam
     /// states holds: `target` is a REGISTERED DOCUMENT, which M10 owes the
@@ -193,6 +210,15 @@ impl skep_febe::PublicationWorld for World {
     fn universal_grant_index(&self) -> Vec<UniversalIndexRow> {
         UNIVERSAL_GRANT_INDEX_ENUMERATIONS.with(|n| n.set(n.get() + 1));
         UNIVERSAL_GRANT_INDEX.with(|g| g.borrow().clone())
+    }
+    /// The seeded links past the cursor, each one taken counted
+    /// ([`issued_links_taken`]).
+    fn issued_grants<'w>(&'w self, _: &Address, past: Option<&Address>) -> Box<dyn Iterator<Item = IssuedLink> + 'w> {
+        ISSUED_LINKS_TAKEN.with(|n| n.set(0));
+        let past = past.cloned();
+        let links = ISSUED_LINKS.with(|links| links.borrow().clone());
+        let taken = |_: &IssuedLink| ISSUED_LINKS_TAKEN.with(|n| n.set(n.get() + 1));
+        Box::new(links.into_iter().filter(move |link| past.as_ref().is_none_or(|past| link.at > *past)).inspect(taken))
     }
 }
 impl From<M3Rec> for Record {

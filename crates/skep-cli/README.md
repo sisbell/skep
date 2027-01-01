@@ -64,7 +64,10 @@ term: opened to every account on the board and never a guest, until
 revoked); a share revoked (`--revoke`, the reader keeping what it
 fetched); a share made again after a revoke, naming the revocation it
 follows; and `--list`, what you shared, what is shared with you and what
-is privashed on the board. The draft that holds the titles and the new words of
+is privashed on the board. What you shared, and which of it stands, is the
+board's own answer. One of the three lists that cannot be read is `null` and
+named under `not_read` with the reason, the other two given whole, and the run
+then ends by that reason's exit. The draft that holds the titles and the new words of
 one's changes of a project is shared with nobody by itself (CHANGE-SETS-1418), nor is the
 document of a change that is not handed in (CHANGE-SETS-1380): the command says why ahead of any statement and any question, prints
 this same share for each file's own draft, whose reader finds the new words withheld, and
@@ -76,7 +79,9 @@ will not take back, what the reader can disclose, that only you can revoke it
 and a lost key leaves it standing, the custody note for an agent — and a share waits for a
 yes to it (**What waits for a yes**, below). A revoke says what it leaves and asks nothing:
 it says of the one grant that it opens nothing from then on, and names each other one that
-still opens the same to that reader. The
+still opens the same to that reader. Where what else you shared cannot be read, the grant
+is taken back all the same: it is said that the rest is not known, and `still_open_by` is
+`null`, never an empty list. The
 grant, with the line that takes it back, the revocation or the lists come back as one JSON document on
 stdout, and so does a grant that stands already, or a revocation that was made
 before, with `outcome` `unchanged`, nothing written and exit 0. And `restore`, over the library's `history` module (B3-S7): a

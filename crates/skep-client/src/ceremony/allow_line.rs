@@ -153,8 +153,7 @@ impl Place {
     /// The reads'.
     pub fn readers(&self, board: &Board, token: &Token, draft: Option<&str>) -> Result<Readers, Halt> {
         let of = draft.unwrap_or(self.account());
-        let opens = |prefix: &str| of == prefix || of.starts_with(&format!("{prefix}."));
-        let granted = issued(board, Some(token), self.account())?.into_iter().filter(|(grant, state)| *state == GrantState::Live && opens(&grant.prefix.to_string()));
+        let granted = issued(board, Some(token), self.account())?.into_iter().filter(|(grant, state)| *state == GrantState::Live && grant.is_over(of));
         Ok(Readers { machine: board.health()?.body["auth"]["local_trust"].as_bool() == Some(true), granted: granted.map(|(grant, _)| grant.grantee).collect() })
     }
 

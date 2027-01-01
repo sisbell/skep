@@ -20,7 +20,7 @@ const HOME: &str = "1.0.1.0.1";
 const T_ALLOW_LINE: &str = "1.1.0.1.0.1.0.3.64";
 
 /// A made token of GitHub's, the `n`th.
-fn token(n: usize) -> String {
+pub fn token(n: usize) -> String {
     ["gh", "p_", &format!("{:0>36}", format!("Qw7{n}x9Zr{n}"))].concat().replace("00", "aB")
 }
 

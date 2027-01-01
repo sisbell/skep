@@ -1313,8 +1313,7 @@ impl Run<'_> {
     /// document of it, those yet to be made among them.
     fn readers(&self) -> Result<Vec<Grantee>, Stop> {
         let issued = issued(self.board, Some(self.token), &self.account).map_err(Stop::halt)?;
-        let whole = |prefix: &str| self.account == prefix || self.account.starts_with(&format!("{prefix}."));
-        Ok(issued.into_iter().filter(|(grant, state)| *state == GrantState::Live && whole(&grant.prefix.to_string())).map(|(grant, _)| grant.grantee).collect())
+        Ok(issued.into_iter().filter(|(grant, state)| *state == GrantState::Live && grant.is_over(&self.account)).map(|(grant, _)| grant.grantee).collect())
     }
 
     /// Returns the refusal of a plain start whose source is a stopped tree's

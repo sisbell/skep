@@ -20,14 +20,21 @@
 //!
 //! **The key and its state.** A grant's key is the issuer, the prefix and
 //! the grantee. Before any write, [`share`] and [`privash`] read the key's
-//! current state off the issuer's own doc 1 ([`key_state`]): no record → the
+//! current state in the board's answer ([`key_state`]): no record → the
 //! empty state, the grant sent with no `replaces`; a revocation the latest →
 //! the grant sent with `replaces` naming it; a live grant the latest →
 //! refused as already shared, naming the grant, and nothing is written — a
 //! duplicate would be deposited, acknowledged and honoured for nothing.
 //! [`revoke`] refuses a record the caller did not issue and one revoked
-//! already. [`Ledger::fold`] is the fold's own walk over a doc 1's records,
-//! pure, so a test pins it with no board.
+//! already.
+//!
+//! **The board's word, and no walk** (PUB-1288). What an account has shared,
+//! and which of it stands, is what the board answers to `issued_grants`, a
+//! page at a time. This module reads no sharing record and works no state out:
+//! one that judged the records for itself parted from the board wherever it
+//! read a type or a slot otherwise, and took an open draft for a closed one;
+//! and it ended at a record that it could not read, which whoever once held a
+//! key of the account may have left there for good.
 //!
 //! **A share that waits for a yes** is made in two steps. [`may_open`] asks all that would
 //! refuse it and gives the key's state, which the caller's statement names; [`digest`] is
@@ -64,50 +71,43 @@
 //! frame, refusing it before its transaction, so nothing of it stands to be
 //! issued twice.
 //!
-//! **The three lists.** [`issued`], the grant-class links homed in the
-//! caller's doc 1 with the `replaces` links beside them, each grant paired
-//! with the state the fold gives it — the revocation that withdrew it, where
-//! one did; [`held`], R78's discovery read — the grant-class links whose `to`
-//! names the caller, over every doc 1 (PUB-5.17), each kept live only where
-//! no record of the class names it in `from`, in its issuer's doc 1 or, with
-//! a `to` that names the caller, an address under it or one above it, in any
-//! doc 1, the caller's own among them; [`privashed`], the board's universal
+//! **The three lists.** [`issued`], what the board answers of the caller's
+//! account, its pages together; [`held`], R78's discovery read, made in two
+//! steps (PUB-1298) — a search for the grant-class links whose `to` names the
+//! caller says in whose doc 1 there is something to look at, and the board's
+//! answer for each of those accounts says what is so, so that nobody but its
+//! giver can hide a grant from its reader; [`privashed`], the board's universal
 //! set through `universal_grants` (PUB-8.47), which keeps the wire's name: it
 //! is the board's read, not the act. Every surface that shows a grant states
 //! the custody note (PUB-5.4); [`agent_space_of`] is how a caller tells a
 //! grantee in an agent space.
 //!
-//! **A record that does not read ends the read of them** (SP-14). A slot that
-//! is no list, a span of it with no start and a start that is no address
-//! leave nothing to say of who the record names: read as a shorter slot, a
-//! grant to one account would be a grant to every account. So each list, each
-//! key's state and each write that goes by one halts naming the record, and
-//! no write is made after it: passed over, the record could be its key's
-//! latest, and a second grant would be written beside it. A board that
-//! refuses the read of a record ends it the same: a link that is not there,
-//! or not this reader's to see, is answered `null` and never by a refusal.
+//! **A page that is not answered ends the read of them** (SP-14, PUB-2964). One
+//! that is refused, lost or does not read could hold the key's latest record,
+//! and a list without it would be read as whole: so each list and each key's
+//! state halts, with no part given, and a share writes nothing after it. A
+//! revoke is the exception. It needs the one grant that it is to take back, and
+//! asks for that one alone ([`grant_at`]), so no other page stops it. A board
+//! that does not know the read is faced as just that.
 //!
-//! Two records any account can write are no failed read: one that names an
-//! address longer than this client holds (`answers::is_address`), and one
-//! whose value weighs more than one answer may, which the board refuses
-//! `too_many_items` even alone. In the caller's own doc 1, where only the
-//! caller's hand writes, each halts the read alike; in what another account
-//! wrote — a record [`held`] finds, a prefix [`privashed`] lists — it is
-//! passed over, since nobody can take it away. It is no grant that opens
-//! anything: nothing stands at the one's address, and a grant names one prefix
-//! and one reader, which weigh nothing. As a revocation it counts all the
-//! same, told by its `from` alone.
+//! **No record shuts a list** (PUB-2965). Any account may write an address with
+//! a number longer than this client takes of one
+//! ([`is_held`](crate::address::is_held)), and nobody can take the record away.
+//! [`issued`] gives such a grant as the board spells it, and it is revoked as
+//! any is, its withdrawal naming no reader where that is the long one
+//! (PUB-1261). [`held`] and [`privashed`] pass over what names one: nothing
+//! stands there to be read.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::{json, Value};
-use skep_address::{document_of, Address, Level};
+use skep_address::{ordinal, Address, Level};
 use skep_identity::{entry_body_make_link, entry_body_make_link_replacing, entry_frame, unit_span, DocTerm, EntryBody, EntrySlot, LinkSlots};
 
-use crate::address::{doc_1_of, first_child, parent_account, parse_address};
-use crate::board::answers::{SlotAlone, SlotStarts};
-use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, ListFault, Rejection, Token};
+use crate::address::{doc_1_of, document_of, first_child, is_held, parent_account, parse_address};
+use crate::board::answers::IssuedState;
+use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, Rejection, Token};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, Signer};
 use crate::unsealed::{self, no_share_of_a_change, NoShare, NotShared};
@@ -175,6 +175,19 @@ pub struct Grant {
     /// It is the revocation a re-share follows (PUB-5.15 (iv)); `None` is
     /// the empty state.
     pub replaces: Option<Address>,
+    /// What of the prefix the grant reaches, where its issuer owns less than
+    /// the whole of it: the issuer's own account, as where an agent shares its
+    /// hirer's (PUB-3048). `None` where it reaches all that it names.
+    pub opens: Option<Address>,
+}
+
+impl Grant {
+    /// Returns whether it is over `document`, or `account`, by address: that
+    /// one itself, or one that it lies in.
+    pub fn is_over(&self, address: &str) -> bool {
+        let prefix = self.prefix.to_string();
+        address == prefix || address.strip_prefix(&prefix).is_some_and(|rest| rest.starts_with('.'))
+    }
 }
 
 /// One revocation record (PUB-5.13).
@@ -208,9 +221,9 @@ pub enum GrantState {
     /// Deposited and honoured for nothing.
     ///
     /// It is a duplicate of a grant that stood, a share replayed after its
-    /// revocation, or a re-share naming a state that is not its key's
+    /// revocation, a re-share naming a state that is not its key's
     /// current one — a revocation a later record had passed, or a state its
-    /// key never held.
+    /// key never held — or a grant over what its issuer owns nothing of.
     Inert,
 }
 
@@ -277,6 +290,14 @@ pub enum Refusal {
     Moved,
     /// The prefix is neither a document nor an account (PUB-5.10).
     NotAPrefix(Address),
+    /// The prefix is the address of one version of a document, which no share is over
+    /// (PUB-1239, PUB-1294).
+    AVersion {
+        /// The version's address.
+        version: Address,
+        /// The document it is a version of.
+        document: Address,
+    },
     /// A privash over an account prefix, which is not available in v1.
     ///
     /// Privashing opens one draft.
@@ -299,7 +320,7 @@ pub enum Refusal {
     NoSuchAccount(Address),
     /// The grantee is the issuer's own account.
     ToYourself(Address),
-    /// No grant record stands at the address named.
+    /// The address named is no grant's.
     NotAGrant(Address),
     /// The record is not homed in the issuer's own doc 1.
     ///
@@ -350,6 +371,8 @@ impl fmt::Display for Refusal {
             Refusal::Moved => f.write_str("this was shared, or a share of it was taken back, since it was said what the share would do; nothing was written"),
             // PUB-5.10.
             Refusal::NotAPrefix(a) => write!(f, "{a} is neither a document nor an account: a share covers one document, or one account with every document you own under it"),
+            // PUB-1239.
+            Refusal::AVersion { version, document } => write!(f, "{version} is the address of one version, and a share of one version alone would open nothing: a share covers a document with every version of it — to share that, name {document}; nothing was written"),
             // PUB-5.108.
             Refusal::NotADocument(a) => write!(f, "privashing a whole account is not available: privashing opens ONE draft to every account on this board, and {a} is an account — name a document, or share the account with one account"),
             // PUB-5.108.
@@ -366,7 +389,7 @@ impl fmt::Display for Refusal {
             // PUB-5.5.
             Refusal::NoSuchAccount(a) => write!(f, "{a} is no account on this board: a share names one account by its address"),
             Refusal::ToYourself(a) => write!(f, "{a} is your own account: you read your own drafts already, and a share to yourself opens nothing"),
-            Refusal::NotAGrant(a) => write!(f, "no grant of yours stands at {a}: the address names a revocation, or nothing"),
+            Refusal::NotAGrant(a) => write!(f, "no grant of yours stands at {a}, so there is nothing to revoke there; nothing was written — the list of what you shared gives the address of each grant"),
             Refusal::NotYours { grant, issuer } => {
                 write!(f, "{grant} is not your record")?;
                 if let Some(i) = issuer {
@@ -376,7 +399,7 @@ impl fmt::Display for Refusal {
                 f.write_str(": only the issuer revokes a share")
             }
             Refusal::AlreadyRevoked { grant, by } => write!(f, "{grant} is revoked already, by the record at {by}; nothing was written"),
-            Refusal::NotStanding(a) => write!(f, "{a} was honoured for nothing — a duplicate of a share that stands, or a re-share a later record passed — so there is nothing to revoke there; revoke the grant that stands for its key"),
+            Refusal::NotStanding(a) => write!(f, "the grant {a} counts for nothing on this board and opens nothing to anybody, so there is nothing to revoke there; nothing was written — the list of what you shared says which grants stand"),
             Refusal::OfAChange(refused) => refused.fmt(f),
             Refusal::NeedsSignedSession => f.write_str("a signed session is needed to share on a claimed board (signed_session_required)"),
             Refusal::Halt(h) => h.fmt(f),
@@ -386,147 +409,30 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-// ── the pure half: the records, the ledger, the frames ───────────────────
+// ── the pure half: the ledger, the frames ────────────────────────────────
 
-/// One grant-class link of a doc 1 as read back.
-///
-/// It holds its address and the addresses its `from` and `to` slots name
-/// (PUB-5.15: a record is its typed link and endsets alone).
+/// What one account has shared, as the board answered it: every grant with its
+/// state, in address order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinkRecord {
-    /// The link's own address.
-    pub at: Address,
-    /// The `from` slot's addresses.
-    pub from: Vec<Address>,
-    /// The `to` slot's addresses — none at the any-principal grant.
-    pub to: Vec<Address>,
-}
-
-/// The ledger of one issuer's doc 1.
-///
-/// It holds every grant with the state the fold gives it, in address order
-/// — the walk of PUB-5.15 (iv), pure.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ledger {
-    /// The issuer whose doc 1 the records are homed in.
-    pub issuer: Address,
+struct Ledger {
+    /// The account.
+    issuer: Address,
     /// The grants in address order, each with its state.
-    pub grants: Vec<(Grant, GrantState)>,
-}
-
-/// Returns the sort key that puts a doc 1's records in address order.
-///
-/// The order is tumbler order over the dotted spelling, the order the link
-/// subspace mints in.
-fn order_key(a: &Address) -> Vec<u64> {
-    a.to_string().split('.').map(|c| c.parse().unwrap_or(u64::MAX)).collect()
-}
-
-/// What the classification test makes of one record (PUB-5.15).
-///
-/// It is a grant, whose `from` is a document or an account and whose `to`
-/// names at most one address; a supersession, whose `from` names a record
-/// of the class homed in the same doc 1; or neither.
-enum Kind {
-    Grant { prefix: Address, grantee: Grantee },
-    Supersedes(Address),
-    Neither,
-}
-
-fn kind_of(record: &LinkRecord, home: &Address, class: &[Address]) -> Kind {
-    let [from] = record.from.as_slice() else { return Kind::Neither };
-    match from.level() {
-        Level::Document | Level::Account => match record.to.as_slice() {
-            [] => Kind::Grant { prefix: from.clone(), grantee: Grantee::Privashed },
-            [to] => Kind::Grant { prefix: from.clone(), grantee: Grantee::Account(to.clone()) },
-            _ => Kind::Neither,
-        },
-        Level::Element if document_of(from).as_ref() == Some(home) && class.contains(from) => Kind::Supersedes(from.clone()),
-        Level::Element | Level::Node => Kind::Neither,
-    }
+    grants: Vec<(Grant, GrantState)>,
 }
 
 impl Ledger {
-    /// Folds `records` and `replaces` into every grant and its state.
-    ///
-    /// `records` are the grant-class links homed in `issuer`'s doc 1, and
-    /// `replaces` holds each grant's named state, read off the `replaces`
-    /// link beside it; the grants come out in address order. The walk is
-    /// the fold's (PUB-5.15 (iv)): a grant is
-    /// honoured where the state it names is its key's current one — no
-    /// `replaces` over an empty key, or the key's latest revocation — and is
-    /// inert otherwise; a supersession withdraws the live grant it names and
-    /// is nothing where it names anything else, a revocation among it; a
-    /// record that is neither kind enters nowhere.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `issuer` is an element address: its doc 1 does not parse
-    /// as an address.
-    pub fn fold(issuer: &Address, records: &[LinkRecord], replaces: &[(Address, Address)]) -> Ledger {
-        let home = parse_address(&doc_1_of(&issuer.to_string())).expect("an account's doc 1 is an address");
-        let mut records: Vec<&LinkRecord> = records.iter().collect();
-        records.sort_by_key(|r| order_key(&r.at));
-        let class: Vec<Address> = records.iter().map(|r| r.at.clone()).collect();
-        let named: BTreeMap<String, &Address> = replaces.iter().map(|(g, s)| (g.to_string(), s)).collect();
-        let mut grants: Vec<(Grant, GrantState)> = Vec::new();
-        // The current state per key, `(prefix, grantee)` spelled as text.
-        let mut keys: BTreeMap<(String, String), KeyState> = BTreeMap::new();
-        for record in records {
-            match kind_of(record, &home, &class) {
-                Kind::Grant { prefix, grantee } => {
-                    let key = (prefix.to_string(), grantee.text());
-                    let replaces = named.get(&record.at.to_string()).map(|s| (*s).clone());
-                    let grant = Grant { at: record.at.clone(), issuer: issuer.clone(), prefix, grantee, replaces: replaces.clone() };
-                    let honoured = match keys.get(&key) {
-                        None | Some(KeyState::Empty) => replaces.is_none(),
-                        Some(KeyState::Revoked(r)) => replaces.as_ref() == Some(&r.at),
-                        Some(KeyState::Live(_)) => false,
-                    };
-                    if honoured {
-                        keys.insert(key, KeyState::Live(grant.clone()));
-                        grants.push((grant, GrantState::Live));
-                    } else {
-                        grants.push((grant, GrantState::Inert));
-                    }
-                }
-                Kind::Supersedes(of) => {
-                    let Some((grant, state)) = grants.iter_mut().find(|(g, _)| g.at == of) else { continue };
-                    if *state != GrantState::Live {
-                        continue;
-                    }
-                    *state = GrantState::Revoked { by: record.at.clone() };
-                    let key = (grant.prefix.to_string(), grant.grantee.text());
-                    keys.insert(key, KeyState::Revoked(Revocation { at: record.at.clone(), revokes: of, issuer: issuer.clone() }));
-                }
-                Kind::Neither => {}
-            }
-        }
-        Ledger { issuer: issuer.clone(), grants }
-    }
-
     /// Returns the key's current state.
     ///
-    /// It is the latest honoured record over `prefix` for `grantee` — a live
-    /// grant, the revocation that withdrew the last one, or nothing.
-    pub fn key_state(&self, prefix: &Address, grantee: &Grantee) -> KeyState {
-        let mut state = KeyState::Empty;
-        for (grant, grant_state) in &self.grants {
-            if grant.prefix != *prefix || grant.grantee != *grantee {
-                continue;
-            }
-            match grant_state {
-                GrantState::Live => state = KeyState::Live(grant.clone()),
-                GrantState::Revoked { by } => state = KeyState::Revoked(Revocation { at: by.clone(), revokes: grant.at.clone(), issuer: self.issuer.clone() }),
-                GrantState::Inert => {}
-            }
+    /// It is the latest record that counted over `prefix` for `grantee` — a
+    /// grant that stands, the revocation that withdrew the last one, or nothing.
+    fn key_state(&self, prefix: &Address, grantee: &Grantee) -> KeyState {
+        let counted = |(grant, state): &&(Grant, GrantState)| *state != GrantState::Inert && grant.prefix == *prefix && grant.grantee == *grantee;
+        match self.grants.iter().rfind(counted) {
+            Some((grant, GrantState::Revoked { by })) => KeyState::Revoked(Revocation { at: by.clone(), revokes: grant.at.clone(), issuer: self.issuer.clone() }),
+            Some((grant, _)) => KeyState::Live(grant.clone()),
+            None => KeyState::Empty,
         }
-        state
-    }
-
-    /// Returns the grant at `at`, with its state, where one stands.
-    pub fn grant(&self, at: &Address) -> Option<&(Grant, GrantState)> {
-        self.grants.iter().find(|(g, _)| g.at == *at)
     }
 }
 
@@ -546,9 +452,13 @@ pub(crate) fn grant_frame(home: &Address, prefix: &Address, grantee: &Grantee, r
 /// The frame is a grant-class link homed in `home`, `from` the grant's own
 /// address (PUB-5.13), `to` the grant's own grantee — so a grantee's
 /// discovery read finds the withdrawal beside the grant — and no
-/// `replaces`.
+/// `replaces`. Where the grantee's address is longer than this client holds
+/// the `to` is empty: no account stands there to look for it, and the board
+/// reads no revocation's `to` (PUB-1261).
 pub(crate) fn revocation_frame(home: &Address, grant: &Grant) -> (Value, EntryBody) {
-    link_frame(home, std::slice::from_ref(&grant.at), &grant.grantee.to_addrs(), None)
+    let mut to = grant.grantee.to_addrs();
+    to.retain(is_held);
+    link_frame(home, std::slice::from_ref(&grant.at), &to, None)
 }
 
 /// Returns a grant-class link's frame and the body its entry signature covers.
@@ -610,59 +520,74 @@ pub fn agent_space_of(account: &Address) -> Option<Address> {
 
 // ── the reads ────────────────────────────────────────────────────────────
 
-/// Returns the grant-class links homed in `account`'s doc 1, folded.
-///
-/// The `replaces` links beside them fold in too (the issuer's own ledger);
-/// the ledger is empty where the account has no doc 1 yet.
+/// The most grants asked of the board in one page, and the most links of a
+/// search: as many as a page of the board's holds.
+const PAGE: u64 = 4_096;
+
+/// Returns one page of what `account` has shared, past `past`, `n` grants at
+/// most, each with its state.
 ///
 /// # Errors
 ///
-/// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`, and of a record's read, naming the record; a
-/// discovery that does not read, faced, and a record that does not, faced
-/// naming it (the module's doc); the death signal under `token` as a halt;
-/// this library's own fault, faced, where `account` is no address.
+/// The read's halts; the board's refusal, naming the read; an answer that does
+/// not read, faced; a board that does not know the read, faced as that; the
+/// death signal under `token` as a halt.
+fn page_of(board: &Board, token: Option<&Token>, account: &Address, past: Option<&Address>, n: u64) -> Result<Page, Halt> {
+    let (name, cur) = (account.to_string(), past.map(ToString::to_string));
+    let v = answered(board, token, &frames::issued_grants(&name, cur.as_deref(), n), "reading the grants")?;
+    if let Some(r) = Rejection::of(&v) {
+        return Err(match r.key() {
+            "malformed" if r.detail().as_deref().is_some_and(|said| said.contains("unknown op")) => does_not_know(&name),
+            _ => r.refused_about(&v, &format!("what {name} has shared")),
+        });
+    }
+    let page = answers::issued_page(&v, past).ok_or_else(|| shape_face("issued_grants", &v))?;
+    let given = |row: answers::IssuedRow| {
+        let answers::IssuedRow { at, prefix, opens, grantee, replaces, state } = row;
+        let grant = Grant { at, issuer: account.clone(), prefix, grantee: grantee.map_or(Grantee::Privashed, Grantee::Account), replaces, opens };
+        let state = match state {
+            IssuedState::Stands => GrantState::Live,
+            IssuedState::TakenBack(by) => GrantState::Revoked { by },
+            IssuedState::CountsForNothing => GrantState::Inert,
+        };
+        (grant, state)
+    };
+    Ok(Page { grants: page.rows.into_iter().map(given).collect(), next: page.next })
+}
+
+/// One page of what an account has shared.
+struct Page {
+    grants: Vec<(Grant, GrantState)>,
+    /// Past which address the next one goes on; `None` on the last.
+    next: Option<Address>,
+}
+
+/// Returns all that `account` has shared, the board's pages together.
 ///
-/// # Panics
+/// A page may be short, or empty, and not be the last: the board ends one also
+/// once it has looked at as many records as a page may (PUB-3051). Each goes on
+/// past the one before it ([`answers::issued_page`]), so the read ends where the
+/// account's records do, and no number of them is too many.
 ///
-/// Panics if `account` is an element address ([`Ledger::fold`]).
+/// # Errors
+///
+/// [`page_of`]'s, no part answered; this library's own fault, faced, where
+/// `account` is no address.
 fn ledger(board: &Board, token: Option<&Token>, account: &str) -> Result<Ledger, Halt> {
     let issuer = address_of(account)?;
-    let home = doc_1_of(account);
-    let granted = links(board, token, &frames::find_links_ftt_home(T_GRANT, &home))?;
-    let records = own_records(board, token, &granted)?;
-    let mut replaces = Vec::new();
-    let replaced = links(board, token, &frames::find_links_ftt_home(T_REPLACES, &home))?;
-    for record in own_records(board, token, &replaced)? {
-        if let ([grant], [state]) = (record.from.as_slice(), record.to.as_slice()) {
-            replaces.push((grant.clone(), state.clone()));
+    let (mut grants, mut past) = (Vec::new(), None);
+    loop {
+        let page = page_of(board, token, &issuer, past.as_ref(), PAGE)?;
+        grants.extend(page.grants);
+        past = page.next;
+        if past.is_none() {
+            return Ok(Ledger { issuer, grants });
         }
     }
-    Ok(Ledger::fold(&issuer, &records, &replaces))
 }
 
-/// Returns the records at `links`, the links of one doc 1, in order, those no
-/// link stands at left out.
-///
-/// # Errors
-///
-/// [`read_records`]'s; a record naming an address longer than this client
-/// holds, or too heavy to be read, faced naming it: its key cannot be told,
-/// and it could be the latest of any (the module's doc).
-fn own_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result<Vec<LinkRecord>, Halt> {
-    let mut records = Vec::with_capacity(links.len());
-    for (link, read) in links.iter().zip(read_records(board, token, links)?) {
-        match read {
-            ReadBack::Record(record) => records.push(record),
-            ReadBack::NoRecord => {}
-            ReadBack::TooLong { .. } => return Err(unread_record(link, "it names an address longer than this client holds")),
-            ReadBack::TooHeavy(refusal) => return Err(refusal),
-        }
-    }
-    Ok(records)
-}
-
-/// Returns the key's current state off the issuer's own doc 1.
+/// Returns the key's current state in the board's answer of what the issuer has
+/// shared.
 ///
 /// It is the latest honoured record of `issuer_account` over `prefix` for
 /// `grantee` (PUB-5.15 (iv)) — what a share reads before it writes, and
@@ -671,155 +596,101 @@ fn own_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result
 ///
 /// # Errors
 ///
-/// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`, and of a record's read, naming the record; a
-/// discovery or a record of the doc 1 that does not read, faced, never an
-/// empty state (the module's doc); the death signal
-/// under `token` as a halt; this library's own fault, faced, where
-/// `issuer_account` is no address.
-///
-/// # Panics
-///
-/// Panics if `issuer_account` is an element address ([`Ledger::fold`]).
+/// [`issued`]'s, never an empty state.
 pub fn key_state(board: &Board, token: Option<&Token>, issuer_account: &str, prefix: &Address, grantee: &Grantee) -> Result<KeyState, Halt> {
     Ok(ledger(board, token, issuer_account)?.key_state(prefix, grantee))
 }
 
 /// Returns the grant at `at` with its state.
 ///
-/// It is read off the doc 1 the address lies in — the issuer's, whoever
-/// asks — and is `None` where no grant record stands there.
+/// It is asked of the account whose doc 1 the address lies in — the issuer's,
+/// whoever asks — and is `None` where the board answers no grant there. One
+/// page of one row past the address before it, so that what else the account
+/// has shared, and what of it can be read, is nothing to this (PUB-3052).
 ///
 /// # Errors
 ///
-/// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`, and of a record's read, naming the record; a
-/// discovery or a record of that doc 1 that does not read, faced (the
-/// module's doc); the death signal under `token` as a halt.
+/// That one page's: its halts; the board's refusal of it, but where no account
+/// is there; an answer that does not read, faced; a board that does not know
+/// the read, faced as that; the death signal under `token` as a halt.
 pub fn grant_at(board: &Board, token: Option<&Token>, at: &Address) -> Result<Option<(Grant, GrantState)>, Halt> {
     let Some(issuer) = issuer_of_record(at) else { return Ok(None) };
-    Ok(ledger(board, token, &issuer.to_string())?.grant(at).cloned())
+    match page_of(board, token, &issuer, just_before(at).as_ref(), 1) {
+        Ok(page) => Ok(page.grants.into_iter().next().filter(|(grant, _)| grant.at == *at)),
+        Err(Halt::Refused(refused)) if refused.code == "not_an_account" => Ok(None),
+        Err(halt) => Err(halt),
+    }
+}
+
+/// Returns the address that stands just before `at` beside it; `None` where
+/// `at` is the first there, so that nothing is before it in its home.
+fn just_before(at: &Address) -> Option<Address> {
+    let number = u64::try_from(ordinal(at.tumbler())).ok()?.checked_sub(1).filter(|number| *number > 0)?;
+    let text = at.to_string();
+    parse_address(&format!("{}.{number}", text.rsplit_once('.')?.0))
 }
 
 /// Returns what `account` has shared.
 ///
-/// It is every grant record homed in its own doc 1, in address order, each
-/// with the state the fold gives it — live, revoked by the record named, or
-/// inert (R57's issued-grants list; PUB-5.17, PUB-5.18).
+/// It is every grant the board answers of it, in address order, each with its
+/// state — live, revoked by the record named, or inert (PUB-1297). Anybody may
+/// ask it of any account (PUB-3050).
 ///
 /// # Errors
 ///
-/// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`, and of a record's read; a discovery or a record of
-/// the doc 1 that does not read, faced; in either, the record named, and no
-/// part of the list answered (the
-/// module's doc); the death signal under `token` as a halt; this library's
-/// own fault, faced, where `account` is no address.
-///
-/// # Panics
-///
-/// Panics if `account` is an element address ([`Ledger::fold`]).
+/// Each of a page of the board's answer, no part of the list answered (the
+/// module's doc): the read's halts; the board's refusal, naming the read; a
+/// page that does not read, faced; a board that does not know the read, faced
+/// as that; the death signal under `token` as a halt; and this library's own
+/// fault, faced, where `account` is no address.
 pub fn issued(board: &Board, token: Option<&Token>, account: &str) -> Result<Vec<(Grant, GrantState)>, Halt> {
     Ok(ledger(board, token, account)?.grants)
 }
 
 /// Returns what is shared with `account`.
 ///
-/// It is R78's discovery read — the grant-class links whose `to` names the
-/// account, over every doc 1 (PUB-5.17) — keeping each grant that is one by
-/// the classification test (PUB-5.15), homed in its issuer's doc 1 over a
-/// prefix the registry owns to that issuer (PUB-5.9's coverage), and withdrawn
-/// by no record of the class: none in its issuer's doc 1 whose `from` is the
-/// grant, and none in any doc 1, the holder's own among them, whose `from` is
-/// the grant and whose `to` names the account, an address under it or an
-/// address above it.
-///
-/// A record that names an address longer than this client holds, or stands at
-/// one, is passed over, and so is one too heavy to be read: neither is a grant
-/// that opens anything, and any account may write one naming this one (the
-/// module's doc). A record of the issuer's doc 1 whose `from` is the grant
-/// withdraws it all the same, whatever its `to` names (PUB-5.13): the `from`
-/// of a heavy one is read by itself.
+/// It is R78's discovery read in two steps (PUB-1298). A search by pages for the
+/// grant-class links whose `to` names the account, over every doc 1, says whose
+/// grants to look at, and nothing more: it matches by overlap, and finds
+/// whatever anybody wrote. Each of those accounts is then asked about once, and
+/// the list holds each grant there that stands and whose reader is the account
+/// exactly, with the state it names, in address order. One over an address
+/// longer than this client holds is passed over (the module's doc).
 ///
 /// # Errors
 ///
-/// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`, of `effective_owner`, and of a record's read but for
-/// its weight, the record named; a discovery or a record that does not read,
-/// faced, the record named, and no part of the list answered (the module's
-/// doc); the death signal under `token` as a halt; this library's own fault,
-/// faced, where `account` is no address.
+/// The search's halts, the board's refusal of it, and a page of it that does
+/// not read, faced; [`issued`]'s for each account it found; in each, no part of
+/// the list answered (the module's doc); this library's own fault, faced, where
+/// `account` is no address.
 pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, Halt> {
     let me = address_of(account)?;
+    let (mut issuers, mut past) = (BTreeSet::new(), None);
+    // A slot matches by overlap, so the account's own address would find each grant to an
+    // account beneath it too, its agents' among them. Its doc 1's lies under the account
+    // and under none of those: what overlaps it names the account, or one above it.
+    let sought = doc_1_of(account);
+    loop {
+        let v = answered(board, Some(token), &frames::window_ftt(T_GRANT, &sought, past.as_deref(), PAGE), "looking for who shares")?;
+        if let Some(r) = Rejection::of(&v) {
+            return Err(r.refused(&v));
+        }
+        let page = answers::link_page(&v).ok_or_else(|| shape_face("window_ftt", &v))?;
+        issuers.extend(page.batch.iter().filter_map(|link| issuer_of_record(&parse_address(link)?)));
+        if page.exhausted {
+            break;
+        }
+        // A page that does not get on past the one before it would be asked for ever.
+        let gets_on = |next: &String| parse_address(next).is_some_and(|next| past.as_deref().and_then(parse_address).is_none_or(|past| next > past));
+        past = Some(page.next.filter(gets_on).ok_or_else(|| shape_face("window_ftt", &v))?);
+    }
     let mut grants = Vec::new();
-    let mut revoked: Vec<Address> = Vec::new();
-    let named = links(board, Some(token), &frames::find_links_ftt(T_GRANT, account))?;
-    for record in read_records(board, Some(token), &named)? {
-        // No link there, an address in it past what this client holds, or
-        // more in it than a grant or a revocation names.
-        let ReadBack::Record(record) = record else { continue };
-        let Some(issuer) = issuer_of_record(&record.at) else { continue };
-        let [from] = record.from.as_slice() else { continue };
-        match from.level() {
-            Level::Document | Level::Account => {
-                if record.to.as_slice() != [me.clone()] {
-                    continue;
-                }
-                // Coverage is containment ∩ ownership (PUB-5.9): the registry
-                // owns the prefix to the issuer, or the grant covers nothing.
-                let owner = board.effective_owner(&from.to_string())?;
-                if owner.map(|o| o.prefix) != Some(issuer.to_string()) {
-                    continue;
-                }
-                grants.push(Grant { at: record.at.clone(), issuer, prefix: from.clone(), grantee: Grantee::Account(me.clone()), replaces: None });
-            }
-            Level::Element => revoked.push(from.clone()),
-            Level::Node => {}
-        }
+    for issuer in issuers {
+        let shared = ledger(board, Some(token), &issuer.to_string())?.grants;
+        grants.extend(shared.into_iter().filter(|(grant, state)| *state == GrantState::Live && grant.grantee.account() == Some(&me) && is_held(&grant.prefix)).map(|(grant, _)| grant));
     }
-    let mut live = Vec::new();
-    for grant in grants {
-        if revoked.contains(&grant.at) {
-            continue;
-        }
-        // A revocation written with another `to`, or none, is found from the
-        // grant's own address in the issuer's doc 1. The four-set query
-        // matches by span overlap, so an account-rung grant's `from` covers
-        // every record address under the account: each hit is read, and only
-        // one whose `from` names the grant exactly is its revocation.
-        let home = doc_1_of(&grant.issuer.to_string());
-        // The hits homed in the issuer's doc 1, read in one list a wire
-        // list's worth.
-        let homed = |frame: &Value| -> Result<Vec<String>, Halt> { Ok(links(board, Some(token), frame)?.into_iter().filter(|hit| crate::address::document_of(hit).as_deref() == Some(home.as_str())).collect()) };
-        let hits = homed(&frames::find_links_ftt_from(T_GRANT, &grant.at.to_string()))?;
-        let mut withdrawn = false;
-        for (hit, record) in hits.iter().zip(read_records(board, Some(token), &hits)?) {
-            withdrawn |= match record {
-                ReadBack::Record(LinkRecord { from, .. }) | ReadBack::TooLong { from: Some(from) } => from == [grant.at.clone()],
-                ReadBack::TooHeavy(_) => from_alone(board, token, hit)?.as_ref() == Some(&grant.at),
-                ReadBack::TooLong { from: None } | ReadBack::NoRecord => false,
-            };
-        }
-        if withdrawn {
-            continue;
-        }
-        // The state the grant was written to replace, off the `replaces`
-        // link beside it — read the same way, exactly.
-        let mut grant = grant;
-        let hits = homed(&frames::find_links_ftt_from(T_REPLACES, &grant.at.to_string()))?;
-        for r in read_records(board, Some(token), &hits)? {
-            let ReadBack::Record(r) = r else { continue };
-            if let ([from], [to]) = (r.from.as_slice(), r.to.as_slice()) {
-                if *from == grant.at {
-                    grant.replaces = Some(to.clone());
-                    break;
-                }
-            }
-        }
-        live.push(grant);
-    }
-    live.sort_by_key(|g| order_key(&g.at));
-    Ok(live)
+    grants.sort_by(|one, other| one.at.cmp(&other.at));
+    Ok(grants)
 }
 
 /// Returns the board's privashed set.
@@ -883,13 +754,13 @@ pub fn may_be_shared(board: &Board, token: &Token, document: &Address) -> Result
 /// # Errors
 ///
 /// In this order: [`Refusal::NoSuchAccount`], [`Refusal::ToYourself`];
-/// [`Refusal::NotAPrefix`], [`Refusal::NoSuchDocument`],
+/// [`Refusal::NotAPrefix`], [`Refusal::AVersion`], [`Refusal::NoSuchDocument`],
 /// [`Refusal::NotOwner`]; [`Refusal::AlreadyShared`]; [`may_be_shared`]'s; a claimed board
 /// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent
 /// past the read before the frame or before its signed re-send;
 /// the board's [`Refusal::NeedsSignedSession`]; every other refusal and
-/// halt as [`Refusal::Halt`], a record of the issuer's that does not read or
-/// whose read is refused, nothing sent past it, and a lost acknowledgement
+/// halt as [`Refusal::Halt`], a page of the board's answer of what the issuer
+/// has shared that is refused or does not read, nothing sent past it, and a lost acknowledgement
 /// whose read-back finds no grant standing with the `replaces` it sent among
 /// them.
 pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Address) -> Result<Grant, Refusal> {
@@ -910,14 +781,15 @@ pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Add
 ///
 /// # Errors
 ///
-/// In this order: [`Refusal::NotADocument`], [`Refusal::NotAPrefix`];
+/// In this order: [`Refusal::NotADocument`], [`Refusal::NotAPrefix`],
+/// [`Refusal::AVersion`];
 /// [`Refusal::NoSuchDocument`], [`Refusal::NotOwner`],
 /// [`Refusal::NotADraft`]; [`Refusal::AlreadyShared`]; [`may_be_shared`]'s; a claimed board
 /// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent
 /// past the read before the frame or before its signed re-send;
 /// the board's [`Refusal::NeedsSignedSession`]; every other refusal and
-/// halt as [`Refusal::Halt`], a record of the issuer's that does not read or
-/// whose read is refused, nothing sent past it, among them.
+/// halt as [`Refusal::Halt`], a page of the board's answer of what the issuer
+/// has shared that is refused or does not read, nothing sent past it, among them.
 pub fn privash(board: &Board, issuer: &Issuer<'_>, document: &Address) -> Result<Grant, Refusal> {
     let over = may_open(board, issuer, document, &Grantee::Privashed)?;
     grant(board, issuer, document, &Grantee::Privashed, &over)
@@ -963,6 +835,7 @@ fn opens_to_one(board: &Board, issuer: &Issuer<'_>, account: &Address, prefix: &
     }
     match prefix.level() {
         Level::Document => {
+            no_version(prefix)?;
             let meta = metadata(board, issuer.token, prefix)?;
             if meta.owner != account.to_string() {
                 return Err(Refusal::NotOwner { prefix: prefix.clone(), owner: parse_address(&meta.owner) });
@@ -986,6 +859,7 @@ fn opens_to_all(board: &Board, issuer: &Issuer<'_>, account: &Address, document:
         Level::Account => return Err(Refusal::NotADocument(document.clone())),
         Level::Node | Level::Element => return Err(Refusal::NotAPrefix(document.clone())),
     }
+    no_version(document)?;
     let meta = metadata(board, issuer.token, document)?;
     if meta.owner != account.to_string() {
         return Err(Refusal::NotOwner { prefix: document.clone(), owner: parse_address(&meta.owner) });
@@ -994,6 +868,14 @@ fn opens_to_all(board: &Board, issuer: &Issuer<'_>, account: &Address, document:
         return Err(Refusal::NotADraft(document.clone()));
     }
     Ok(())
+}
+
+/// Refuses `document` where it is the address of a version, told by the address alone: no
+/// read asks about a version's own address, so a grant over one opens nothing (PUB-1239).
+fn no_version(document: &Address) -> Result<(), Refusal> {
+    let Some([number, _, ..]) = document.document_field() else { return Ok(()) };
+    let whole = crate::address::account_of(&document.to_string()).and_then(|account| parse_address(&format!("{account}.0.{number}")));
+    Err(Refusal::AVersion { version: document.clone(), document: whole.unwrap_or_else(|| document.clone()) })
 }
 
 /// Returns the digest that a yes to a share is given by (SOURCE-CLIENT-1291): of the
@@ -1081,8 +963,9 @@ pub fn share_over(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee:
 /// names the grant, with its entry signature over `H.1`'s pair as a
 /// grant's (the module's doc), sent once more, signed, where a claim landed
 /// past the head's read — the one way a share is withdrawn, never a
-/// retract of its record. The grant must be the issuer's own and standing.
-/// A lost acknowledgement is never re-sent: the record is read again, and
+/// retract of its record. The grant must be the issuer's own and standing,
+/// which is asked of that one alone ([`grant_at`]): no other page of what the
+/// issuer has shared is read, so none stops it (PUB-2964). A lost acknowledgement is never re-sent: the record is read again, and
 /// the revocation answered where it landed.
 ///
 /// # Errors
@@ -1098,11 +981,11 @@ pub fn revoke(board: &Board, issuer: &Issuer<'_>, grant: &Address) -> Result<Rev
     if issuer_of_record(grant).as_ref() != Some(&account) {
         return Err(Refusal::NotYours { grant: grant.clone(), issuer: issuer_of_record(grant) });
     }
-    let standing = match ledger(board, Some(issuer.token), issuer.account)?.grant(grant) {
+    let standing = match grant_at(board, Some(issuer.token), grant)? {
         None => return Err(Refusal::NotAGrant(grant.clone())),
-        Some((_, GrantState::Revoked { by })) => return Err(Refusal::AlreadyRevoked { grant: grant.clone(), by: by.clone() }),
+        Some((_, GrantState::Revoked { by })) => return Err(Refusal::AlreadyRevoked { grant: grant.clone(), by }),
         Some((_, GrantState::Inert)) => return Err(Refusal::NotStanding(grant.clone())),
-        Some((g, GrantState::Live)) => g.clone(),
+        Some((standing, GrantState::Live)) => standing,
     };
     let home = home_of(&account);
     let (frame, body) = revocation_frame(&home, &standing);
@@ -1114,8 +997,8 @@ pub fn revoke(board: &Board, issuer: &Issuer<'_>, grant: &Address) -> Result<Rev
         Ok(Answer::Closed) => Err(closed("revoking").into()),
         Err(Halt::Dial(e)) => {
             // The lost answer: read, never re-send.
-            match ledger(board, Some(issuer.token), issuer.account)?.grant(grant) {
-                Some((_, GrantState::Revoked { by })) => Ok(Revocation { at: by.clone(), revokes: grant.clone(), issuer: account }),
+            match grant_at(board, Some(issuer.token), grant)? {
+                Some((_, GrantState::Revoked { by })) => Ok(Revocation { at: by, revokes: grant.clone(), issuer: account }),
                 _ => Err(nothing_landed(Halt::Dial(e), "the revocation")),
             }
         }
@@ -1147,7 +1030,7 @@ fn grant(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Grantee
     };
     let home = home_of(account);
     let (frame, body) = grant_frame(&home, prefix, grantee, replaces.as_ref());
-    let standing = |at: Address| Grant { at, issuer: account.clone(), prefix: prefix.clone(), grantee: grantee.clone(), replaces: replaces.clone() };
+    let standing = |at: Address| Grant { at, issuer: account.clone(), prefix: prefix.clone(), grantee: grantee.clone(), replaces: replaces.clone(), opens: None };
     match send_link(board, issuer, account, &home, frame, &body, "the grant")? {
         Ok(Answer::Document(v)) => match acked_addr(&v) {
             Some(at) => Ok(standing(address_of(at)?)),
@@ -1247,127 +1130,6 @@ fn metadata(board: &Board, token: &Token, doc: &Address) -> Result<answers::Meta
     answers::sole_entry(&v).and_then(answers::metadata).ok_or_else(|| shape_face("doc_metadata", &v).into())
 }
 
-/// Returns a discovery's addresses under `token`.
-///
-/// There are none where the home is not registered — an account with no
-/// doc 1 yet has issued nothing.
-///
-/// # Errors
-///
-/// The board's refusal other than `doc_not_registered`; an answer that does
-/// not read whole, faced; the read's halts; the death signal as a halt.
-fn links(board: &Board, token: Option<&Token>, frame: &Value) -> Result<Vec<String>, Halt> {
-    let v = answered(board, token, frame, "reading the grants")?;
-    if let Some(r) = Rejection::of(&v) {
-        if r.key() == "doc_not_registered" {
-            return Ok(Vec::new());
-        }
-        return Err(r.refused(&v));
-    }
-    Ok(answers::addrs(&v).ok_or_else(|| shape_face("find_links_ftt", &v))?.into_iter().map(str::to_string).collect())
-}
-
-/// What the read of one link of the class comes to, where it reads.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ReadBack {
-    /// The record, every address of it.
-    Record(LinkRecord),
-    /// No link is there for this reader.
-    NoRecord,
-    /// A record that names an address longer than this client holds, or
-    /// stands at one (`answers::is_address`): its `from` where that slot
-    /// names none, which is what a revocation is told by.
-    TooLong { from: Option<Vec<Address>> },
-    /// A record whose value weighs more than one answer may, so that the board
-    /// refuses the read of it alone: that refusal, naming the record. It names
-    /// more than a grant or a revocation does in one slot, or in both.
-    TooHeavy(Halt),
-}
-
-/// Returns the one address the `from` of the record at `link` names, read by
-/// itself; `None` where it names none, more than one, or one longer than this
-/// client holds.
-///
-/// # Errors
-///
-/// [`answers::slot_alone`]'s; the death signal as a halt.
-fn from_alone(board: &Board, token: &Token, link: &str) -> Result<Option<Address>, Halt> {
-    match answers::slot_alone(board, Some(token), link, 1)? {
-        SlotAlone::One(address) => Ok(parse_address(&address)),
-        SlotAlone::NotOne => Ok(None),
-        SlotAlone::Closed => Err(closed("reading a grant")),
-    }
-}
-
-/// Returns what the read of the link at `link` comes to.
-///
-/// # Errors
-///
-/// [`record_of`]'s, an answer that is neither a list of one nor a refusal
-/// faced the same; the board's refusal of the read, naming the record, but
-/// for its weight ([`ReadBack::TooHeavy`]): a link that is not there is
-/// answered `null`, so a refusal says nothing of whether a record stands; the
-/// read's halts; the death signal as a halt.
-fn read_record(board: &Board, token: Option<&Token>, link: &str) -> Result<ReadBack, Halt> {
-    let v = answered(board, token, &frames::read_link(&[link]), "reading a grant")?;
-    if let Some(entry) = answers::sole_entry(&v) {
-        return record_of(link, entry);
-    }
-    let Some(r) = Rejection::of(&v) else { return Err(unread_record(link, crate::halt::clipped(&v.to_string(), 200))) };
-    let refusal = r.refused_about(&v, &format!("the sharing record at {link}"));
-    if r.key() == "too_many_items" {
-        return Ok(ReadBack::TooHeavy(refusal));
-    }
-    Err(refusal)
-}
-
-/// Returns what the `read_link` entry of `link` says of it.
-///
-/// # Errors
-///
-/// An entry whose link does not read, a slot of it never cut short, faced
-/// naming the record (the module's doc).
-fn record_of(link: &str, entry: &Value) -> Result<ReadBack, Halt> {
-    let (from, to) = match (answers::link_slot_starts(entry, 0), answers::link_slot_starts(entry, 1)) {
-        (SlotStarts::NoLink, _) | (_, SlotStarts::NoLink) => return Ok(ReadBack::NoRecord),
-        (SlotStarts::Starts(from), SlotStarts::Starts(to)) => (from, to),
-        (SlotStarts::Unread, _) | (_, SlotStarts::Unread) => return Err(unread_record(link, crate::halt::clipped(&entry.to_string(), 200))),
-    };
-    // Each start is an address, so what does not parse is one longer than
-    // this client holds.
-    let parsed = |starts: Vec<&str>| starts.into_iter().map(parse_address).collect::<Option<Vec<_>>>();
-    Ok(match (parse_address(link), parsed(from), parsed(to)) {
-        (Some(at), Some(from), Some(to)) => ReadBack::Record(LinkRecord { at, from, to }),
-        (_, from, _) => ReadBack::TooLong { from },
-    })
-}
-
-/// Returns what the reads of the links at `links` come to, in order: each
-/// what [`read_record`] answers of it, read in as few `read_link` lists as
-/// carry them ([`answers::read_list`]).
-///
-/// Where the board refuses a link's own read, or answers no list, each link
-/// is read alone ([`read_record`]) and judged by its own answer, so a
-/// refusal names the one link it is of.
-///
-/// # Errors
-///
-/// The first record of `links` that does not read, or whose own read is
-/// refused but for its weight, naming it; the reads' halts; the death signal
-/// as a halt.
-fn read_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result<Vec<ReadBack>, Halt> {
-    let mut records = Vec::with_capacity(links.len());
-    let listed = answers::read_list(links, |list| frames::read_link(list), |frame| board.op_list(token, frame)?.ok_or_else(|| closed("reading a grant")), answers::answer_too_large, |index, entry, _| {
-        records.push(record_of(&links[index], entry));
-        true
-    });
-    match listed {
-        Ok(()) => records.into_iter().collect(),
-        Err(ListFault::Read(halt)) => Err(halt),
-        Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => links.iter().map(|link| read_record(board, token, link)).collect(),
-    }
-}
-
 /// Returns the document one frame is answered with.
 ///
 /// # Errors
@@ -1405,7 +1167,7 @@ fn home_of(account: &Address) -> Address {
 /// A link in `X.0.1` is `X`'s; the answer is `None` where the address lies
 /// in no doc 1.
 fn issuer_of_record(at: &Address) -> Option<Address> {
-    let home = crate::address::document_of(&at.to_string())?;
+    let home = document_of(&at.to_string())?;
     let account = home.strip_suffix(".0.1")?;
     parse_address(account)
 }
@@ -1480,10 +1242,14 @@ fn shape_face(op: &str, v: &Value) -> Halt {
     unreadable(op, crate::halt::clipped(&v.to_string(), 200).to_string())
 }
 
-/// Faces the record at `link`, which does not read: `what` says why, or is
-/// what the board served of it.
-fn unread_record(link: &str, what: &str) -> Halt {
-    unreadable("read_link", format!("the record at {link} does not read, so nothing says who shares what by it: {what}"))
+/// Faces a board that does not know the read of what an account has shared: it
+/// is older than this client, and nothing says for it what stands.
+fn does_not_know(account: &str) -> Halt {
+    Halt::face(
+        format!("what {account} has shared is not known: this board cannot say it"),
+        "the board does not know the request `issued_grants`, so its skepd is older than this skep",
+        "nothing was written by this. Whoever runs the board brings its skepd up to date; until then the skep that came with that skepd shares, revokes and lists there",
+    )
 }
 
 /// Faces an answer to `op` this client cannot read, `cause` what it is or

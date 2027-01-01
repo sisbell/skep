@@ -26,7 +26,7 @@ use skep_client::address::parse_address;
 use skep_client::board::{acked_addr, frames, Answer, Board, Scope, Token};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
-use skep_client::share::{self, held, issued, may_open, privash, privashed, revoke, share, share_over, GrantState, Grantee, Issuer, KeyState, Refusal, Revocation, Stands, T_GRANT, T_REPLACES};
+use skep_client::share::{self, held, issued, may_open, privash, privashed, revoke, share, share_over, Grant, GrantState, Grantee, Issuer, KeyState, Refusal, Revocation, Stands, T_GRANT, T_REPLACES};
 use skep_client::sign::{sig_hex, signer_from_seed, Signer};
 use skep_client::Origin;
 use skep_identity::{entry_body_empty, entry_body_make_link, entry_frame, unit_span, ContentFreeOp, DocTerm, EntryBody, EntrySlot, LinkSlots};
@@ -35,6 +35,8 @@ use skepd::Skepd;
 
 use crate::common::{board, claimed_in, keyed_sub_account};
 use crate::common::sole;
+
+mod by_hand;
 
 fn addr(text: &str) -> Address {
     parse_address(text).expect("an address")
@@ -260,7 +262,8 @@ fn a_grant_over_a_document_the_issuer_does_not_own_is_refused_and_the_board_hono
     assert!(acked_addr(&v).is_some(), "the board deposits and acknowledges a grant from a hand that is not the owner: {v}");
     assert!(!rig.reads(Some(c.token()), &d_b), "and it opens nothing: C's read stays withheld");
     assert!(held(&rig.board, c.token(), &rig.c.account).expect("held").is_empty(), "nor is it held: the registry owns the prefix to B, not A");
-    assert_eq!(issued(&rig.board, Some(a.token()), &rig.a.account).expect("issued").len(), 1, "the record stands in A's doc 1, listed as A's");
+    let listed = issued(&rig.board, Some(a.token()), &rig.a.account).expect("issued");
+    assert_eq!(listed.iter().map(|(_, state)| state).collect::<Vec<_>>(), [&GrantState::Inert], "listed as A's, and as one that counts for nothing: {listed:?}");
     for s in [a, b, c] {
         s.close().expect("close");
     }

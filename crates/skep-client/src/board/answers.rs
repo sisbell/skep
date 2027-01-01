@@ -23,7 +23,7 @@
 //! and `tree` a `delivery`'s typed items, its values and the origin of its
 //! first `withheld` item, a `doc_metadata` entry's terms and the stretches
 //! its shot named, a `universal_grants`
-//! answer's rows, a head member's pair, a `compare` answer's pairs, a
+//! answer's rows, a page of what an account has shared ([`issued_page`]), a head member's pair, a `compare` answer's pairs, a
 //! `claims` answer's rows and an answer's `as_of`. Pure functions of a
 //! document the caller already
 //! holds: the dial stays the caller's — under its token or as a guest — and
@@ -58,7 +58,7 @@
 use std::ops::Range;
 
 use serde_json::{json, Value};
-use skep_address::{subtree_of, Nat, Span, Tumbler};
+use skep_address::{subtree_of, validate, Address, Nat, Span, Tumbler};
 
 use super::{frames, Answer, AtAnswer, Board, Rejection, Token};
 use crate::address::{is_address_text, parse_address};
@@ -615,60 +615,6 @@ pub(crate) fn link_slot_starts(v: &Value, index: usize) -> SlotStarts<'_> {
     }
     let spans = v["link"]["slots"].get(index).and_then(Value::as_array);
     spans.and_then(|spans| spans.iter().map(|span| address(&span["start"])).collect()).map_or(SlotStarts::Unread, SlotStarts::Starts)
-}
-
-/// What one slot of a link names, the slot read alone ([`slot_alone`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SlotAlone {
-    /// The slot is the one unit span at this address: it names that address
-    /// and nothing beside it.
-    One(String),
-    /// No link the reader may read is there, or the slot names no address,
-    /// or more than one.
-    NotOne,
-    /// The death signal under the reader's token.
-    Closed,
-}
-
-/// Reads one slot of the link at `link`: 1 its `from`, 2 its `to`.
-///
-/// It is how a link too heavy to read whole is judged. The board refuses the
-/// `read_link` of one whose value weighs more than an answer may, in a list
-/// and alone, and any account may write one; what a record is told by is one
-/// address in one slot, which is read here apart from the slot that weighs.
-/// A slot the board refuses for its weight, or whose answer runs past what
-/// this client reads, names more than one address.
-///
-/// # Errors
-///
-/// [`Board::op`]'s, but that answer past the cap; the board's other refusals,
-/// naming the link; an answer that does not read, never as a slot of none
-/// (SP-14).
-pub(crate) fn slot_alone(board: &Board, token: Option<&Token>, link: &str, slot: u64) -> Result<SlotAlone, Halt> {
-    let v = match board.op(token, &frames::follow_link(link, slot)) {
-        Ok(Answer::Document(v)) => v,
-        Ok(Answer::Closed) => return Ok(SlotAlone::Closed),
-        Err(halt) if answer_too_large(&halt) => return Ok(SlotAlone::NotOne),
-        Err(halt) => return Err(halt),
-    };
-    if let Some(r) = Rejection::of(&v) {
-        return match r.key() {
-            "too_many_items" => Ok(SlotAlone::NotOne),
-            _ => Err(r.refused_about(&v, &format!("a slot of the link at {link}"))),
-        };
-    }
-    let result = &v["result"];
-    if v["resp"] == "follow" && result["err"] == "invalid" {
-        return Ok(SlotAlone::NotOne);
-    }
-    let spans = result["ok"].as_array().filter(|_| v["resp"] == "follow").and_then(|spans| {
-        spans.iter().map(|span| Some(LinkSpan { start: address(&span["start"])?.to_string(), width: span["width"].as_str()?.to_string() })).collect::<Option<Vec<_>>>()
-    });
-    match spans.as_deref() {
-        Some([span]) if span.is_unit() => Ok(SlotAlone::One(span.start.clone())),
-        Some(_) => Ok(SlotAlone::NotOne),
-        None => Err(super::off_the_wire("follow_link", format!("of {link}: {}", crate::halt::clipped(&v.to_string(), 200)))),
-    }
 }
 
 /// One span of a `read_link` answer's slot, as stored (wire.md §Value
@@ -1374,6 +1320,95 @@ pub(crate) fn published(v: &Value) -> Option<bool> {
 #[cfg_attr(not(feature = "acting"), allow(dead_code))]
 pub(crate) fn universal_rows(v: &Value) -> Option<Vec<(&str, Vec<&str>)>> {
     v["rows"].as_array()?.iter().map(|row| Some((address(&row["prefix"])?, row["issuers"].as_array()?.iter().map(address).collect::<Option<_>>()?))).collect()
+}
+
+/// What the board makes of one grant (wire.md §The response envelope,
+/// `issued_grants`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IssuedState {
+    /// `stands`.
+    Stands,
+    /// `taken_back`, by this record.
+    TakenBack(Address),
+    /// `counts_for_nothing`.
+    CountsForNothing,
+}
+
+/// One grant as an `issued_grants` answer gives it.
+///
+/// Its addresses are as the board spells them, however long a number of one
+/// is ([`is_address`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IssuedRow {
+    pub(crate) at: Address,
+    pub(crate) prefix: Address,
+    /// What of the prefix the grant reaches, where that is less than all.
+    pub(crate) opens: Option<Address>,
+    /// The one reader; `None` is every account.
+    pub(crate) grantee: Option<Address>,
+    pub(crate) replaces: Option<Address>,
+    pub(crate) state: IssuedState,
+}
+
+/// One page of an `issued_grants` read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IssuedPage {
+    /// The grants, in address order, past the cursor asked.
+    pub(crate) rows: Vec<IssuedRow>,
+    /// The address the next page is asked past; `None` on the last.
+    pub(crate) next: Option<Address>,
+}
+
+/// Decodes the page of an `issued_grants` answer that was asked past `past`.
+///
+/// `None` for a document that is no such answer, and where anything of it does
+/// not read: a row with a member missing, `grantee` above all, since none
+/// there would read as every account; a state this client does not know; a row
+/// out of its order, or at or before the cursor; and a page that is not the
+/// last and does not say where the next one begins, past every row it gives
+/// and past the cursor, so that a read by pages always gets on.
+#[cfg_attr(not(feature = "acting"), allow(dead_code))]
+pub(crate) fn issued_page(v: &Value, past: Option<&Address>) -> Option<IssuedPage> {
+    if v["resp"].as_str() != Some("issued_grants") {
+        return None;
+    }
+    let long = |member: &Value| long_address(member.as_str()?);
+    let maybe = |row: &Value, name: &str| match row.get(name)? {
+        Value::Null => Some(None),
+        member => long(member).map(Some),
+    };
+    let mut reached = past.cloned();
+    let mut rows = Vec::new();
+    for row in v["rows"].as_array()? {
+        let at = long(&row["at"]).filter(|at| reached.as_ref().is_none_or(|reached| at > reached))?;
+        reached = Some(at.clone());
+        let by = maybe(row, "taken_back_by")?;
+        let state = match (row["state"].as_str()?, by) {
+            ("stands", None) => IssuedState::Stands,
+            ("taken_back", Some(by)) => IssuedState::TakenBack(by),
+            ("counts_for_nothing", None) => IssuedState::CountsForNothing,
+            _ => return None,
+        };
+        rows.push(IssuedRow { at, prefix: long(&row["prefix"])?, opens: maybe(row, "opens")?, grantee: maybe(row, "grantee")?, replaces: maybe(row, "replaces")?, state });
+    }
+    let next = if v["exhausted"].as_bool()? {
+        None
+    } else {
+        let next = long(&v["next"])?;
+        let gets_on = past.is_none_or(|past| next > *past) && rows.last().is_none_or(|last| next >= last.at);
+        Some(next).filter(|_| gets_on)?.into()
+    };
+    Some(IssuedPage { rows, next })
+}
+
+/// Returns the address `text` spells, its numbers of any size the wire writes
+/// ([`is_address`]), where [`parse_address`] takes 64 bits of each.
+fn long_address(text: &str) -> Option<Address> {
+    if !is_address(text) {
+        return None;
+    }
+    let numbers: Option<Vec<Nat>> = text.split('.').map(|number| number.parse().ok()).collect();
+    validate(Tumbler::new(numbers?).ok()?).ok()
 }
 
 /// Returns the `(position, chain)` pair a `skep-head` record names.

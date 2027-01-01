@@ -195,10 +195,7 @@ fn a_share_that_was_overtaken_says_what_stands() {
     let stand = Stand::new();
     let doc = draft(&stand, "one");
     let digest = waits(&at(&stand, &["share", "--doc", &doc, "--to", READER]));
-    let is_a_read_of_the_key = |body: &[u8]| {
-        let frame: Value = serde_json::from_slice(body).unwrap_or_default();
-        op_of(body) == "find_links_ftt" && frame["q"]["ty"][0]["start"] == frames::T_GRANT
-    };
+    let is_a_read_of_the_key = |body: &[u8]| op_of(body) == "issued_grants";
     let by_another = |stand: &Stand, takes_back: bool| {
         let past = crate::common::origin(stand._daemon.port());
         let (store, doc) = (stand.store.clone(), doc.clone());

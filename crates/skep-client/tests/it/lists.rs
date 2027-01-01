@@ -123,46 +123,33 @@ fn a_homes_endpoint_history_reads_its_links_and_its_atoms_a_list_apiece() {
     }
 }
 
-/// An account's issued grants are read a list of its doc 1's links: `n`
-/// grants homed in the issuer's doc 1, each of a document of its own to one
-/// account, are found by one discovery and read by one list a wire list's
-/// worth, and every one is answered, in the order issued.
+/// What an account has shared is read in the board's pages, and in nothing else: `n` grants
+/// by one request a page, each answered, in the order issued.
 #[test]
-fn an_accounts_issued_grants_are_read_a_list_of_its_links() {
+fn an_accounts_issued_grants_are_read_a_page_of_the_boards_at_a_time() {
     const ISSUER: &str = "1.0.1";
     const GRANTEE: &str = "1.0.7";
-    let home = format!("{ISSUER}.0.1");
+    let link = |i: u64| format!("{ISSUER}.0.1.0.2.{i}");
+    let prefix = |i: u64| format!("{ISSUER}.0.{}", 100 + i);
     let mut counted = Vec::new();
     for n in SIZES {
-        let link = { let home = home.clone(); move |i: u64| format!("{home}.0.2.{i}") };
-        let ordinal_of_link = |a: &str| a.rsplit('.').next().and_then(|i| i.parse::<u64>().ok()).expect("a link's ordinal");
-        let prefix = |i: u64| format!("{ISSUER}.0.{}", 100 + i);
-        let (board, script) = scripted({
-            let link = link.clone();
-            move |f| match f["op"].as_str().unwrap_or("?") {
-                "find_links_ftt" if f["q"]["ty"][0]["start"] == frames::T_GRANT => json!({"as_of": 9, "resp": "addrs", "addrs": (1..=n).map(&link).collect::<Vec<_>>()}),
-                "find_links_ftt" => json!({"as_of": 9, "resp": "addrs", "addrs": []}),
-                "read_link" => {
-                    let entries: Vec<Value> = asked(f, "links")
-                        .iter()
-                        .map(|a| json!({"at": 5, "link": {"slots": [frames::unit_span(&prefix(ordinal_of_link(a))), frames::unit_span(GRANTEE), frames::unit_span(frames::T_GRANT)]}, "retracted_at": null, "time": null, "time_from": null}))
-                        .collect();
-                    json!({"as_of": 9, "resp": "link_value", "links": entries})
-                }
-                other => panic!("the ledger's read sends no {other}"),
-            }
+        let (board, script) = scripted(move |f| {
+            assert_eq!((f["op"].as_str(), f["account"].as_str()), (Some("issued_grants"), Some(ISSUER)), "the read sends nothing else");
+            let past = f["cur"].as_str().map_or(0, |cur| cur.rsplit('.').next().and_then(|i| i.parse::<u64>().ok()).expect("a link's ordinal"));
+            let last = (past + f["n"].as_u64().expect("a page's size").min(4_096)).min(n);
+            let row = |i: u64| json!({"at": link(i), "prefix": prefix(i), "opens": null, "grantee": GRANTEE, "replaces": null, "state": "stands", "taken_back_by": null});
+            json!({"as_of": 9, "resp": "issued_grants", "rows": (past + 1..=last).map(row).collect::<Vec<_>>(), "next": link(last), "exhausted": last == n})
         });
         let grants = issued(&board, None, ISSUER).expect("the issued grants");
-        let lists = sent(&script, "read_link");
-        println!("C-MEASURE share's issued grants, {n} grants: {lists} read_link of {} requests", script.served.lock().unwrap().len());
+        let pages = sent(&script, "issued_grants");
+        println!("C-MEASURE share's issued grants, {n} grants: {pages} requests");
         assert_eq!(grants.len() as u64, n, "every grant is read");
-        for (i, (grant, _)) in grants.iter().enumerate() {
-            let at = i as u64 + 1;
+        for ((grant, _), at) in grants.iter().zip(1..) {
             assert_eq!((grant.at.to_string(), grant.prefix.to_string(), &grant.grantee), (link(at), prefix(at), &Grantee::Account(skep_client::address::parse_address(GRANTEE).expect("an address"))), "the grant at {at}");
         }
-        counted.push((n, lists));
+        counted.push((n, pages));
     }
-    for (n, lists) in counted {
-        assert_eq!(lists, lists_for(n), "{n} grants: one list a wire list's worth");
+    for (n, pages) in counted {
+        assert_eq!(pages, lists_for(n), "{n} grants: one page a wire list's worth");
     }
 }

@@ -623,7 +623,7 @@ pub fn plan(board: &Board, token: &Token, reader: &mut Reader<'_>, account: &str
     }
     let label = reader.label(&tree.address)?.map(|label| label.text);
     let (open, left_out) = opened(reader, account, &tree.address)?;
-    let readers = issued(board, Some(token), account)?.into_iter().filter(|(grant, state)| *state == GrantState::Live && grant.prefix.to_string() == account).map(|(grant, _)| grant.grantee).collect();
+    let readers = issued(board, Some(token), account)?.into_iter().filter(|(grant, state)| *state == GrantState::Live && grant.is_over(account)).map(|(grant, _)| grant.grantee).collect();
     Ok(Plan {
         tree: tree.address.clone(),
         label,

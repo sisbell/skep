@@ -156,6 +156,17 @@ pub fn parse_address(s: &str) -> Option<Address> {
     validate(Tumbler::new(comps?).ok()?).ok()
 }
 
+/// Returns whether each number of `address` is one this client takes of an
+/// address that a person types or a board hands out: 64 bits, as
+/// [`parse_address`] has it.
+///
+/// Nothing stands at a longer one, but any account may write one into a link,
+/// and the board gives it back as it was written
+/// ([`crate::board::answers`]' module doc).
+pub fn is_held(address: &Address) -> bool {
+    address.tumbler().iter().all(|number| u64::try_from(number).is_ok())
+}
+
 /// Returns the account an address lies in, `N.0.U`, as the wire reads
 /// ownership off an address (wire.md §The read predicate).
 ///

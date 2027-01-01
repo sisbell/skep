@@ -34,7 +34,8 @@ What to know:
   The draft that holds the new words of your changes of a project is shared with
   nobody by itself: it says why, and names each file's own draft, which can be.
   The answer is one JSON document on standard output, with the line that takes a
-  share back.
+  share back. A list that could not be read is null in it, and named in not_read.
+  Where still_open_by is null, it is not known what else is open.
 
 The same line again:
   A share that stands already, and a revoke that was made already, are said to

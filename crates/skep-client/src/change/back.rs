@@ -60,7 +60,7 @@ impl Back {
 
 /// Finds the last position of the board's ahead of `at`: a commit takes several, and none
 /// but its last is one that the board answers at. `None` where it keeps none so old.
-fn ahead_of(reader: &Reader<'_>, address: &str, at: u64) -> Result<Option<u64>, Refusal> {
+pub(super) fn ahead_of(reader: &Reader<'_>, address: &str, at: u64) -> Result<Option<u64>, Refusal> {
     let Some(before) = at.checked_sub(1) else { return Ok(None) };
     Ok(match reader.op_at(before, &frames::doc_metadata(&[address]))? {
         AtAnswer::Document(_) => Some(before),
@@ -84,7 +84,7 @@ pub enum Closed {
 /// # Errors
 ///
 /// What fails of a read.
-fn stood(reader: &Reader<'_>, address: &str, at: u64) -> Result<Option<Document>, Refusal> {
+pub(super) fn stood(reader: &Reader<'_>, address: &str, at: u64) -> Result<Option<Document>, Refusal> {
     let gone = || Refusal::NoDocument { address: address.to_string() };
     let past = |frame: &serde_json::Value| match reader.op_at(at, frame)? {
         AtAnswer::Document(answer) => match Rejection::of(&answer).or_else(|| Rejection::of_one(&answer)) {

@@ -167,7 +167,7 @@ fn a_copy_that_a_killed_run_set_aside_is_named_by_every_run_after_it() {
     names("a refusal that reads no state", &answer);
     let done = states.exported(1, &folder);
     names("done", &done);
-    assert_eq!((done.ending, done.kept_files[0].acts[0].command.as_str()), (Ending::Done, "skep import --replace .skep-folder/aside/1/changes.txt"));
+    assert_eq!((done.ending, done.kept_files[0].acts.is_empty(), done.kept_files[0].lacks.is_some_and(|lacks| lacks.contains("`skep edit-text`"))), (Ending::Done, true, true));
     names("unchanged", &states.exported(1, &folder));
 
     // One that nothing is kept with is told of by its place.

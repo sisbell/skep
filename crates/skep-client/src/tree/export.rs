@@ -949,7 +949,7 @@ impl Run<'_> {
                 // (TREE-RECORD-1948).
                 if base.is_none() && going.is_none() && theirs == chain && self.is_published(own)? {
                     return Err(Stop::refused(format!(
-                        "{at} is the folder that your project {own} was made of, which follows a branch: git writes the files there, and no export writes among them. What brings a change in is a commit on that branch, and then `skep sync`, which this build does not have yet. For the project's own files, name a new folder: `{}`.",
+                        "{at} is the folder that your project {own} was made of, which follows a branch: git writes the files there, and no export writes among them. What brings a change in is a commit on that branch, and then an act that this build does not have yet. For the project's own files, name a new folder: `{}`.",
                         self.answer.typed.exports_anew(own, "")
                     )));
                 }

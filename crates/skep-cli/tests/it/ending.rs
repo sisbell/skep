@@ -24,7 +24,7 @@ use skepd::Skepd;
 
 use crate::change::{begun, head, lines_of, new, project};
 use crate::changing::cut;
-use crate::common::{on_a_terminal_typing, origin, s, shell_word, skep, spawn_behind_a_door, with_its_yes, Passing, Run};
+use crate::common::{on_a_terminal_typing, origin, s, shell_word, skep, skep_in, spawn_behind_a_door, with_its_yes, Passing, Run};
 use crate::handing_in::sealed_at;
 use crate::hire::agent_keygen;
 use crate::import::{document_of, op_of, typed as typed_in, Stand};
@@ -281,6 +281,32 @@ fn an_edit_in_a_change() {
         (stand, project)
     };
     sweeps("edit-text --change", &[Met::Lost, Met::AnswerLost, Met::Halted], false, ready, |(stand, _), judge| stand.under(judge), |(stand, _)| stand._daemon.port(), |(stand, project), _| changes(stand, project).1, false);
+}
+
+/// The line that brings two new files of the project's folder into a new change of it.
+fn brings_in(stand: &Stand, folder: &std::path::Path, project: &str, n: usize) -> Box<dyn FnOnce() -> Run> {
+    let change = begun(&new(stand, &["--hidden", "-m", "x", "--tree", project]));
+    let names = [format!("new-{n}.txt"), format!("other-{n}.txt")];
+    names.iter().for_each(|name| fs::write(folder.join(name), format!("{name} is new\n")).unwrap());
+    let args: Vec<String> = ["import"].into_iter().chain(names.iter().map(String::as_str)).chain(["--change", &change, "--board", &stand.at, "--dir", s(&stand.store)]).map(str::to_string).collect();
+    let folder = folder.to_path_buf();
+    Box::new(move || skep_in(&folder, &args.iter().map(String::as_str).collect::<Vec<_>>(), &[], None))
+}
+
+/// New files that come into a change: the run is stopped at each of its requests, and where
+/// the board stays busy behind a write it names what it had sent.
+#[test]
+fn new_files_in_a_change() {
+    let ready = || {
+        let (stand, folder, project) = project();
+        (stand, folder, project)
+    };
+    let over = |what: &str, mets: &[Met], writes: bool| sweeps(what, mets, writes, ready, |(stand, ..), judge| stand.under(judge), |(stand, ..)| stand._daemon.port(), |(stand, folder, project), n| brings_in(stand, folder, project, n), false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| over("import <file>", &[Met::Lost, Met::AnswerLost], false));
+        scope.spawn(|| over("import <file>", &[Met::Halted, Met::HaltedAfter], true));
+        scope.spawn(|| over("import <file>, busy", &[Met::Busy, Met::BusyAfter], true));
+    });
 }
 
 #[test]

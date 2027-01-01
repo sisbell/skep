@@ -317,10 +317,11 @@ impl Run<'_> {
     /// serves until this build has it.
     fn what_brings_it_in(&self, statement: &Statement, source: &Source) -> String {
         let commit = if let Origin::Folder(folder) = &source.origin { if let By::Git(tree @ WorkTree { head: Some(_), .. }) = &folder.by { Some(a_commit(&tree.prefix)) } else { None } } else { None };
-        let act = if statement.reference.is_some() { "a commit on that branch, and then `skep sync`" } else { "a change made in skep that lands, or an import of these files into the project" };
+        let act = if statement.reference.is_some() { "a commit on that branch, and then `skep sync`" } else { "a change made in skep that lands" };
+        let files = if statement.reference.is_some() { String::new() } else { format!(" A new text file here comes into a change by its name, `skep import <file>{}`, and an edit by `skep edit-text`.", self.answer.typed.settings.words()) };
         let copy = format!("a copy of this folder at another path, without its `{}`", record::FOLDER);
         let meanwhile = commit.map_or_else(|| copy.clone(), |commit| format!("{commit}, with `--git HEAD --published`, or {copy}"));
-        format!("What brings that into the project is {act}, which this build does not have yet. Meanwhile it goes out only as another project, whose every word is published again: by {meanwhile}.")
+        format!("What brings that into the project is {act}, which this build does not have yet.{files} Meanwhile it goes out only as another project, whose every word is published again: by {meanwhile}.")
     }
 
     // ── the other lines there ─────────────────────────────────────────

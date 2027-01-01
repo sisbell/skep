@@ -382,6 +382,12 @@ impl Typed {
         format!("skep edit-text {path}{change} --old <words> --new <words>{}", self.settings.words())
     }
 
+    /// Returns the line that brings the new file at `path`, as a shell takes it, into the
+    /// change `change`.
+    pub fn brings_in(&self, path: &str, change: &str) -> String {
+        format!("skep import {path} --change {change}{}", self.settings.words())
+    }
+
     /// Returns the line that hands the change `change` in, its summary to be filled in.
     pub fn hands_in(&self, change: &str) -> String {
         format!("skep seal -m <summary> --change {change}{}", self.settings.words())

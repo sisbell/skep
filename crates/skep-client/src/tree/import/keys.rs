@@ -182,6 +182,13 @@ pub(super) fn kept_from(source: &SourceAt, stores: &[PathBuf]) -> Result<(), Sto
     refused(vec![format!("{why} {BENEATH}"), format!("Where this folder is itself the project, move that `{STORE_NAME}` to a place outside it. {THAT_CASE}")])
 }
 
+/// Returns the key store among `stores` that the file at `file` lies in, as the system
+/// numbers the folders: nothing of one comes in, whatever it is called.
+pub(super) fn store_around(file: &Path, stores: &[PathBuf]) -> Option<PathBuf> {
+    let above: Vec<(u64, u64)> = file.ancestors().skip(1).filter_map(number).collect();
+    stores.iter().find(|store| number(store).is_some_and(|own| above.contains(&own))).cloned()
+}
+
 /// Refuses what is called as one of [`NO_TREES`], or lies in a folder that is: nothing
 /// there comes in, whatever is named.
 fn by_its_name(at: &Path, what: &str) -> Result<(), Stop> {

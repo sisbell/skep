@@ -33,10 +33,10 @@ What to know:
   A file of a project is edited in a change alone, one of yours that `skep
   change new` began. The project stays as it is, for everybody, nothing of the
   edit is public, and the file in your folder is not touched: `skep export`
-  writes the change there. This build puts no new file into a change: the edit
-  is of a file that the project has. The file is the one of the state that the
-  change is over, also where your folder shows another, and a second edit goes
-  on from the first.
+  writes the change there. The file is the one of the state that the change is
+  over, also where your folder shows another, and a second edit goes on from the
+  first. A file that the project does not have comes into the change first, by
+  `skep import <file>`.
   What nobody changed keeps its place and its address, and each link on it leads
   there still.
   It shows the lines that changed as `skep diff` does, and the line that puts a

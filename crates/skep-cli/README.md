@@ -384,10 +384,10 @@ takes the tree off the account's list, by the folder it was made of or by
 how much, before and after. An interrupt, from the keyboard or by `SIGTERM` or
 `SIGHUP`, ends an import that has begun to send or to write with no other
 write, and with its answer; a second one ends it at once. A line with neither
-kind would bring files into a tree that stands, which a look refuses by its
-name. In the folder of a project it says which project that is and which files
-differ, writes nothing on the board, and brings no file in, since no act of this
-build does.
+kind brings files into a change of a tree that stands, each by its name (*In a change of a
+project*, below); a look refuses it by its name. With a folder alone, in the folder of a
+project, it says which project that is and which files differ, writes nothing on the board,
+and brings nothing in, since this build takes in no whole folder so.
 
 `skep import <folder> --published --git <revision>` publishes a git commit as a
 project that anyone reads, for good: the whole repository that `<folder>`
@@ -549,8 +549,10 @@ removed; one that was deleted there is written again.
 
 No file that somebody else wrote is deleted. One in the way of the tree's own is
 moved whole under `.skep-folder/aside/`, with the version it was made from beside it;
-one that was edited and is in nobody's way is left. Both are said first, with
-the lines that bring them in, though this build does not have those acts yet;
+one that was edited and is in nobody's way is left. Both are said first. A text that the
+project has no place for comes in as a new file, by the line that is given; what this build
+cannot bring in is said to be so, and no line is given for it (TREE-RECORD-1811). With
+`--json` such a copy has an empty list of `acts`, and `lacks` says why;
 and a copy set aside is said by every later run too, however it ends, until
 somebody has taken it away. Nothing outside the folder is written, moved or
 removed: a symlink that stands in the way is itself set aside, and what it leads
@@ -762,6 +764,29 @@ public, and no file in the folder is touched. It is refused where that state has
 path, where the change is another account's, and where none is named, with the line of
 `change new`; and nothing is written in a change that holds something this build does
 not know (CODE-ORGANIZATION-1128).
+
+`skep import <file> ... --change <change>` brings new files into the change, each by its
+name (SOURCE-CLIENT-1126). It gives no kind, since that is the project's. The files are
+text, and stand in a folder of the project: the one that they stand in counts, and not where
+the line is typed, and where it is in the change `--change` can be left out. Files that stand
+in no such folder go to the path that is typed. With no change named nothing is sent, and the
+changes that the account has open are named. Every path of a line is looked at before
+anything is sent, and all come in or none. What stops one is told with its path: no text, a
+file that may be run, a symlink or a path through one, a name that is no text, an ignore
+file that leaves it out, other words at that path in the change or the project, a path that
+was taken out, the bytes of a file that is gone from the folder and so was most likely
+renamed, a secret, and more new words than one hand-in takes. With `--json` each stands
+under `stopped_by`, as `path`, `is` and `why`. A file that is there with the same words is
+passed over, and said. `--dry-run` shows what would come in.
+
+What comes in is private, and a file of the change like any other from then on. Its words
+are typed into the maker's staging draft, and the change's document names all files of the
+line by one write, its last. So a run that is stopped leaves the change as it was, and the
+same line finishes it, with each file there once; a private draft that no change names may
+stay behind, and is named. The folder's record then says of each file that it was the
+person's own, by which no export takes it away. The answer names the change and the account,
+and the line that takes the files out of it again. This build hands in no change that brings
+a file in, and moves none: `seal` and `change update` name the files and write nothing.
 
 **A file that a change brings in or takes out** (CODE-ORGANIZATION-1123). No command of
 this build puts either into a change; one that a later build put there is read, or stops the

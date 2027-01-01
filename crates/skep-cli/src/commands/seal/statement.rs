@@ -217,7 +217,7 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
     });
 
     if reading.inside.is_some() {
-        goes_out.push("Files that are new in this folder were not looked for, and none is in the change: this build puts no new file into one.".to_string());
+        goes_out.push(format!("Files that are new in this folder were not looked for, and none is in the change. `skep import <file>{}` brings one into it, and this build then hands that change in no more: a later one can.", reading.settings.words()));
     }
     let mut against = Vec::new();
     if let Some(prior) = prior {

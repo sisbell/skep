@@ -27,7 +27,8 @@
 //!   whose own link was taken back stays marked while a change keeps to it;
 //! - *the document of a change*: the link of the type works-on that leads from it;
 //! - *the draft of a file*: such a document names it, also where the change has taken the
-//!   file out since. Nothing in the draft itself tells it from one that somebody staged by
+//!   file out since; and where the change brings the file in, its draft was made from no
+//!   file at all. Nothing in the draft itself tells it from one that somebody staged by
 //!   hand from the same file. A copy that was staged from it is marked too, by what the
 //!   board says it was made from: it shows the file as the change has it. Words that are
 //!   typed into the copy are nothing of the change's;
@@ -39,6 +40,11 @@
 //!   guarded as the draft that the change names, what was typed into it too. One that a
 //!   move had only just made as it was stopped reads as a copy by hand, and is guarded as
 //!   one;
+//! - *a draft of a new file that no change names* ([`Of::Unnamed`]), as an import leaves it
+//!   that was stopped, and a change that let the file go: it was made from no file, and
+//!   every word of it stands in a staging draft. Its words are kept in by that, so a
+//!   publication meets them there; of a link it is asked by itself, since a link names the
+//!   draft and none of its words (SOURCE-CLIENT-1844);
 //!
 //! - *the page on which a change was handed in*, its edition: the change's title was
 //!   published there from its owner's staging draft. The board writes a record of that into
@@ -62,9 +68,10 @@
 //!
 //! **What it costs.** One search for the links that lead from the account's own
 //! documents. Where that finds none, as with whoever has begun no change, that is all.
-//! Else one read of what the board says of the drafts, and, for a draft that was staged
-//! from a version, two reads for each change of the account; and for a page that gets a
-//! next version, one search more.
+//! Else one read of what the board says of the drafts, and, for each draft that is none of
+//! new words, two reads for each change of the account; for a page that gets a next
+//! version, one search more; and for a draft that a link leads to and that was made from no
+//! file, one image of it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -120,7 +127,8 @@ pub enum Of {
     },
     /// The draft that holds a file as a change has it.
     File {
-        /// The file's own document.
+        /// The file's own document; of one that the change brings in, which has none, the
+        /// change's own draft of it.
         file: String,
         /// The change, by its document.
         change: String,
@@ -131,6 +139,12 @@ pub enum Of {
         copied_from: Option<String>,
         /// Whether a move of the change left it behind: it is no part of the change now.
         left_by_a_move: bool,
+    },
+    /// The draft of a new file that no change names: every word of it stands in a draft in
+    /// which its account stages the new words of its changes.
+    Unnamed {
+        /// Each project that those words are for.
+        projects: Vec<String>,
     },
     /// Whether it is a change's is not known: it was staged from a file of this
     /// project, and of a change of that project not everything is known.
@@ -292,7 +306,12 @@ fn kept_in(door: &Door<'_>, account: &str, own: &OwnSecrets, goes: Goes<'_>) -> 
     }
     for document in &asked {
         let itself = drafts.iter().any(|draft| trunk_of(&draft.to_string()).as_ref() == Some(document));
-        let Some(of) = looked.of(document, itself)? else { continue };
+        let is_led_to = || !itself && links.iter().any(|link| link.documents.iter().any(|end| trunk_of(&end.to_string()).as_ref() == Some(document)));
+        let of = match looked.of(document, itself)? {
+            None if is_led_to() => looked.unnamed(document)?,
+            of => of,
+        };
+        let Some(of) = of else { continue };
         let Some(address) = parse_address(document) else { continue };
         let from_there = |address: &Address| trunk_of(&address.to_string()).as_ref() == Some(document);
         let link = links.iter().find(|link| link.documents.iter().any(from_there)).map(|link| link.link.clone());
@@ -428,22 +447,22 @@ pub fn no_share_of_a_change(board: &Board, token: &Token, document: &Address) ->
 /// Why it is not known, as a sentence without its stop.
 pub fn file_of_a_change(board: &Board, token: &Token, account: &str, draft: &Address) -> Result<Option<(FileDraft, String)>, String> {
     let door = Door::new(board, token);
-    let look = || -> Result<Option<(Of, bool)>, Fault> {
+    let look = || -> Result<Option<(Of, bool, Option<String>)>, Fault> {
         let Some(own) = trunk_of(&draft.to_string()) else { return Ok(None) };
         let mut looked = Looked::over(&door, account, std::slice::from_ref(&own))?;
         let Some(of) = looked.of(&own, false)? else { return Ok(None) };
-        let has_left_out = match &of {
-            Of::File { change, .. } => looked.reads(change)?.document.as_ref().is_ok_and(|document| !document.places.is_empty()),
-            _ => false,
+        let (has_left_out, brought) = match &of {
+            Of::File { change, file, .. } => looked.reads(change)?.document.as_ref().map_or((false, None), |document| (!document.places.is_empty(), brought_at(document, file))),
+            _ => (false, None),
         };
-        Ok(Some((of, has_left_out)))
+        Ok(Some((of, has_left_out, brought)))
     };
-    match look().map(|of| of.map_or((None, false), |(of, has_left_out)| (Some(of), has_left_out))) {
-        Ok((Some(Of::File { file, change, project, copied_from, left_by_a_move }), has_left_out)) => {
-            let path = path_of(&door, &project, &file);
+    match look().map(|of| of.map_or((None, false, None), |(of, has_left_out, brought)| (Some(of), has_left_out, brought))) {
+        Ok((Some(Of::File { file, change, project, copied_from, left_by_a_move }), has_left_out, brought)) => {
+            let path = brought.or_else(|| path_of(&door, &project, &file));
             Ok(Some((FileDraft { change, file, path, draft: draft.to_string(), now_in: copied_from.filter(|_| left_by_a_move), has_left_out }, project)))
         }
-        Ok((Some(Of::NotKnown { change, .. }), _)) => Err(format!("the change {change} holds something that this build of skep does not know")),
+        Ok((Some(Of::NotKnown { change, .. }), ..)) => Err(format!("the change {change} holds something that this build of skep does not know")),
         Ok(_) => Ok(None),
         Err(Fault::SessionEnded) => Err("the board had ended the session".to_string()),
         Err(fault) => match not_known(draft, fault) {
@@ -546,11 +565,15 @@ pub fn no_link_to(board: &Board, token: &Token, account: &str, named: &LinkEnds)
         }
         let mut looked = Looked::over(&door, account, &private)?;
         for document in &private {
-            let Some(of) = looked.of(document, true)? else { continue };
+            let of = match looked.of(document, true)? {
+                None => looked.unnamed(document)?,
+                of => of,
+            };
+            let Some(of) = of else { continue };
             let change = match &of {
                 Of::Change { .. } => Some(document),
                 Of::File { change, .. } => Some(change),
-                Of::Staging { .. } | Of::NotKnown { .. } | Of::Edition { .. } => None,
+                Of::Staging { .. } | Of::Unnamed { .. } | Of::NotKnown { .. } | Of::Edition { .. } => None,
             };
             if change.map(|change| is_handed_in(&door, change)).transpose()?.unwrap_or(false) {
                 continue;
@@ -614,9 +637,7 @@ fn drafts_of(door: &Door<'_>, links: &Links, is: impl Fn(&Work) -> bool) -> Resu
         match Read::of(door, &work.change)?.document {
             Ok(document) => {
                 for file in files_of(&document) {
-                    // One that the project does not have yet the change itself says the path of.
-                    let brought = document.added.iter().find(|added| added.draft == file.draft).map(|added| shown(added.path.as_bytes()));
-                    let path = brought.or_else(|| work.project.as_deref().filter(|_| drafts.len() < NAMED).and_then(|project| path_of(door, project, &file.file)));
+                    let path = brought_at(&document, &file.file).or_else(|| work.project.as_deref().filter(|_| drafts.len() < NAMED).and_then(|project| path_of(door, project, &file.file)));
                     drafts.push(FileDraft { change: work.change.clone(), file: file.file, path, draft: file.draft, now_in: None, has_left_out: !document.places.is_empty() });
                 }
             }
@@ -632,6 +653,12 @@ fn drafts_of(door: &Door<'_>, links: &Links, is: impl Fn(&Work) -> bool) -> Resu
 fn files_of(document: &Document) -> Vec<document::File> {
     let out = document.removed.iter().filter_map(|removed| Some(document::File { file: removed.file.clone(), draft: removed.draft.clone()?, position: 0 }));
     document.drafts().chain(out).collect()
+}
+
+/// Returns the path of the file that the change of `document` brings in and that goes by
+/// `file`, its draft: the project has no path of it yet, and the change itself says it.
+fn brought_at(document: &Document, file: &str) -> Option<String> {
+    document.added.iter().find(|added| added.draft == file).map(|added| shown(added.path.as_bytes()))
 }
 
 /// Reads the path that the project `project` has `file` at; `None` where it does not
@@ -880,23 +907,20 @@ impl<'d> Looked<'d> {
             let projects: BTreeSet<String> = self.links.projects_of(document).into_iter().collect();
             return Ok(Some(Of::Staging { projects: projects.into_iter().collect() }));
         }
-        // A file's draft was staged from a version of the file.
+        // A file's draft was staged from a version of the file; that of a file which a
+        // change brings in was made from none, and the change alone says whose it is.
         let base = self.door.metadata(document)?.base.as_deref().and_then(trunk_of);
-        if base.is_none() && !self.links.works.iter().any(|work| work.change == document) {
-            return Ok(None);
-        }
         let works = self.works_of(document)?;
         if let Some(work) = works.iter().find(|work| work.change == document) {
             return Ok(Some(Of::Change { project: work.project.clone().unwrap_or_default() }));
         }
-        let Some(file) = base else { return Ok(None) };
         let held = if itself { self.made_from(document)? } else { vec![document.to_string()] };
         let mut unknown = Vec::new();
         for work in works {
             let project = work.project.clone().unwrap_or_default();
             let read = self.reads(&work.change)?;
             let own = match &read.document {
-                Ok(change) => files_of(change).into_iter().find(|own| own.file == file || held.contains(&own.draft)),
+                Ok(change) => files_of(change).into_iter().find(|own| base.as_ref() == Some(&own.file) || held.contains(&own.draft)),
                 Err(_) => {
                     let names = held.iter().any(|draft| read.names(draft));
                     unknown.push((work, project, names));
@@ -923,11 +947,33 @@ impl<'d> Looked<'d> {
             }
         }
         for (work, project, names) in unknown {
-            if names || work.project.is_some() && !paths_to(self.door, &project, &file)?.is_empty() {
+            let is_of_its_project = || -> Result<bool, Fault> {
+                let Some(file) = base.as_ref().filter(|_| work.project.is_some()) else { return Ok(false) };
+                Ok(!paths_to(self.door, &project, file)?.is_empty())
+            };
+            if names || is_of_its_project()? {
                 return Ok(Some(Of::NotKnown { change: work.change, project }));
             }
         }
         Ok(None)
+    }
+
+    /// Returns what `document`, which no change names, is where it holds a new file's words: a
+    /// private draft that was made from no file, and of which every word stands in a staging
+    /// draft of its own account.
+    fn unnamed(&self, document: &str) -> Result<Option<Of>, Fault> {
+        if self.links.is_empty() || !self.asked.contains(document) || !is_private(self.door, document)? || self.links.stages(document) {
+            return Ok(None);
+        }
+        let metadata = self.door.metadata(document)?;
+        let Some(count) = metadata.own_count.filter(|count| *count > 0 && metadata.base.is_none()) else { return Ok(None) };
+        let mut projects = BTreeSet::new();
+        for ispan in self.door.image(document, 1, count)? {
+            let home = StoredIspan { chain: ispan.prefix.clone(), first: ispan.first, width: ispan.width }.document();
+            let Some(home) = home.filter(|home| self.links.stages(home) && account_of(home) == account_of(document)) else { return Ok(None) };
+            projects.extend(self.links.projects_of(&home));
+        }
+        Ok(Some(Of::Unnamed { projects: projects.into_iter().collect() }))
     }
 
     /// Returns whether `document`, a public one, is a page on which a change of its own
@@ -1021,7 +1067,7 @@ impl<'d> Looked<'d> {
             Of::Staging { .. } => self.links.works.iter().filter(|work| work.home == document).map(|work| work.change.clone()).collect(),
             Of::Change { .. } => vec![document.to_string()],
             Of::File { change, .. } | Of::NotKnown { change, .. } => vec![change.clone()],
-            Of::Edition { .. } => Vec::new(),
+            Of::Unnamed { .. } | Of::Edition { .. } => Vec::new(),
         };
         let changes: BTreeSet<String> = changes.into_iter().collect();
         let met = |change: String| {
@@ -1068,7 +1114,7 @@ impl KeptIn {
     pub fn said_of_a_link(&self) -> String {
         let is_known = !matches!(self.of, Of::NotKnown { .. });
         let sort = if is_known { "a private document of a change" } else { "what may be a private document of a change: that is not known" };
-        let when = if matches!(self.of, Of::Staging { .. }) { "Changes that are not handed in may stand in it at any time" } else { "The change is not handed in" };
+        let when = if matches!(self.of, Of::Unnamed { .. }) { "No change that is handed in has it" } else if matches!(self.of, Of::Staging { .. }) { "Changes that are not handed in may stand in it at any time" } else { "The change is not handed in" };
         format!(
             "No link was written: it would be public, and it names {}, {}. That is {sort}. {when}, and whoever read the link would learn that one stands. {} A link that is homed in a private document of yours is let by{}",
             self.document,
@@ -1096,6 +1142,7 @@ impl KeptIn {
             (Some(owner), _) => format!("It goes out only when its maker, the account {owner}, hands the change in, and nobody else can."),
             (None, Of::File { change, copied_from: Some(own), left_by_a_move: true, .. }) => format!("It goes out by no line. What the change has of the file is in {own} now, and that goes out when you hand the change in, by `skep seal -m <summary> --change {change}`."),
             (None, Of::Change { .. }) => format!("It goes out when you hand the change in, by `skep seal -m <summary> --change {}`.", self.document),
+            (None, Of::File { change, file, .. }) if self.is_new(file) => format!("It goes out when you hand the change {change} in, which this build cannot do while the change brings a file in: a later build can, by `skep seal`."),
             (None, Of::File { change, .. }) => format!("It goes out when you hand the change in, by `skep seal -m <summary> --change {change}`."),
             (None, _) => "What is in a change goes out when you hand that one in, by `skep seal -m <summary> --change <change>`.".to_string(),
         }
@@ -1121,7 +1168,7 @@ impl KeptIn {
             out.push_str(&if is_known { format!("{document} belongs to a change. It is {what}. ") } else { format!("whether {document} belongs to a change is not known. It is {what}. ") });
             out.push_str("No part of a change goes out by hand. ");
             out.push_str(self.way_on().trim_end_matches('.'));
-            if let Of::File { file, copied_from: Some(_), left_by_a_move: false, .. } = &self.of {
+            if let Some((file, _)) = self.copied_file() {
                 out.push_str(&format!(". A draft that is staged from {file} itself is no part of the change, and goes out as a page of its own"));
             }
             return out + &unknown_said(&self.unknown);
@@ -1145,6 +1192,24 @@ impl KeptIn {
         out + &unknown_said(&self.unknown)
     }
 
+    /// Returns whether `file`, as the change names it, is one that it brings in: such a file
+    /// has no document of its own, and goes by the change's draft of it.
+    fn is_new(&self, file: &str) -> bool {
+        match &self.of {
+            Of::File { copied_from, .. } => copied_from.as_deref().unwrap_or(&self.document.to_string()) == file,
+            _ => false,
+        }
+    }
+
+    /// Returns the file of the project, and the change's own draft of it, where the document
+    /// is a copy of that draft that somebody staged.
+    fn copied_file(&self) -> Option<(&String, &String)> {
+        match &self.of {
+            Of::File { file, copied_from: Some(own), left_by_a_move: false, .. } if !self.is_new(file) => Some((file, own)),
+            _ => None,
+        }
+    }
+
     /// Says what the document is.
     fn what(&self) -> String {
         let (keep, whose) = match &self.owner {
@@ -1154,6 +1219,11 @@ impl KeptIn {
         match &self.of {
             Of::Staging { projects } => format!("the private draft in which {keep} the titles and the new words of {whose} changes of {}; a hidden one may be among them", named(projects)),
             Of::Change { project } => format!("the private document in which {keep} what one of {whose} changes of {} is made of, and which files it edits", named(std::slice::from_ref(project))),
+            Of::Unnamed { projects } => format!("a private draft that holds a new file, whose words stand in the draft in which {keep} the new words of {whose} changes of {}; no change names it, as after an import that was stopped", named(projects)),
+            Of::File { file, change, project, copied_from, .. } if self.is_new(file) => {
+                let copy = copied_from.as_ref().map(|draft| format!("a copy of {draft}, ")).unwrap_or_default();
+                format!("{copy}the private draft in which {keep} a new file that {whose} change {change} brings into the project {project}")
+            }
             Of::File { file, change, project, copied_from: Some(own), left_by_a_move: true } => format!("a private draft in which {keep} what {whose} change {change} of the project {project} had of the file {file} before it was moved to another state, or before that was taken back. It is no part of the change now, which has the file in {own}"),
             Of::File { file, change, project, copied_from, .. } => {
                 let copy = copied_from.as_ref().map(|draft| format!("a copy of {draft}, ")).unwrap_or_default();

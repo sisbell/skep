@@ -1,4 +1,4 @@
-Make a tree of a folder or commit.
+Make a tree, or bring in new files.
 
   To look first, with nothing sent or written:
       skep import . --published --git HEAD --dry-run --board <origin>
@@ -13,9 +13,16 @@ Make a tree of a folder or commit.
       skep import . --git HEAD --abandon --board <origin>
   To bring a folder in as a private tree, to look at, and publish nothing:
       skep import . --private --board <origin>
+  To bring new files of a project's folder into a change of yours, in private:
+      skep import <file> --change <change>
 
 Options:
   <folder>              the folder, or beside --git any folder of the repository
+  <file>...             in its place, with no kind: new text files, each by its
+                        path. Behind -- every word is a path
+  --change <change>     beside files: the change that they come into, by the
+                        address that `skep change new` gave; else the one that
+                        the record of their folder names
   --published           a project that anyone who can read the board reads, for
                         good
   --private             a look: for reading, and not for work
@@ -91,11 +98,27 @@ What to know:
   leaves the choice to you. Interrupted once it sends or writes, it makes no
   other write and says what stands; a second interrupt ends it at once.
 
+  New files. Each comes into the change as it stands, private, and from then on
+  is a file of it as any other: `skep edit-text` edits it there, `skep diff`
+  shows it, `skep export` writes it out. The project stays as it is, and no file
+  of the folder is touched. What is brought in stays on the board for good,
+  private. All files of a line come in, or none: nothing is sent where one is no
+  text, may be run, is a symlink or leads through one, has a name that is no
+  text, or is left out by an ignore file, though it was typed; where the project
+  or the change has other words at its path, which names `skep edit-text`; where
+  it holds the bytes of a file that is gone from the folder, and so is most
+  likely that one renamed; or where a secret is found in it. One that is there
+  with the same words is passed over, and said. The folder is the one that the
+  files stand in, and its record says from then on that they were yours, so no
+  export takes them away as skep's. This build hands in no change that brings a
+  file in, and lands none: a later one can. A whole folder, a picture and a
+  newer text of a file that stands come in by nothing yet.
+
   The plan of --dry-run is a row a file, a row a path left out with the reason,
   what goes by upload, and what a person would not guess. Nothing is then
-  written. With neither kind it would bring files into a tree that stands, which
-  this build does not do: in the folder of a project it says what stands, and
-  writes the .skep-folder again where that is lost.
+  written. With neither kind and a folder alone it makes nothing: in the folder
+  of a project it says what stands, and writes the .skep-folder again where that
+  is lost.
   Your keys: no import takes a folder that a person's keys stand in, your home
   folder mostly, nor one above it. Nothing in a folder called .skep or
   .skep-folder comes in, nor, of a folder, a .DS_Store that no commit holds.
@@ -120,7 +143,10 @@ What to know:
 The same line again:
   A published import makes a second project once the first is whole. A private
   one writes nothing on the board where nothing has changed, and where something
-  has it makes another look beside the first. One that stopped: as above.
+  has it makes another look beside the first. One that stopped: as above. New
+  files that are in the change already are found there, and nothing is written:
+  so a line that was stopped is finished by itself, and no file comes in twice.
+  A stop can leave private drafts that no change names.
 
 @busy
   So is one that could not store a write, which it says by durability, or that

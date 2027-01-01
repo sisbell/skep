@@ -400,9 +400,38 @@ pub(super) fn read_by(folder: &Path, rule: &Rule, recorded: &Recorded<'_>, own: 
 ///
 /// [`read_recorded`]'s, but those of a file's reading.
 pub(in crate::tree) fn listed(folder: &Path, rule: &Rule, recorded: &Recorded<'_>) -> Result<BTreeSet<Vec<u8>>, Refused> {
+    Ok(looked_at(folder, rule, recorded, false)?.items.into_keys().collect())
+}
+
+/// Returns why each of `paths` stays out of an import of `folder`, in their order; `None` for
+/// one that comes in. A path in a folder that is left out whole is told by that folder. No
+/// file is read.
+///
+/// # Errors
+///
+/// [`read_recorded`]'s, but those of a file's reading.
+pub(crate) fn staying_out(folder: &Path, rule: &Rule, recorded: &Recorded<'_>, paths: &[&str]) -> Result<Vec<Option<LeftOut>>, Refused> {
+    let listed = looked_at(folder, rule, recorded, true)?;
+    let why = |path: &[u8]| {
+        if listed.items.contains_key(path) {
+            return None;
+        }
+        let stands = std::iter::once(path).chain(folders_above(path)).find_map(|at| listed.left_out.get(at).map(|(folder, why)| LeftOut { path: at.to_vec(), folder: *folder, why: why.clone() }));
+        // What no list of git's has, git leaves out without a word.
+        Some(stands.unwrap_or_else(|| LeftOut { path: path.to_vec(), folder: false, why: Why::Git }))
+    };
+    Ok(paths.iter().map(|path| why(path.as_bytes())).collect())
+}
+
+/// Lists `folder` once, and looks at all of it; with `names` git is asked for the line by
+/// which it leaves each path out.
+fn looked_at(folder: &Path, rule: &Rule, recorded: &Recorded<'_>, names: bool) -> Result<Listed, Refused> {
     let by = |top: PathBuf, above: Option<(PathBuf, Vec<u8>)>, tree: Option<(&Tree, Modes)>| {
-        let walk = Walk { top, above, rule, recorded, own: NO_SECRETS.beside(None), disk: &System, tree };
-        Ok(walk.look()?.items.into_keys().collect())
+        let mut listed = Walk { top, above, rule, recorded, own: NO_SECRETS.beside(None), disk: &System, tree }.look()?;
+        if let Some((tree, _)) = tree.filter(|_| names) {
+            tree.name_the_lines(&mut listed);
+        }
+        Ok(listed)
     };
     match place(folder)? {
         Place::Plain { real } => by(real, None, None),

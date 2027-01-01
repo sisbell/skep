@@ -88,7 +88,7 @@ pub(super) fn whose_yes(before: &Before) -> String {
     let person = &before.whose.person;
     match &before.judges {
         Err(nobody) => {
-            let more = if *nobody == Nobody::NoRecord { " This build puts no new file into a project, so one has to have that file from its import on." } else { "" };
+            let more = if *nobody == Nobody::NoRecord { " This build hands in no change that brings a file in, so a project has to have that file from its import on." } else { "" };
             format!("Nobody's yes would count as a judge's now, for {nobody}. A judge counts only once a change of that file has landed, on the yes of the person whose project it is, {person}.{more}")
         }
         Ok(words) => {

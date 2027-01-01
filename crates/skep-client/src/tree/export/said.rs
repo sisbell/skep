@@ -7,13 +7,11 @@
 //! export and in a few words after it (TREE-RECORD-1615, TREE-RECORD-1616); the
 //! document has them whole each time.
 //!
-//! **The act for a copy.** Each copy set aside is named with what brings it in:
-//! the labelled re-import from where it stands, by its own base; or an import
-//! under another path, where the state has no place for it
-//! (TREE-RECORD-1594 to TREE-RECORD-1598, TREE-RECORD-1804). An act that this
-//! build lacks is named all the same, and said to be lacking
-//! (TREE-RECORD-1811). In a look no act that writes is named
-//! (TREE-RECORD-1805).
+//! **The act for a copy.** Each copy set aside is named with what brings it in, where this
+//! build can: under another path, as a new file of a change, where the state has no place
+//! for it at its own (TREE-RECORD-1594 to TREE-RECORD-1598, TREE-RECORD-1804). What this
+//! build cannot do is said, and no line is given for it (TREE-RECORD-1811). In a look no act
+//! that writes is named (TREE-RECORD-1805).
 //!
 //! **In a folder of a change** the change is named with the state it is laid over, by
 //! its title and its address, and a later state of the project is told of and not
@@ -57,26 +55,22 @@ use crate::tree::source::class::{is_text, Rule, BINARY_FIRST_BYTES};
 use crate::tree::source::shown;
 use crate::tree::typed::Options;
 
-/// A line that a person can run in the folder's root, and whether this build
-/// has the act.
+/// A line that a person can run in the folder's root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Act {
     /// The line.
     pub command: String,
-    /// Whether this build of skep has it.
-    pub stands: bool,
 }
 
 impl Act {
-    /// Returns a line of an act that this build does not have yet.
-    fn lacking(command: String) -> Act {
-        Act { command, stands: false }
-    }
-
     fn value(&self) -> Value {
-        json!({"command": self.command, "in_this_build": self.stands})
+        json!({"command": self.command})
     }
 }
+
+/// That an edit made in a folder is not brought back in, by what it is an edit to.
+pub(super) const NO_EDIT: &str = "This build brings no edit of a file back in from a folder: `skep edit-text` makes one in a change, a passage at a time";
+pub(super) const NO_FILE: &str = "This build brings no newer form of such a file back in from a folder";
 
 /// A copy set aside, with the acts that bring it in, the first one first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +79,9 @@ pub struct Row {
     pub copy: Kept,
     /// The acts.
     pub acts: Vec<Act>,
+    /// What would bring it in and this build cannot do, where that is all there is, as a
+    /// sentence without its stop (TREE-RECORD-1811).
+    pub lacks: Option<&'static str>,
     /// What is to be known before one of them: that a target is relative, or
     /// which two targets there are.
     pub note: Option<String>,
@@ -153,20 +150,18 @@ impl Row {
     /// goes by what the state has at its path.
     pub(in crate::tree) fn with_no_state(copy: Kept, chain: Option<&str>) -> Row {
         let of_this_board = copy.base.as_ref().zip(chain).map(|(made, chain)| made.board.1 == chain);
-        Row { copy, acts: Vec::new(), note: None, earlier: true, of_this_board }
+        Row { copy, acts: Vec::new(), lacks: None, note: None, earlier: true, of_this_board }
     }
 
     fn fill(&mut self, names: &Names, folder: &Path) {
         let mut copy = self.copy.clone();
         copy.base = copy.base.filter(|_| self.of_this_board != Some(false));
         let copy = &copy;
-        let replace = |at: &str| Act::lacking(format!("skep import --replace {}", shell_word(at)));
         let (Some(path), target) = (copy.path.as_deref(), copy.base.as_ref().and_then(|made| match &made.entry.kind {
             Kind::Symlink { target } => Some(target),
             Kind::File { .. } => None,
         })) else {
-            // A file that nothing says the path of: the person names one.
-            self.acts = vec![Act::lacking(format!("skep import {}", shell_word(&copy.at)))];
+            self.lacks = Some("Nothing says at which path it stood: moved out of there to one that is free, it is a new file of this folder");
             return;
         };
         let held = names.at(path);
@@ -177,10 +172,9 @@ impl Row {
                 (None, _) => no_place,
                 (Some(Entry::Symlink(now)), _) if now.target == *base => false,
                 // The tree has pointed it elsewhere since.
-                (Some(Entry::Symlink(now)), Kind::Symlink { target }) => {
-                    self.note = Some(format!("The tree has pointed {} at {} since it was {}, so the copy itself is not taken back in. To mean the copy's target all the same, point the new symlink there and bring that in", shown(path.as_bytes()), shown(&now.target), shown(base)));
-                    let (to, at) = (String::from_utf8_lossy(target), shell_word(path));
-                    self.acts = vec![Act::lacking(format!("ln -sfn {} {at} && skep import --replace {at}", shell_word(&to)))];
+                (Some(Entry::Symlink(now)), Kind::Symlink { .. }) => {
+                    self.note = Some(format!("The tree has pointed {} at {} since it was {}, so the copy itself is not taken back in", shown(path.as_bytes()), shown(&now.target), shown(base)));
+                    self.lacks = Some("This build changes where no symlink of a project points");
                     return;
                 }
                 (Some(Entry::Symlink(_)), Kind::File { .. }) => true,
@@ -191,8 +185,9 @@ impl Row {
         if elsewhere || (copy.base.is_none() && held.is_some()) {
             self.under_another_path(names, folder, path);
         }
-        if !elsewhere {
-            self.acts.push(replace(&self.copy.at));
+        if !elsewhere && self.acts.is_empty() {
+            let is_text = matches!(self.copy.kind, Kind::File { .. }) && opens_as_text(&place(folder, &self.copy.at));
+            self.lacks = Some(if is_text { NO_EDIT } else { NO_FILE });
         }
     }
 
@@ -203,12 +198,17 @@ impl Row {
         let relative = matches!(&self.copy.kind, Kind::Symlink { target } if !target.starts_with(b"/"));
         let Some(other) = another_path(names, folder, path, relative) else {
             self.note = Some("Its target is relative, and leads elsewhere from another folder, so no other name is offered for it".to_string());
+            self.lacks = None;
             return;
         };
         let to = shell_word(&other);
         let runs = matches!(self.copy.kind, Kind::File { executable: true });
         let text = matches!(self.copy.kind, Kind::File { .. }) && opens_as_text(&place(folder, &self.copy.at));
-        self.acts.push(Act::lacking(if text && !runs { format!("skep import --path {to} - < {at}") } else { format!("mv {at} {to} && skep import {to}") }));
+        if text && !runs {
+            self.acts.push(Act { command: format!("mv {at} {to} && skep import {to}") });
+        } else {
+            self.lacks = Some("This build brings text alone into a change, and no file that may be run");
+        }
     }
 
     /// Says where the copy stands, what it was made from, that it is the only
@@ -247,9 +247,12 @@ impl Row {
         };
         line += ". It is the only copy there is: deleting this folder takes it away, and so do `git clean -fdx` and `git clean -fdX`, and `git stash -a` until `git stash pop`.";
         if let Some(note) = &self.note {
-            line += &format!(" {note}{}", if self.acts.is_empty() { "." } else { ":" });
+            line += &format!(" {note}.");
         }
-        line + &named(&self.acts, if self.note.is_some() { "" } else { "To bring it in: " }, "Until it does, the copy stays there, and is yours to take out.")
+        for Act { command } in &self.acts {
+            line += &format!(" To bring it in, as a new file of a change that this folder is in: `{command}`.");
+        }
+        line + &self.lacks.map(|lacks| format!(" {lacks}. The copy stays there, and is yours to take out.")).unwrap_or_default()
     }
 
     pub(in crate::tree) fn value(&self) -> Value {
@@ -268,7 +271,7 @@ impl Row {
             }
             base
         });
-        json!({"path": copy.path, "copy": copy.at, "base": base, "unknown": copy.unknown, "earlier": self.earlier, "acts": self.acts.iter().map(Act::value).collect::<Vec<Value>>(), "note": self.note})
+        json!({"path": copy.path, "copy": copy.at, "base": base, "unknown": copy.unknown, "earlier": self.earlier, "acts": self.acts.iter().map(Act::value).collect::<Vec<Value>>(), "lacks": self.lacks, "note": self.note})
     }
 }
 
@@ -276,21 +279,6 @@ impl Row {
 /// of its chain.
 fn board_of(made: &Made) -> String {
     format!("{} (chain {}…)", shown(made.board.0.as_bytes()), shown(super::opening(&made.board.1).as_bytes()))
-}
-
-/// Returns ` To bring it in: a, or b.`, with the word that this build has none
-/// of them yet and what a person can do `meanwhile`; nothing where there is none.
-fn named(acts: &[Act], opens: &str, meanwhile: &str) -> String {
-    if acts.is_empty() {
-        return String::new();
-    }
-    let commands: Vec<String> = acts.iter().map(|act| format!("`{}`", act.command)).collect();
-    let lacks = match acts {
-        _ if acts.iter().all(|act| act.stands) => String::new(),
-        [_] => format!(", which this build of skep does not have yet. {}", meanwhile.trim_end_matches('.')),
-        _ => format!(", neither of which this build of skep has yet. {}", meanwhile.trim_end_matches('.')),
-    };
-    format!(" {opens}{}{lacks}.", commands.join(", or "))
 }
 
 /// Returns whether the file at `at` opens as a text (TREE-RECORD-1077).
@@ -409,51 +397,41 @@ impl Answer {
                 return format!("{} is left as it stands. This state has no file there, and whether it is an edit of the tree's older one or another file is not known.", shown(left.path.as_bytes()));
             }
             let what = if left.unknown { "is not as the state has it, and whether it was edited here is not known, since the folder's list had been lost" } else { "was edited here, and is left as it stands: skep does not hold the edit" };
-            let acts = self.acts_of(left);
-            let opens = if acts.len() == 1 { "To take it back: " } else { "To take it back, or to bring it in: " };
-            let mut meanwhile = "Until it does, move the file out of this folder, and the next `skep export` writes the tree's there again".to_string();
+            let mut way = "To take it back, move the file out of this folder: the next `skep export` writes the tree's there again".to_string();
             let at = self.folder.as_ref().map(|folder| place(folder, &left.path));
             let is_text = at.is_some_and(|at| fs::symlink_metadata(&at).is_ok_and(|seen| seen.is_file()) && opens_as_text(&at));
             if self.published == Some(true) && !follows && !is_text {
-                meanwhile += "; what yours holds is no text, and this build puts no such file into a change of the project";
+                way += "; what yours holds is no text, and this build puts no such file into a change of the project";
             } else if self.published == Some(true) {
                 let path = if left.path.starts_with('-') || is_address_text(&left.path) { format!("./{}", left.path) } else { left.path.clone() };
                 let edits = |change| self.typed.edits(&shell_word(&path), change);
-                meanwhile += &match &self.change {
+                way += &match &self.change {
                     Some(change) => format!(". What yours holds is put into the change a passage at a time, at the root of this folder: `{}`", edits(Some(&change.address))),
                     None if follows => "; what yours holds goes out as another project alone, made of a copy of the folder".to_string(),
                     None => format!(". What yours holds is put into a change of the project: `{}` begins one, and `{}` puts a passage into it, at the root of this folder", self.typed.begins_a_change(), edits(Some("<change>"))),
                 };
             }
-            format!("{} {what}.{}", shown(left.path.as_bytes()), named(&acts, opens, &meanwhile))
+            format!("{} {what}. {way}.", shown(left.path.as_bytes()))
         };
         self.left.iter().map(line).collect()
     }
 
-    /// Returns the acts there are for an edited file: the take-back first, and
-    /// then, but in a look, the labelled re-import (SOURCE-CLIENT-1352). There is
-    /// none where the state has no file to take back or to bring it in for.
-    fn acts_of(&self, left: &Left) -> Vec<Act> {
-        if left.apart {
-            return Vec::new();
-        }
-        let path = shell_word(&left.path);
-        let mut acts = vec![Act::lacking(format!("skep export --discard {path}"))];
-        if self.published == Some(true) {
-            acts.push(Act::lacking(format!("skep import --replace {path}")));
-        }
-        acts
-    }
-
     /// Fills in what a run that ended well says.
     pub(super) fn say(&mut self, found: &Found, first: bool, follows: bool) {
+        if follows {
+            // No change is begun in it, so nothing comes in from here.
+            for row in self.kept_files.iter_mut().filter(|row| !row.acts.is_empty()) {
+                row.acts.clear();
+                row.lacks = Some("The project follows a git branch, so what brings a file in is a commit there, and no act of this build's");
+            }
+        }
         let mut said = self.kept_lines();
         said.extend(self.left_lines(follows));
         said.extend(self.stays.iter().map(Stays::line));
         let look = !found.acted.tree.published;
         for Pair { gone, new } in &self.renamed {
             let (gone, new) = (shown(gone.as_bytes()), shown(new.as_bytes()));
-            let act = if look { String::new() } else { format!(" Where it is that file renamed, `skep mv {} {}` gives the file its new name, which this build of skep does not have yet: until it does, the tree has the file under the old name alone.", shell_word(&gone), shell_word(&new)) };
+            let act = if look { "" } else { " Where it is that file renamed: this build cannot give a file another name, so the tree has it under the old one alone." };
             said.push(format!("{new} holds what {gone} held, and {gone} was gone here and stands again.{act}"));
         }
         // A first export opens with what the folder is (SOURCE-CLIENT-1334).
@@ -616,13 +594,14 @@ impl Answer {
             lines.push(format!("The tree is a look, for reading: no act writes in it. For a tree that is worked in, make a published one of the same files, for everyone to read: `{}`, or of a git commit that holds them, with `--git <revision>`.", self.typed.over_words("<folder>").makes(options, false)));
             lines.push("The tree is private, and this folder is not kept so by skep: whoever may read the folder can read the tree's files here.".to_string());
         } else if follows {
-            lines.push("The tree is published, and follows a branch of a git repository: what is committed there comes in by `skep sync`, which this build does not have yet. Until it does, nothing changes the tree.".to_string());
+            lines.push("The tree is published, and follows a branch of a git repository: what is committed there comes in by an act which this build does not have yet. Until it does, nothing changes the tree.".to_string());
         } else {
             lines.push(format!(
-                "The tree is published. It is changed by a change of the project, which is worked on in private: `{}` begins one, `{}` edits a file in it, and `{}` hands it in, public for good once you have said yes. This build puts no change into the tree, and brings no new file into one, so until a later build does the tree stays as it is.",
+                "The tree is published. It is changed by a change of the project, which is worked on in private: `{}` begins one, `{}` edits a file in it, and `{}` hands it in, public for good once you have said yes. A new text file of this folder comes into a change by `{}`, and this build hands in no change that has one. It puts no change into the tree, so until a later build does the tree stays as it is.",
                 self.typed.begins_a_change(),
                 self.typed.edits("<path>", Some("<change>")),
-                self.typed.hands_in("<change>")
+                self.typed.hands_in("<change>"),
+                self.typed.brings_in("<file>", "<change>")
             ));
         }
         lines
@@ -654,11 +633,10 @@ impl Answer {
             let size = fs::symlink_metadata(&at).map_or(0, |seen| seen.len());
             if size > MAX_DRAFT_POSITIONS && opens_as_text(&at) {
                 lines.push(format!(
-                    "{} is {}, past the {} that a verb that edits takes. What is left for it is to edit it here and bring it in by `skep import --replace {}`, which this build of skep does not have yet: until it does, nothing brings it in.",
+                    "{} is {}, past the {} that a verb that edits takes. An edit of it made here is brought in by nothing that this build has.",
                     shown(path.as_bytes()),
                     bytes(size),
-                    bytes(MAX_DRAFT_POSITIONS),
-                    shell_word(path)
+                    bytes(MAX_DRAFT_POSITIONS)
                 ));
             }
         }
@@ -713,7 +691,7 @@ impl Answer {
             "written": self.written,
             "removed": self.removed,
             "again": self.again,
-            "left": self.left.iter().map(|left| json!({"path": left.path, "unknown": left.unknown, "acts": self.acts_of(left).iter().map(Act::value).collect::<Vec<Value>>()})).collect::<Vec<Value>>(),
+            "left": self.left.iter().map(|left| json!({"path": left.path, "unknown": left.unknown})).collect::<Vec<Value>>(),
             "respelled": self.respelled.iter().map(|(was, is)| json!({"was": was, "is": is})).collect::<Vec<Value>>(),
             "emptied": self.emptied,
             "kept_files": self.kept_files.iter().map(Row::value).collect::<Vec<Value>>(),

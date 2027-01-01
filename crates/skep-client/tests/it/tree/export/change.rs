@@ -247,7 +247,7 @@ fn an_edit_by_hand_is_never_lost_to_a_change() {
     assert_eq!((aside(&folder), answer.left.iter().map(|left| left.path.as_str()).collect::<Vec<_>>()), (vec![b"mine, before\n".to_vec()], vec!["stays.txt"]));
     let row = &answer.kept_files[0];
     assert_eq!((row.copy.path.as_deref(), row.copy.base.as_ref().and_then(|made| made.entry.version.clone())), (Some("changes.txt"), Some(change.document("changes.txt").1)));
-    assert!(row.acts.iter().any(|act| act.command == format!("skep import --replace {}", row.copy.at)), "the state has the file still: {:?}", row.acts);
+    assert!(row.acts.is_empty() && row.lacks.is_some_and(|lacks| lacks.contains("`skep edit-text`")), "the state has the file still: {:?}", row.acts);
     assert!(answer.said[0].contains("changes.txt") && answer.said[0].contains(&row.copy.at), "{:?}", answer.said);
 
     // Over the change's own text, in the moment after it was put there.

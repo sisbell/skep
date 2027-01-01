@@ -102,6 +102,8 @@ impl World {
                 json!({"resp": "link_value", "as_of": 9, "links": frame["links"].as_array().unwrap().iter().map(entry).collect::<Vec<_>>()})
             }
             "retrieve_v" => json!({"resp": "delivery", "as_of": 9, "items": self.docs[frame["specs"][0]["doc"].as_str().unwrap()].values.iter().map(|value| json!({"atom": value})).collect::<Vec<_>>()}),
+            // Every word of such a draft was typed into the staging draft.
+            "image" => json!({"resp": "ispans", "ispans": [{"i_start": format!("{STAGING}.0.1.40"), "width": frame["region"][0]["width"].as_str().unwrap().trim_start_matches("0.")}]}),
             "retrieve_i" => {
                 let words = self.words.as_deref().unwrap_or("hole");
                 json!({"resp": "i_delivery", "as_of": 9, "items": [{"start": frame["spans"][0]["start"], "width": words.len().to_string(), "value": {"content": words}}]})
@@ -365,13 +367,15 @@ fn a_change_that_is_not_known_keeps_in_what_may_be_its_own_and_is_named() {
     assert_eq!(asked(world, HERS, by_hand, None).0, Ok(()));
 }
 
-/// Whoever has begun no change is asked one request, and with changes a page of theirs
-/// three: the links, what they say, and what the board says of the page.
+/// Whoever has begun no change is asked one request. With a change a page of theirs takes
+/// six: the links, what they say, what the board says of the page and of the draft that the
+/// change keeps to, and the change's document in two, which alone says whether a draft that
+/// was made from no file is one of its new files.
 #[test]
 fn a_look_costs_whoever_has_no_change_one_request() {
     let mut world = World::new();
     let took = |world: World| asked(world, HERS, PAGE, None);
-    assert_eq!(took(world.clone()), (Ok(()), 3));
+    assert_eq!(took(world.clone()), (Ok(()), 6));
     world.links.clear();
     assert_eq!(took(world), (Ok(()), 1));
 }
@@ -533,4 +537,43 @@ fn a_quoted_passage_that_a_seal_has_published_is_told_so() {
     let kept = kept(world, HERS, PAGE, Some(AGENTS));
     assert_eq!(kept.published_in.as_deref(), Some("1.0.1.1.1.0.70"));
     assert!(kept.to_string().contains("Its words are public by now") && kept.to_string().contains("Quote the passage from 1.0.1.1.1.0.70 instead"), "{kept}");
+}
+
+/// The draft of a file that a change brings in was made from no file, and is the change's all
+/// the same: neither it, nor a page that quotes it, nor a copy of it goes out by hand, and no
+/// public link leads to it (CHANGE-SETS-1363). A change in a form that this build does not
+/// know keeps in what it names.
+#[test]
+fn the_draft_of_a_new_file_is_kept_in_as_any_draft_of_the_change_is() {
+    const NEW: &str = "1.0.1.0.79";
+    const COPY: &str = "1.0.1.0.80";
+    let world = |schema: u64| {
+        let mut world = World::new();
+        let values = &mut world.docs.get_mut(CHANGE).unwrap().values;
+        values[0] = values[0].replacen(r#""schema":1"#, &format!(r#""schema":{schema}"#), 1);
+        values[1] = format!(r#"{{"type":"added","path":"b.txt","draft":"{NEW}","position":8,"imported":[]}}"#);
+        world.docs.insert(NEW.to_string(), Doc { values: vec!["x".to_string()], ..Doc::default() });
+        world.docs.insert(COPY.to_string(), Doc { source: Some(NEW), ..Doc::default() });
+        world
+    };
+    for (document, quotes) in [(NEW, None), (PAGE, Some(NEW)), (COPY, None)] {
+        let kept = kept(world(4), HERS, document, quotes);
+        assert!(matches!(&kept.of, Of::File { file, change, .. } if file == NEW && change == CHANGE), "{document}: {kept:?}");
+        assert!(kept.said().contains(&format!("a new file that your change {CHANGE} brings into the project {TREE}")) && kept.said().contains("skep seal"), "{}", kept.said());
+        assert!(!kept.said().contains("goes out as a page of its own"), "{}", kept.said());
+    }
+    assert!(matches!(kept(world(9), HERS, NEW, None).of, Of::NotKnown { .. }), "a form of a later build");
+    // One that no change names, as a stopped import leaves it: its words are the staging
+    // draft's, and a link to it tells that it stands.
+    let mut left = World::new();
+    left.docs.insert(NEW.to_string(), Doc { values: vec!["x".to_string()], ..Doc::default() });
+    left.docs.insert("1.0.1.0.1".to_string(), Doc { published: true, ..Doc::default() });
+    let linked = |world: World, to: &str| {
+        let fake = world.board();
+        let ends = LinkEnds { homes: vec![a("1.0.1.0.1")], documents: vec![a(to)], places: Vec::new() };
+        no_link_to(&fake::board(&fake), &Token::parse(&"9f".repeat(16)).unwrap(), HERS, &ends)
+    };
+    let Err(Fault::OfAChange(kept)) = linked(left.clone(), NEW) else { panic!("a draft that no change names") };
+    assert!(matches!(kept.of, Of::Unnamed { .. }) && kept.said_of_a_link().contains("no change names it"), "{}", kept.said_of_a_link());
+    assert_eq!(linked(left, PAGE), Ok(()), "an empty draft of her own");
 }

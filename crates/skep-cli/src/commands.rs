@@ -62,6 +62,7 @@ mod accept;
 mod allow;
 mod approve;
 mod bind;
+mod bringing;
 mod change;
 mod claim;
 mod deny;
@@ -120,7 +121,6 @@ pub use handoff::handoff;
 pub use health::health;
 pub use hint::hint;
 pub use hire::hire;
-pub use import::import;
 pub use judge::judge;
 pub use keygen::keygen;
 pub use list_tree::list_tree;
@@ -169,6 +169,16 @@ use crate::terminal::{has_terminal, talk};
 
 /// The `skep` program's name, with which every stop's block opens.
 const SKEP: &str = "skep";
+
+/// Runs `skep import`: it makes a tree of a folder or a commit (`import`), or brings files,
+/// each by its name, into an open change (`bringing`; SOURCE-CLIENT-1126).
+///
+/// # Errors
+///
+/// Each one's own.
+pub fn import(c: &crate::args::CommandLine) -> Result<(), Stop> {
+    if bringing::names_files(c)? { bringing::brings(c) } else { import::import(c) }
+}
 
 /// Finishes an outcome under the `skep` program (`shared::finish`).
 ///

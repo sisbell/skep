@@ -104,7 +104,7 @@ impl Place<'_> {
             Cause::Follows(branch) => format!("The project follows the branch {} of a git repository, so its files are git's to write, and no change made in skep goes into it while that is so.", named(branch)),
             Cause::Versions(files) => format!("Files of it have a newer version that no state of the project names, as an act leaves behind that was stopped, or is still at work: {}. The account that owns the project has to settle that first.", files.iter().map(|(path, version)| format!("{} ({version})", path_of(path))).collect::<Vec<_>>().join(", ")),
             Cause::NoJudge(nobody) => {
-                let more = if *nobody == Nobody::NoRecord { " And no change can add a file yet, so a project has to have it from its import on." } else { "" };
+                let more = if *nobody == Nobody::NoRecord { " This build hands in no change that brings a file in, so a project has to have it from its import on." } else { "" };
                 format!("Nobody could let it in, for {nobody}. A judge counts only once a change of that file has landed, on the yes of {}.{more}", self.who(&self.standing.whose.person))
             }
             Cause::NoneCounts(words) => format!("Nobody could let it in: of the judges whom the project names none counts on this change. {}", words.iter().map(|word| format!("{}: {}.", word.account, why_not(word))).collect::<Vec<_>>().join(" ")),

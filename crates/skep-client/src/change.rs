@@ -56,6 +56,10 @@
 //! writing. Why each is in doubt, and what of its past the board still keeps, is
 //! [`doubt`]'s; the maker's word that settles one is taken by [`mend`].
 //!
+//! **A new file** is brought in from a folder by the module [`bring`], private as an edit
+//! is: its words are typed into the staging draft, its own draft quotes them, and the
+//! document names it last.
+//!
 //! **Moved to a later state** by an act that does this alone (the module `update`,
 //! CHANGE-SETS-1057), which writes the new drafts first and the document last. What takes
 //! that write back, and what is said while it left something out, is [`back`]'s. What it
@@ -99,6 +103,7 @@ use crate::unsealed::{one_document, values_of};
 pub use crate::unsealed::document;
 
 pub mod back;
+pub mod bring;
 pub mod doubt;
 #[cfg(feature = "merge")]
 pub mod edit;
@@ -123,7 +128,7 @@ pub mod update;
 pub mod whole;
 pub mod whose;
 
-use document::{Document, Fault, File};
+use document::{Added, Document, Fault, File};
 
 #[cfg(test)]
 mod tests;
@@ -216,17 +221,31 @@ impl From<Refusal> for Unread {
 
 /// Reads the change whose document is at `address`, whole.
 ///
+/// How much the document holds and what it holds are two reads, and another run may write
+/// between them: as it brings a first file in, say, which writes the head and an entry at
+/// once. Half of the one and half of the other are then no document that anybody wrote. So
+/// one in which something is not known is read again, and is told so where it is met twice.
+///
 /// **Cost.** One `doc_metadata`, and one `retrieve_v` for each 131,072 files, or for
-/// fewer where the board refuses one for its size.
+/// fewer where the board refuses one for its size; both again where something is not known.
 ///
 /// # Errors
 ///
 /// [`Unread::Unknown`] where anything in the document is not known
 /// (CODE-ORGANIZATION-1128); what fails of a read.
 pub fn read(reader: &Reader<'_>, address: &str) -> Result<Kept, Unread> {
-    let (count, as_of) = stands(reader, address)?;
-    let values = values_of::<Refusal, Refusal>(address, count, |frame| reader.op(frame), too_large)?;
-    Ok(Kept { address: address.to_string(), as_of, document: Document::of(&values).map_err(Unread::Unknown)? })
+    let mut met: Option<(u64, Fault)> = None;
+    let mut tries = 0;
+    loop {
+        let (count, as_of) = stands(reader, address)?;
+        let values = values_of::<Refusal, Refusal>(address, count, |frame| reader.op(frame), too_large)?;
+        tries += 1;
+        match Document::of(&values) {
+            Ok(document) => return Ok(Kept { address: address.to_string(), as_of, document }),
+            Err(fault) if tries == TRIES || met.as_ref() == Some(&(count, fault.clone())) => return Err(Unread::Unknown(fault)),
+            Err(fault) => met = Some((count, fault)),
+        }
+    }
 }
 
 /// Returns how many positions the document at `address` has, and the position of the
@@ -363,6 +382,31 @@ impl Kept {
 }
 
 impl Kept {
+    /// Writes into the change's document that it brings in each of `added`, behind what it
+    /// brings in already: all of them by one write or none (SOURCE-CLIENT-1524). No other
+    /// entry is written. Returns the change as it then stands.
+    ///
+    /// # Errors
+    ///
+    /// As [`Kept::enter`]'s.
+    pub(crate) fn brings(&self, board: &Board, token: &Token, added: &[Added]) -> Result<Kept, NotEntered> {
+        let mut next = self.document.clone();
+        next.added.extend(added.iter().cloned());
+        let values: Vec<Option<Vec<u8>>> = next.values().into_iter().map(|value| Some(value.into_bytes())).collect();
+        Document::of(&values).map_err(NotEntered::Fault)?;
+        let mut changes = Vec::new();
+        if next.head() != self.document.head() {
+            changes.push(frames::minted_atoms(1, 1, &[next.head()]));
+        }
+        changes.push(frames::minted_atoms(self.document.position_of(0), 0, &added.iter().map(Added::value).collect::<Vec<_>>()));
+        let answer = write(board, token, &frames::edit(&self.address, &changes, self.as_of, Some(&id()))).map_err(|unwritten| match unwritten {
+            Unwritten::Refused(rejection, _) if rejection.code() == "arrangement_moved" => NotEntered::Moved,
+            unwritten => NotEntered::Unwritten(unwritten),
+        })?;
+        let as_of = acked_at(&answer).ok_or_else(|| NotEntered::Unwritten(Unwritten::Unknown("its answer names no position".to_string())))?;
+        Ok(Kept { address: self.address.clone(), as_of, document: next })
+    }
+
     /// Writes into the change's document that `edition` is its edition, against the
     /// position at which the document was read (CODE-ORGANIZATION-1124). No entry of a file
     /// is written.

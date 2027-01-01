@@ -68,7 +68,7 @@ fn a_text_too_large_to_edit_is_named_with_what_is_left_for_it() {
     }
     let answer = Answer { folder: Some(tmp.path().to_path_buf()), ..Answer::new() };
     let [line] = &answer.too_large(["fits.txt", "gone.txt", "long one.txt", "long.bin"].into_iter())[..] else { panic!("one of them") };
-    assert!(line.starts_with(&format!("long one.txt is {} bytes, past the {most} bytes that a verb that edits takes", most + 1)) && line.contains("`skep import --replace 'long one.txt'`"), "{line}");
+    assert!(line.starts_with(&format!("long one.txt is {} bytes, past the {most} bytes that a verb that edits takes", most + 1)) && line.contains("brought in by nothing that this build has") && !line.contains("--replace"), "{line}");
 }
 
 /// What a copy was made from is told of by an address only where that is one of
@@ -111,47 +111,49 @@ fn a_copy_is_named_with_the_act_that_brings_it_in() {
         fs::create_dir_all(folder.join(&at).parent().expect("above it")).expect("folders");
         fs::write(folder.join(&at), bytes).expect("a file");
         let row = Row::of(&Kept { at: at.clone(), path: Some(path.into()), when: (0, 0), base, unknown: false, kind, hash: Hash::of(bytes) }, &names, folder, false, Some("this"));
-        assert!(row.acts.iter().all(|act| !act.stands), "this build has none of them");
-        (row.acts.iter().map(|act| act.command.replace(&at, "COPY")).collect::<Vec<String>>(), row.note)
+        let told = row.line();
+        assert!(!told.contains("--replace") && !told.contains("--path"), "no line of an act that this build lacks: {told}");
+        (row.acts.iter().map(|act| act.command.replace(&at, "COPY")).collect::<Vec<String>>(), row.lacks, row.note)
     };
-    let replace = "skep import --replace COPY";
-    let one = |acts: &str| (vec![acts.to_string()], None::<String>);
-    // Its document stands, wherever it is now.
-    assert_eq!(acts("held.txt", text(), b"mine", Some(base(text(), Some("D1")))), one(replace));
-    assert_eq!(acts("was.txt", text(), b"mine", Some(base(text(), Some("D2")))), one(replace));
-    // It does not: a text by standard input, any other moved first.
+    let one = |act: &str| (vec![act.to_string()], None, None::<String>);
+    let lacks = |lacks: &'static str| (Vec::<String>::new(), Some(lacks), None::<String>);
+    let (edit, newer) = (lacks(super::said::NO_EDIT), lacks(super::said::NO_FILE));
+    let text_alone = lacks("This build brings text alone into a change, and no file that may be run");
+    // Its document stands, wherever it is now: the copy is an edit of that.
+    assert_eq!(acts("held.txt", text(), b"mine", Some(base(text(), Some("D1")))), edit);
+    assert_eq!(acts("was.txt", text(), b"mine", Some(base(text(), Some("D2")))), edit);
+    assert_eq!(acts("held.txt", text(), b"\0", Some(base(text(), Some("D1")))), newer, "one that is no text is edited by no words");
+    // It does not: a text comes in under another path, and nothing else does.
     let gone = || Some(base(text(), Some("D9")));
-    assert_eq!(acts("gone.txt", text(), b"mine", gone()), one("skep import --path gone-2.txt - < COPY"));
-    assert_eq!(acts("gone.sh", Kind::File { executable: true }, b"mine", gone()), one("mv COPY gone-2.sh && skep import gone-2.sh"));
-    assert_eq!(acts("gone.png", text(), b"\0", gone()), one("mv COPY gone-2.png && skep import gone-2.png"));
-    assert_eq!(acts("taken.txt", text(), b"mine", gone()), one("skep import --path taken-3.txt - < COPY"), "a name the state has is not offered");
-    // With no base: another path first where the state has a file, and alone
-    // where it has a folder there or a file above.
-    assert_eq!(acts("held.txt", text(), b"mine", None), (vec!["skep import --path held-2.txt - < COPY".to_string(), replace.to_string()], None));
-    assert_eq!(acts("was", text(), b"mine", None), one("skep import --path was-2 - < COPY"));
-    assert_eq!(acts("plain/deep/b.txt", text(), b"mine", None), one("skep import --path b-2.txt - < COPY"));
-    assert_eq!(acts("free.txt", text(), b"mine", None), one(replace));
+    assert_eq!(acts("gone.txt", text(), b"mine", gone()), one("mv COPY gone-2.txt && skep import gone-2.txt"));
+    assert_eq!(acts("gone.sh", Kind::File { executable: true }, b"mine", gone()), text_alone);
+    assert_eq!(acts("gone.png", text(), b"\0", gone()), text_alone);
+    assert_eq!(acts("taken.txt", text(), b"mine", gone()), one("mv COPY taken-3.txt && skep import taken-3.txt"), "a name the state has is not offered");
+    // With no base: another path where the state has a file, a folder there or a file above.
+    assert_eq!(acts("held.txt", text(), b"mine", None), one("mv COPY held-2.txt && skep import held-2.txt"));
+    assert_eq!(acts("was", text(), b"mine", None), one("mv COPY was-2 && skep import was-2"));
+    assert_eq!(acts("plain/deep/b.txt", text(), b"mine", None), one("mv COPY b-2.txt && skep import b-2.txt"));
+    assert_eq!(acts("free.txt", text(), b"mine", None), edit);
     // A symlink by the target its entry held.
     let was = || Some(base(to("old"), None));
-    assert_eq!(acts("same", to("mine"), b"", was()), one(replace));
-    assert_eq!(acts("none", to("mine"), b"", was()), one(replace), "it goes back to its own path");
-    let (elsewhere, note) = acts("points", to("mine"), b"", was());
-    assert_eq!(elsewhere, ["ln -sfn mine points && skep import --replace points"]);
+    assert_eq!(acts("same", to("mine"), b"", was()), newer);
+    assert_eq!(acts("none", to("mine"), b"", was()), newer, "it goes back to its own path");
+    let (elsewhere, why, note) = acts("points", to("mine"), b"", was());
+    assert!(elsewhere.is_empty() && why.is_some_and(|why| why.contains("where no symlink")));
     assert!(note.is_some_and(|note| note.contains("at new since it was old")), "both targets are named");
-    assert_eq!(acts("held.txt", to("../v2"), b"", was()), one("mv COPY held-2.txt && skep import held-2.txt"));
-    let (none, note) = acts("plain/deep/link", to("../v2"), b"", was());
-    assert!(none.is_empty() && note.is_some_and(|note| note.contains("Its target is relative")));
-    assert_eq!(acts("plain/deep/link", to("/v2"), b"", was()).0, ["mv COPY link-2 && skep import link-2"], "a whole path leads there from anywhere");
+    assert_eq!(acts("held.txt", to("../v2"), b"", was()), text_alone);
+    let (none, why, note) = acts("plain/deep/link", to("../v2"), b"", was());
+    assert!(none.is_empty() && why.is_none() && note.is_some_and(|note| note.contains("Its target is relative")));
     // One whose base is of another board is handled as one with none, whatever
     // the address is that the board is reached at.
     let elsewhere = |made: Option<Made>| made.map(|made| Made { board: (made.board.0, "another".into()), ..made });
     let moved = |made: Option<Made>| made.map(|made| Made { board: ("http://127.0.0.1:2".into(), made.board.1), ..made });
     for (path, kind, bytes, made) in [("held.txt", text(), &b"mine"[..], Some(base(text(), Some("D1")))), ("points", to("/mine"), b"", was()), ("was", text(), b"mine", gone()), ("plain/deep/b.txt", text(), b"mine", gone()), ("free.txt", text(), b"mine", gone()), ("held.txt", to("/v2"), b"", was()), ("was", to("/v2"), b"", was()), ("none", to("/v2"), b"", was())] {
-        assert_eq!(acts(path, kind.clone(), bytes, elsewhere(made.clone())).0.len(), acts(path, kind.clone(), bytes, None).0.len(), "{path}");
+        assert_eq!(acts(path, kind.clone(), bytes, elsewhere(made.clone())), acts(path, kind.clone(), bytes, None), "{path}");
         assert_eq!(acts(path, kind.clone(), bytes, moved(made.clone())), acts(path, kind, bytes, made), "{path}: another address is no other board");
     }
-    assert_eq!(acts("gone.txt", text(), b"mine", elsewhere(gone())), one(replace), "as a file of the person's own, whose path is free");
+    assert_eq!(acts("gone.txt", text(), b"mine", elsewhere(gone())), edit, "as a file of the person's own, whose path is free");
     // A file that was put in a symlink's place.
-    assert_eq!(acts("same", text(), b"mine", was()), one(replace));
-    assert_eq!(acts("points", text(), b"mine", was()), one("skep import --path points-2 - < COPY"));
+    assert_eq!(acts("same", text(), b"mine", was()), edit);
+    assert_eq!(acts("points", text(), b"mine", was()), one("mv COPY points-2 && skep import points-2"));
 }

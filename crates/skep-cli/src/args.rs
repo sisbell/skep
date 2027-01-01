@@ -319,6 +319,10 @@ pub struct Line<C> {
 /// The operand that is a folder's path.
 const FOLDER: &str = "<folder>";
 
+/// The operand of `import` behind its first: files that are to come into a change, each by
+/// its path. The first of them stands in the folder's place.
+const FILES: &str = "<file>...";
+
 /// The operand that is the path of a file in a project, which may be called
 /// anything.
 const PATH: &str = "<path>";
@@ -527,7 +531,8 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// address, or `--auto`, the unattended hand, which answers the whole queue and
 /// takes no operand — two forms apart; `deny`'s is its operand, the request,
 /// and `--clause`, the ground's position, once; and `set-policy`'s is its
-/// operand, the policy's file; `import`'s is its operand, the folder, `--git`,
+/// operand, the policy's file; `import`'s are its operand, the folder, or in its place
+/// files in any number with the change that they come into, `--change`; `--git`,
 /// the revision whose commit comes in, once, `--exclude` and `--per-byte`,
 /// which repeat, each pattern and each path in the order given, `--published`
 /// and `--private`, two apart, `--dry-run`, whose short form is `-n`, `--name`,
@@ -722,11 +727,17 @@ const GRAMMAR: [Row<Command>; 40] = [
     Row { command: Command::SetPolicy, operands: &["<file>"], once: &[], repeated: &[], switches: &[], forms: &[] },
     Row {
         command: Command::Import,
-        operands: &["<folder>"],
-        once: &["--git", "--name", "--tree", "--ref", "--yes", "--proof"],
+        operands: &[FOLDER, FILES],
+        once: &["--git", "--name", "--tree", "--ref", "--yes", "--proof", "--change"],
         repeated: &["--exclude", "--per-byte"],
         switches: &["--published", "--private", "--allow-dirty", "--dry-run", "-n", "--continue", "--abandon"],
         forms: &[
+            // Files come into a change that is open; each of these makes a tree, or ends one.
+            Form::Apart("--change", "--published"),
+            Form::Apart("--change", "--private"),
+            Form::Apart("--change", "--git"),
+            Form::Apart("--change", "--continue"),
+            Form::Apart("--change", "--abandon"),
             Form::Apart("--published", "--private"),
             Form::Apart("--continue", "--abandon"),
             Form::Apart("--continue", "--dry-run"),
@@ -1227,6 +1238,7 @@ fn parse_under<C: Copy + fmt::Display>(
             Ok(shown)
         }
         Ok(arg) => Ok(arg),
+        Err(arg) if at == FILES => Err(Usage(format!("the name '{}' is no UTF-8 text, and a file of a project has one that is: give the file another name", arg.to_string_lossy()))),
         Err(arg) => text(arg),
     };
     let takes_things = !row.operands.is_empty() && !grammar.has_verbs_beneath(row);
@@ -1330,7 +1342,7 @@ fn echoed(operands: &[&str], arg: &str) -> String {
 /// Returns whether the operand `name`, one or in any number, is a path wherever it is
 /// given behind `--`.
 fn is_a_path(name: &str) -> bool {
-    [PATH, PATH_OR_DRAFT, DRAFT_OR_PATH, FOLDER].contains(&name.trim_end_matches(MANY))
+    name == FILES || [PATH, PATH_OR_DRAFT, DRAFT_OR_PATH, FOLDER].contains(&name.trim_end_matches(MANY))
 }
 
 /// Returns `path`, given behind `--`, as it is typed without that: with `./` ahead of it

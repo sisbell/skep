@@ -267,7 +267,7 @@ fn apart(one: &str, other: &str) -> usize {
 const GITS: [(&[&str], &str); 23] = [
     (&["commit"], "skep has no commit: `skep edit-text` keeps each edit in a change of yours at once, in private, and `skep seal -m \"<summary>\"` hands the change in, public for good. An edit made by hand in a folder is in neither"),
     (&["push"], "`skep seal -m \"<summary>\"` hands a change in, public for good. An edit made by hand in a folder is not in it"),
-    (&["add"], "nothing is staged here: `skep edit-text` edits a file in a change of yours, and `skep import` makes a project of a folder. This build puts no new file into a project"),
+    (&["add"], "nothing is staged here: `skep import <file>` brings a new file of a project's folder into a change of yours, `skep edit-text` edits a file in it, and `skep import . --published` makes a project of a folder"),
     (&["status"], "`skep diff` shows what your change did, `skep change mend` what keeps it from being whole, and `skep seal --dry-run -m \"<summary>\"` what it would make public"),
     (&["log", "reflog", "shortlog"], "this build lists no history: `skep list-tree <tree> --at <position>` shows a project as it stood at a position of the board, and `skep diff` what a change did"),
     (&["show"], "`skep change show <seal>` shows a change that was handed in, and `skep read-lines <path>` a file"),
@@ -281,7 +281,7 @@ const GITS: [(&[&str], &str); 23] = [
     (&["revert"], "this build takes no landed change back, since it lands none. `skep restore <draft> --at <position> --as-of <position>` puts a draft back"),
     (&["tag", "describe"], "a release needs no tag: each state of a project has an address, which is its name for good, and `skep list-tree <tree>` gives the newest"),
     (&["init"], "`skep import . --private` makes a tree of a folder that you alone and those near you read, and `skep import . --published` one that is public for good"),
-    (&["rm", "mv"], "this build takes no file out of a project and gives none another name: `skep edit-text` edits those that it has"),
+    (&["rm", "mv"], "this build takes no file out of a project and gives none another name: `skep edit-text` edits those that it has, and `skep import <file>` brings a new one into a change"),
     (&["ls-files", "ls-tree"], "`skep list-tree <tree>` lists the paths of a project"),
     (&["grep", "blame"], "this build has nothing for it: `skep export <tree>` writes the files into a folder, to be searched there"),
     (&["remote"], "`--board <origin>` names the board on each line, and SKEP_BOARD for all of them: `skep health --board <origin>` shows it"),

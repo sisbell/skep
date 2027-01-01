@@ -98,7 +98,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
         let help = help::of(row.command);
         let mut options = help.lines().skip_while(|line| *line != "Options:").skip(1);
         for name in row.operands {
-            let names: Vec<&str> = name.trim_matches(['<', '>']).split('|').collect();
+            let names: Vec<&str> = name.trim_end_matches(MANY).trim_matches(['<', '>']).split('|').collect();
             for name in names {
                 let first = options.by_ref().find(|line| line.starts_with("  <"));
                 assert!(row.command == Command::Change || first.is_some_and(|line| line.starts_with(&format!("  <{name}>"))), "`{}` and its operand {name}: {help}", row.command);
@@ -299,8 +299,12 @@ fn behind_two_dashes_each_word_is_a_thing() {
             assert_eq!((line.operand(), line.switch("--json"), line.is_behind_the_dashes(0)), (Some(stands), false, true), "{verb} {typed}");
         }
         assert!(read(&[verb, "3.14"]).operand() == Some("3.14"), "without it, it is as it was typed");
-        assert!(refusal(&[verb, "a", "--", "-x"]).contains("is a second"), "{verb}");
+        if verb != "import" {
+            assert!(refusal(&[verb, "a", "--", "-x"]).contains("is a second"), "{verb}");
+        }
     }
+    // `import` takes files in any number, each a path there.
+    assert_eq!(read(&["import", "a", "--", "-x", "3.14"]).operands(), ["a", "./-x", "./3.14"]);
     assert_eq!(read(&["import", "--private", "--", "-x"]).folder(), Some(PathBuf::from("./-x")));
     let export = read(&["export", "1.0.1.0.7", "--", "3.14"]);
     assert_eq!((export.operand(), export.folder(), export.is_behind_the_dashes(0)), (Some("1.0.1.0.7"), Some(PathBuf::from("./3.14")), false));
@@ -423,7 +427,13 @@ fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
     assert_eq!(refusal(&["trees", "1.0.1", "1.0.2"]), "`trees` takes one <account>: `1.0.1` is given, and `1.0.2` is a second");
     assert_eq!(refusal(&["import", "folder", "--git"]), "--git needs a value");
     assert_eq!(refusal(&["import", "folder", "--git", "-n"]), "--git needs a value, and `-n` is a flag");
-    assert_eq!(refusal(&["import", "a", "b"]), "`import` takes one <folder>: `a` is given, and `b` is a second");
+    // More than one names files, which come into a change; whether a kind stands beside them
+    // is the command's to ask.
+    let Parsed::CommandLine(files) = parse(argv(&["import", "a", "b", "--change", "1.0.1.0.7"])).unwrap() else { panic!() };
+    assert_eq!(files.operands(), ["a", "b"]);
+    for kind in ["--published", "--private", "--continue", "--abandon"] {
+        assert_eq!(refusal(&["import", "a", kind, "--change", "1.0.1.0.7"]), format!("`--change` and `{kind}` belong to two forms of `import`: give one"));
+    }
     assert_eq!(refusal(&["share", "-n"]), "`-n` is not a flag of `share`");
 }
 
@@ -1505,8 +1515,10 @@ fn a_path_that_is_no_text_is_taken_at_a_folder_alone() {
     // Behind `--` too, where it may open with a dash.
     let Ok(Parsed::CommandLine(dashed)) = parse(["import", "--"].map(OsString::from).into_iter().chain([OsString::from_vec(b"-\xff".to_vec())])) else { panic!() };
     assert_eq!(dashed.folder(), Some(PathBuf::from(OsString::from_vec(b"./-\xff".to_vec()))));
-    for args in [&["export", "ODD"][..], &["import", "f", "ODD"], &["import", "f", "--name", "ODD"], &["import", "f", "--exclude", "ODD"], &["import", "ODD-", "--git", "ODD"], &["keygen", "--dir", "ODD"], &["set-policy", "ODD"]] {
+    for args in [&["export", "ODD"][..], &["import", "f", "--name", "ODD"], &["import", "f", "--exclude", "ODD"], &["import", "ODD-", "--git", "ODD"], &["keygen", "--dir", "ODD"], &["set-policy", "ODD"]] {
         let Err(Usage(said)) = line(args) else { panic!("{args:?} is taken") };
         assert!(said.contains("is not UTF-8 text"), "{args:?}: {said}");
     }
+    let Err(Usage(said)) = line(&["import", "f", "ODD"]) else { panic!("a file of a project has a name that is text") };
+    assert!(said.contains("is no UTF-8 text") && said.contains("give the file another name"), "{said}");
 }

@@ -232,8 +232,8 @@ fn unanswered(stop: Stop) -> Result<(), Stop> {
 /// `plans`, says that it would; which project that is stands in a private draft, so it
 /// opens a session. Nothing else is written, and it says of what it met why. Where no
 /// tree is found it names the two kinds (SOURCE-CLIENT-1501); a look it refuses by the
-/// look's name (TREE-RECORD-1749); and into a published tree it cannot bring anything
-/// until that act stands.
+/// look's name (TREE-RECORD-1749); and into a published tree it cannot bring a
+/// whole folder: files come in by their names ([`named`](super::named)).
 ///
 /// Whether a tree that a folder's record names is a look, the board alone says, and a
 /// guest is told it: so where no session opens it is said all the same.
@@ -444,8 +444,9 @@ pub(super) fn into_a_tree(at: &Path, config: &Config, typed: &Typed) -> Stop {
         String::new()
     };
     Stop::refused(format!(
-        "{} is the folder of the tree {tree}, which is published, and a folder is one tree's: nothing was made here, and nothing was sent or written. What would bring the files here into that tree is an act that this build does not have yet.{exports} For a project or a look of these files, import a copy of the folder at another path, without its `{}`.",
+        "{} is the folder of the tree {tree}, which is published, and a folder is one tree's: nothing was made here, and nothing was sent or written. To bring the whole folder into that tree is an act that this build does not have yet. A new text file of it comes into a change of the project by its name: `skep import <file>{}`.{exports} For a project or a look of these files, import a copy of the folder at another path, without its `{}`.",
         shown(at.as_os_str().as_encoded_bytes()),
+        typed.settings.words(),
         record::FOLDER,
     ))
 }

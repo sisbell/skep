@@ -205,7 +205,7 @@ fn tells(told: &mut Vec<String>, lines: impl IntoIterator<Item = String>) {
 }
 
 /// Returns why no change is begun on the project of `found`.
-fn no_plan(reading: &Reading, reader: &Reader<'_>, found: &Found, no: NoPlan) -> Unread {
+pub(super) fn no_plan(reading: &Reading, reader: &Reader<'_>, found: &Found, no: NoPlan) -> Unread {
     let tree = &found.acted.tree.address;
     match no {
         NoPlan::Look => refused(format!("{tree} is a private look at a project: it is for reading, and no change is begun in it. One is begun in a published project; `skep trees{}` lists yours.", reading.settings.words())),

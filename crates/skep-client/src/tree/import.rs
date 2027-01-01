@@ -67,6 +67,10 @@
 //! **The lock.** A run over a folder holds the folder's lock from before its
 //! first upload or write to its end.
 //!
+//! **Files that are named one by one** come into an open change of a tree that stands, and
+//! make none: [`named`] finds and reads them, and the writes are
+//! [`change::bring`](crate::change::bring)'s.
+//!
 //! Its parts: `ask`, how a request is made; `ended`, how a run ends; `checks`,
 //! all that comes before a write, and `keys`, which keeps a person's keys out ahead of
 //! them all; `goes_on`, what a stop left and what the
@@ -89,6 +93,7 @@ mod ground;
 mod keys;
 mod knows;
 mod look;
+pub mod named;
 mod parts;
 mod proof;
 mod public;

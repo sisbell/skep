@@ -33,7 +33,7 @@
 //! every request ([`Board::patiently`]); one that stays so ends the read by 3,
 //! and no answer by 4.
 
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
@@ -386,8 +386,18 @@ impl Reading {
     /// does not read; a setting given badly, exit 2; a board that is not told
     /// from the folder's; and the board named nowhere, exit 2.
     pub(super) fn of(c: &CommandLine, on: On, undone: &'static str) -> Result<Reading, Unread> {
+        Reading::from(c, on, undone, None)
+    }
+
+    /// Settles the line so where the files that it names stand in a folder of their own,
+    /// `folder`: that one is gone by, whichever the line is typed in (SOURCE-CLIENT-1753).
+    ///
+    /// # Errors
+    ///
+    /// [`Reading::of`]'s.
+    pub(super) fn from(c: &CommandLine, on: On, undone: &'static str, folder: Option<&Path>) -> Result<Reading, Unread> {
         let here = std::env::current_dir().map_err(|e| Halt::face("where this runs is not known", e.to_string(), "run it in a folder that stands"))?;
-        let mut folder = record::nearest(&here).map_err(|fault| Halt::face("the record of this folder does not read", fault.to_string(), "nothing was read of the board: run the line in another folder"))?;
+        let mut folder = record::nearest(folder.unwrap_or(&here)).map_err(|fault| Halt::face("the record of this folder does not read", fault.to_string(), "nothing was read of the board: run the line in another folder"))?;
         let mut said = Vec::new();
         if let (Some((_, config)), Some(_), Some(origin)) = (&folder, c.value("--board"), c.origin_given()?) {
             if config.origin != origin.to_string() {

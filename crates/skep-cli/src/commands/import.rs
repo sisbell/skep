@@ -12,7 +12,8 @@
 //! published with `--allow-dirty` alone. `--continue` goes on
 //! with an import that stopped, and `--abandon` gives one up; each takes the
 //! folder it is run in where none is given. With neither kind an import is into
-//! a tree that stands (SOURCE-CLIENT-1500), an act that does not stand yet: in the
+//! a tree that stands (SOURCE-CLIENT-1500): files, each by its name, come into an open
+//! change of it, which is `bringing`'s. A whole folder does not yet: in the
 //! folder of a project it says what stands, and writes the folder's record where that
 //! is lost, and a look it refuses by its name.
 //!

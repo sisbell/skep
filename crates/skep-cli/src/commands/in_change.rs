@@ -203,7 +203,7 @@ impl In {
     }
 
     /// Returns the state with what the change brings in and takes out laid over it.
-    fn has(&self) -> &Found {
+    pub(super) fn has(&self) -> &Found {
         self.laid.as_ref().unwrap_or(&self.found)
     }
 

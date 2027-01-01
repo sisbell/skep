@@ -486,7 +486,7 @@ fn second_beside_mine() -> BTreeMap<String, (String, Vec<u8>)> {
 /// What stands in the way is moved aside whole, with the version it was made
 /// from, and said first; an edit that is in nobody's way stays and is named;
 /// and a file that nobody of skep's wrote is not touched. Each copy names what
-/// brings it in, and says that this build lacks it.
+/// brings it in, or says that this build has nothing that does (TREE-RECORD-1811).
 #[test]
 fn what_a_person_wrote_is_set_aside_or_left_and_said_first() {
     let states = States::of(&[FIRST, SECOND]);
@@ -510,23 +510,23 @@ fn what_a_person_wrote_is_set_aside_or_left_and_said_first() {
     assert_eq!(made_from("new"), None, "a file of their own was made from nothing");
     assert_eq!(answer.kept_files.len(), 7);
 
-    // By its own base where the state has the document still, wherever that is
-    // now; else under another path, which a text comes in to on standard input
-    // and any other is moved to first.
-    let acts = |path: &str| of(path).acts.iter().map(|act| (act.command.replace(&of(path).copy.at, "COPY"), act.stands)).collect::<Vec<_>>();
-    let one = |command: &str| vec![(command.to_string(), false)];
-    assert_eq!(acts("changes.txt"), one("skep import --replace COPY"));
-    assert_eq!(acts("old name.txt"), one("skep import --replace 'COPY'"));
-    assert_eq!(acts("logo.png"), one("skep import --replace COPY"));
-    assert_eq!(acts("deep/er/goes.txt"), one("skep import --path deep/er/goes-2.txt - < COPY"));
-    assert_eq!(acts("file"), one("mv COPY file-2 && skep import file-2"), "it may be run, and its document is gone");
-    assert_eq!(acts("new"), one("skep import --path new-2 - < COPY"));
-    assert_eq!(acts("latest"), one("ln -sfn mine latest && skep import --replace latest"), "the tree has pointed it elsewhere");
+    // A text whose document is gone, or that never had one, comes in under another path; an
+    // edit of a file that stands does not, and no line is given for it.
+    let acts = |path: &str| of(path).acts.iter().map(|act| act.command.replace(&of(path).copy.at, "COPY")).collect::<Vec<_>>();
+    let lacks = |path: &str| of(path).lacks.unwrap_or_default();
+    for path in ["changes.txt", "old name.txt"] {
+        assert!(acts(path).is_empty() && lacks(path).contains("`skep edit-text` makes one in a change"), "{path}: {:?}", of(path));
+    }
+    assert!(acts("logo.png").is_empty() && lacks("logo.png").contains("no newer form of such a file"), "{:?}", of("logo.png"));
+    assert_eq!(acts("deep/er/goes.txt"), ["mv COPY deep/er/goes-2.txt && skep import deep/er/goes-2.txt"]);
+    assert!(acts("file").is_empty() && lacks("file").contains("no file that may be run"), "its document is gone: {:?}", of("file"));
+    assert_eq!(acts("new"), ["mv COPY new-2 && skep import new-2"]);
+    assert!(acts("latest").is_empty() && lacks("latest").contains("where no symlink of a project points"), "the tree has pointed it elsewhere");
     assert!(of("latest").note.as_ref().is_some_and(|note| note.contains("at stays.txt since it was changes.txt")), "{:?}", of("latest").note);
 
     // Said first: the seven, then the one left, then the state.
-    assert!(answer.said[..7].iter().all(|line| line.starts_with("Set aside: ") && line.contains("the only copy there is") && line.contains("git clean -fdx") && line.contains("which this build of skep does not have yet")), "{:?}", answer.said);
-    assert!(answer.said[7].starts_with("stays.txt was edited here, and is left as it stands") && answer.said[7].contains("`skep export --discard stays.txt`, or `skep import --replace stays.txt`"), "{:?}", answer.said);
+    assert!(answer.said[..7].iter().all(|line| line.starts_with("Set aside: ") && line.contains("the only copy there is") && line.contains("git clean -fdx") && !line.contains("--replace") && !line.contains("skep mv")), "{:?}", answer.said);
+    assert!(answer.said[7].starts_with("stays.txt was edited here, and is left as it stands") && answer.said[7].contains("To take it back, move the file out of this folder: the next `skep export`") && answer.said[7].contains("skep edit-text stays.txt") && !answer.said[7].contains("--discard"), "{:?}", answer.said);
     assert!(answer.said[8].contains(", but for the one file named above."), "{:?}", answer.said);
 
     // Still so at the next one, which changes nothing and names it again; and
@@ -568,7 +568,7 @@ fn a_file_edited_in_the_folder_of_a_look_is_found_by_its_draft_and_names_no_impo
     assert_eq!((fs::read(folder.join("a.txt")).expect("it reads"), aside(&folder)), (b"more one\n".to_vec(), vec![b"mine\n".to_vec()]));
     let [kept] = &answer.kept_files[..] else { panic!("{:?}", answer.kept_files) };
     assert!(kept.acts.is_empty() && kept.copy.base.as_ref().is_some_and(|made| made.entry.document.as_ref() == Some(&draft) && made.entry.at.is_some() && made.board.0 == bench.origin().to_string()), "{kept:?}");
-    assert!(!answer.said.join("\n").contains("skep import --replace") && answer.said[1].contains("To take it back: `skep export --discard run.sh`"), "{:?}", answer.said);
+    assert!(!answer.said.join("\n").contains("skep import --replace") && answer.said[1].contains("To take it back, move the file out of this folder"), "{:?}", answer.said);
     assert!(entry("a.txt").at > Some(as_of) && exports().ending == Ending::Unchanged, "the entry gives the position it was read at");
 }
 
@@ -588,7 +588,7 @@ fn a_file_gone_here_is_written_again_and_paired_with_a_new_one_of_its_bytes() {
     assert_eq!((answer.written == answer.again, answer.ending), (true, Ending::Done));
     let pairs: Vec<(&str, &str)> = answer.renamed.iter().map(|pair| (pair.gone.as_str(), pair.new.as_str())).collect();
     assert_eq!(pairs, [("changes.txt", "renamed.txt")], "two empty files have nothing to do with each other");
-    assert!(answer.said[0].contains("renamed.txt holds what changes.txt held") && answer.said[0].contains("`skep mv changes.txt renamed.txt`"), "{:?}", answer.said);
+    assert!(answer.said[0].contains("renamed.txt holds what changes.txt held") && answer.said[0].contains("this build cannot give a file another name") && !answer.said[0].contains("skep mv"), "{:?}", answer.said);
     assert!(answer.said[1].contains("3 of them again, since they were gone here"), "{:?}", answer.said);
     assert!(folder.join("renamed.txt").exists() && fs::read(folder.join("changes.txt")).expect("it stands again") == b"one\n");
 }

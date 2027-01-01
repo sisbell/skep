@@ -2979,6 +2979,7 @@ pub(super) fn of_a_change(kept: &KeptIn, why: String) -> Refusal {
         Of::Staging { .. } => "staging",
         Of::Change { .. } => "change",
         Of::File { .. } => "file",
+        Of::Unnamed { .. } => "unnamed",
         Of::NotKnown { .. } => "not_known",
         Of::Edition { .. } => "edition",
     };

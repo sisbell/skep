@@ -336,7 +336,9 @@ fn moved(board: &Board, session: &Session<'_>, asked: &Asked, typed: u64, known:
     let current = verdict.body["site"]["current"].as_u64();
     let changed = current.map(|current| format!(", at position {current}")).unwrap_or_default();
     let mut detail = format!("{draft} has changed since position {typed}{changed}. Nothing was written, and the draft stands as it is. {}", how_to_look(board, session, draft, known));
-    if let Some(current) = current {
+    // Of a change's document that line would put every later edit out of the change
+    // (SOURCE-CLIENT-1862).
+    if let Some(current) = current.filter(|_| change_at(&Reader::new(board, Some(session.token())), &draft.to_string()).is_err()) {
         detail.push_str(&format!(". Once you have seen it, `skep restore {draft} --at {at} --as-of {current} {known}` takes back what was written since as well"));
     }
     verdict.detail = Some(detail);

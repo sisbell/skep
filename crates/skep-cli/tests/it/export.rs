@@ -144,7 +144,7 @@ fn a_working_folder_names_its_own_settings_wherever_in_it_the_line_is_typed() {
         assert!(run.err.lines().any(|line| line.starts_with(variable) && line.ends_with(&format!("The folder's holds: {holds}."))), "{variable}: {}", run.err);
     }
     let said: Vec<&str> = run.err.lines().skip(3).collect();
-    assert!(said[0].starts_with("src/b.txt was edited here, and is left as it stands") && said[0].contains("`skep export --discard src/b.txt`"), "{said:?}");
+    assert!(said[0].starts_with("src/b.txt was edited here, and is left as it stands") && said[0].contains("To take it back, move the file out of this folder: the next `skep export`") && !said[0].contains("--discard"), "{said:?}");
 
     let run = in_folder(&stand, &src, &["--json"], &[]);
     let document = document_of(&run);

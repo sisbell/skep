@@ -8,12 +8,15 @@
 use std::fs;
 
 use serde_json::{json, Value};
+use skep_client::address::parse_address;
 use skep_client::board::{frames, Answer};
 use skep_client::change::read;
+use skep_client::publication::Fault;
 use skep_client::tree::read::Reader;
+use skep_client::unsealed::{no_link_to, LinkEnds};
 
 use crate::change::{asked, begun, publishes, stranger_on};
-use crate::common::{s, skep, skep_agreed, Passing, Run};
+use crate::common::{s, skep, skep_agreed, skep_in, Passing, Run};
 use crate::import::{op_of, Stand};
 use crate::merge::{report, Rig, Staged};
 use crate::publish::at_a_terminal;
@@ -223,4 +226,72 @@ fn a_merge_is_told_of_a_passage_of_a_change_before_it_is_asked_for_a_gap() {
     let seen = asked(&rig.board, None, &frames::retrieve_v(member, 1, 8)).to_string();
     assert!(seen.contains("red") && !seen.contains(&made.words), "{seen}");
     assert!(made.dir.path().exists() && !made.project.is_empty());
+}
+
+/// A new file that a change brings in goes out by no line, from its own draft, from a page
+/// that quotes it or by a copy, whoever typed its words and where; and an import that was
+/// stopped leaves nothing that does (SOURCE-CLIENT-1844). A link by hand to either draft is
+/// written by nobody; and a share of the file's own draft shows none of its words.
+#[test]
+fn a_new_file_goes_out_by_no_line() {
+    let made = Made::new();
+    let rig = &made.rig;
+    let loose = made.dir.path().join("loose");
+    fs::create_dir_all(&loose).unwrap();
+    fs::write(loose.join("new.txt"), "a cerulean secret of the change\n").unwrap();
+    let run = skep_in(&loose, &["import", "new.txt", "--change", &made.change, "--board", &rig.origin, "--dir", s(&rig.store)], &[], None);
+    assert_eq!(run.code, 0, "{run:?}");
+    let document = || read(&Reader::new(&rig.board, Some(&rig.bare)), &made.change).unwrap().document().clone();
+    let imported = document().added[0].draft.clone();
+    let as_of = || rig.board.health().unwrap().log_position();
+    let acked = |frame: &Value| Rig::acked(rig.board.op(Some(&rig.bare), frame));
+    // One whose words were typed in the draft itself, as by another tool, and that the change
+    // names all the same.
+    let typed = asked(&rig.board, Some(&rig.bare), &frames::create_document("1.0.1", false, None))["addr"].as_str().unwrap().to_string();
+    acked(&frames::insert_text(&typed, 1, "a cerulean secret of the change\n", as_of(), None));
+    let mut next = document();
+    next.added.push(skep_client::change::document::Added { path: "typed.txt".to_string(), draft: typed.clone(), position: as_of(), imported: Vec::new() });
+    acked(&frames::edit(&made.change, &[frames::minted_atoms(1, document().values().len() as u64, &next.values())], as_of(), None));
+    assert_eq!(document(), next);
+    // And one that no change names, as a stopped import leaves it.
+    let left = asked(&rig.board, Some(&rig.bare), &frames::create_document("1.0.1", false, None))["addr"].as_str().unwrap().to_string();
+    acked(&json!({"op": "copy", "doc": left, "at": {"subspace": "1", "ordinal": "1"}, "specs": [{"source": imported, "span": {"start": "1.1", "width": "0.20"}}], "as_of": as_of()}));
+
+    let session = rig.session();
+    let kind = rig.draft().to_string();
+    let page = rig.document(&session);
+    let base = rig.shot(&session, &page, None, &[Staged::Fresh { text: "a\nb\nc\n" }]);
+    session.close().unwrap();
+    let merge = |draft: &str| made.run(&["merge", "--doc", &page.to_string(), "--draft", draft, "--kind", &kind, "--publish"]);
+    for (draft, names) in [(&imported, true), (&typed, true), (&left, false)] {
+        let refused = merge(draft);
+        assert!(refused.code == 3 && refused.out.is_empty(), "{draft}: {refused:?}");
+        if names {
+            assert!(refused.err.contains("Nothing was published by this") && refused.err.contains(&format!("{draft} belongs to a change. It is ")) && refused.err.contains(&made.change), "{draft}: {refused:?}");
+        }
+    }
+    for source in [&imported, &typed, &left] {
+        let side = rig.stage(&base).to_string();
+        acked(&json!({"op": "copy", "doc": side, "at": {"subspace": "1", "ordinal": "7"}, "specs": [{"source": source, "span": {"start": "1.1", "width": "0.20"}}], "as_of": as_of()}));
+        let refused = merge(&side);
+        assert!(refused.code == 3 && refused.out.is_empty() && refused.err.contains("Nothing was published by this") && refused.err.contains("belongs to a change"), "{source}: {refused:?}");
+    }
+    let copy = asked(&rig.board, Some(&rig.bare), &frames::stage(&typed, None))["addr"].as_str().unwrap().to_string();
+    let refused = merge(&copy);
+    assert!(refused.code == 3 && refused.err.contains("a copy of"), "{refused:?}");
+
+    // A share of the file's draft by itself shows its reader none of the words.
+    let reader = stranger_on(&rig.board);
+    let shared = made.run(&["share", "--doc", &imported, "--to", "1.0.2", "--yes"]);
+    assert_eq!(shared.code, 0, "{shared:?}");
+    let seen = rig.board.op(Some(&reader), &frames::retrieve_v(&imported, 1, 32)).unwrap();
+    assert!(!format!("{seen:?}").contains("cerulean"), "{seen:?}");
+    let refused = made.run(&["share", "--doc", &made.words, "--to", "1.0.2", "--yes"]);
+    assert!(refused.code == 3 && refused.err.contains("new.txt (the file "), "{refused:?}");
+
+    // No public link leads to any of them.
+    let ends = |draft: &str| LinkEnds { homes: vec![parse_address("1.0.1.0.1").unwrap()], documents: vec![parse_address(draft).unwrap()], places: Vec::new() };
+    for draft in [&imported, &typed, &left] {
+        assert!(matches!(no_link_to(&rig.board, &rig.bare, "1.0.1", &ends(draft)), Err(Fault::OfAChange(_))), "{draft}");
+    }
 }

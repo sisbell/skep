@@ -190,3 +190,26 @@ fn a_title_is_one_line() {
     assert_eq!(title(&"é".repeat(MAX_TITLE_BYTES / 2)).map(str::len), Ok(MAX_TITLE_BYTES));
     assert_eq!(title(&"é".repeat(MAX_TITLE_BYTES / 2 + 1)), Err(TitleFault::TooLong));
 }
+
+/// What is written of a list that is another by now is what differs, each stretch where it
+/// stands in the old one, and put in there it makes the new one.
+#[test]
+fn a_list_is_written_again_only_where_it_differs() {
+    let list = |values: &str| values.split_whitespace().map(str::to_string).collect::<Vec<String>>();
+    for (stood, next, out) in [
+        ("h a b c", "h a b c", vec![]),
+        ("h a b c", "h a c", vec![(3, 1, "")]),
+        ("h a b c", "h a b x y c z", vec![(4, 0, "x y"), (5, 0, "z")]),
+        ("h p q r f g", "i p q n f", vec![(1, 1, "i"), (4, 1, "n"), (6, 1, "")]),
+        ("h a", "i", vec![(1, 2, "i")]),
+    ] {
+        let (stood, next) = (list(stood), list(next));
+        let made = super::stretches(&stood, &next);
+        assert_eq!(made, out.into_iter().map(|(at, width, values)| (at, width, list(values))).collect::<Vec<_>>(), "{stood:?} {next:?}");
+        let mut now = stood.clone();
+        for (at, width, values) in made.into_iter().rev() {
+            now.splice(at as usize - 1..(at + width) as usize - 1, values);
+        }
+        assert_eq!(now, next);
+    }
+}

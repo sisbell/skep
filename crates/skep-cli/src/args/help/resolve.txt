@@ -1,4 +1,4 @@
-Find the board of an address.
+Find an address's board.
 
   To find it, by the line that `skep hint` printed for the registry:
       skep resolve --address <address> --root-hint "<line>"

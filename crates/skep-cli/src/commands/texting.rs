@@ -80,11 +80,16 @@ pub(super) fn of_a_change(board: &Board, token: &Token, account: &str, draft: &s
     let address = parse_address(draft)?;
     match file_of_a_change(board, token, account, &address) {
         Ok(None) => None,
-        Ok(Some((FileDraft { change, file, path, now_in: Some(own), .. }, project))) => {
+        Ok(Some((FileDraft { change, file, path, now_in: Some(own), taken_out: false, .. }, project))) => {
             let name = path.as_ref().map_or_else(|| file.clone(), |path| named(path.as_bytes()));
             let edits = format!("skep edit-text {} --change {change} --tree {project} --old <words> --new <words>{words}", path.as_ref().map_or_else(|| "<path>".to_string(), |path| named(as_typed(path.clone()).as_bytes())));
             let said = format!("{draft} is a private draft that the change {change} had before it was moved, or before a move was taken back. It is NO part of the change now, so nothing of what was written here is in it: the change has {name} in {own}. `{edits}` edits the file in the change.");
             Some(OfAChange { said, facts: json!({"change": change, "path": path, "document": file, "is_part_of_it": false, "now_in": own}) })
+        }
+        Ok(Some((FileDraft { change, file, path, taken_out: true, .. }, project))) => {
+            let name = path.as_ref().map_or_else(|| file.clone(), |path| named(path.as_bytes()));
+            let said = format!("{draft} is a private draft in which the change {change} had edited {name} before it took that file out of the project. It is NO part of the change now, so nothing of what was written here is in it: `skep diff --change {change} --tree {project}{words}` shows what is.");
+            Some(OfAChange { said, facts: json!({"change": change, "path": path, "document": file, "is_part_of_it": false, "taken_out": true}) })
         }
         Ok(Some((FileDraft { change, file, path, has_left_out, .. }, project))) => {
             let mends = format!("skep change mend --change {change} --tree {project}{words}");

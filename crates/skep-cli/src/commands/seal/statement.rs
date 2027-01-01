@@ -264,8 +264,13 @@ pub(super) fn of_the_folder(reading: &Reading, within: &In, folder: &Folder) -> 
             } else if let Some(held) = config.and_then(|config| config.in_change()).filter(|held| *held != within.change()) {
                 said.push(format!("This folder shows another change, {held}. So what was tested here is not what goes out."));
             }
-            if !by_hand.is_empty() {
-                let each: Vec<String> = by_hand.iter().map(|(path, how)| format!("{}{}", typed(path), match how { How::Edited => "", How::TakenAway => " (taken away)", How::Mode => " (whether it may be run)" })).collect();
+            let (gone, edited): (Vec<_>, Vec<_>) = by_hand.iter().partition(|(_, how)| *how == How::TakenAway);
+            if !gone.is_empty() {
+                let each: Vec<String> = gone.iter().map(|(path, _)| typed(path)).collect();
+                said.push(format!("Deleted by hand in this folder, and not taken out in the change, so the project would keep it: {}. `{}` takes a file out in the change; this build then hands the change in only once that is taken back.", each.join(", "), within.line(reading, "rm", "<path>", "")));
+            }
+            if !edited.is_empty() {
+                let each: Vec<String> = edited.iter().map(|(path, how)| format!("{}{}", typed(path), if *how == How::Mode { " (whether it may be run)" } else { "" })).collect();
                 said.push(format!("Edited by hand in this folder, and not so in the change, so it would not go out: {}. Words are put into the change by `skep edit-text`.", each.join(", ")));
             }
             if !behind.is_empty() {

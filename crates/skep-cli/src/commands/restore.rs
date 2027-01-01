@@ -50,7 +50,10 @@
 //! count yet stands in a file's draft alone. So where the restore would put the change over
 //! another state, each of its drafts is held to its position first: where the change was
 //! edited since, in either way, nothing is written, exit 3. It is looked for once more
-//! behind the write. What the change is by then is said.
+//! behind the write. What the change is by then is said, at each restore of such a document.
+//! Where something was written in the change since, whatever the line says, no line is given
+//! that takes that back as well: it would put every later edit out of the change
+//! (SOURCE-CLIENT-1862).
 //!
 //! **No restore writes in a look** (TREE-RECORD-1749): not in its tree, not in
 //! the draft that holds every word of it, not in a file's draft, and not in one
@@ -224,6 +227,15 @@ fn run(board: &Board, session: &Session<'_>, asked: &Asked, known: &str) -> Resu
         let (said, facts) = of_the_change(&reader, &takes, known);
         said.iter().for_each(talk);
         report["change"] = facts;
+    } else if let Ok(kept) = change_at(&reader, &draft.to_string()) {
+        let tree = kept.tree().unwrap_or_default();
+        let is_whole = doubts(&reader, &kept).ok().map(|doubts| doubts.is_empty() && !kept.has_left_out());
+        let line = |act: &str| format!("skep {act} --change {draft} --tree {tree} {known}");
+        talk(format!("{draft} is the document of a change of the project {tree}: the change has each file now as it had it at position {at}, and no folder was touched. {}", match is_whole {
+            Some(false) => format!("It is NOT whole. `{}` shows why, and what gets on.", line("change mend")),
+            _ => format!("`{}` shows all that it does.", line("diff")),
+        }));
+        report["change"] = json!({"address": kept.address(), "tree": tree, "state": kept.document().state, "whole": is_whole});
     }
     data_verbatim(report.to_string().as_bytes())?;
     Ok(())
@@ -310,6 +322,9 @@ fn written_since(board: &Board, session: &Session<'_>, draft: &Address, at: u64)
 /// which was written in since: how to look, and the line filled in.
 fn unseen(board: &Board, session: &Session<'_>, asked: &Asked, changed: u64, known: &str) -> Stop {
     let Asked { draft, at, .. } = asked;
+    if let Some(shows) = of_its_change(board, session, draft, known) {
+        return Stop::Ended { said: format!("nothing was written: {draft} was written in since position {at}, last at position {changed}, and this line does not say up to where you have seen it. {shows}"), code: 3 };
+    }
     Stop::Ended {
         said: format!(
             "nothing was written: {draft} was written in since position {at}, last at position {changed}, by you or by somebody else, and this line does not say up to where you have seen it. A restore takes all of that back. {}. Once you have seen it, this does it, and writes nothing where the draft has changed again by then:\n  skep restore {draft} --at {at} --as-of {changed} {known}",
@@ -335,14 +350,24 @@ fn moved(board: &Board, session: &Session<'_>, asked: &Asked, typed: u64, known:
     let Asked { draft, at, .. } = asked;
     let current = verdict.body["site"]["current"].as_u64();
     let changed = current.map(|current| format!(", at position {current}")).unwrap_or_default();
-    let mut detail = format!("{draft} has changed since position {typed}{changed}. Nothing was written, and the draft stands as it is. {}", how_to_look(board, session, draft, known));
-    // Of a change's document that line would put every later edit out of the change
-    // (SOURCE-CLIENT-1862).
-    if let Some(current) = current.filter(|_| change_at(&Reader::new(board, Some(session.token())), &draft.to_string()).is_err()) {
+    let of_a_change = of_its_change(board, session, draft, known);
+    let shows = of_a_change.clone().unwrap_or_else(|| how_to_look(board, session, draft, known));
+    let mut detail = format!("{draft} has changed since position {typed}{changed}. Nothing was written, and the draft stands as it is. {shows}");
+    if let Some(current) = current.filter(|_| of_a_change.is_none()) {
         detail.push_str(&format!(". Once you have seen it, `skep restore {draft} --at {at} --as-of {current} {known}` takes back what was written since as well"));
     }
     verdict.detail = Some(detail);
     Stop::Halt(Halt::Refused(verdict))
+}
+
+/// Says of the document of a change, which was written in since, why no line is given that
+/// puts it back all the same (SOURCE-CLIENT-1862), and what gets on; `None` of any other
+/// draft.
+fn of_its_change(board: &Board, session: &Session<'_>, draft: &Address, known: &str) -> Option<String> {
+    let kept = change_at(&Reader::new(board, Some(session.token())), &draft.to_string()).ok()?;
+    let tree = kept.tree().unwrap_or_default();
+    let out = if kept.document().removed.is_empty() { "" } else { ". A file that it takes out comes back by `skep import <path>`, typed in the project's folder, where that has the file as the project does" };
+    Some(format!("It is the document of a change, and something else was done in the change since: to put it back would take every later edit out of the change too, so no line is given for that. `skep diff --change {draft} --tree {tree} {known}` shows all that the change does{out}"))
 }
 
 /// Says what shows `draft` as it stands: `skep diff`, which needs to be told what

@@ -23,8 +23,8 @@ What to know:
   record names, where --change is left out. Where somebody has judged the last
   seal of the change each says so, with the line that shows their reason.
   `skep import <file>` brings a new text file of the project's folder into a
-  change. This build hands in no such change, moves none to a later state, and
-  takes no file out of a project.
+  change, and `skep rm <path>` takes a file out of the project in one. This
+  build hands in no such change, and moves none to a later state.
   None of the four makes anything public.
 
 @busy

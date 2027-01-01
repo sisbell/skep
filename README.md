@@ -75,6 +75,7 @@ lists the trees an account holds; `skep list-tree <tree>` gives a project's
 paths, and `skep read-lines <path> --tree <tree>` the lines of one file, with
 their numbers; `skep change new --hidden -m <title>` begins a private change of a
 project, `skep edit-text <path> --change <change>` edits a file in it by exact words,
+`skep import <file>` brings a new file into it and `skep rm <path>` takes one out,
 and `skep diff --change <change>` shows what it did so far; both take a private draft
 by its address too; `skep change mend` settles what a stop left half done in one; `skep seal -m <summary>` hands the change in, public for good: it
 shows first all that this makes public, and waits for a yes to exactly that; `skep change

@@ -19,6 +19,12 @@
 //! out, and a secret in it (`named`, `bring`). No refusal names an act that this build does
 //! not have.
 //!
+//! **A removal taken back** (SOURCE-CLIENT-1513, SOURCE-CLIENT-1861). Where the change takes
+//! the project's file out at a path, and the folder has that file just as the state beneath
+//! the change does, whatever kind of file it is, the line brings nothing in: the change takes
+//! it out no more, and its document is at its path again. What the change had edited in it
+//! does not come back by that, and the draft that holds it is named.
+//!
 //! **What it writes** is private: words in the account's draft of new words, a draft for each
 //! file, and one write of the change's document that names them all. Then the folder's record
 //! says of each that it was the person's own, by which no export takes it out as skep's
@@ -36,7 +42,8 @@ use serde_json::{json, Value};
 use skep_client::allow::Lines;
 use skep_client::change::bring::{put, weigh, Beside, Bringing, Comes, Held, NotPut, Put, Stops, Why};
 use skep_client::change::foreseen::edition_of;
-use skep_client::change::{self, NoPlan, NoTitle, Open, Unwritten};
+use skep_client::change::document::Removed;
+use skep_client::change::{self, Unwritten};
 use skep_client::leak_gate::{lines_read, Stopped as Secret};
 use skep_client::sheet::shell_path;
 use skep_client::tree::import::named::{self as files, enter, entries, find as find_files, left_out, looked_through, Apart, Found as Files, Named, NotTaken, Now, MOST_BYTES};
@@ -45,9 +52,8 @@ use skep_client::tree::read::Reader;
 use skep_client::tree::record::{File as Recorded, Hash, FOLDER};
 use skep_client::tree::source::class::{LeftOut, Why as Out};
 
-use super::change::no_plan;
-use super::in_change::{asked, exports, find, of_the_folder, unknown, In};
-use super::reading::{document_text, ended, inert, joined, named, prints, At, On, Reading, Unread};
+use super::in_change::{asked, exports, find, none_open, of_the_folder, unknown, In};
+use super::reading::{document_text, ended, joined, named, prints, On, Reading, Unread};
 use super::texting::Under;
 use super::{clipped, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
@@ -197,44 +203,11 @@ impl Line<'_, '_> {
     /// Returns the refusal of files that no change is named for (SOURCE-CLIENT-1506): with
     /// each that the account has open on the project, ahead of the line that begins one.
     fn no_change(&self) -> Unread {
-        let words = self.words();
         let Some(tree) = self.reading.tree_named() else {
             return Unread::refused(format!("no change is named, and the files stand in no folder of a project, so nothing says where they are to go. {NOTHING} `--change <change>` names one, by the address that `skep change new` gave; the files then go to the paths that are typed."));
         };
-        let looked = self.under.with(|session| {
-            let mut reader = Reader::new(self.reading.board(), Some(session.token()));
-            let found = self.reading.found(&mut reader, tree, &At::Current)?;
-            if !found.acted.tree.published {
-                return Err(no_plan(self.reading, &reader, &found, NoPlan::Look));
-            }
-            let made = reader.made(&found.acted.snapshot).map_err(|refusal| self.reading.refused(&reader, refusal))?;
-            if let Some(branch) = made.statement.and_then(|statement| statement.reference) {
-                return Err(no_plan(self.reading, &reader, &found, NoPlan::Follows { branch }));
-            }
-            change::open(&reader, session.account(), tree).map_err(|refusal| self.reading.refused(&reader, refusal))
-        });
-        let open = match looked {
-            Ok(open) => open,
-            Err(unread) => return unread.also([&NOTHING.to_string()]),
-        };
-        let begins = format!("skep change new --hidden -m <title>{words}");
-        let mut said = vec![format!("no change is open in this folder, and a new file comes into one alone: the project {tree} itself stays as it is. {NOTHING}")];
         let names: Vec<String> = self.files.files.iter().map(|(typed, _)| shell_path(typed)).collect();
-        for Open { address, title } in &open {
-            let called = match title {
-                Ok(title) => inert(title).0,
-                Err(NoTitle::Unknown(fault)) => format!("not read by this build: {fault}"),
-                Err(NoTitle::NotThere { .. }) => "its title does not read".to_string(),
-            };
-            said.push(format!("  {address}  {called}"));
-        }
-        said.push(if open.is_empty() {
-            format!("You have none open on it. `{begins}` begins one, and gives its address. Then `skep import {} --change <change>{words}` brings this in.", names.join(" "))
-        } else {
-            format!("Those are the changes that you have open on it. To go on with one: `skep import {} --change <change>{words}`; or `skep export --change <change>{words}`, in this folder, which brings the folder into the change, and then this line as it is. For another piece of work `{begins}` begins one more.", names.join(" "))
-        });
-        let listed: Vec<Value> = open.iter().map(|open| json!({"change": open.address, "title": open.title.as_ref().ok().map(|title| String::from_utf8_lossy(title))})).collect();
-        Unread::refused(said.join("\n  ")).knowing(json!({"is": "no_change", "tree": tree, "open": listed}))
+        none_open(self.reading, self.under, tree, &format!("no change is open in this folder, and a new file comes into one alone: the project {tree} itself stays as it is. {NOTHING}"), &format!("skep import {}", names.join(" ")), "brings this in", NOTHING)
     }
 
     // ── the act ───────────────────────────────────────────────────────
@@ -249,18 +222,20 @@ impl Line<'_, '_> {
             let weighed = self.weighed(&within, &recorded).map_err(|unread| unread.knowing(facts()))?;
             let new: Vec<&Named> = weighed.iter().filter(|(_, comes)| matches!(comes, Comes::New(_))).map(|(file, _)| *file).collect();
             let passed = self.checked(&new).map_err(|unread| unread.knowing(facts()))?;
-            let sealed_in = if new.is_empty() { None } else { self.sealed_in(&within).map_err(|unread| unread.knowing(facts()))? };
+            let returns: Vec<&Removed> = weighed.iter().filter_map(|(_, comes)| if let Comes::Back(removed) = comes { Some(removed) } else { None }).collect();
+            let writes = !(new.is_empty() && returns.is_empty());
+            let sealed_in = if !writes { None } else { self.sealed_in(&within).map_err(|unread| unread.knowing(facts()))? };
             let plan = self.plan(&within, &weighed, &recorded, passed, sealed_in.as_deref());
             if self.c.is_a_dry_run() {
                 return self.tells_the_plan(&within, &weighed, &plan);
             }
-            if new.is_empty() {
+            if !writes {
                 return self.tells(&within, &weighed, &plan, None);
             }
             plan.before.iter().for_each(talk);
             let put = self.under.with(|session| {
                 let reader = Reader::new(self.reading.board(), Some(session.token()));
-                put(self.reading.board(), session.token(), &reader, session.account(), change, &within.found, &new)
+                put(self.reading.board(), session.token(), &reader, session.account(), change, &within.found, &new, &returns)
             });
             match put {
                 Ok(put) => return self.tells(&within, &weighed, &plan, Some(&put)),
@@ -327,7 +302,7 @@ impl Line<'_, '_> {
         }
         let all: u64 = weighed.iter().filter(|(_, comes)| matches!(comes, Comes::New(_))).map(|(file, _)| file.bytes.len() as u64).sum();
         if all > MOST_BYTES {
-            let of = |file: &Named| format!("it has {} of the {all} bytes that this line would bring in. A change is handed in whole, and no hand-in takes more than {MOST_BYTES} bytes of new words", file.bytes.len());
+            let of = |file: &Named| if file.bytes.len() as u64 > MOST_BYTES { too_long(file.bytes.len() as u64) } else { format!("it has {} of the {all} bytes that this line would bring in. A change is handed in whole, and no hand-in takes more than {MOST_BYTES} bytes of new words", file.bytes.len()) };
             stops.extend(weighed.iter().filter(|(_, comes)| matches!(comes, Comes::New(_))).map(|(file, _)| Stopping { path: self.typed(&file.path), why: of(file), is: "too_large" }));
         }
         if stops.is_empty() { Ok(weighed) } else { Err(refuses(&stops, self.files.files.len())) }
@@ -342,21 +317,27 @@ impl Line<'_, '_> {
             Stops::Differs { is_new, is_text } => ("differs", format!(
                 "{}. {}",
                 if *is_new { format!("the change {change} brings it in already, with other words than it has here") } else { "the project has it already, as the change has the project, and with other words than it has here".to_string() },
-                if *is_text { format!("This build brings in no newer text of a file that stands: `{edits}` makes the edit in the change") } else { "One of the two is no text, and this build puts no such file into a change".to_string() }
+                if *is_text && *is_new {
+                    format!("This build brings in no newer text of a file that stands: `{edits}` makes the edit in the change. Or `{}`, and then this line: that brings it in as it is here, without what was edited in skep", within.line(self.reading, "rm", &name, ""))
+                } else if *is_text { format!("This build brings in no newer text of a file that stands: `{edits}` makes the edit in the change") } else { "One of the two is no text, and this build puts no such file into a change".to_string() }
             )),
             Stops::Mode => ("mode", "the project has the same words there, but one of the two may be run and the other may not. This build changes no file's mode".to_string()),
             Stops::MayRun => ("may_run", format!("it may be run, and this build cannot bring that in with it, so it would stand in the project as one that may not. Where it need not be: `chmod a-x {name}`, and this line again")),
             Stops::NoText => ("no_text", "it is no text, as a picture is none, and this build brings text alone into a change".to_string()),
             Stops::Symlink => ("symlink_there", "the project has a symlink at that path, and this build takes none out. Give the file another name".to_string()),
-            Stops::Folder => ("folder_there", "the project has a folder at that path, with files in it, and this build takes none out. Give the file another name".to_string()),
-            Stops::Inside(above) => ("inside_a_file", format!("the project has a file at {}, where a folder would have to be, and this build takes none out. Give the folder another name", self.typed(above))),
-            Stops::TakenOut(document) => ("taken_out", format!("the change {change} takes out the file that the project has there, {document}. This build neither puts that back nor brings another in at its path")),
+            Stops::Folder => ("folder_there", "the project has a folder at that path, with files in it. Give the file another name; or, where it is to stand in the folder's place, take each of those out first, by `skep rm`".to_string()),
+            Stops::Inside(above) => ("inside_a_file", format!("there is a file at {0}, where a folder would have to be. Give the folder another name; or, where that file is to go, first `{1}`", self.typed(above), within.line(self.reading, "rm", &self.typed(above), ""))),
+            Stops::TakenOut { document, version, back } => {
+                let back = back.map(|(at, as_of)| format!(" `skep restore {change} --at {at} --as-of {as_of}{}` puts the project's back, with what the change had edited in it: that holds until something else is written in the change.", self.words())).unwrap_or_default();
+                let shows = version.as_ref().map(|version| format!(": `skep read-lines {version}{}` shows that", self.words())).unwrap_or_default();
+                ("taken_out", format!("the change {change} takes out the file that the project has there, {document}, and the one here is not that file as the project has it. This build brings no other in at its path.{back} Once the file here is as the project has it, this line puts that one back, without any edit{shows}"))
+            }
             Stops::TakenOutSince(document) => ("taken_out_since", format!("the project has taken out the file that stood there when this one was written, {document}. This build cannot put that back at its path, and as a new file it would be a second document, for good, with every link left on the first")),
             Stops::NotYet(document) => ("not_there_yet", format!("it is a file of the project already, {document}, in a later state than the one that the change {change} is over. {}", within.later.as_ref().map_or_else(|| format!("`{}` moves the change there", within.line(self.reading, "change update", "", "")), |later| within.moves(self.reading, later).trim_end_matches('.').to_string()))),
             Stops::OfAnother(other) => ("of_another_change", format!("by the record of this folder it is the file that another change brings in, {other}. To go on with it there, type this line with `--change {other}`")),
             Stops::Renamed(gone) => {
                 let (them, those) = if gone.len() == 1 { ("which the project has and this folder lacks: so it is most likely that file, renamed", "that file") } else { ("which the project has and this folder lacks: so it is most likely one of them, renamed", "those files") };
-                ("renamed", format!("it holds the very bytes of {}, {them}. This build cannot give a file of a project another name, and nothing is lost by waiting: as a new file it would be a second document, for good. Where it is no renamed one: `skep export{}`, in the folder, writes {those} here again, and then this line brings it in beside {}", all(gone), self.words(), if gone.len() == 1 { "it" } else { "them" }))
+                ("renamed", format!("it holds the very bytes of {}, {them}. This build cannot give a file of a project another name, and nothing is lost by waiting: as a new file it would be a second document, for good, and every link would stay on the first. Where it is no renamed one: `skep export{}`, in the folder, writes {those} here again, and then this line brings it in beside {}. Or, where {} to leave the project: `{}`, and then this line", all(gone), self.words(), if gone.len() == 1 { "it" } else { "them" }, if gone.len() == 1 { "that file is" } else { "those files are" }, within.line(self.reading, "rm", &gone.iter().map(|path| self.typed(path)).collect::<Vec<_>>().join(" "), "")))
             }
         };
         Stopping { path: name, why, is }
@@ -420,6 +401,10 @@ impl Line<'_, '_> {
                 Comes::Held(Held::Same(Some(_))) => beside.push(format!("{name} is in the change already with the same words, so nothing of it is sent.")),
                 Comes::Held(Held::Same(None)) => beside.push(format!("{name} is no new file: the project has it, as the change has the project, with the same words. Nothing of it is sent.")),
                 Comes::Held(Held::Older) => beside.push(format!("{name} is as skep put it here or took it in, and the change has other words there by now: nothing of it is sent. `{}`, in the folder, writes the newer ones here.", exports(self.reading, within.change()))),
+                Comes::Back(Removed { file, draft, .. }) => {
+                    let edits = draft.as_ref().map(|draft| format!(" What the change had edited in it does not come back by this line: it stands in the private draft {draft}, which `skep read-lines {draft}{}` shows.", self.words())).unwrap_or_default();
+                    beside.push(format!("{name} is no new file: it is the project's own, {file}, which the change takes out. That is taken back: the same document is at its path again, with each link on it, and nothing of it is sent.{edits}"));
+                }
                 Comes::Not(_) => {}
             }
         }
@@ -427,12 +412,12 @@ impl Line<'_, '_> {
         let mut before = Vec::new();
         if is_new {
             let gone: Vec<String> = self.files.folder.iter().flat_map(|(root, _)| recorded.iter().filter(|entry| within.has().state.names().at(&entry.path).is_some() && files::now(root, entry) == Now::Gone)).map(|entry| entry.path.clone()).collect();
-            beside.extend((!gone.is_empty()).then(|| format!("Of the project's files this folder lacks {}. {} stays in the project, since this build takes no file out. Where a new one is one of them renamed and edited, it comes in as another document all the same.", all(&gone), if gone.len() == 1 { "It" } else { "Each" })));
-            if let Some(edition) = sealed_in {
-                beside.push(format!("The change was handed in before, in {edition}. That seal does not hold what comes in now. It can be judged as it is, and it is no seal of the change as it will be."));
-            }
+            beside.extend((!gone.is_empty()).then(|| format!("Of the project's files this folder lacks {}. {} stays in the project, until `{}` takes it out. Where a new one is one of them renamed and edited, it comes in as another document all the same: this build cannot give a file another name, and `skep rm` takes the new one out of the change again.", all(&gone), if gone.len() == 1 { "It" } else { "Each" }, within.line(self.reading, "rm", "<path>", ""))));
             let trusts = self.reading.board().health().ok().map(|health| health.local_trust());
             before.push(format!("What is brought in is private, and stays on the board for good: no act takes a word off it. Who can read it there: {}. Everybody else can count your private documents, and learns nothing of what they say. `--dry-run` shows what would come in, and sends nothing.", who_reads(trusts)));
+        }
+        if let Some(edition) = sealed_in {
+            beside.push(format!("The change was handed in before, in {edition}. That seal does not hold what {} now. It can be judged as it is, and it is no seal of the change as it will be.", if is_new { "comes in" } else { "is done" }));
         }
         Plan { before: beside.iter().cloned().chain(before).collect(), beside }
     }
@@ -449,6 +434,7 @@ impl Line<'_, '_> {
                 Comes::New(_) => ("held", held),
                 Comes::Held(Held::Same(own)) => ("held", own.as_ref().map(|(draft, at)| (draft.as_str(), *at))),
                 Comes::Held(Held::Older) => ("older", None),
+                Comes::Back(_) => ("back", None),
                 Comes::Not(_) => continue,
             };
             let size = file.bytes.len();
@@ -461,7 +447,8 @@ impl Line<'_, '_> {
     fn tells_the_plan(&self, within: &In, weighed: &Weighed<'_>, plan: &Plan) -> Result<(), Unread> {
         let (rows, facts) = self.rows(weighed, None);
         let count = weighed.iter().filter(|(_, comes)| matches!(comes, Comes::New(_))).count();
-        let first = format!("planned: {} would come into the change {} of the project {}, over its state {}", new_files(count), within.change(), within.tree(), within.state());
+        let back = weighed.iter().filter(|(_, comes)| matches!(comes, Comes::Back(_))).count();
+        let first = format!("planned: {} would come into the change {} of the project {}, over its state {}", came(count, back), within.change(), within.tree(), within.state());
         let mut said = within.not_whole(self.reading);
         said.push("This is a plan: nothing was brought in, and nothing was sent or written. The same line without `--dry-run` does it.".to_string());
         if self.c.switch("--json") {
@@ -508,10 +495,11 @@ impl Line<'_, '_> {
         let now = self.within(change).ok();
         let after = now.as_ref().unwrap_or(within);
         let (rows, facts) = self.rows(weighed, put);
-        let count = put.map_or(0, |put| put.files.len());
-        let word = if count > 0 { "done" } else { "unchanged" };
-        let first = if count > 0 { format!("{} came into the change {change}", new_files(count)) } else { format!("nothing to bring into the change {change}") };
-        let mut said: Vec<String> = if count > 0 { Vec::new() } else { plan.beside.clone() };
+        let (count, back) = put.map_or((0, 0), |put| (put.files.len(), put.returned.len()));
+        let has_written = count + back > 0;
+        let word = if has_written { "done" } else { "unchanged" };
+        let first = if has_written { format!("{} came into the change {change}", came(count, back)) } else { format!("nothing to bring into the change {change}") };
+        let mut said: Vec<String> = if has_written { Vec::new() } else { plan.beside.clone() };
         said.extend(put.map(|put| put.held.iter().map(|(path, ..)| format!("Another run of yours had brought {} in meanwhile, with the same words: the change has it once.", self.typed(path))).collect::<Vec<_>>()).unwrap_or_default());
         said.extend(put.filter(|put| !put.spare.is_empty()).map(|put| format!("This run had made its own draft of that by then, which no change names: {}. It is private, and stays.", put.spare.join(", "))));
         said.extend(not_entered);
@@ -526,14 +514,21 @@ impl Line<'_, '_> {
         let account = self.under.with(|session| session.account().to_string());
         said.push(format!("This was done as the account {account}, {}.", self.reading.named_by.told()));
         said.push(format!("All that the change did so far: `{}`", after.line(self.reading, "diff", "", "")));
+        if let Some(all) = put.filter(|put| !put.returned.is_empty()).map(|put| put.returned.iter().map(|own| self.typed(&own.path)).collect::<Vec<_>>().join(" ")) {
+            said.push(format!("To take {} out of the project again: `{}`.", if back == 1 { "that file" } else { "those files" }, after.line(self.reading, "rm", &all, "")));
+        }
+        let takes_out = put.filter(|put| !put.files.is_empty()).map(|put| after.line(self.reading, "rm", &put.files.iter().map(|added| self.typed(&added.path)).collect::<Vec<_>>().join(" "), ""));
         let back = put.and_then(|put| put.back).map(|(at, as_of)| format!("skep restore {change} --at {at} --as-of {as_of}{}", self.words()));
-        said.extend(back.as_ref().map(|back| format!("To take it out of the change again: `{back}`. That holds until something else is written in the change, and touches no file here. The drafts stay, private.")));
+        said.extend(back.as_ref().map(|back| match &takes_out {
+            Some(rm) => format!("To take it out of the change again: `{back}`. That holds until something else is written in the change, and touches no file here. The drafts stay, private. Later `{rm}` does it."),
+            None => format!("To take back what this line did: `{back}`. That holds until something else is written in the change, and touches no file here."),
+        }));
         let is_in = self.reading.inside.as_ref().and_then(|inside| inside.config.in_change()) == Some(change);
-        let next = (count > 0 && !is_in && self.files.folder.is_some()).then(|| exports(self.reading, change));
+        let next = (has_written && !is_in && self.files.folder.is_some()).then(|| exports(self.reading, change));
         said.extend(next.as_ref().map(|next| format!("What comes next: this folder is not in the change. `{next}`, in the folder, writes all of the change here, to build and to test it.")));
         said.extend(now.is_none().then(|| format!("Whether the change is whole was not read: `{}` says it.", within.line(self.reading, "change mend", "", ""))));
         let text = if self.c.switch("--json") {
-            let before: &[String] = if count > 0 { &plan.before } else { &[] };
+            let before: &[String] = if has_written { &plan.before } else { &[] };
             let earlier = self.under.said.borrow();
             let all: Vec<&String> = self.reading.said.iter().chain(before).chain(earlier.iter()).chain(&said).collect();
             document_text(&joined(after.facts(self.reading, None), json!({
@@ -607,11 +602,16 @@ fn not_taken(here: &Path, typed: &Path, not: &NotTaken) -> Stopping {
         NotTaken::NoTrees => ("no_path", format!("no project holds a file under such a name. What stands in `.git`, in `{FOLDER}` or in `.skep` is no file of one: give the file another name, or another place")),
         NotTaken::NoPlace => ("no_place", "it stands in no folder of a project, so it would go to the path that is typed, and one that is typed from the root, or with `..`, names no place in a project: type the line in the folder above the path that is meant".to_string()),
         NotTaken::Keys(store) => ("key_store", format!("it stands in {}, a key store of yours, and nothing that stands in one comes in", place(store))),
-        NotTaken::TooLarge(size) => ("too_large", format!("it has {size} bytes, and a change is handed in whole: no hand-in takes more than {MOST_BYTES} bytes of new words")),
+        NotTaken::TooLarge(size) => ("too_large", too_long(*size)),
         NotTaken::Changed => ("changed", "it changed while it was read: type the line again once nothing writes in it".to_string()),
         NotTaken::Unread(why) => ("not_read", format!("it was not read: {why}")),
     };
     Stopping { path: place(typed), why, is }
+}
+
+/// Says why no change takes a file of `size` bytes in.
+fn too_long(size: u64) -> String {
+    format!("it has {size} bytes, and a change is handed in whole: no hand-in takes more than {MOST_BYTES} bytes of new words")
 }
 
 /// What is said of files that come in.
@@ -622,8 +622,16 @@ struct Plan {
     before: Vec<String>,
 }
 
-fn new_files(count: usize) -> String {
-    if count == 1 { "1 new file".to_string() } else { format!("{count} new files") }
+/// Returns what came in, as a sentence names it: so many new files, and so many of the
+/// project's that the change took out before.
+fn came(new: usize, back: usize) -> String {
+    let files = if new == 1 { "1 new file".to_string() } else { format!("{new} new files") };
+    let returned = if back == 1 { "1 file that it took out before".to_string() } else { format!("{back} files that it took out before") };
+    match (new, back) {
+        (_, 0) => files,
+        (0, _) => returned,
+        _ => format!("{files} and {returned}"),
+    }
 }
 
 /// Says what a line that brought nothing in has left.

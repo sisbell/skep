@@ -68,6 +68,7 @@ const GROUPS: [(&str, &[Page]); 7] = [
         &[
             page(Command::ReadLines, "", include_str!("help/read-lines.txt")),
             page(Command::EditText, "", include_str!("help/edit-text.txt")),
+            page(Command::Rm, "", include_str!("help/rm.txt")),
             page(Command::Merge, PUBLIC, include_str!("help/merge.txt")),
             page(Command::Share, PUBLIC, include_str!("help/share.txt")),
             page(Command::Allow, PUBLIC, include_str!("help/allow.txt")),
@@ -134,7 +135,7 @@ fn reads_the_principal(command: Command) -> bool {
 
 fn reads_json(command: Command) -> bool {
     use Command::*;
-    matches!(command, Verify | Health | Fingerprint | Resolve | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | ChangeNew | ChangeShow | ChangeMend | ChangeUpdate | Seal | Judge | Export | ToGit)
+    matches!(command, Verify | Health | Fingerprint | Resolve | Import | Trees | ListTree | ReadLines | EditText | Rm | Diff | Change | ChangeNew | ChangeShow | ChangeMend | ChangeUpdate | Seal | Judge | Export | ToGit)
 }
 
 /// What a page's line that opens with `@` stands for: words that several share.
@@ -282,7 +283,7 @@ const GITS: [(&[&str], &str); 23] = [
     (&["revert"], "this build takes no landed change back, since it lands none. `skep restore <draft> --at <position> --as-of <position>` puts a draft back"),
     (&["tag", "describe"], "a release needs no tag: each state of a project has an address, which is its name for good, and `skep list-tree <tree>` gives the newest"),
     (&["init"], "`skep import . --private` makes a tree of a folder that you alone and those near you read, and `skep import . --published` one that is public for good"),
-    (&["rm", "mv"], "this build takes no file out of a project and gives none another name: `skep edit-text` edits those that it has, and `skep import <file>` brings a new one into a change"),
+    (&["mv"], "this build gives no file of a project another name: `skep rm <path>` takes one out in a change, and `skep import <file>` brings a new one in, which is then another document, with none of the links on the first"),
     (&["ls-files", "ls-tree"], "`skep list-tree <tree>` lists the paths of a project"),
     (&["grep", "blame"], "this build has nothing for it: `skep export <tree>` writes the files into a folder, to be searched there"),
     (&["remote"], "`--board <origin>` names the board on each line, and SKEP_BOARD for all of them: `skep health --board <origin>` shows it"),

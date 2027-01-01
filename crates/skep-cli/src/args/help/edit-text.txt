@@ -36,7 +36,7 @@ What to know:
   writes the change there. The file is the one of the state that the change is
   over, also where your folder shows another, and a second edit goes on from the
   first. A file that the project does not have comes into the change first, by
-  `skep import <file>`.
+  `skep import <file>`; `skep rm <path>` takes one out.
   What nobody changed keeps its place and its address, and each link on it leads
   there still.
   It shows the lines that changed as `skep diff` does, and the line that puts a

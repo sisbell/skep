@@ -53,7 +53,7 @@ fn deposit_takes_its_account_once_and_its_origins_in_the_order_given() {
     assert_eq!(refusal(&["deposit", "--account", "1.0.2", "--account", "1.0.3"]), "`--account` is given at most once at `deposit`");
     assert_eq!(refusal(&["deposit", "--also", "https://acme.example"]), "`--also` is not a flag of `deposit`");
     assert_eq!(refusal(&["hint", "--origin", "https://acme.example"]), "`--origin` is not a flag of `hint`");
-    assert_eq!((GRAMMAR.len(), GRAMMAR.iter().filter(|row| row.command.verb().contains(' ')).count()), (41, 4), "the thirty-seven commands, one row each, and one for each verb of two words");
+    assert_eq!((GRAMMAR.len(), GRAMMAR.iter().filter(|row| row.command.verb().contains(' ')).count()), (42, 4), "the thirty-eight commands, one row each, and one for each verb of two words");
 }
 
 /// THE REGISTRAR's FOUR (REG-4.107; REG-4.131) and THE OPERAND: `review`
@@ -93,7 +93,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`. Did you mean `--auto`?", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::ToGit | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::ChangeShow | Command::Judge | Command::Restore), "`{}`", row.command);
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::ToGit | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Rm | Command::Diff | Command::Change | Command::ChangeShow | Command::Judge | Command::Restore), "`{}`", row.command);
         // What it takes with no flag stands first among its options, each by its name.
         let help = help::of(row.command);
         let mut options = help.lines().skip_while(|line| *line != "Options:").skip(1);
@@ -371,7 +371,7 @@ fn the_help_says_what_is_asked_again_by_the_figure_it_goes_by() {
     assert!(PAUSES.len() == 3 && PAUSES.iter().sum::<std::time::Duration>() <= std::time::Duration::from_secs(2));
     let says = "A board that is busy, which it says by a 503 of any name but index_failed, is asked again at every request, three times within two seconds.";
     for (command, help) in pages() {
-        let asks = matches!(command, Command::Trees | Command::Export | Command::ToGit | Command::Import | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::ChangeNew | Command::ChangeShow | Command::ChangeMend | Command::ChangeUpdate | Command::Seal | Command::Judge);
+        let asks = matches!(command, Command::Trees | Command::Export | Command::ToGit | Command::Import | Command::ListTree | Command::ReadLines | Command::EditText | Command::Rm | Command::Diff | Command::Change | Command::ChangeNew | Command::ChangeShow | Command::ChangeMend | Command::ChangeUpdate | Command::Seal | Command::Judge);
         assert_eq!(collapsed(&help).contains(says), asks, "`{command}`: {help}");
     }
 }
@@ -477,7 +477,7 @@ fn the_help_of_import_says_what_is_asked_again_and_who_reads_a_look() {
 #[test]
 fn a_word_of_gits_is_answered_by_one_line_that_can_be_typed() {
     let whole = collapsed(&help_at(&["help", "git"]));
-    for word in ["commit", "push", "add", "status", "log", "branch", "checkout", "switch", "clone", "pull", "fetch", "rebase", "stash", "reset", "revert", "tag", "init", "rm", "mv", "show", "grep", "remote", "HEAD", "Tag", "a tag", "tree object", "bisect", "worktree"] {
+    for word in ["commit", "push", "add", "status", "log", "branch", "checkout", "switch", "clone", "pull", "fetch", "rebase", "stash", "reset", "revert", "tag", "init", "mv", "show", "grep", "remote", "HEAD", "Tag", "a tag", "tree object", "bisect", "worktree"] {
         let said = help_at(&["help", word]);
         assert!(!said.trim_end().contains('\n') && said.contains("skep"), "{word}: {said}");
         let refused = refusal(&[word, "-m", "x"]);

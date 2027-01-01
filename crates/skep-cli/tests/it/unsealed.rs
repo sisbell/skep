@@ -295,3 +295,62 @@ fn a_new_file_goes_out_by_no_line() {
         assert!(matches!(no_link_to(&rig.board, &rig.bare, "1.0.1", &ends(draft)), Err(Fault::OfAChange(_))), "{draft}");
     }
 }
+
+/// A new file that the change has let go, by `skep rm`, is named by nothing, and goes out by
+/// no line all the same: not its draft, which was edited in the change too, not a page that
+/// quotes it, not the draft of the new words, and no public link leads to it. So with what the
+/// change had edited in a file that it takes out.
+#[test]
+fn what_was_taken_out_of_a_change_goes_out_by_no_line() {
+    let made = Made::new();
+    let rig = &made.rig;
+    let loose = made.dir.path().join("loose");
+    fs::create_dir_all(&loose).unwrap();
+    fs::write(loose.join("new.txt"), "a cerulean secret of the change\n").unwrap();
+    let on = |args: &[&str]| skep_in(&loose, &[args, &["--change", &made.change, "--board", &rig.origin, "--dir", s(&rig.store)]].concat(), &[], None);
+    for args in [&["import", "new.txt"][..], &["edit-text", "new.txt", "--tree", &made.project, "--old", "secret", "--new", "viridian secret"]] {
+        let run = on(args);
+        assert_eq!(run.code, 0, "{run:?}");
+    }
+    let document = || read(&Reader::new(&rig.board, Some(&rig.bare)), &made.change).unwrap().document().clone();
+    let imported = document().added[0].draft.clone();
+    let run = on(&["rm", "new.txt", "a.txt", "--tree", &made.project]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(document().added.is_empty() && !format!("{:?}", document()).contains(&imported));
+
+    let as_of = || rig.board.health().unwrap().log_position();
+    let acked = |frame: &Value| Rig::acked(rig.board.op(Some(&rig.bare), frame));
+    let session = rig.session();
+    let kind = rig.draft().to_string();
+    let page = rig.document(&session);
+    let base = rig.shot(&session, &page, None, &[Staged::Fresh { text: "a\nb\nc\n" }]);
+    session.close().unwrap();
+    let merge = |draft: &str| made.run(&["merge", "--doc", &page.to_string(), "--draft", draft, "--kind", &kind, "--publish"]);
+    let before = as_of();
+    for draft in [&imported, &made.draft] {
+        let refused = merge(draft);
+        assert!(refused.code == 3 && refused.out.is_empty(), "{draft}: {refused:?}");
+    }
+    let refused = merge(&made.draft);
+    assert!(refused.err.contains("It goes out by no line, and by no seal") && refused.err.contains("before it took that file out"), "{refused:?}");
+    assert_eq!(as_of(), before, "nothing was written");
+    for source in [&imported, &made.draft] {
+        let side = rig.stage(&base).to_string();
+        acked(&json!({"op": "copy", "doc": side, "at": {"subspace": "1", "ordinal": "7"}, "specs": [{"source": source, "span": {"start": "1.1", "width": "0.20"}}], "as_of": as_of()}));
+        let refused = merge(&side);
+        assert!(refused.code == 3 && refused.out.is_empty() && refused.err.contains("Nothing was published by this") && refused.err.contains("belongs to a change"), "{source}: {refused:?}");
+    }
+    let reader = stranger_on(&rig.board);
+    let refused = made.run(&["share", "--doc", &made.words, "--to", "1.0.2", "--yes"]);
+    assert!(refused.code == 3 && refused.err.contains("Nothing was shared by this"), "{refused:?}");
+    assert_eq!(made.run(&["share", "--doc", &imported, "--to", "1.0.2", "--yes"]).code, 0);
+    let seen = rig.board.op(Some(&reader), &frames::retrieve_v(&imported, 1, 42)).unwrap();
+    assert!(!format!("{seen:?}").contains("cerulean") && !format!("{seen:?}").contains("viridian"), "{seen:?}");
+    for draft in [&imported, &made.draft] {
+        let ends = LinkEnds { homes: vec![parse_address("1.0.1.0.1").unwrap()], documents: vec![parse_address(draft).unwrap()], places: Vec::new() };
+        assert!(matches!(no_link_to(&rig.board, &rig.bare, "1.0.1", &ends), Err(Fault::OfAChange(_))), "{draft}");
+    }
+    // What is typed into the draft of the file that is out is told to be in no change.
+    let run = skep(&["edit-text", &made.draft, "--old", "door", "--new", "gate", "--board", &rig.origin, "--dir", s(&rig.store)], &[], None);
+    assert!(run.code == 0 && run.err.contains("It is NO part of the change now") && !run.err.contains("NOT whole"), "{run:?}");
+}

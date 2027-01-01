@@ -157,6 +157,7 @@ mod serve;
 mod share;
 mod showing;
 mod signed;
+mod taking_out;
 mod tidy;
 mod to_git;
 mod trees;

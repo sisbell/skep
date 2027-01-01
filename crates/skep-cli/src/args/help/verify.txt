@@ -1,4 +1,4 @@
-Check your key opens your account.
+Check your key works.
 
   To check this device's key at a board:
       skep verify --board <origin>

@@ -286,7 +286,7 @@ pub(super) fn stands_at<'f>(reading: &Reading, found: &'f Found, path: &str, sla
 
 /// Returns some paths that `path` may have been meant for: those that differ in
 /// case alone, and those that end with it.
-fn near<'n>(names: &'n Names, path: &str) -> Vec<&'n str> {
+pub(super) fn near<'n>(names: &'n Names, path: &str) -> Vec<&'n str> {
     let lower = path.to_lowercase();
     let ends = format!("/{path}");
     names.iter().map(Entry::path).filter(|other| other.to_lowercase() == lower || other.ends_with(&ends)).take(5).collect()

@@ -3,8 +3,9 @@
 //! in or stops by name; A FILE THAT WAS BROUGHT IN, edited, in doubt and settled as any
 //! other; ONE THAT WAS TAKEN OUT, of which no line is edited or read; WHAT NO SEAL TAKES,
 //! with nothing public by it; WHAT DOES NOT GO WITH THE PROJECT; and A PERSON'S OWN FILE in
-//! the folder. The two entries are written here, so that a change can hold what no command
-//! puts there: one that was taken out, and paths that do not go with the project.
+//! the folder. The two entries are written here and by no command, so that a change can hold
+//! what none puts there: words that no import typed, and paths that do not go with the
+//! project.
 
 use std::fs;
 

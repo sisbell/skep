@@ -48,7 +48,7 @@ use skep_client::change::foreseen::edition_of;
 use skep_client::change::edit::{put, Counted, NotPut, Put, Target, Why};
 use skep_client::change::paths as of_the_change;
 use skep_client::change::standing::{on_it, OnIt};
-use skep_client::change::{self, is_listed, Kept, Unwritten};
+use skep_client::change::{self, is_listed, Kept, NoPlan, NoTitle, Open, Unwritten};
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::sheet::shell_word;
 use skep_client::text::compare::{diff as compare, Asked, NowSide};
@@ -60,7 +60,8 @@ use skep_client::tree::read::{Found, Notice, Reader, Refusal};
 use super::diff::{drawn, mapped, Sides};
 use super::edit_text::{counted, refused};
 use super::read_lines::{gives, on_the_disk, parts, resolved, stands_at, whole_of, Of};
-use super::reading::{a_tree, as_of, document_text, facts, is_a_document, joined, named, position, prints, On, Reading, Unread};
+use super::change::no_plan;
+use super::reading::{a_tree, as_of, document_text, facts, inert, is_a_document, joined, named, position, prints, At, On, Reading, Unread};
 use super::texting::{rows_of, said_otherwise, Under, MASKED};
 use super::show::told::{heard, heard_as_facts};
 use super::{clipped, data_verbatim, talk};
@@ -111,6 +112,50 @@ pub(super) fn of_the_folder(reading: &Reading) -> Result<Option<String>, Unread>
 pub(super) fn none(reading: &Reading, done: &str) -> Usage {
     let tree = if reading.inside.is_some() { String::new() } else { format!(" --tree {}", reading.tree_named().unwrap_or("<tree>")) };
     Usage(format!("no change is named, and {done}. One is named by `--change <change>`, and begun by `skep change new --hidden -m <title>{tree}{}`, which gives its address", reading.settings.words()))
+}
+
+/// Returns the refusal of what is done in a change alone where none is named
+/// (SOURCE-CLIENT-1506): `opens` says so, each that the account has open on `tree` is named
+/// behind that, and then how one goes on. `line` is what was typed, up to `--change`, `does`
+/// what it does once it has one, and `nothing` that nothing was done.
+pub(super) fn none_open(reading: &Reading, under: &Under<'_>, tree: &str, opens: &str, line: &str, does: &str, nothing: &str) -> Unread {
+    let looked = under.with(|session| {
+        let mut reader = Reader::new(reading.board(), Some(session.token()));
+        let found = reading.found(&mut reader, tree, &At::Current)?;
+        if !found.acted.tree.published {
+            return Err(no_plan(reading, &reader, &found, NoPlan::Look));
+        }
+        let made = reader.made(&found.acted.snapshot).map_err(|refusal| reading.refused(&reader, refusal))?;
+        if let Some(branch) = made.statement.and_then(|statement| statement.reference) {
+            return Err(no_plan(reading, &reader, &found, NoPlan::Follows { branch }));
+        }
+        change::open(&reader, session.account(), tree).map_err(|refusal| reading.refused(&reader, refusal))
+    });
+    let open = match looked {
+        Ok(open) => open,
+        Err(unread) => return unread.also([&nothing.to_string()]),
+    };
+    let words = reading.settings.words();
+    let at = if reading.inside.is_some() { String::new() } else { format!(" --tree {tree}") };
+    let begins = format!("skep change new --hidden -m <title>{at}{words}");
+    let mut said = vec![opens.to_string()];
+    for Open { address, title } in &open {
+        let called = match title {
+            Ok(title) => inert(title).0,
+            Err(NoTitle::Unknown(fault)) => format!("not read by this build: {fault}"),
+            Err(NoTitle::NotThere { .. }) => "its title does not read".to_string(),
+        };
+        said.push(format!("  {address}  {called}"));
+    }
+    let goes = format!("{line} --change <change>{at}{words}");
+    let brings = if reading.inside.is_some() { format!("; or `skep export --change <change>{words}`, in this folder, which brings the folder into the change, and then this line as it is") } else { String::new() };
+    said.push(if open.is_empty() {
+        format!("You have none open on it. `{begins}` begins one, and gives its address. Then `{goes}` {does}.")
+    } else {
+        format!("Those are the changes that you have open on it. To go on with one: `{goes}`{brings}. For another piece of work `{begins}` begins one more.")
+    });
+    let listed: Vec<Value> = open.iter().map(|open| json!({"change": open.address, "title": open.title.as_ref().ok().map(|title| String::from_utf8_lossy(title))})).collect();
+    Unread::refused(said.join("\n  ")).knowing(json!({"is": "no_change", "tree": tree, "open": listed}))
 }
 
 /// A change as a line found it, with the state that it is over.

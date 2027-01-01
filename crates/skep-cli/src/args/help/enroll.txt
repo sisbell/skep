@@ -1,4 +1,4 @@
-Let in another device of yours.
+Let in another device.
 
   To do so, at a terminal of a signed-in device, with the new one's record:
       skep enroll --payload <file> --board <origin>

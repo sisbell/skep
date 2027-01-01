@@ -26,7 +26,7 @@ use crate::merge::Rig;
 
 /// The pages of each test.
 const PROJECTS: &[&str] = &[
-    "health", "import", "trees", "list-tree", "export", "to-git", "change", "change new", "change show", "change mend", "change update", "seal", "judge", "read-lines", "edit-text", "diff", "restore", "merge", "share", "allow",
+    "health", "import", "trees", "list-tree", "export", "to-git", "change", "change new", "change show", "change mend", "change update", "seal", "judge", "read-lines", "edit-text", "rm", "diff", "restore", "merge", "share", "allow",
 ];
 const KEYS: &[&str] = &["keygen", "fingerprint", "claim", "verify", "session", "enroll", "bind", "rotate", "retire", "recover", "hire", "handoff", "accept"];
 const REGISTRIES: &[&str] = &["hint", "resolve", "deposit", "register", "review", "approve", "deny", "set-policy"];
@@ -231,6 +231,12 @@ fn every_line_on_a_project_does_what_the_help_says() {
     lines.fill("file", "new.txt");
     let came = lines.ends(0, "skep import <file> --change <change>", &home, &here);
     assert!(came.out.starts_with("done: 1 new file came into the change"), "{came:?}");
+    // It is taken out again there, and so is a file of the project's.
+    lines.fill("path", "new.txt");
+    assert!(lines.ends(0, "skep rm <path> --change <change>", &home, &here).out.starts_with("done: 1 file taken out"));
+    lines.fill("path", "src/b.txt");
+    assert!(lines.ends(0, "skep rm <path> --change <change> --tree <tree> --board <origin>", &home, &root).out.contains("removed  src/b.txt"));
+    lines.fill("path", "a.txt");
     lines.fill("change", address(&begun.out));
     lines.fill_each("words", ["red door", "green gate"]);
     let edits = root.join("edits.json");

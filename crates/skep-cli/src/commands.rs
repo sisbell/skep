@@ -1,4 +1,4 @@
-//! The thirty-seven commands, one file each beneath this one, and what they
+//! The thirty-eight commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -31,8 +31,9 @@
 //! made whole (`mend`, SOURCE-CLIENT-1588), or moved to the project's newest state
 //! (`update`, SOURCE-CLIENT-1601), `seal`,
 //! the thirty-fifth, a change handed in, for good (SOURCE-CLIENT-1144), `judge`, the
-//! thirty-sixth, a word on a change that was handed in (SOURCE-CLIENT-1145), and `to-git`, the
-//! thirty-seventh, landings put into git, each as one commit (TREE-RECORD-2045) — each a `pub fn` that
+//! thirty-sixth, a word on a change that was handed in (SOURCE-CLIENT-1145), `to-git`, the
+//! thirty-seventh, landings put into git, each as one commit (TREE-RECORD-2045), and `rm`, the
+//! thirty-eighth, files taken out of a project in a change (SOURCE-CLIENT-1137) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person
@@ -93,6 +94,7 @@ mod resolve;
 mod restore;
 mod retire;
 mod review;
+mod rm;
 mod rotate;
 mod seal;
 mod session;
@@ -135,6 +137,7 @@ pub use resolve::resolve;
 pub use restore::restore;
 pub use retire::retire;
 pub use review::review;
+pub use rm::rm;
 pub use rotate::rotate;
 pub use seal::seal;
 pub use session::session;

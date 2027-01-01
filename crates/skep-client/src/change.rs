@@ -60,6 +60,10 @@
 //! is: its words are typed into the staging draft, its own draft quotes them, and the
 //! document names it last.
 //!
+//! **A file is taken out** by the module [`take_out`]: one of the project by an entry that
+//! says so, and one that the change itself brought in by letting that go. Either is one write
+//! of the document, and no draft is touched.
+//!
 //! **Moved to a later state** by an act that does this alone (the module `update`,
 //! CHANGE-SETS-1057), which writes the new drafts first and the document last. What takes
 //! that write back, and what is said while it left something out, is [`back`]'s. What it
@@ -82,7 +86,7 @@
 //! **Whether what a landing would rest on was really signed** is [`rests`]'s: the change, the
 //! state beneath it, each yes and no, and the record of the judges, by one reading.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -127,12 +131,13 @@ pub mod shown;
 #[cfg(feature = "merge")]
 pub mod since;
 pub mod standing;
+pub mod take_out;
 #[cfg(feature = "merge")]
 pub mod update;
 pub mod whole;
 pub mod whose;
 
-use document::{Added, Document, Fault, File};
+use document::{Document, Fault, File};
 
 #[cfg(test)]
 mod tests;
@@ -386,23 +391,26 @@ impl Kept {
 }
 
 impl Kept {
-    /// Writes into the change's document that it brings in each of `added`, behind what it
-    /// brings in already: all of them by one write or none (SOURCE-CLIENT-1524). No other
-    /// entry is written. Returns the change as it then stands.
+    /// Writes `next` in the place of what the document says, by one write or none, as where
+    /// files come in or go (SOURCE-CLIENT-1524). An entry that stays is not written. Returns
+    /// the change as it then stands.
+    ///
+    /// **Precondition.** What `next` keeps of this document stands there in the same order.
     ///
     /// # Errors
     ///
     /// As [`Kept::enter`]'s.
-    pub(crate) fn brings(&self, board: &Board, token: &Token, added: &[Added]) -> Result<Kept, NotEntered> {
-        let mut next = self.document.clone();
-        next.added.extend(added.iter().cloned());
-        let values: Vec<Option<Vec<u8>>> = next.values().into_iter().map(|value| Some(value.into_bytes())).collect();
-        Document::of(&values).map_err(NotEntered::Fault)?;
-        let mut changes = Vec::new();
-        if next.head() != self.document.head() {
-            changes.push(frames::minted_atoms(1, 1, &[next.head()]));
+    pub(crate) fn replaced_by(&self, board: &Board, token: &Token, next: Document) -> Result<Kept, NotEntered> {
+        let (stood, values) = (self.document.values(), next.values());
+        Document::of(&values.iter().map(|value| Some(value.clone().into_bytes())).collect::<Vec<_>>()).map_err(NotEntered::Fault)?;
+        let mut stretches = stretches(&stood, &values);
+        if stretches.is_empty() {
+            return Ok(self.clone());
         }
-        changes.push(frames::minted_atoms(self.document.position_of(0), 0, &added.iter().map(Added::value).collect::<Vec<_>>()));
+        if stretches.len() > MAX_WIRE_LIST {
+            stretches = vec![(1, stood.len() as u64, values)];
+        }
+        let changes: Vec<Value> = stretches.iter().map(|(at, width, values)| frames::minted_atoms(*at, *width, values)).collect();
         let answer = write(board, token, &frames::edit(&self.address, &changes, self.as_of, Some(&id()))).map_err(|unwritten| match unwritten {
             Unwritten::Refused(rejection, _) if rejection.code() == "arrangement_moved" => NotEntered::Moved,
             unwritten => NotEntered::Unwritten(unwritten),
@@ -470,6 +478,29 @@ impl Kept {
         let as_of = acked_at(&answer).ok_or_else(|| NotEntered::Unwritten(Unwritten::Unknown("its answer names no position".to_string())))?;
         Ok(Kept { address: self.address.clone(), as_of, document: next })
     }
+}
+
+/// Returns what makes `next` of `stood`, two lists of values of which none stands twice and
+/// that keep what they share in one order: each stretch by its first position, from 1, how
+/// many values go there, and those that come.
+fn stretches(stood: &[String], next: &[String]) -> Vec<(u64, u64, Vec<String>)> {
+    let places: BTreeMap<&str, usize> = next.iter().enumerate().map(|(k, value)| (value.as_str(), k)).collect();
+    let (mut out, mut open, mut come) = (Vec::new(), (1, 0), 0);
+    for (k, value) in stood.iter().enumerate() {
+        match places.get(value.as_str()).filter(|at| **at >= come) {
+            None => open.1 += 1,
+            Some(at) => {
+                if open.1 > 0 || *at > come {
+                    out.push((open.0, open.1, next[come..*at].to_vec()));
+                }
+                (open, come) = ((k as u64 + 2, 0), at + 1);
+            }
+        }
+    }
+    if open.1 > 0 || come < next.len() {
+        out.push((open.0, open.1, next[come..].to_vec()));
+    }
+    out
 }
 
 /// Why nothing was entered in a change, or it is not known whether anything was.

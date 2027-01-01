@@ -34,7 +34,7 @@ fn says(run: &Run, code: i32, words: &[&str]) {
         assert!(all.contains(words), "`{words}`: {run:?}");
     }
     // No answer names an act that this build does not have.
-    for lacks in ["skep mv", "skep rm", "--replace", "--discard", "change use", "change give-up", "skep sync"] {
+    for lacks in ["skep mv", "--replace", "--discard", "change use", "change give-up", "skep sync"] {
         assert!(!all.contains(lacks), "`{lacks}`: {run:?}");
     }
 }
@@ -247,10 +247,11 @@ fn what_the_change_and_the_folder_say_of_a_path_counts() {
     let change = made.change.clone();
     // A path that the change takes out, and one beneath a file.
     takes_out(&made, &change, "src/c.txt");
-    says(&here(&made, &["import", "src/c.txt"]), 3, &["takes out the file that the project has there", "neither puts that back"]);
+    put(&made.folder, "src/c.txt", b"another file\n");
+    says(&here(&made, &["import", "src/c.txt"]), 3, &["takes out the file that the project has there", "brings no other in at its path"]);
     fs::remove_file(made.folder.join("src/b.txt")).unwrap();
     put(&made.folder, "src/b.txt/under.txt", b"x\n");
-    says(&here(&made, &["import", "src/b.txt/under.txt"]), 3, &["the project has a file at src/b.txt, where a folder would have to be"]);
+    says(&here(&made, &["import", "src/b.txt/under.txt"]), 3, &["there is a file at src/b.txt, where a folder would have to be", "skep rm src/b.txt"]);
     fs::remove_file(made.folder.join("a.txt")).unwrap();
     fs::remove_dir_all(made.folder.join("src")).unwrap();
     put(&made.folder, "src", b"a file now\n");

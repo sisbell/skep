@@ -157,6 +157,24 @@ fn behind(reader: &Reader<'_>, kept: &Kept, as_of: u64) -> Result<Result<Back, C
     Ok(Err(Closed::Edited))
 }
 
+/// Finds the way back from the write of the document of `kept` that took out the files of
+/// `documents`, or let go of the drafts among them, where that is its last one: the position
+/// that it is put back to, and the write's own. `None` where anything was written in the
+/// document since, or the board keeps it no more as it stood before.
+///
+/// **Cost.** One `doc_metadata` and three reads of the document as it stood.
+///
+/// # Errors
+///
+/// What fails of a read.
+pub fn way_back_from_a_removal(reader: &Reader<'_>, kept: &Kept, documents: &[&str]) -> Result<Option<(u64, u64)>, Refusal> {
+    let Some(as_of) = written_at(reader, kept)?.filter(|at| *at <= kept.as_of) else { return Ok(None) };
+    let Some(at) = ahead_of(reader, &kept.address, as_of)? else { return Ok(None) };
+    let Some(before) = stood(reader, &kept.address, at)?.filter(|before| before.state == kept.document.state) else { return Ok(None) };
+    let is_out = |document: &Document, file: &str| document.removed.iter().any(|removed| removed.file == file);
+    Ok(documents.iter().all(|file| is_out(&kept.document, file) && !is_out(&before, file)).then_some((at, as_of)))
+}
+
 // ── the line itself ───────────────────────────────────────────────────────
 
 /// A restore that would put a change over another state than the one that it is over.

@@ -151,7 +151,7 @@ fn kept(world: World, who: &str, draft: &str, origin: Option<&str>) -> KeptIn {
 #[test]
 fn each_document_of_a_change_is_known_for_what_it_is() {
     let project = || TREE.to_string();
-    let file = Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: project(), copied_from: None, left_by_a_move: false };
+    let file = Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: project(), copied_from: None, left_by_a_move: false, taken_out: false };
     for (document, of) in [(STAGING, Of::Staging { projects: vec![project()] }), (CHANGE, Of::Change { project: project() }), (DRAFT, file)] {
         let itself = kept(World::new(), HERS, document, None);
         assert_eq!((itself.document.to_string(), &itself.of, &itself.quoted, &itself.owner), (document.to_string(), &of, &None, &None));
@@ -176,7 +176,7 @@ fn what_was_edited_in_a_file_that_goes_is_kept_in() {
     values[0] = values[0].replacen(r#""schema":1"#, r#""schema":4"#, 1);
     values[1] = format!(r#"{{"type":"removed","file":"{FILE}","path":"a.txt","draft":"{DRAFT}"}}"#);
     values.push(r#"{"type":"added","path":"b.txt","draft":"1.0.1.0.79","position":8,"imported":[]}"#.to_string());
-    let of = Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: None, left_by_a_move: false };
+    let of = Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: None, left_by_a_move: false, taken_out: true };
     for refused in [kept(world.clone(), HERS, DRAFT, None), kept(world, HERS, PAGE, Some(DRAFT))] {
         assert_eq!((&refused.of, refused.document.to_string()), (&of, DRAFT.to_string()), "{refused}");
     }
@@ -194,7 +194,7 @@ fn a_copy_of_a_changes_draft_is_kept_in_as_the_draft_is() {
     }
     for draft in [copy, second] {
         let refused = kept(world.clone(), HERS, draft, None);
-        assert_eq!(refused.of, Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: Some(DRAFT.to_string()), left_by_a_move: false }, "{draft}");
+        assert_eq!(refused.of, Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: Some(DRAFT.to_string()), left_by_a_move: false, taken_out: false }, "{draft}");
         assert!(refused.to_string().contains(&format!("a copy of {DRAFT}")) && refused.to_string().contains(&format!("staged from {FILE} itself")), "{refused}");
     }
     assert_eq!(asked(world.clone(), HERS, by_hand, None).0, Ok(()));
@@ -207,7 +207,7 @@ fn a_copy_of_a_changes_draft_is_kept_in_as_the_draft_is() {
 #[test]
 fn a_draft_that_a_move_left_behind_is_kept_in_and_is_no_part_of_the_change() {
     let (older, newer, copy, by_hand) = ("1.0.1.0.75", "1.0.1.0.76", "1.0.1.0.77", "1.0.1.0.78");
-    let of = |copied_from: &str, left_by_a_move| Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: Some(copied_from.to_string()), left_by_a_move };
+    let of = |copied_from: &str, left_by_a_move| Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: Some(copied_from.to_string()), left_by_a_move, taken_out: false };
     // The change has DRAFT: it was made from the older one, and the newer from it.
     let mut world = World::new();
     let base = |n: u64| Some(format!("{FILE}.{n}"));

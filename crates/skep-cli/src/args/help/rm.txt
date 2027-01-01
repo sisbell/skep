@@ -1,0 +1,55 @@
+Take files out of a tree.
+
+  To take one out, in the project's folder:
+      skep rm <path> --change <change>
+  To take one out from anywhere, by its path from the project's root:
+      skep rm <path> --change <change> --tree <tree> --board <origin>
+
+Options:
+  <path>...             the files, each by its path from where you stand in the
+                        project's folder, or with --tree from its root. Behind
+                        -- every word is a path
+  --change <change>     the change, by its address, as `skep change new` gave
+                        it; else the one that the folder's record names
+  --tree <tree>         its project, by its address; in its folder the folder's
+                        own
+
+What to know:
+  Each file is out in the change alone, in private. The project has it, for
+  everybody, until the change lands, and the file in your folder stands until
+  `skep export` writes the change there: that takes it out of the folder, or
+  moves it aside where you had edited it, and says so. This build hands in no
+  change that takes a file out, and lands none.
+  A file that the change itself had brought in, by `skep import <file>`, is let
+  go: the change has nothing of it any more. The one in your folder is then your
+  own again, and no export takes it away.
+  It needs no yes, for its answer gives the lines that take it back. The first,
+  a `skep restore`, brings every file back with its edits, until something else
+  is written in the change. Later `skep import <path>` puts a file back where
+  the folder has it as the project does: the same document, with each link on
+  it, and without what the change had edited in it. The private draft that holds
+  those edits is named, and stays.
+  All files of a line go, or none: nothing is written where one is not there, is
+  a folder or is a symlink. What was published of a file stays readable for
+  good, so it is no way to take back a secret: make that useless where it was
+  issued.
+  A file is renamed by nothing yet. Taken out at one path and brought in at
+  another it is a second document, for good, and the links stay on the first.
+
+The same line again:
+  A file of the project that is out already is found so: nothing is written, it
+  ends 0, and says the same. Of a file that the change had brought in nothing is
+  left to find: the line is refused, and says that an earlier one may have done
+  it.
+
+What it reads:
+  Six requests to open and close a session, some twenty of the project's state
+  and the change, two for the links on each file, and its text where the folder
+  has one. It writes once.
+
+@busy
+  Where no answer comes to the write, the same request goes out once more: the
+  board takes it once at most.
+
+How it ends:
+@ends

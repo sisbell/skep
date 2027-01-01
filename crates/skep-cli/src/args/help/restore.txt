@@ -23,8 +23,9 @@ What to know:
   Without --as-of nothing is written where anything was written in the draft
   since --at, by you or by anybody else, and it ends 3. It says how to look, and
   gives the line with the position filled in, to be typed once you have looked.
-  Of the document of a change it takes a move of that change back, and writes
-  nothing where anything was edited in the change since.
+  Of the document of a change it takes back what the change did since --at, as
+  an `skep rm` or a move of it. Nothing is written where anything else was done
+  in the change since, and no line is given that would drop that too.
   It publishes nothing and asks for no yes. The answer is one JSON document on
   standard output, with the line that puts the restore back.
 

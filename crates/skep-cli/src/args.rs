@@ -17,8 +17,9 @@
 //! (SOURCE-CLIENT-1155), or `edit-text`, the thirty-second
 //! (SOURCE-CLIENT-1160), or `diff`, the thirty-third (SOURCE-CLIENT-1154),
 //! or `change`, the thirty-fourth (SOURCE-CLIENT-1139), `seal`, the
-//! thirty-fifth (SOURCE-CLIENT-1144), or `judge`, the thirty-sixth
-//! (SOURCE-CLIENT-1145), and is judged against `GRAMMAR`, one
+//! thirty-fifth (SOURCE-CLIENT-1144), `judge`, the thirty-sixth
+//! (SOURCE-CLIENT-1145), `to-git`, the thirty-seventh (TREE-RECORD-2045), or `rm`,
+//! the thirty-eighth (SOURCE-CLIENT-1137), and is judged against `GRAMMAR`, one
 //! row per command, and one for each verb of two words, as `change new`, which is
 //! judged by its own row and by none of its neighbours' (CLIENT-2210); each is
 //! documented by a page of its own (`args/help.rs`): a flag in no
@@ -156,10 +157,10 @@ fn clipped(text: &str) -> &str {
     text.char_indices().nth(64).map_or(text, |(at, _)| &text[..at])
 }
 
-/// One of the thirty-six commands, or a verb of two words beneath one: what a
+/// One of the thirty-eight commands, or a verb of two words beneath one: what a
 /// command line opens with.
 ///
-/// The thirty-seven are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The thirty-eight are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -189,8 +190,9 @@ fn clipped(text: &str) -> &str {
 /// thirty-third (SOURCE-CLIENT-1154: what a draft or a change changed), `change`, the
 /// thirty-fourth (SOURCE-CLIENT-1139: a change of a project begun), `seal`, the
 /// thirty-fifth (SOURCE-CLIENT-1144: a change handed in, for good), `judge`, the
-/// thirty-sixth (SOURCE-CLIENT-1145: a word on a change that was handed in), and `to-git`,
-/// the thirty-seventh (TREE-RECORD-2045: landings put into git, each as one commit).
+/// thirty-sixth (SOURCE-CLIENT-1145: a word on a change that was handed in), `to-git`,
+/// the thirty-seventh (TREE-RECORD-2045: landings put into git, each as one commit), and
+/// `rm`, the thirty-eighth (SOURCE-CLIENT-1137: files taken out of a project in a change).
 /// Beneath `change` stand four verbs of two words (SOURCE-CLIENT-1123): `change new`,
 /// `change show` (SOURCE-CLIENT-1142), `change mend` (SOURCE-CLIENT-1588) and
 /// `change update` (SOURCE-CLIENT-1601). `Change` itself is the first word with none of
@@ -233,6 +235,7 @@ pub enum Command {
     ListTree,
     ReadLines,
     EditText,
+    Rm,
     Diff,
     Change,
     ChangeNew,
@@ -280,6 +283,7 @@ impl Command {
             Command::ListTree => "list-tree",
             Command::ReadLines => "read-lines",
             Command::EditText => "edit-text",
+            Command::Rm => "rm",
             Command::Diff => "diff",
             Command::Change => "change",
             Command::ChangeNew => "change new",
@@ -329,6 +333,9 @@ const FILES: &str = "<file>...";
 /// The operand that is the path of a file in a project, which may be called
 /// anything.
 const PATH: &str = "<path>";
+
+/// The operand of `rm`: paths of files in a change of their project, in any number.
+const PATHS_OF_FILES: &str = "<path>...";
 
 /// The operand that is the path of a file in a change of its project, or a draft's
 /// address.
@@ -483,13 +490,13 @@ pub const GIVEN_WITH_IT: &str = "it names the statement that it answers, as `--y
 /// What a label is, where nothing takes one.
 const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
 
-/// The grammar: the thirty-seven commands, and the four verbs of two words beneath
+/// The grammar: the thirty-eight commands, and the four verbs of two words beneath
 /// `change`, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
 /// `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `list-tree`,
-/// `read-lines`, `edit-text`, `diff`, `change`, `seal`, `judge` and `to-git`, each with the flags
+/// `read-lines`, `edit-text`, `diff`, `change`, `seal`, `judge`, `to-git` and `rm`, each with the flags
 /// §2.2 gives it and its page of the help documents, and the rules its forms hold them to —
 /// the forms the record's synopses draw: `keygen --anchors` (§2.2), `claim`'s
 /// notebook walk or `--hosted` (§4.5), `enroll`'s walk or `--reply`,
@@ -550,7 +557,8 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// address, and `--tree`, `--at` and `--lines`, once each, with `--change`, apart from
 /// `--at`; `edit-text`'s is its operand, a path or a draft, and
 /// `--old` with `--new`, whose value alone of all may be empty, apart from
-/// `--edits`, with `--tree` and `--change`; `diff`'s is its operand, a path or a draft,
+/// `--edits`, with `--tree` and `--change`; `rm`'s are its operands, paths in any number, with
+/// `--tree` and `--change`; `diff`'s is its operand, a path or a draft,
 /// and `--since`, `--tree` and `--change`; `change new`'s is `-m`, the title, `--tree`, `--for`,
 /// `--yes` and `--hidden`; `change show`'s is its operand, the seal; `change mend`'s is
 /// `--change` and `--tree`, with `--keep` or `--anew`, and `--as-of`; `change update`'s is
@@ -567,7 +575,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// file at `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's judgment, as `retire` judges its `--fingerprint`: no form says
 /// "one of".
-const GRAMMAR: [Row<Command>; 41] = [
+const GRAMMAR: [Row<Command>; 42] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -833,6 +841,14 @@ const GRAMMAR: [Row<Command>; 41] = [
         repeated: &[],
         switches: &[],
         forms: &[Form::Apart("--edits", "--old"), Form::Apart("--edits", "--new"), Form::MayBeEmpty("--new"), Form::Instead("--draft", "the draft is typed as the first argument"), Form::Instead("--label", NO_LABEL)],
+    },
+    Row {
+        command: Command::Rm,
+        operands: &[PATHS_OF_FILES],
+        once: &["--change", "--tree"],
+        repeated: &[],
+        switches: &[],
+        forms: &[Form::Instead("--at", "a file is taken out in a change, over the state that the change is over"), Form::Instead("--label", NO_LABEL)],
     },
     Row {
         command: Command::Diff,

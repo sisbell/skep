@@ -4,8 +4,11 @@
 //! over, with what it brings in and takes out laid over it (SOURCE-CLIENT-1509,
 //! TREE-RECORD-1140), and of the folder's own record, which alone knows a path that the
 //! project had when the file was written there. A file that the change has with the same
-//! words is skipped (TREE-RECORD-1141). One that it has with others, one that was taken out
-//! or that the change cannot know yet, and one that holds the bytes of a file which is gone
+//! words is skipped (TREE-RECORD-1141). One that the change takes out, and that the folder has
+//! just as the state beneath has it, takes that removal back: its document is at its path
+//! again, and nothing is brought in (SOURCE-CLIENT-1513, TREE-RECORD-1143). One that it has
+//! with other words, one that was taken out and is another here, one that the change cannot
+//! know yet, and one that holds the bytes of a file which is gone
 //! from the folder, and so is most likely that file renamed, each stop the whole line
 //! (TREE-RECORD-1143, TREE-RECORD-1144, TREE-RECORD-1146, SOURCE-CLIENT-1859). What a person
 //! would want to know of a file that comes in all the same is told beside it ([`Beside`]).
@@ -20,6 +23,7 @@
 //!    (SOURCE-CLIENT-1508);
 //! 4. once every file has its draft, one write of the change's document names them all
 //!    (SOURCE-CLIENT-1524), each with which words an import typed (CODE-ORGANIZATION-1409).
+//!    The same write drops the removals that the line takes back.
 //!
 //! A stop ahead of the last leaves the change as it was, and private words or drafts that
 //! no change names. The next run makes its own: that two drafts hold the same words does not
@@ -37,7 +41,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::document::{Added, Fault};
+use super::document::{Added, Fault, Removed};
 use super::paths::{laid, Clash};
 use super::{acked_at, back, id, mint, read, types, write, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::board::frames::{self, T_PATH};
@@ -76,6 +80,9 @@ pub enum Comes {
     New(Beside),
     /// Nothing is to be done: the change has the path already.
     Held(Held),
+    /// The change takes the project's file out there, and the one here is just that file: the
+    /// removal is taken back.
+    Back(Removed),
     /// It stops the line.
     Not(Stops),
 }
@@ -114,8 +121,16 @@ pub enum Stops {
     Folder,
     /// A file stands at this path, where a folder would have to be.
     Inside(String),
-    /// The change has taken out the file of this document there.
-    TakenOut(String),
+    /// The change has taken out the project's file there, and the one here is another.
+    TakenOut {
+        /// The file's document.
+        document: String,
+        /// The version that the state beneath the change has.
+        version: Option<String>,
+        /// Where the change is put back to, and the write that took the file out, while
+        /// nothing was written behind that.
+        back: Option<(u64, u64)>,
+    },
     /// The project has taken out the file of this document since the one here was written.
     TakenOutSince(String),
     /// The folder's file is of a later state than the one that the change is over, which has
@@ -183,14 +198,14 @@ impl Bringing<'_> {
             Some(Entry::File(stood)) => return self.stands(reader, file, stood, recorded.is_some_and(|entry| entry.hash == hash && !entry.unknown)),
             None => {}
         }
-        if let Some(removed) = self.kept.document().removed.iter().find(|removed| removed.path == path) {
-            return Ok(Comes::Not(Stops::TakenOut(removed.file.clone())));
-        }
         if names.has_beneath(path) {
             return Ok(Comes::Not(Stops::Folder));
         }
         if let Some(above) = starts(path).find(|above| names.at(above).is_some()) {
             return Ok(Comes::Not(Stops::Inside(above.to_string())));
+        }
+        if let Some(removed) = self.kept.document().removed.iter().find(|removed| removed.path == path) {
+            return self.out(reader, file, removed);
         }
         if let Some(stops) = recorded.map(|entry| self.once_held(reader, entry)).transpose()?.flatten() {
             return Ok(Comes::Not(stops));
@@ -218,17 +233,26 @@ impl Bringing<'_> {
         Ok(Comes::New(beside))
     }
 
+    /// Says what becomes of a file where the change takes `removed` out at its path.
+    fn out(&self, reader: &Reader<'_>, file: &Named, removed: &Removed) -> Result<Comes, Refusal> {
+        let stood = self.found.state.names().of(&removed.file);
+        let is_it = match stood {
+            Some(stood) => stood.executable.is_some() == file.may_run && holds(reader, stood.version.as_deref().unwrap_or(&stood.document), file)?.0,
+            None => false,
+        };
+        if is_it {
+            return Ok(Comes::Back(removed.clone()));
+        }
+        let back = back::way_back_from_a_removal(reader, self.kept, &[&removed.file])?;
+        Ok(Comes::Not(Stops::TakenOut { document: removed.file.clone(), version: stood.and_then(|stood| stood.version.clone()), back }))
+    }
+
     /// Says what becomes of a file where the change has `stood` at its path; `is_as_put`
     /// says that the file here is as the folder's record has it.
     fn stands(&self, reader: &Reader<'_>, file: &Named, stood: &Stood, is_as_put: bool) -> Result<Comes, Refusal> {
         let own = self.kept.document().held(&stood.document);
         let address = own.as_ref().map(|own| own.draft.as_str()).or(stood.version.as_deref()).unwrap_or(&stood.document);
-        let (is_same, was_text) = match reader.text_at(address, MAX_FILE_BYTES)?.came.read {
-            FileRead::Whole(bytes) => (bytes == file.bytes, true),
-            FileRead::Stored { cell, .. } => (cell.size == file.bytes.len() as u64 && Hash::blake3(&cell.hash) == Hash::of(&file.bytes), false),
-            FileRead::Refused(refusal) => return Err(refusal),
-            FileRead::Short(_) | FileRead::Unknown(_) => return Err(Refusal::shape("retrieve_v")),
-        };
+        let (is_same, was_text) = holds(reader, address, file)?;
         let added = self.kept.document().added.iter().find(|added| added.draft == stood.document);
         Ok(if is_same && stood.executable.is_some() != file.may_run {
             Comes::Not(Stops::Mode)
@@ -277,6 +301,17 @@ impl Bringing<'_> {
     }
 }
 
+/// Returns whether the text at `address` is what `file` holds, and whether it is stored as a
+/// text.
+fn holds(reader: &Reader<'_>, address: &str, file: &Named) -> Result<(bool, bool), Refusal> {
+    Ok(match reader.text_at(address, MAX_FILE_BYTES)?.came.read {
+        FileRead::Whole(bytes) => (bytes == file.bytes, true),
+        FileRead::Stored { cell, .. } => (cell.size == file.bytes.len() as u64 && Hash::blake3(&cell.hash) == Hash::of(&file.bytes), false),
+        FileRead::Refused(refusal) => return Err(refusal),
+        FileRead::Short(_) | FileRead::Unknown(_) => return Err(Refusal::shape("retrieve_v")),
+    })
+}
+
 /// Returns each folder that `path` stands in, the topmost first, and then `path`.
 fn starts(path: &str) -> impl Iterator<Item = &str> {
     path.match_indices('/').map(|(at, _)| &path[..at]).chain([path])
@@ -317,6 +352,8 @@ pub struct Put {
     /// Each that another run had brought in by then with the same words: its path, its draft
     /// and the position of that.
     pub held: Vec<(String, String, u64)>,
+    /// The files whose removal was taken back.
+    pub returned: Vec<Removed>,
     /// The drafts that this run made for those, which no change names.
     pub spare: Vec<String>,
     /// The position that the change's document is put back to, and that of the write, where
@@ -359,8 +396,8 @@ pub enum Why {
     Moving,
 }
 
-/// Brings `files` into the change at `change`, over the state `found`. None of them is named
-/// by it, or all are.
+/// Brings `files` into the change at `change`, over the state `found`, and takes back that it
+/// takes out each of `returns`. All of it is done, or nothing.
 ///
 /// **Cost.** For each file three writes, and one more for each 262,144 bytes of it past the
 /// first; its text read back; and one read and one write of the change's document, both again
@@ -371,9 +408,10 @@ pub enum Why {
 /// [`NotPut`].
 ///
 /// **Precondition.** `reader` reads under `token`, the change is of `account`, whose session
-/// that is, and [`weigh`] says of each file that it comes in.
-pub fn put(board: &Board, token: &Token, reader: &Reader<'_>, account: &str, change: &str, found: &Found, files: &[&Named]) -> Result<Put, NotPut> {
-    let mut run = Run { board, token, reader, account, change, found, made: BTreeMap::new(), wrote: false };
+/// that is, and [`weigh`] says of each file that it comes in, and gives each of `returns`.
+#[allow(clippy::too_many_arguments)]
+pub fn put(board: &Board, token: &Token, reader: &Reader<'_>, account: &str, change: &str, found: &Found, files: &[&Named], returns: &[&Removed]) -> Result<Put, NotPut> {
+    let mut run = Run { board, token, reader, account, change, found, returns, made: BTreeMap::new(), wrote: false };
     run.puts(files).map_err(|why| NotPut { why, wrote: run.wrote, drafts: run.made.iter().map(|(path, added)| (path.clone(), added.draft.clone())).collect() })
 }
 
@@ -385,6 +423,8 @@ struct Run<'r> {
     account: &'r str,
     change: &'r str,
     found: &'r Found,
+    /// The removals that are to be taken back.
+    returns: &'r [&'r Removed],
     /// The drafts that were made, by path.
     made: BTreeMap<String, Added>,
     /// Whether anything was written.
@@ -409,7 +449,7 @@ impl From<Fault> for Why {
     }
 }
 
-impl Run<'_> {
+impl<'r> Run<'r> {
     fn puts(&mut self, files: &[&Named]) -> Result<Put, Why> {
         // Why the last write of the document has no answer, where one was made.
         let mut lost: Option<String> = None;
@@ -420,12 +460,13 @@ impl Run<'_> {
                 (Err(unread), None) => return Err(Why::Unread(unread)),
             };
             if let Some(files) = lost.as_ref().and_then(|_| self.named_in(&kept)) {
-                return Ok(self.ends(files, files_held(&kept, self), self.back_from(&kept)));
+                return Ok(self.ends(files, files_held(&kept, self), self.returns, self.back_from(&kept)));
             }
             if kept.document().state != self.found.acted.snapshot {
                 return Err(Why::AnotherState);
             }
             let goes = self.still_to_go(&kept, files)?;
+            let returns = self.still_out(&kept)?;
             let staging = kept.document().title.document().unwrap_or_default();
             for file in &goes {
                 if !self.made.contains_key(&file.path) {
@@ -434,11 +475,19 @@ impl Run<'_> {
                 }
             }
             let added: Vec<Added> = goes.iter().map(|file| self.made[&file.path].clone()).collect();
-            if added.is_empty() {
-                return Ok(self.ends(Vec::new(), self.held_in(&kept, files, &[]), None));
+            if added.is_empty() && returns.is_empty() {
+                // Where the last write has no answer and nothing is left to do, it went in.
+                let returned = if lost.is_some() { self.returns } else { &[] };
+                return Ok(self.ends(Vec::new(), self.held_in(&kept, files, &[]), returned, None));
             }
-            match kept.brings(self.board, self.token, &added) {
-                Ok(next) => return Ok(self.ends(added.clone(), self.held_in(&kept, files, &added), Some((kept.as_of, next.as_of)))),
+            let mut next = kept.document().clone();
+            next.added.extend(added.iter().cloned());
+            next.removed.retain(|own| !returns.contains(&own));
+            if let Some(clash) = laid(&next, self.found).err().and_then(|clashes| clashes.into_iter().next()) {
+                return Err(Why::Overtaken(clash.path));
+            }
+            match kept.replaced_by(self.board, self.token, next) {
+                Ok(next) => return Ok(self.ends(added.clone(), self.held_in(&kept, files, &added), &returns, Some((kept.as_of, next.as_of)))),
                 Err(NotEntered::Moved) => {}
                 Err(NotEntered::Fault(fault)) => return Err(fault.into()),
                 Err(NotEntered::Unwritten(Unwritten::Unknown(why))) => lost = Some(why),
@@ -468,6 +517,23 @@ impl Run<'_> {
         Ok(goes)
     }
 
+    /// Returns those of the removals to be taken back that the change still has. One that
+    /// another run has taken back by then is done; where the file was taken out once more
+    /// since, or another is brought in at its path, the line ends.
+    fn still_out(&self, kept: &Kept) -> Result<Vec<&'r Removed>, Why> {
+        let document = kept.document();
+        let mut out = Vec::new();
+        for own in self.returns.iter().copied() {
+            match document.removed.iter().find(|removed| removed.file == own.file) {
+                _ if document.added.iter().any(|added| added.path == own.path) => return Err(Why::Overtaken(own.path.clone())),
+                Some(removed) if removed == own => out.push(own),
+                Some(_) => return Err(Why::Overtaken(own.path.clone())),
+                None => {}
+            }
+        }
+        Ok(out)
+    }
+
     /// Returns those of `files` that `kept` has and that are not among `added`.
     fn held_in(&self, kept: &Kept, files: &[&Named], added: &[Added]) -> Vec<(String, String, u64)> {
         let is_one = |own: &&Added| files.iter().any(|file| file.path == own.path) && !added.iter().any(|added| added.path == own.path);
@@ -490,9 +556,9 @@ impl Run<'_> {
         is_own.then_some((before, written))
     }
 
-    fn ends(&self, files: Vec<Added>, held: Vec<(String, String, u64)>, back: Option<(u64, u64)>) -> Put {
+    fn ends(&self, files: Vec<Added>, held: Vec<(String, String, u64)>, returned: &[&Removed], back: Option<(u64, u64)>) -> Put {
         let spare = self.made.values().filter(|made| !files.iter().any(|added| added.draft == made.draft)).map(|made| made.draft.clone()).collect();
-        Put { files, held, spare, back }
+        Put { files, held, returned: returned.iter().map(|own| (*own).clone()).collect(), spare, back }
     }
 
     /// Returns whether the text at `address` is what `file` holds.

@@ -32,6 +32,7 @@ use crate::allow::Lines;
 use crate::leak_gate::kinds::holds_keys_by_name;
 use crate::leak_gate::{agent_first, in_a_file, judged_by, look_at_name, sort_by_lines, InThing, Match, Out, OwnSecrets, Place, Stopped, ToAllow, Unjudged};
 use crate::board::Token;
+use crate::media::MAX_FILE_BYTES;
 use crate::sheet::shell_word;
 use crate::tree::read::Statement;
 use crate::tree::record::{self, is_a_trees, Config, Entered, Fault, File, Hash, Kind, Standing};
@@ -84,7 +85,7 @@ pub enum NotTaken {
     NoPlace,
     /// It is in this key store.
     Keys(PathBuf),
-    /// It is larger than all that one line brings in: its size.
+    /// It is larger than any file that skep holds: its size.
     TooLarge(u64),
     /// It went on changing while it was read.
     Changed,
@@ -214,7 +215,8 @@ fn taken(root: &Path, at: &Path, stores: &[PathBuf]) -> Result<Named, NotTaken> 
     if let Some(store) = store_around(&place, stores) {
         return Err(NotTaken::Keys(store));
     }
-    if seen.len() > MOST_BYTES {
+    // How much of it is new is asked later: one that the project has already sends nothing.
+    if seen.len() > MAX_FILE_BYTES {
         return Err(NotTaken::TooLarge(seen.len()));
     }
     let look = |seen: &fs::Metadata| (seen.dev(), seen.ino(), seen.size(), seen.mtime(), seen.mtime_nsec(), seen.ctime(), seen.ctime_nsec());
@@ -223,7 +225,7 @@ fn taken(root: &Path, at: &Path, stores: &[PathBuf]) -> Result<Named, NotTaken> 
     if look(&file.metadata().map_err(unread)?) != look(&seen) {
         return Err(NotTaken::Changed);
     }
-    Read::by_ref(&mut file).take(MOST_BYTES + 1).read_to_end(&mut bytes).map_err(unread)?;
+    Read::by_ref(&mut file).take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(unread)?;
     if look(&file.metadata().map_err(unread)?) != look(&seen) || bytes.len() as u64 != seen.len() {
         return Err(NotTaken::Changed);
     }

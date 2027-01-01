@@ -81,7 +81,9 @@ use crate::address::{account_of, document_of};
 pub use crate::board::PAUSES;
 use crate::board::answered::Answered;
 use crate::board::answers::{self, at_document, ListFault};
-use crate::board::frames::{self, Slot, MAX_WIRE_LIST, T_REPLACES, T_SNAPSHOT};
+use crate::board::frames::{
+    self, Slot, MAX_WIRE_LIST, T_AUTHOR, T_CORRESPONDENCE, T_EXECUTABLE, T_HELD_REMOVAL, T_MARKS, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_STAGES_FOR, T_SYMLINK, T_TITLE, T_WORKS_ON,
+};
 use crate::board::{
     answer_too_large, link_page, link_value_page_listed, link_values, read_list, sole_entry, Answer, AtAnswer, Board, ChangesQuery, LinkSpan, LinkValue, LinkValuePage, ListAnswer, Rejection, Testimony, Token, Walked,
 };
@@ -869,6 +871,37 @@ impl<'a> Reader<'a> {
             }
         }
         Ok(rows)
+    }
+
+    /// Finds the links that lead from the words of `document`, or to it or to them, and that
+    /// say something of them: a comment, say. Those that skep writes for itself are none of
+    /// them: the names and the modes that a project gives its files, a title, an author, and
+    /// what ties one text to another that it was made of.
+    ///
+    /// **Cost.** Two queries, each once more for each 4,096 links past the first.
+    ///
+    /// # Errors
+    ///
+    /// What fails of a read.
+    pub fn links_on(&self, document: &str) -> Result<BTreeSet<String>, Refusal> {
+        const OWN: [&str; 13] = [T_PATH, T_EXECUTABLE, T_SYMLINK, T_TITLE, T_AUTHOR, T_CORRESPONDENCE, T_REPLACES, T_STAGES_FOR, T_WORKS_ON, T_MARKS, T_HELD_REMOVAL, T_SNAPSHOT, T_PIECE];
+        let spans: Vec<Value> = unit_spans(document).into_iter().collect();
+        // The board matches by overlap: one on the whole account covers the document too.
+        let beneath = format!("{document}.");
+        let is_on_it = |value: &LinkValue| value.from.iter().chain(&value.to).any(|span| span.start == document || span.start.starts_with(&beneath));
+        let mut found = BTreeSet::new();
+        for (from, to) in [(Slot::Spans(&spans), Slot::Any), (Slot::Any, Slot::Spans(&spans))] {
+            let mut cur = None;
+            loop {
+                let page = self.page_of(&frames::window_four_values(Slot::Any, from, to, Slot::Any, cur.as_deref(), MAX_WIRE_LIST as u64), document, cur.as_deref())?;
+                found.extend(page.links.into_iter().filter(|(_, value)| is_on_it(value) && !OWN.iter().any(|own| value.typed_exactly(own))).map(|(link, _)| link));
+                if page.exhausted {
+                    break;
+                }
+                cur = page.next;
+            }
+        }
+        Ok(found)
     }
 
     /// Returns those of `documents` that a link leads to, of whatever type and

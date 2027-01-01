@@ -1,4 +1,4 @@
-Write a tree or change to a folder.
+Write a tree or change out.
 
   To get a project's files, in a new folder here that is called what it is:
       skep export <tree> --board <origin>

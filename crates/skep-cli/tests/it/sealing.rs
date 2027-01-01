@@ -254,7 +254,8 @@ fn what_the_folder_holds_otherwise_is_told_apart_and_moves_no_digest() {
     fs::write(at("new.txt"), "new\n").unwrap();
     let run = made.seal();
     let said = against(&run);
-    assert!(run.code == 0 && said.len() == 3 && said[2] == "Edited by hand in this folder, and not so in the change, so it would not go out: a.txt, src/b.txt, src/c.txt (taken away). Words are put into the change by `skep edit-text`.", "{said:?}");
+    assert!(run.code == 0 && said.len() == 4 && said[3] == "Edited by hand in this folder, and not so in the change, so it would not go out: a.txt, src/b.txt. Words are put into the change by `skep edit-text`.", "{said:?}");
+    assert!(said[2].starts_with("Deleted by hand in this folder, and not taken out in the change, so the project would keep it: src/c.txt. `skep rm <path> --change ") && said[2].contains("only once that is taken back"), "{said:?}");
     assert!(run.out.contains("Files that are new in this folder were not looked for, and none is in the change") && !run.out.contains("new.txt"), "{}", run.out);
     assert_eq!(made.digest(), digest);
 
@@ -265,14 +266,14 @@ fn what_the_folder_holds_otherwise_is_told_apart_and_moves_no_digest() {
     assert_ne!(moved, digest);
     let run = made.seal();
     let said = against(&run);
-    assert!(said.len() == 4 && said[2].contains("go out: a.txt, src/b.txt, src/c.txt (taken away).") && said[3].starts_with("Edited in the change since skep last wrote it into this folder, so what was tested here is not what goes out: a.txt, src/b.txt. `skep export --change "), "{said:?}");
+    assert!(said.len() == 5 && said[2].contains("would keep it: src/c.txt.") && said[3].contains("go out: a.txt, src/b.txt.") && said[4].starts_with("Edited in the change since skep last wrote it into this folder, so what was tested here is not what goes out: a.txt, src/b.txt. `skep export --change "), "{said:?}");
     let told = made.told();
     assert_eq!((&told["folder"]["behind_the_change"], &told["folder"]["edited_by_hand"][2]), (&json!(["a.txt", "src/b.txt"]), &json!({"path": "src/c.txt", "is": "taken_away"})), "{told}");
     // From beneath the root the paths are as they are typed there.
     let beneath = skep_in(&at("src"), &["seal", "--dry-run", "-m", "x", "--dir", s(&made.stand.store)], &[], None);
-    assert!(against(&beneath)[3].contains("goes out: ../a.txt, b.txt."), "{beneath:?}");
+    assert!(against(&beneath)[4].contains("goes out: ../a.txt, b.txt."), "{beneath:?}");
 
-    let level = lines_of(&said[3]).remove(0);
+    let level = lines_of(&said[4]).remove(0);
     assert_eq!(told["folder"]["level"], json!(level));
     assert_eq!(typed(&level, &made.folder, &[]).code, 0, "{level}");
     let run = made.seal();

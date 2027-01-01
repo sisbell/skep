@@ -19,7 +19,10 @@
 //! own, and where the board has halted (`poisoned`), it is not known: the write at
 //! which a board halts can stand once it is started again. The same request asked again
 //! under its id settles it, when that is answered (CLIENT-2961); a read that does not
-//! find it settles nothing.
+//! find it settles nothing. A landing is the one exception: a second sending of it is
+//! refused as moved where the first one is in, in another session or once the board was
+//! started again (wire.md §Landings, "After a lost answer"). So a refusal of that one says
+//! nothing of an earlier sending, and whoever sent it looks.
 //!
 //! **What the board refused.** The refusals of an act are typed, and some are raised by
 //! this client before the board is asked for anything. Which it was is seen here too:
@@ -60,6 +63,9 @@ pub const WRITES: &[&str] = &[
     "publish",
     "land",
 ];
+
+/// The one of them that its own first sending can have refused.
+const LAND: &str = "land";
 
 /// How many of a run's writes are named one by one; the rest are counted.
 const NAMED: usize = 24;
@@ -105,9 +111,9 @@ impl Write {
         Some(Write {
             op: op.to_string(),
             id: text("id"),
-            on: ["doc", "home", "account", "from", "new_prefix"].into_iter().find_map(text),
+            on: ["doc", "home", "account", "tree", "from", "new_prefix"].into_iter().find_map(text),
             made: if op == "delegate" { text("new_prefix") } else { None },
-            public: op == "publish" || op == "land" || frame["published"] == true || op == "create_well_known_document",
+            public: op == "publish" || op == LAND || frame["published"] == true || op == "create_well_known_document",
             at: None,
             became: Became::NotKnown,
         })
@@ -123,7 +129,8 @@ impl Write {
             "create_new_document" => made("a private draft"),
             "create_well_known_document" => made("a public document"),
             "stage" | "fork" | "version" => made("a private draft"),
-            "publish" | "land" => made("a publication"),
+            "publish" => made("a publication"),
+            LAND => made("the landing of a change, a project's new state"),
             "make_link" | "emit" | "nullify" | "assert_sup" | "edit_link" => match &self.made {
                 Some(made) => format!("a link, {made}"),
                 None => format!("a link in {on}"),
@@ -239,7 +246,7 @@ impl Sent {
                     Some(rejection) if rejection.code() == HALTED => Some(Became::Halted),
                     // A dead session's request is judged as nobody's: that says nothing
                     // of an earlier asking.
-                    Some(_) if before.is_some() && resp.session_closed() => return,
+                    Some(_) if before.is_some() && (resp.session_closed() || write.op == LAND) => return,
                     Some(_) => None,
                     None if acked_nothing(&answer) => None,
                     None if acked_at(&answer).is_some() => {

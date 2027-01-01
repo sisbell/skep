@@ -76,6 +76,21 @@ fn a_lost_answer_is_settled_by_the_same_request_alone() {
     assert!(doubt.is_in_doubt() && doubt.is_in_doubt_of("insert") && !doubt.is_in_doubt_of("make_link"));
 }
 
+/// A landing is the exception: a refusal of the second sending can be for the first one, which
+/// is in. So it leaves that in doubt, and only an answer that takes it settles it. A refusal of
+/// the first sending says that nothing was written, as of any other write.
+#[test]
+fn a_refused_landing_settles_no_earlier_sending_of_it() {
+    let lands = || json!({"op": "land", "tree": "1.0.1.0.64", "id": "a"});
+    let moved = || Ok(answer(200, json!({"resp": "rejected", "op": "land", "code": "landing_moved", "moved": {"state": "1.0.1.0.64.0.2.8"}})));
+    let twice = |again: Result<Response, DialError>| after(vec![(lands(), lost()), (lands(), again)]);
+    let doubt = twice(moved());
+    assert!(doubt.is_in_doubt() && !doubt.is_nothing() && doubt.status(4) == 3);
+    assert!(doubt.lines().concat().contains("the landing of a change, a project's new state") && doubt.lines().concat().contains("1.0.1.0.64"), "{:?}", doubt.lines());
+    assert!(after(vec![(lands(), moved())]).is_nothing());
+    assert!(!twice(acked()).is_in_doubt() && !twice(acked()).is_nothing());
+}
+
 /// A read is no write, whatever becomes of it; and what the board refused with is known,
 /// in a list's entry too.
 #[test]

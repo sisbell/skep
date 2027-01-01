@@ -20,7 +20,9 @@
 //! leaves the side's base where it was, nor where it was published from the draft
 //! that it was landed in, whose rows name the side. A draft with nothing typed in
 //! it that only another's publication named leaves no row, so nothing tells of it:
-//! it can still be made into a page.
+//! it can still be made into a page. And it has gone out where a landing took the words of its
+//! record from it ([`How::Landed`]): its row names the versions that it made and, of private
+//! documents, the draft alone (wire.md §The change feed, §Landings).
 //!
 //! **What cannot be told is said** ([`Unsure`]). A row that the board lost names
 //! no document, and a past state that it reclaimed is gone. A read that gets no
@@ -73,6 +75,8 @@ pub enum How {
     },
     /// It published a merge that this draft was a side of.
     Side,
+    /// It was the landing of a change, whose record took words of this draft.
+    Landed,
 }
 
 /// One publication whose row names a draft.
@@ -89,7 +93,7 @@ pub struct Outing {
 impl Outing {
     /// Returns whether the draft has gone out by it.
     pub fn went_out(&self) -> bool {
-        matches!(self.how, How::Own | How::Beside { whole: true })
+        matches!(self.how, How::Own | How::Landed | How::Beside { whole: true })
     }
 
     /// Returns the page the version is of.
@@ -174,6 +178,9 @@ struct Row {
 #[derive(Default)]
 struct Rows {
     publications: Vec<Row>,
+    /// Each landing of a change whose record was staged in the draft: its position, and each
+    /// version that it made.
+    records: Vec<(u64, Vec<Address>)>,
     /// Each landing of a merge in the draft: its position, its sides and the base
     /// that it recorded.
     landings: Vec<(u64, Vec<String>, Option<String>)>,
@@ -223,6 +230,7 @@ fn rows_of(door: &Door<'_>, draft: &Address, since: u64) -> Result<Rows, Unsure>
                     let first = docs.get(if minted { 2 } else { 1 }).and_then(|d| parse_address(d));
                     rows.publications.push(Row { at, member, first, minted });
                 }
+                Some("land") => rows.records.push((at, answers::versions_made(row).into_iter().filter_map(parse_address).collect())),
                 Some("set_arrangement") => {
                     if let Some(marker) = marker {
                         rows.landings.push((at, marker.sides, row["base"].as_str().map(str::to_string)));
@@ -322,6 +330,11 @@ pub(crate) fn outings_with(door: &Door<'_>, draft: &Address, since: Option<u64>)
     };
     let rows = rows_of(door, draft, from)?;
     let mut out = Outings { all: Vec::new(), through: rows.through };
+    for (at, versions) in &rows.records {
+        // The version that holds words of the draft is the record: a file's are quoted from
+        // where they are public.
+        out.all.extend(record_of(door, draft, versions)?.map(|member| Outing { member, at: *at, how: How::Landed }));
+    }
     if since.is_some() && rows.publications.is_empty() {
         return Ok(out);
     }
@@ -348,6 +361,7 @@ pub(crate) fn outings_with(door: &Door<'_>, draft: &Address, since: Option<u64>)
         };
         out.all.push(Outing { member: member.clone(), at: row.at, how });
     }
+    out.all.sort_by_key(|outing| outing.at);
     // A publication of quoted words alone leaves no row under its draft once the
     // board lost its rows. The base it moved is then all there is, and that has to
     // be explained by something else to say nothing.
@@ -359,6 +373,27 @@ pub(crate) fn outings_with(door: &Door<'_>, draft: &Address, since: Option<u64>)
         }
     }
     Ok(out)
+}
+
+/// Finds which of `versions`, those that a landing made, is its record, whose words came from
+/// `draft`: the one that the draft's own record of what was published from it leads to
+/// (wire.md §Landings). Where the board serves none of those, the last of the first versions is
+/// named, since a file's next version is none.
+fn record_of(door: &Door<'_>, draft: &Address, versions: &[Address]) -> Result<Option<Address>, Unsure> {
+    let is_first = |version: &&Address| version.to_string().rsplit_once('.').is_some_and(|(_, number)| number == "1");
+    let mut firsts: Vec<&Address> = versions.iter().filter(is_first).collect();
+    if firsts.len() > 1 {
+        let (home, owner) = (draft.to_string(), account_of(&draft.to_string()).unwrap_or_default());
+        let subtype = frames::unit_span(T_CORRESPONDENCE).as_array().cloned().unwrap_or_default();
+        let unit = frames::unit_span(&home).as_array().cloned().unwrap_or_default();
+        for hit in door.addrs(&home, &frames::find_links_four(Slot::Spans(&unit), Slot::Any, Slot::Any, Slot::Spans(&subtype)))?.iter().rev() {
+            let page = read_record_as(door, &owner, hit)?.and_then(|record| record.to.document());
+            if let Some(version) = page.and_then(|page| firsts.iter().find(|version| page_of(version) == page)) {
+                return Ok(Some((*version).clone()));
+            }
+        }
+    }
+    Ok(firsts.pop().cloned())
 }
 
 /// Returns whether the version `member` that `draft` was published into at `at`
@@ -903,6 +938,23 @@ mod tests {
         let mut lacking = world(vec![publish(20, &[&v1, P, R, D])], vec![], None);
         lacking.images.insert(key(D, Some(20)), vec![(3, 4), (30, 1)]);
         assert_eq!(how(lacking), [How::Beside { whole: false }], "one word of it stands nowhere");
+    }
+
+    /// A landing that took its record's words from the draft is one by which it went out. Its row
+    /// names the versions of the files and of the record, and the draft alone of what is private;
+    /// the version told is the record's.
+    #[test]
+    fn a_draft_whose_words_a_landing_took_has_gone_out() {
+        let lands = |at: u64, docs: &[&str]| json!({"at": at, "op": "land", "docs": docs, "base": null});
+        let (file, record) = ("1.0.1.0.80.7", "1.0.1.0.90.1");
+        let told = read(Told {
+            rows: BTreeMap::from([(D, vec![lands(20, &["1.0.1.0.60", file, record, "1.0.1.0.80", "1.0.1.0.90", D])])]),
+            meta: BTreeMap::from([(D, json!({"at": 5, "base": null}))]),
+            ..Told::default()
+        })
+        .unwrap();
+        let [outing] = &told.all[..] else { panic!("{:?}", told.all) };
+        assert_eq!((outing.member.to_string(), outing.at, outing.how, outing.went_out()), (record.to_string(), 20, How::Landed, true));
     }
 
     /// A board that cannot say it is never taken to say that the draft did not go out:

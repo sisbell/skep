@@ -650,6 +650,12 @@ at nothing else, so the lines put together are the file, byte for byte. In the
 path's place the address of a version, or of a draft, needs no project. With
 `--change <change>` a path is read as that change has it, below.
 
+Behind `--` each word is a thing that the command takes, whatever it opens with, and never
+a flag (CLIENT-2212). Where the command takes a path there, as `read-lines`, `edit-text`,
+`diff`, `allow`, `import` and `export` do, it is a path: `skep read-lines -- 3.14` reads the
+file that is called so, and no address. `--` with nothing behind it is refused, and so it
+is at a command that takes nothing but flags.
+
 Typed in the folder of a project, one that an export wrote or that an import
 brought in, or beneath it, both mean that project, and a path is typed and
 printed from where one stands. A line that names another project or another board

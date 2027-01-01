@@ -11,7 +11,8 @@ Show what a change or draft did.
 
 Options:
   <path>                one file, from where you stand in the project's folder,
-                        or with --tree from its root
+                        or with --tree from its root. Behind -- every word is a
+                        path, as in -- 3.14
   <draft>               in its place: a draft, by its address
   <seal>                in its place: a change that was handed in, by the address
                         that `skep seal` gave

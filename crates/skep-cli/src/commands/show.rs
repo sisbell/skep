@@ -51,9 +51,6 @@ const FORM: &str = "skep change show <seal>";
 /// What a line that failed did not do.
 const UNDONE: &str = "nothing was shown";
 
-/// The flags of `skep change` that belong to its other acts.
-const OF_OTHERS: [&str; 9] = ["-m", "--message", "--for", "--yes", "--change", "--keep", "--anew", "--as-of", "--tree"];
-
 /// Shows a sealed change, or one of the caller's own that is not handed in.
 ///
 /// # Errors
@@ -61,7 +58,7 @@ const OF_OTHERS: [&str; 9] = ["-m", "--message", "--for", "--yes", "--change", "
 /// In this order: a line that does not say what it must, exit 2; what [`Reading::of`]
 /// gives; what does not stand to be read, what is no seal, and what this build does not
 /// know of one; what fails of a read; and a stdout that does not take the whole answer.
-pub(super) fn shows(c: &CommandLine) -> Result<(), Stop> {
+pub fn change_show(c: &CommandLine) -> Result<(), Stop> {
     ended(c, looks(c))
 }
 
@@ -90,10 +87,7 @@ fn open_in(reading: &Reading) -> Result<Option<String>, Unread> {
 
 /// Returns the address that the line names; `None` where it names none.
 fn asked(c: &CommandLine) -> Result<Option<&str>, Usage> {
-    if let Some(flag) = OF_OTHERS.into_iter().find(|flag| c.value(flag).is_some()).or_else(|| c.switch("--hidden").then_some("--hidden")) {
-        return Err(Usage(format!("`{flag}` belongs to another act on a change, and `{FORM}` has no use for it: a seal says itself which change and which project it is of")));
-    }
-    match c.operands().get(1) {
+    match c.operand() {
         Some(what) if is_an_address(what) => Ok(Some(what)),
         Some(other) => Err(Usage(format!("'{}' is no seal's address: it has the form 1.0.1.0.70.1, as `skep seal` gave it", clipped(other)))),
         None => Ok(None),

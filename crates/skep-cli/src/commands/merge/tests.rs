@@ -472,7 +472,7 @@ fn an_undo_by_a_drafts_rows_says_what_they_leave_standing() {
 /// refused" fails it).
 #[test]
 fn the_help_says_what_into_replaces_and_which_side_is_refused() {
-    let help = crate::args::help_of(crate::args::Command::Merge, None).split_whitespace().collect::<Vec<_>>().join(" ");
+    let help = crate::args::help_of(crate::args::Command::Merge).split_whitespace().collect::<Vec<_>>().join(" ");
     for said in [
         "--publish lands the merged text as the next version, with its record, once every gap has a choice: while one is open nothing is published",
         "--into sets a draft's whole text to the merged text in one write. What the draft held is replaced and named, and --undo <draft> puts it back while nothing else is written there; after that `skep restore` does. A draft that carries this merge already keeps what was written in it",

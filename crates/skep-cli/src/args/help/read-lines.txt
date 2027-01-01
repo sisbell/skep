@@ -14,7 +14,7 @@ Options:
                         where you stand. What reads as an address is taken for
                         one, and what opens with a dash for an option: a file
                         called so is typed with ./ before it, as ./1.0.1.0.9 or
-                        ./-n
+                        ./-n, or behind --, where every word is a path
   <address>             in its place: a version, or a draft, with no project
                         named
   --tree <tree>         the project, by its address, as `skep trees` lists it;

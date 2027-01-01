@@ -420,7 +420,7 @@ impl Reading {
         });
         // It holds for a path, whose root is then another.
         if let (Some(tree), None, true, true) = (&tree, &inside, in_a_folder, c.operands().first() != tree.as_ref()) {
-            let paths = if c.command == Command::Change { String::new() } else { format!(", its path from the root of {tree}") };
+            let paths = if matches!(c.command, Command::ChangeNew | Command::ChangeShow | Command::ChangeMend | Command::ChangeUpdate) { String::new() } else { format!(", its path from the root of {tree}") };
             let line = format!("This folder is that of another project than {tree}, so this line is read as outside of it{paths}.");
             talk(&line);
             said.push(line);

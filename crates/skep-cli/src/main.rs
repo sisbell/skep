@@ -93,8 +93,8 @@ fn main() {
         Ok(Parsed::Version(line)) => exit(commands::finish(shared::data(line).map_err(Into::into))),
         Ok(Parsed::CommandLine(line)) => line,
         // A line that names a command is refused with the opening of that command's help.
-        Err(u) => match std::env::args_os().nth(1).and_then(|first| args::command_of(first.to_str()?)) {
-            Some(command) => exit(commands::finish_of(command, std::env::args_os().nth(2).as_deref().and_then(|act| act.to_str()), Err(u.into()))),
+        Err(u) => match args::command_at(std::env::args_os().skip(1)) {
+            Some(command) => exit(commands::finish_of(command, Err(u.into()))),
             None => exit(commands::finish(Err(u.into()))),
         },
     };
@@ -131,10 +131,14 @@ fn main() {
         Command::EditText => commands::edit_text(&line),
         Command::Diff => commands::diff(&line),
         Command::Change => commands::change(&line),
+        Command::ChangeNew => commands::change_new(&line),
+        Command::ChangeShow => commands::change_show(&line),
+        Command::ChangeMend => commands::change_mend(&line),
+        Command::ChangeUpdate => commands::change_update(&line),
         Command::Seal => commands::seal(&line),
         Command::Judge => commands::judge(&line),
         Command::Export => commands::export(&line),
         Command::Allow => commands::allow(&line),
     };
-    exit(commands::finish_of(line.command, line.operand(), outcome));
+    exit(commands::finish_of(line.command, outcome));
 }

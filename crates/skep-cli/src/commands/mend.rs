@@ -64,10 +64,10 @@ use super::diff::{mapped, Sides};
 use super::in_change::{against, all_anew, asked, exports, find, is_apart, none, of_the_folder, told_as, unknown, In, Told};
 use super::places::{again_fact, counted, placed_again, settled, Whose};
 use super::read_lines::{parts, resolved, whole_of};
-use super::reading::{a_tree, as_of, document_text, is_a_document, joined, named, position, prints, On, Reading, Unread};
+use super::reading::{a_tree, as_of, document_text, ended, is_a_document, joined, named, position, prints, On, Reading, Unread};
 use super::texting::Under;
 use super::update::of_a_folder;
-use super::{clipped, sent, talk};
+use super::{clipped, sent, talk, Stop};
 use crate::args::{CommandLine, Usage};
 
 /// How the line is typed.
@@ -113,7 +113,11 @@ impl Word<'_> {
 /// gives; no change named, exit 2, and no key; what [`find`] gives; a file that the change
 /// does not edit; one that has changed since the position given, which is shown again; and
 /// what became of the write.
-pub(super) fn mends(c: &CommandLine) -> Result<(), Unread> {
+pub fn change_mend(c: &CommandLine) -> Result<(), Stop> {
+    ended(c, mends(c))
+}
+
+fn mends(c: &CommandLine) -> Result<(), Unread> {
     let word = word_of(c)?;
     let tree = c.value("--tree").map(a_tree).transpose()?;
     let change = asked(c)?;
@@ -131,10 +135,6 @@ pub(super) fn mends(c: &CommandLine) -> Result<(), Unread> {
 
 /// Returns what the line says of a file; `None` where it asks to be shown.
 fn word_of(c: &CommandLine) -> Result<Option<Word<'_>>, Usage> {
-    let of_new = ["-m", "--message", "--for", "--yes"].into_iter().find(|flag| c.value(flag).is_some()).or_else(|| c.switch("--hidden").then_some("--hidden"));
-    if let Some(flag) = of_new {
-        return Err(Usage(format!("`{flag}` belongs to `skep change new`, and `{FORM}` has no use for it")));
-    }
     let (what, anew) = match (c.value("--keep"), c.value("--anew")) {
         (Some(what), _) => (what, false),
         (None, Some(what)) => (what, true),

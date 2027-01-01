@@ -6,7 +6,7 @@
 //! line does again, and last what the command reads, what it asks again and how it
 //! ends (CLIENT-2979). The opening can be had alone ([`opening`]): it is what
 //! stands beneath a line that was refused (SOURCE-CLIENT-1213). `change` has a page
-//! for itself and one for each word that stands behind it.
+//! for itself and one for each verb of two words beneath it.
 //!
 //! What the pages share is written here once: the options that every command takes,
 //! each shown where it is read; how the runs end; and what is asked again of a busy
@@ -21,8 +21,6 @@ use super::Command;
 /// One page: what it is the help of, and its text.
 struct Page {
     command: Command,
-    /// The word behind the command that it is of; none for the command itself.
-    act: Option<&'static str>,
     /// The mark that the list has beside its sentence, where it has one.
     mark: &'static str,
     text: &'static str,
@@ -36,11 +34,7 @@ const UNASKED: &str = "+";
 const ASKS: &str = "?";
 
 const fn page(command: Command, mark: &'static str, text: &'static str) -> Page {
-    Page { command, act: None, mark, text }
-}
-
-const fn act(act: &'static str, text: &'static str) -> Page {
-    Page { command: Command::Change, act: Some(act), mark: "", text }
+    Page { command, mark, text }
 }
 
 /// The pages in their groups, in the order of the list.
@@ -60,10 +54,10 @@ const GROUPS: [(&str, &[Page]); 7] = [
         "Changes",
         &[
             page(Command::Change, ASKS, include_str!("help/change.txt")),
-            act("new", include_str!("help/change-new.txt")),
-            act("show", include_str!("help/change-show.txt")),
-            act("mend", include_str!("help/change-mend.txt")),
-            act("update", include_str!("help/change-update.txt")),
+            page(Command::ChangeNew, "", include_str!("help/change-new.txt")),
+            page(Command::ChangeShow, "", include_str!("help/change-show.txt")),
+            page(Command::ChangeMend, "", include_str!("help/change-mend.txt")),
+            page(Command::ChangeUpdate, "", include_str!("help/change-update.txt")),
             page(Command::Seal, PUBLIC, include_str!("help/seal.txt")),
             page(Command::Judge, PUBLIC, include_str!("help/judge.txt")),
         ],
@@ -139,7 +133,7 @@ fn reads_the_principal(command: Command) -> bool {
 
 fn reads_json(command: Command) -> bool {
     use Command::*;
-    matches!(command, Verify | Health | Fingerprint | Resolve | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Seal | Judge | Export)
+    matches!(command, Verify | Health | Fingerprint | Resolve | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | ChangeNew | ChangeShow | ChangeMend | ChangeUpdate | Seal | Judge | Export)
 }
 
 /// What a page's line that opens with `@` stands for: words that several share.
@@ -182,11 +176,9 @@ fn pages() -> impl Iterator<Item = &'static Page> {
     GROUPS.iter().flat_map(|(_, pages)| *pages)
 }
 
-/// Returns the page of `command`, or of what `act` does beneath it.
-fn page_of(command: Command, act: Option<&str>) -> &'static Page {
-    let mut own = pages().filter(|page| page.command == command);
-    let first = own.next().expect("every command has a page");
-    own.find(|page| act.is_some() && page.act == act).unwrap_or(first)
+/// Returns the page of `command`.
+fn page_of(command: Command) -> &'static Page {
+    pages().find(|page| page.command == command).expect("every command has a page")
 }
 
 /// Returns the first sentence of a page.
@@ -194,21 +186,22 @@ fn sentence(page: &Page) -> &'static str {
     page.text.lines().next().unwrap_or_default()
 }
 
-/// Returns what `skep help` prints: the usual path, and every command by one line.
+/// Returns what `skep help` prints: the usual path, and every command by one line. A
+/// verb of two words is on the page of its first.
 pub(super) fn list() -> String {
     let mut list = format!("`skep help <command>` says more. `skep --version`: the build.\n\n{PATH}\n{PUBLIC} public for good, asks first; {UNASKED} public for good; {ASKS} may ask\n");
     for (group, pages) in &GROUPS {
         list += &format!("{group}:\n");
-        for page in pages.iter().filter(|page| page.act.is_none()) {
+        for page in pages.iter().filter(|page| !page.command.verb().contains(' ')) {
             list += &format!("{:1} {:<10} {}\n", page.mark, page.command.verb(), sentence(page).trim_end_matches('.'));
         }
     }
     list
 }
 
-/// Returns the help of `command`, or of what `act` does beneath it, whole.
-pub(super) fn of(command: Command, act: Option<&str>) -> String {
-    let (opening, rest) = page_of(command, act).text.split_once(OPTIONS).expect("a page has its options");
+/// Returns the help of `command`, whole.
+pub(super) fn of(command: Command) -> String {
+    let (opening, rest) = page_of(command).text.split_once(OPTIONS).expect("a page has its options");
     // A command may have no option of its own.
     let (own, rest) = rest.strip_prefix('\n').map(|rest| ("", rest)).or_else(|| rest.split_once("\n\n")).expect("something stands behind the options");
     let mut help = format!("{opening}{OPTIONS}");
@@ -229,13 +222,8 @@ pub(super) fn of(command: Command, act: Option<&str>) -> String {
 }
 
 /// Returns the opening of that help: its sentence and its lines to type.
-pub(super) fn opening(command: Command, act: Option<&str>) -> &'static str {
-    page_of(command, act).text.split_once(OPTIONS).map_or("", |(opening, _)| opening)
-}
-
-/// Returns whether `word` is something that is done beneath `command`.
-pub(super) fn is_an_act(command: Command, word: &str) -> bool {
-    pages().any(|page| page.command == command && page.act == Some(word))
+pub(super) fn opening(command: Command) -> &'static str {
+    page_of(command).text.split_once(OPTIONS).map_or("", |(opening, _)| opening)
 }
 
 /// Returns the one of `names` that is spelled nearest to `word`, where one is near:

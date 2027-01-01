@@ -107,7 +107,7 @@ pub use accept::accept;
 pub use allow::allow;
 pub use approve::approve;
 pub use bind::bind;
-pub use change::change;
+pub use change::{change, change_new};
 pub use claim::claim;
 pub use deny::deny;
 pub use deposit::deposit;
@@ -124,6 +124,7 @@ pub use import::import;
 pub use judge::judge;
 pub use keygen::keygen;
 pub use list_tree::list_tree;
+pub use mend::change_mend;
 pub use merge::merge;
 pub use read_lines::read_lines;
 pub use recover::recover;
@@ -137,7 +138,9 @@ pub use seal::seal;
 pub use session::session;
 pub use set_policy::set_policy;
 pub use share::share;
+pub use show::change_show;
 pub use trees::trees;
+pub use update::change_update;
 pub use verify::verify;
 
 use std::fs::File;
@@ -176,10 +179,10 @@ pub fn finish(outcome: Result<(), Stop>) -> i32 {
     shared::finish(SKEP, None, outcome, shared::sent())
 }
 
-/// Finishes the outcome of `command` so, `act` being the first word behind it: a usage
-/// refusal has the opening of that command's help beneath it, and no more.
-pub fn finish_of(command: Command, act: Option<&str>, outcome: Result<(), Stop>) -> i32 {
-    shared::finish(SKEP, Some(&args::usage_of(command, act)), outcome, shared::sent())
+/// Finishes the outcome of `command` so: a usage refusal has the opening of that
+/// command's help beneath it, and no more.
+pub fn finish_of(command: Command, outcome: Result<(), Stop>) -> i32 {
+    shared::finish(SKEP, Some(&args::usage_of(command)), outcome, shared::sent())
 }
 
 /// Closes the session that a command opened for its act, and returns the act's outcome.

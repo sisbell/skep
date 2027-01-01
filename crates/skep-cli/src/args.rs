@@ -19,13 +19,17 @@
 //! or `change`, the thirty-fourth (SOURCE-CLIENT-1139), `seal`, the
 //! thirty-fifth (SOURCE-CLIENT-1144), or `judge`, the thirty-sixth
 //! (SOURCE-CLIENT-1145), and is judged against `GRAMMAR`, one
-//! row per command, each documented by a page of its own (`args/help.rs`): a flag in no
+//! row per command, and one for each verb of two words, as `change new`, which is
+//! judged by its own row and by none of its neighbours' (CLIENT-2210); each is
+//! documented by a page of its own (`args/help.rs`): a flag in no
 //! row, a flag of another command's, a missing value, a value that is
 //! empty or is itself one of the grammar's flags, a second value of a flag
 //! that takes one, a flag outside the form of its command that reads it,
 //! and two forms at once are usage refusals (§2.3's exit 2 — the flag's
 //! shape alone), and so is an argument that is not UTF-8 text, refused as
-//! a variable's is. Every setting a flag carries is read through
+//! a variable's is. What stands behind `--` is a thing that the command takes,
+//! whatever it opens with, and a path where the command takes a path
+//! (CLIENT-2212). Every setting a flag carries is read through
 //! `Line::setting`, the one place a flag beats its environment variable,
 //! and its reader — named for what it answers, an origin, a store's
 //! directory, a key file's path, a principal — answers the refusal and the
@@ -66,6 +70,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 
+use skep_client::address::{is_address_text, parse_address};
 use skep_client::board::Token;
 use skep_client::resolve::RootHint;
 use skep_client::sheet::shell_word;
@@ -151,7 +156,8 @@ fn clipped(text: &str) -> &str {
     text.char_indices().nth(64).map_or(text, |(at, _)| &text[..at])
 }
 
-/// One of the thirty-six commands: the verb a command line opens with.
+/// One of the thirty-six commands, or a verb of two words beneath one: what a
+/// command line opens with.
 ///
 /// The thirty-six are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
@@ -184,6 +190,10 @@ fn clipped(text: &str) -> &str {
 /// thirty-fourth (SOURCE-CLIENT-1139: a change of a project begun), `seal`, the
 /// thirty-fifth (SOURCE-CLIENT-1144: a change handed in, for good), and `judge`, the
 /// thirty-sixth (SOURCE-CLIENT-1145: a word on a change that was handed in).
+/// Beneath `change` stand four verbs of two words (SOURCE-CLIENT-1123): `change new`,
+/// `change show` (SOURCE-CLIENT-1142), `change mend` (SOURCE-CLIENT-1588) and
+/// `change update` (SOURCE-CLIENT-1601). `Change` itself is the first word with none of
+/// them behind it, which does nothing but say what they are.
 /// A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
@@ -223,6 +233,10 @@ pub enum Command {
     EditText,
     Diff,
     Change,
+    ChangeNew,
+    ChangeShow,
+    ChangeMend,
+    ChangeUpdate,
     Seal,
     Judge,
 }
@@ -265,6 +279,10 @@ impl Command {
             Command::EditText => "edit-text",
             Command::Diff => "diff",
             Command::Change => "change",
+            Command::ChangeNew => "change new",
+            Command::ChangeShow => "change show",
+            Command::ChangeMend => "change mend",
+            Command::ChangeUpdate => "change update",
             Command::Seal => "seal",
             Command::Judge => "judge",
         }
@@ -291,6 +309,8 @@ pub struct Line<C> {
     switches: Vec<String>,
     /// The command's operands, those its row takes that were given, in order.
     operands: Vec<String>,
+    /// How many of them stand ahead of `--`, where the line has one.
+    ahead: Option<usize>,
     /// Each path that is no text, by the flag or the operand it was given at:
     /// what stands for it above is only its nearest text, for a person.
     paths: HashMap<String, PathBuf>,
@@ -307,12 +327,19 @@ const PATH: &str = "<path>";
 /// address.
 const PATH_OR_DRAFT: &str = "<path|draft>";
 
+/// The operand that is a draft's address, or the path of a file or a folder here.
+const DRAFT_OR_PATH: &str = "<draft|path>";
+
+/// What stands behind the name of an operand that is given in any number, none
+/// among it, as in `<path>...`: the last of its row.
+const MANY: &str = "...";
+
 /// The arguments that may be a path which is no text, at a command whose
 /// operand is a folder: a disk like Linux's keeps such names, and a line that
 /// this program prints over such a folder has to be one that it reads.
 const PATHS: [&str; 4] = [FOLDER, "--dir", "--key", "--proof"];
 
-/// The `skep` command's line: one of the thirty-six, and its flags.
+/// The `skep` command's line: its command, and its flags.
 pub type CommandLine = Line<Command>;
 
 /// The flags every command takes, each taking one value.
@@ -333,7 +360,9 @@ struct Row<C> {
     ///
     /// The first is the thing the command acts on — a request, a file, a tree
     /// — where a person types the verb and then its object; `export` alone
-    /// takes a second, the folder the tree is written to.
+    /// takes a second, the folder the tree is written to. The last may be things of
+    /// one kind in any number ([`MANY`]; CLIENT-2212). That one is required, or at
+    /// least one, is the command's judgment.
     operands: &'static [&'static str],
     /// The flags that take one value.
     once: &'static [&'static str],
@@ -447,7 +476,8 @@ pub const GIVEN_WITH_IT: &str = "it names the statement that it answers, as `--y
 /// What a label is, where nothing takes one.
 const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
 
-/// The grammar: the thirty-six commands, each with its flags and its forms.
+/// The grammar: the thirty-six commands, and the four verbs of two words beneath
+/// `change`, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
@@ -512,10 +542,12 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// `--at`; `edit-text`'s is its operand, a path or a draft, and
 /// `--old` with `--new`, whose value alone of all may be empty, apart from
 /// `--edits`, with `--tree` and `--change`; `diff`'s is its operand, a path or a draft,
-/// and `--since`, `--tree` and `--change`; and `change`'s is its
-/// operand, what is done, `new`, `mend` or `update`, and `-m`, the title, `--tree`, `--for`,
-/// `--yes` and `--hidden` of the first, `--change`, `--keep` or `--anew`, and `--as-of`
-/// of the second, and `--change` alone of the third; and `seal`'s is `-m`, the summary, `--tree`, `--change`, and `--yes`
+/// and `--since`, `--tree` and `--change`; `change new`'s is `-m`, the title, `--tree`, `--for`,
+/// `--yes` and `--hidden`; `change show`'s is its operand, the seal; `change mend`'s is
+/// `--change` and `--tree`, with `--keep` or `--anew`, and `--as-of`; `change update`'s is
+/// `--change` and `--tree`; and `change`'s, of the first word alone, is what has to stand
+/// behind it, with every option of the four, so that such a line is told that its verb is
+/// lacking, and not that an option of that verb is unknown; and `seal`'s is `-m`, the summary, `--tree`, `--change`, and `--yes`
 /// apart from `--dry-run`, whose short form is `-n`. `-m` is short for `--message` at both. An operand is the one argument
 /// a command takes with no flag before it: the thing its verb acts on, read
 /// where a row names one and refused a second. That a side and `--doc` are
@@ -526,7 +558,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// file at `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's judgment, as `retire` judges its `--fingerprint`: no form says
 /// "one of".
-const GRAMMAR: [Row<Command>; 36] = [
+const GRAMMAR: [Row<Command>; 40] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -783,21 +815,70 @@ const GRAMMAR: [Row<Command>; 36] = [
         switches: &[],
         forms: &[Form::Instead("--draft", "the draft is typed as the first argument"), Form::Instead("--at", "`--since <address>` names what the draft is compared with"), Form::Instead("--label", NO_LABEL)],
     },
-    // `--for` is taken so that the refusal can say that it is not built.
+    // No line of it is run: the verb is lacking, or is none (`commands::change`).
     Row {
         command: Command::Change,
-        operands: &["<new|show|mend|update>", "[<seal>]"],
+        operands: &["<new|show|mend|update>"],
         once: &["-m", "--message", "--tree", "--for", "--yes", "--change", "--keep", "--anew", "--as-of"],
         repeated: &[],
         switches: &["--hidden"],
         forms: &[
             Form::Joined("--yes", GIVEN_WITH_IT),
+            Form::Instead("--at", "a change is begun over the project's current state and moved to it"),
+            Form::Instead("--name", "the title is given by `-m <title>`, as it is begun"),
+            Form::Instead("--label", NO_LABEL),
+        ],
+    },
+    // `--for` is taken so that the refusal can say that it is not built.
+    Row {
+        command: Command::ChangeNew,
+        operands: &[],
+        once: &["-m", "--message", "--tree", "--for", "--yes"],
+        repeated: &[],
+        switches: &["--hidden"],
+        forms: &[
+            Form::Joined("--yes", GIVEN_WITH_IT),
             Form::Same("-m", "--message"),
-            Form::Apart("--keep", "--anew"),
-            Form::Instead("--at", "a change is begun over the project's current state and moved to it, and `change mend` is told by `--as-of` when you were shown a file"),
+            Form::Instead("--change", "`--change` names a change that stands already, and this begins another"),
+            Form::Instead("--at", "a change is begun over the project's current state"),
             Form::Instead("--name", "the title is given by `-m <title>`"),
             Form::Instead("--label", NO_LABEL),
         ],
+    },
+    Row {
+        command: Command::ChangeShow,
+        operands: &["<seal>"],
+        once: &[],
+        repeated: &[],
+        switches: &[],
+        forms: &[
+            Form::Instead("-m", "`-m` belongs to another act on a change, and a seal has its title and its summary"),
+            Form::Instead("--message", "`--message` belongs to another act on a change, and a seal has its title and its summary"),
+            Form::Instead("--change", "a seal says itself which change it is of"),
+            Form::Instead("--tree", "a seal says itself which project it is of"),
+            Form::Instead("--at", "a seal says itself which state it is over"),
+            Form::Instead("--label", NO_LABEL),
+        ],
+    },
+    Row {
+        command: Command::ChangeMend,
+        operands: &[],
+        once: &["--change", "--tree", "--keep", "--anew", "--as-of"],
+        repeated: &[],
+        switches: &[],
+        forms: &[
+            Form::Apart("--keep", "--anew"),
+            Form::Instead("--at", "`change mend` is told by `--as-of` when you were shown a file"),
+            Form::Instead("--label", NO_LABEL),
+        ],
+    },
+    Row {
+        command: Command::ChangeUpdate,
+        operands: &[],
+        once: &["--change", "--tree"],
+        repeated: &[],
+        switches: &[],
+        forms: &[Form::Instead("--at", "a change is moved to the project's current state"), Form::Instead("--label", NO_LABEL)],
     },
     Row {
         command: Command::Seal,
@@ -831,7 +912,7 @@ const GRAMMAR: [Row<Command>; 36] = [
     // No `--yes`: it would be a word an agent gives itself (SOURCE-CLIENT-1689).
     Row {
         command: Command::Allow,
-        operands: &["<draft>"],
+        operands: &[DRAFT_OR_PATH],
         once: &["--git", "--lines", "--dead-since"],
         repeated: &[],
         switches: &["--undo"],
@@ -849,9 +930,9 @@ struct Grammar<C: 'static> {
     rows: &'static [Row<C>],
     global: &'static [&'static str],
     every: &'static [&'static str],
-    /// The help of one of its commands, or of what a word does beneath it; `None`
-    /// where the program has one help for all of them.
-    help_of: Option<fn(C, Option<&str>) -> String>,
+    /// The help of one of its commands; `None` where the program has one help for all
+    /// of them.
+    help_of: Option<fn(C) -> String>,
     /// What `help` says of a word that is none of its commands.
     help_of_a_word: fn(&str) -> Result<String, Usage>,
     /// The refusal of a line whose first word is none of its commands, by that word
@@ -862,9 +943,7 @@ struct Grammar<C: 'static> {
 impl<C> Grammar<C> {
     /// Returns whether `text` is a flag one of the grammar's rows names.
     fn rows_name(&self, text: &str) -> bool {
-        self.rows.iter().any(|r| {
-            r.once.contains(&text) || r.repeated.contains(&text) || r.switches.contains(&text)
-        })
+        self.rows.iter().any(|row| row.takes(text))
     }
 
     /// Returns whether `text` is one of the grammar's flags.
@@ -880,6 +959,97 @@ impl<C> Grammar<C> {
     }
 }
 
+impl<C: fmt::Display> Grammar<C> {
+    /// Returns the row of `verb`, of one word or two.
+    fn row(&self, verb: &str) -> Option<&'static Row<C>> {
+        self.rows.iter().find(|row| row.command.to_string() == verb)
+    }
+
+    /// Returns the row of a line that opens with `first`, whose other arguments are
+    /// `behind`: of its verb of two words, whose second is then taken out of `behind`,
+    /// where the line has one, and else of `first`.
+    fn opened(&self, first: &str, behind: &mut Vec<OsString>) -> Option<&'static Row<C>> {
+        let row = self.row(first).filter(|_| !first.contains(' '))?;
+        let Some((at, of_two)) = self.beneath(row, behind) else { return Some(row) };
+        behind.remove(at);
+        Some(of_two)
+    }
+
+    /// Returns where in `behind` the second word of a verb stands whose first word is
+    /// `row`'s, and the row of the two; `None` where the first word with none behind it is
+    /// not one of these.
+    ///
+    /// Options may stand between the two, as in `change --json new`. Each is passed over as
+    /// `row` takes it, with its value; one that `row` does not take, or that asks for the
+    /// help or the version, is that row's to answer.
+    fn beneath(&self, row: &Row<C>, behind: &[OsString]) -> Option<(usize, &'static Row<C>)> {
+        let mut at = 0;
+        loop {
+            let word = behind.get(at)?;
+            if !word.as_encoded_bytes().starts_with(b"-") {
+                return Some((at, self.row(&format!("{} {}", row.command, word.to_str()?))?));
+            }
+            let (flag, joined) = split_at_the_sign(word.clone(), row.once);
+            let flag = flag.to_str()?;
+            let is_bare = joined.is_none();
+            if row.once.contains(&flag) || row.repeated.contains(&flag) || self.global.contains(&flag) {
+                if is_bare && row.forms.iter().any(|form| matches!(*form, Form::Joined(of, _) if of == flag)) {
+                    return None;
+                }
+                at += usize::from(is_bare);
+            } else if !(row.switches.contains(&flag) || self.every.contains(&flag)) {
+                return None;
+            }
+            at += 1;
+        }
+    }
+
+    /// Returns whether verbs of two words stand beneath `row`'s, whose second word is then
+    /// no thing that it takes.
+    fn has_verbs_beneath(&self, row: &Row<C>) -> bool {
+        let first = format!("{} ", row.command);
+        self.rows.iter().any(|other| other.command.to_string().starts_with(&first))
+    }
+
+    /// Returns the verbs that take `flag` beneath the first word of `row`'s own, each as it
+    /// is typed; `None` where `row`'s has one word, or where none of them takes it.
+    fn neighbours_with(&self, row: &Row<C>, flag: &str) -> Option<String> {
+        let own = row.command.to_string();
+        let (first, _) = own.split_once(' ')?;
+        let verbs = self.rows.iter().filter(|other| other.takes(flag)).map(|other| other.command.to_string());
+        let verbs: Vec<String> = verbs.filter(|verb| verb.split_once(' ').is_some_and(|(of, _)| of == first)).map(|verb| format!("`{} {verb}`", self.program)).collect();
+        (!verbs.is_empty()).then(|| verbs.join(" and "))
+    }
+}
+
+impl<C> Row<C> {
+    /// Returns whether `flag` is one of the row's own.
+    fn takes(&self, flag: &str) -> bool {
+        self.once.contains(&flag) || self.repeated.contains(&flag) || self.switches.contains(&flag)
+    }
+
+    /// Returns the name of the operand that comes next behind `given` ones, where the
+    /// command takes one more.
+    fn next_operand(&self, given: usize) -> Option<&'static str> {
+        self.operands.get(given).or_else(|| self.operands.last().filter(|name| name.ends_with(MANY))).copied()
+    }
+}
+
+impl<C: fmt::Display> Row<C> {
+    /// Returns the refusal of `arg`, an operand past the `given` ones that the command
+    /// takes.
+    fn one_too_many(&self, given: &[String], arg: &str) -> Usage {
+        let (command, is_of_two) = (&self.command, self.command.to_string().contains(' '));
+        Usage(match (self.operands, given) {
+            ([], _) if is_of_two => format!("`skep {command}` takes nothing behind it but its flags: `{}` is one too many", repeated(arg)),
+            ([], _) => format!("unknown argument `{arg}`"),
+            ([name], [first]) if is_of_two => format!("`skep {command}` takes one {name}: `{}` is given, and `{}` is one too many", repeated(first), repeated(arg)),
+            ([name], [first]) => format!("`{command}` takes one {name}: `{}` is given, and `{}` is a second", echoed(self.operands, first), echoed(self.operands, arg)),
+            _ => format!("`{command}` takes {} and no more: `{arg}` is one too many", self.operands.join(" and ")),
+        })
+    }
+}
+
 /// The `skep` command's grammar.
 ///
 /// It holds [`GRAMMAR`]'s rows, [`GLOBAL`]'s flags and `--json`.
@@ -891,19 +1061,16 @@ pub fn list() -> String {
     help::list()
 }
 
-/// Returns the help of `command`, or of what `act` does beneath it, as `skep help` prints it.
+/// Returns the help of `command`, as `skep help` prints it.
 #[cfg(test)]
-pub fn help_of(command: Command, act: Option<&str>) -> String {
-    help::of(command, act)
+pub fn help_of(command: Command) -> String {
+    help::of(command)
 }
 
 /// Returns what stands beneath a line that names `command` and is refused: the opening
-/// of its help, or of what `act` does beneath it, and where the rest is
-/// (SOURCE-CLIENT-1213, CLIENT-2979).
-pub fn usage_of(command: Command, act: Option<&str>) -> String {
-    let act = act.filter(|act| help::is_an_act(command, act));
-    let of = act.map_or_else(String::new, |act| format!(" {act}"));
-    format!("{}\n`skep help {command}{of}` gives its options and all else.", help::opening(command, act))
+/// of its help, and where the rest is (SOURCE-CLIENT-1213, CLIENT-2979).
+pub fn usage_of(command: Command) -> String {
+    format!("{}\n`skep help {command}` gives its options and all else.", help::opening(command))
 }
 
 /// Returns `word` as a refusal repeats it: on one line, whatever it holds.
@@ -960,9 +1127,17 @@ fn comes_first(first: &str, behind: &[OsString]) -> String {
     }
 }
 
-/// Returns the command that `verb` names.
-pub fn command_of(verb: &str) -> Option<Command> {
-    GRAMMAR.iter().map(|row| row.command).find(|command| command.verb() == verb)
+/// Returns the command that `verb`, one word, names.
+fn command_of(verb: &str) -> Option<Command> {
+    SKEP.opened(verb, &mut Vec::new()).map(|row| row.command)
+}
+
+/// Returns the command that the line `argv` names, behind the program's name, whether the
+/// rest of it reads or not.
+pub fn command_at(argv: impl IntoIterator<Item = OsString>) -> Option<Command> {
+    let mut argv = argv.into_iter();
+    let first = argv.next()?;
+    SKEP.opened(first.to_str()?, &mut argv.collect()).map(|row| row.command)
 }
 
 /// Parses the `skep` command line after the program's name.
@@ -987,6 +1162,12 @@ pub fn parse(argv: impl IntoIterator<Item = OsString>) -> Result<Parsed, Usage> 
 /// `=`, as `--board=<origin>`: what stands after the first `=` is the value, whole,
 /// so one that opens as a flag does can be given so.
 ///
+/// Behind `--` each argument is an operand, whatever it opens with (CLIENT-2212). Where
+/// the command takes a path there it is one: what would else be taken for an address, as
+/// `3.14`, or for a flag stands on the line with `./` ahead of it, as a person types it
+/// without the `--` ([`as_a_path`]). Where the command takes no operand, or nothing stands
+/// behind it, `--` is refused: it is then what an unset variable of a wrapper's leaves.
+///
 /// # Errors
 ///
 /// Returns a [`Usage`] refusal. The line is judged in two passes, and where
@@ -1009,17 +1190,18 @@ fn parse_under<C: Copy + fmt::Display>(
     let Some(first) = argv.next().map(text).transpose()? else {
         return Err(Usage(format!("a command is required: `{} help` lists them", grammar.program)));
     };
-    let help_of = |command: C, act: Option<&str>| grammar.help_of.map_or(Parsed::Help, |of| Parsed::HelpOf(of(command, act)));
+    let help_of = |command: C| grammar.help_of.map_or(Parsed::Help, |of| Parsed::HelpOf(of(command)));
     if first == "--help" || first == "-h" || first == "help" {
         // What the help is asked of: a command, one word or two, quoted together or not;
         // or a word of git's.
         let asked = argv.next().map(text).transpose()?.filter(|of| !of.starts_with('-'));
         let Some(asked) = asked else { return Ok(Parsed::Help) };
         let (of, behind) = asked.split_once(' ').map_or((asked.as_str(), None), |(of, behind)| (of, Some(behind.to_string())));
-        return match grammar.rows.iter().find(|row| row.command.to_string() == of) {
+        return match grammar.row(of) {
             Some(row) => {
-                let act = behind.map_or_else(|| argv.next().map(text).transpose(), |behind| Ok(Some(behind)))?;
-                Ok(help_of(row.command, act.as_deref()))
+                let second = behind.map_or_else(|| argv.next().map(text).transpose(), |behind| Ok(Some(behind)))?;
+                let of_two = second.and_then(|second| grammar.row(&format!("{of} {second}")));
+                Ok(help_of(of_two.unwrap_or(row).command))
             }
             None => (grammar.help_of_a_word)(&asked).map(Parsed::HelpOf),
         };
@@ -1027,11 +1209,15 @@ fn parse_under<C: Copy + fmt::Display>(
     if first == "--version" {
         return Ok(Parsed::Version(version_line(grammar.program)));
     }
-    let Some(row) = grammar.rows.iter().find(|r| r.command.to_string() == first) else {
-        return Err((grammar.unknown)(&first, argv.collect()));
+    let mut behind: Vec<OsString> = argv.collect();
+    let Some(row) = grammar.opened(&first, &mut behind) else {
+        return Err((grammar.unknown)(&first, behind));
     };
+    let mut argv = behind.into_iter();
+    // Of a verb of two words the first has what each beneath it takes, `-m` among it.
+    let once = grammar.row(&first).map_or(row.once, |first| first.once);
     let mut paths = HashMap::new();
-    let mut line = Line { command: row.command, values: HashMap::new(), switches: Vec::new(), operands: Vec::new(), paths: HashMap::new() };
+    let mut line = Line { command: row.command, values: HashMap::new(), switches: Vec::new(), operands: Vec::new(), ahead: None, paths: HashMap::new() };
     // Keeps a path that is no text, given at `at`, and returns what stands for
     // it on the line.
     let mut path = |at: &str, arg: OsString| match arg.into_string() {
@@ -1043,16 +1229,36 @@ fn parse_under<C: Copy + fmt::Display>(
         Ok(arg) => Ok(arg),
         Err(arg) => text(arg),
     };
+    let takes_things = !row.operands.is_empty() && !grammar.has_verbs_beneath(row);
     while let Some(arg) = argv.next() {
-        let at = row.operands.get(line.operands.len()).filter(|_| !arg.as_encoded_bytes().starts_with(b"-"));
-        let (arg, joined) = split_at_the_sign(arg, row.once);
-        let arg = path(at.copied().unwrap_or_default(), arg)?;
+        if arg == "--" && line.ahead.is_none() && takes_things {
+            if argv.len() == 0 {
+                return Err(Usage(format!("nothing stands behind `--`: each word there is {}, whatever it opens with", row.operands.join(" or "))));
+            }
+            line.ahead = Some(line.operands.len());
+            continue;
+        }
+        if line.ahead.is_some() || !arg.as_encoded_bytes().starts_with(b"-") {
+            let name = row.next_operand(line.operands.len());
+            let arg = if line.ahead.is_some() && name.is_some_and(is_a_path) { as_a_path(arg) } else { arg };
+            let arg = path(name.unwrap_or_default(), arg)?;
+            if let Some(name) = name.or(row.operands.last().copied()).filter(|_| arg.is_empty()) {
+                return Err(Usage(format!("{name}: an empty value names nothing")));
+            }
+            if name.is_none() {
+                return Err(row.one_too_many(&line.operands, &arg));
+            }
+            line.operands.push(arg);
+            continue;
+        }
+        let (arg, joined) = split_at_the_sign(arg, once);
+        let arg = path("", arg)?;
         let flag = arg.as_str();
         if joined.is_some() && (["--help", "-h", "--version"].contains(&flag) || grammar.every.contains(&flag) || row.switches.contains(&flag)) {
             return Err(Usage(format!("`{arg}` takes no value")));
         }
         if flag == "--help" || flag == "-h" {
-            return Ok(help_of(row.command, line.operands.first().map(String::as_str)));
+            return Ok(help_of(row.command));
         }
         if flag == "--version" {
             return Ok(Parsed::Version(version_line(grammar.program)));
@@ -1100,23 +1306,10 @@ fn parse_under<C: Copy + fmt::Display>(
                 Form::Instead(other, words) if other == flag => Some(format!(": {words}")),
                 _ => None,
             });
+            if let Some(verbs) = grammar.neighbours_with(row, flag).filter(|_| instead.is_none()) {
+                return Err(Usage(format!("`{arg}` belongs to {verbs}, and is no flag of `{}`", row.command)));
+            }
             return Err(Usage(format!("`{}` is not a flag of `{}`{}{}", echoed(row.operands, &arg), row.command, instead.unwrap_or(near), or_a_path(row.operands, &arg))));
-        }
-        // An operand: an argument that opens with no dash, where the
-        // command's row takes one more.
-        if let Some(last) = row.operands.last().filter(|_| !flag.starts_with('-')) {
-            let name = row.operands.get(line.operands.len()).unwrap_or(last);
-            if flag.is_empty() {
-                return Err(Usage(format!("{name}: an empty value names nothing")));
-            }
-            if line.operands.len() == row.operands.len() {
-                return Err(Usage(match &line.operands[..] {
-                    [first] => format!("`{}` takes one {name}: `{}` is given, and `{}` is a second", row.command, echoed(row.operands, first), echoed(row.operands, &arg)),
-                    _ => format!("`{}` takes {} and no more: `{arg}` is one too many", row.command, row.operands.join(" and ")),
-                }));
-            }
-            line.operands.push(arg);
-            continue;
         }
         return Err(Usage(format!("unknown argument `{}`{near}{}", echoed(row.operands, &arg), or_a_path(row.operands, &arg))));
     }
@@ -1131,13 +1324,31 @@ fn parse_under<C: Copy + fmt::Display>(
 /// path as one word of a shell's line, since the name may be another's and hold
 /// a line end, by which it would pass for a line of skep's.
 fn echoed(operands: &[&str], arg: &str) -> String {
-    if operands.contains(&PATH) { shell_word(arg) } else { arg.to_string() }
+    if operands.iter().any(|name| name.trim_end_matches(MANY) == PATH) { shell_word(arg) } else { arg.to_string() }
+}
+
+/// Returns whether the operand `name`, one or in any number, is a path wherever it is
+/// given behind `--`.
+fn is_a_path(name: &str) -> bool {
+    [PATH, PATH_OR_DRAFT, DRAFT_OR_PATH, FOLDER].contains(&name.trim_end_matches(MANY))
+}
+
+/// Returns `path`, given behind `--`, as it is typed without that: with `./` ahead of it
+/// where it would else be taken for a flag or an address.
+pub fn as_a_path(path: OsString) -> OsString {
+    let is_taken_otherwise = path.as_encoded_bytes().starts_with(b"-") || path.to_str().is_some_and(|path| is_address_text(path) || parse_address(path).is_some());
+    if !is_taken_otherwise {
+        return path;
+    }
+    let mut typed = OsString::from("./");
+    typed.push(path);
+    typed
 }
 
 /// Returns how a file is typed that is called `arg`, an argument that opens with
 /// a dash, at a command whose operand is a file's path; nothing at any other.
 fn or_a_path(operands: &[&str], arg: &str) -> String {
-    if operands.contains(&PATH) && arg.starts_with('-') { format!(". A file called so is typed `{}`", shell_word(&format!("./{arg}"))) } else { String::new() }
+    if operands.iter().any(|name| name.trim_end_matches(MANY) == PATH) && arg.starts_with('-') { format!(". A file called so is typed `{}`", shell_word(&format!("./{arg}"))) } else { String::new() }
 }
 
 /// Returns how words are given that are spelled as a flag of skep's, at the
@@ -1147,7 +1358,7 @@ fn or_joined(once: &[&str], arg: &str, value: &str) -> String {
 }
 
 /// Parts an argument that opens as a flag does at its first `=`, where it has one: one
-/// of two dashes, or one of one that is of `once`, the command's own that take a value.
+/// of two dashes, or one of one that is of `once`, those that take a value.
 fn split_at_the_sign(arg: OsString, once: &[&str]) -> (OsString, Option<OsString>) {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     let bytes = arg.as_bytes();
@@ -1174,9 +1385,15 @@ impl<C> Line<C> {
     }
 
     /// Returns every operand that was given, in the order of the command's
-    /// row: `export`'s tree and folder.
+    /// row: `export`'s tree and folder, or things of one kind in any number.
     pub fn operands(&self) -> &[String] {
         &self.operands
+    }
+
+    /// Returns whether the operand at `at`, counted from none, stands behind `--`, and so
+    /// is a path where the command could take it for something else too.
+    pub fn is_behind_the_dashes(&self, at: usize) -> bool {
+        self.ahead.is_some_and(|ahead| at >= ahead)
     }
 
     /// Returns the path that a flag of [`PATHS`] was given.

@@ -984,6 +984,18 @@ fn what_can_be_done_with_a_change_is_named() {
         let run = crate::common::skep(&["change", act, "1.0.1.0.64"], &[], None);
         assert!(run.code == 2 && run.err.contains(&format!("`skep change {act}` takes nothing behind it but its flags: `1.0.1.0.64` is one too many")), "{run:?}");
     }
+    // Each is refused as the line is read, over the opening of its own verb's help alone,
+    // and no board is asked; and so where options stand between the two words.
+    for (line, whose, opens) in [
+        (&["change", "new", "--keep", "a"][..], "`skep change mend`", "Begin a change of a project"),
+        (&["change", "show", "1.0.1.0.70.1", "--hidden"], "`skep change new`", "Show a change that was handed in"),
+        (&["change", "mend", "--for", "1.0.1.0.9"], "`skep change new`", "Show what keeps a change from being whole"),
+        (&["change", "--board", "http://127.0.0.1:1", "update", "--message=x"], "`skep change new`", "Move a change to its project's newest state"),
+    ] {
+        let run = crate::common::skep(line, &[], None);
+        assert!(run.code == 2 && run.out.is_empty() && run.err.contains(&format!("belongs to {whose}")) && run.err.contains(opens), "{run:?}");
+        assert_eq!(run.err.matches("gives its options and all else").count(), 1, "{run:?}");
+    }
     for flag in ["--hidden", "-m=x", "--keep=a", "--as-of=3"] {
         let flag: Vec<&str> = flag.split('=').collect();
         let run = crate::common::skep(&[&["change", "update"], &flag[..]].concat(), &[], None);

@@ -1,4 +1,5 @@
-//! `skep change new`, the thirty-fourth command, over `skep_client::change`: a change
+//! `skep change`, the thirty-fourth command, which alone says what can be done with a
+//! change, and `skep change new` beneath it, over `skep_client::change`: a change
 //! of a project begun, in private (SOURCE-CLIENT-1139). `skep change mend` is the
 //! module `mend`'s, `skep change show` the module `show`'s, and `skep change update` the
 //! module `update`'s.
@@ -42,10 +43,7 @@ use skep_client::sheet::{shell_path, shell_word};
 use skep_client::tree::read::{Found, Reader};
 
 use super::reading::{a_tree, document_text, ended, inert, joined, named, prints, text_or_hex, At, On, Reading, Unread};
-use super::mend::mends;
 use super::share::confirm_by;
-use super::show::shows;
-use super::update::updates;
 use super::{clipped, has_terminal, talk, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
@@ -68,23 +66,31 @@ const LATER: [&str; 4] = ["use", "list", "wait", "give-up"];
 /// What can be done with a change, each by its line.
 const CAN: &str = "What can be done with one: `skep change new --hidden -m <title>` begins it, `skep edit-text <path>` edits a file in it, `skep diff` shows what it did and `skep read-lines <path>` a file as it has it, `skep export` writes it into a folder, `skep change mend` shows what keeps it from being whole and settles it, `skep change update` moves it to the project's newest state, `skep seal -m <summary>` hands it in, and `skep change show <seal>` shows one that was handed in, by the address that `skep seal` gave, to whoever is to judge it. All but the first and the last take `--change <change>`, which can be left out in a folder of the change";
 
-/// Begins a change, shows one (`show`), makes one whole (`mend`), or moves one (`update`).
+/// Refuses a line whose first word is `change` and that has none of the verbs beneath it,
+/// with all that can be done with a change (CLIENT-2210).
 ///
 /// # Errors
 ///
-/// [`shows`]', [`mends`]' and [`updates`]'; a word behind an act that takes none, exit 2;
-/// and of a start, in this order: a line that does not say what it must, exit 2; one that asks for
+/// Always: a word that a later build takes there, exit 3; any other, or none, exit 2.
+pub fn change(c: &CommandLine) -> Result<(), Stop> {
+    let why = match c.operand() {
+        Some(act) if LATER.contains(&act) => refused(format!("`skep change {act}` is not built yet. {NOTHING} {CAN}.")),
+        Some(other) => Usage(format!("{} is nothing that is done with a change. {CAN}", named(clipped(other).as_bytes()))).into(),
+        None => Usage(format!("what is to be done is required. {CAN}")).into(),
+    };
+    ended(c, Err(why))
+}
+
+/// Begins a change.
+///
+/// # Errors
+///
+/// In this order: a line that does not say what it must, exit 2; one that asks for
 /// what this build cannot do; what [`Reading::of`] gives; no project named, and no key;
 /// a project that is not there, that may not be read, that has no state, that is a look
 /// or follows a branch; a yes that is owed; and what became of the writes.
-pub fn change(c: &CommandLine) -> Result<(), Stop> {
-    match (c.operand(), c.operands().get(1)) {
-        (Some("show"), _) => shows(c),
-        (Some(act), Some(other)) => Err(Usage(format!("`skep change {}` takes nothing behind it but its flags: `{}` is one too many", clipped(act), clipped(other))).into()),
-        (Some("mend"), _) => ended(c, mends(c)),
-        (Some("update"), _) => ended(c, updates(c)),
-        _ => ended(c, begins(c)),
-    }
+pub fn change_new(c: &CommandLine) -> Result<(), Stop> {
+    ended(c, begins(c))
 }
 
 fn begins(c: &CommandLine) -> Result<(), Unread> {
@@ -108,16 +114,6 @@ fn begins(c: &CommandLine) -> Result<(), Unread> {
 
 /// Returns the title of a line that asks for what this build does.
 fn asked(c: &CommandLine) -> Result<&str, Unread> {
-    match c.operand() {
-        Some("new") => {}
-        Some(act) if LATER.contains(&act) => return Err(refused(format!("`skep change {act}` is not built yet. {NOTHING} {CAN}."))),
-        Some(other) => return Err(Usage(format!("{} is nothing that is done with a change. {CAN}", named(clipped(other).as_bytes()))).into()),
-        None => return Err(Usage(format!("what is to be done is required. {CAN}")).into()),
-    }
-    if let Some(flag) = ["--change", "--keep", "--anew", "--as-of"].into_iter().find(|flag| c.value(flag).is_some()) {
-        let of = if flag == "--change" { "names a change that stands already" } else { "belongs to `skep change mend`" };
-        return Err(Usage(format!("`{flag}` {of}, and `skep change new` begins another change")).into());
-    }
     let title = c.message().ok_or_else(|| Usage(format!("a title is required, by `-m`: `{FORM}`. It says what the change is for")))?;
     let title = change::title(title).map_err(|fault| {
         Usage(match fault {

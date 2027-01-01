@@ -9,7 +9,8 @@ Replace exact words in a text.
 
 Options:
   <path>                a file, from where you stand in the project's folder, or
-                        with --tree from its root
+                        with --tree from its root. Behind -- every word is a
+                        path, as in -- 3.14
   <draft>               in its place: a private draft of yours, by its address
   --old <words>         words that stand exactly once in it, over several lines
                         too; give enough of the words around them

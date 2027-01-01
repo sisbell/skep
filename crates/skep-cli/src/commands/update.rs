@@ -36,13 +36,10 @@ use skep_client::tree::read::{Reader, Refusal};
 
 use super::in_change::{asked, exports, find, none, of_the_folder, unknown, In};
 use super::places::{counted, place_fact, placed, Whose};
-use super::reading::{a_tree, document_text, joined, named, prints, On, Reading, Unread};
+use super::reading::{a_tree, document_text, ended, joined, named, prints, On, Reading, Unread};
 use super::texting::Under;
-use super::{clipped, sent, talk};
-use crate::args::{CommandLine, Usage};
-
-/// How the line is typed.
-const FORM: &str = "skep change update";
+use super::{clipped, sent, talk, Stop};
+use crate::args::CommandLine;
 
 /// What a line that failed did not do.
 const UNDONE: &str = "the change was not moved";
@@ -75,11 +72,11 @@ const NOT_LOOKED: &str = "This build did not look whether lines were moved to an
 /// In this order: a line that does not say what it must, exit 2; what [`Reading::of`]
 /// gives; no change named, exit 2, and no key; what [`find`] gives; one that is not whole;
 /// what stops the move; what became of the writes; and, where something was left out, that.
-pub(super) fn updates(c: &CommandLine) -> Result<(), Unread> {
-    let of_others = ["-m", "--message", "--for", "--yes", "--keep", "--anew", "--as-of"].into_iter().find(|flag| c.value(flag).is_some()).or_else(|| c.switch("--hidden").then_some("--hidden"));
-    if let Some(flag) = of_others {
-        return Err(Usage(format!("`{flag}` is nothing that `{FORM}` has a use for: it moves the whole change to the project's newest state, and takes `--change <change>`, and no more in a folder of it")).into());
-    }
+pub fn change_update(c: &CommandLine) -> Result<(), Stop> {
+    ended(c, updates(c))
+}
+
+fn updates(c: &CommandLine) -> Result<(), Unread> {
     let tree = c.value("--tree").map(a_tree).transpose()?;
     let change = asked(c)?;
     let reading = Reading::of(c, On::Project(tree), UNDONE)?;

@@ -67,7 +67,7 @@ use super::import::{Asking, EVERY};
 use super::in_change::heard_or_not;
 use super::settled::{behind, told_apart};
 use super::{clipped, data, data_verbatim, dialer, has_terminal, talk, Stop};
-use crate::args::{CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE, TREE_VARIABLE};
+use crate::args::{as_a_path, CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE, TREE_VARIABLE};
 
 /// What the line asks, with what the folder's record says beside it.
 struct Asked {
@@ -92,7 +92,8 @@ fn operands(c: &CommandLine) -> Result<(Option<String>, Option<PathBuf>), Usage>
         const FORM: &str = "`skep export --seal <seal> <folder>`";
         return match c.operands() {
             [] => Err(Usage(format!("a folder is required: a sealed change is written into a new or an empty one, by {FORM}"))),
-            [folder] if is_address_text(folder) => Err(Usage(format!("'{folder}' is an address, and what is asked for is a folder: {FORM}. The seal says itself of which project it is. A folder called so is typed ./{folder}"))),
+            [folder] if is_address_text(folder) && !c.is_behind_the_dashes(0) => Err(Usage(format!("'{folder}' is an address, and what is asked for is a folder: {FORM}. The seal says itself of which project it is. A folder called so is typed ./{folder}"))),
+            [folder] if c.is_behind_the_dashes(0) => Ok((None, Some(PathBuf::from(as_a_path(folder.into()))))),
             [folder] => Ok((None, Some(PathBuf::from(folder)))),
             _ => Err(Usage(format!("a seal says itself of which project it is, so the folder alone is typed: {FORM}"))),
         };

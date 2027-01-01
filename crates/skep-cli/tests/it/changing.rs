@@ -515,6 +515,38 @@ fn a_list_is_made_in_files_with_names_and_words_of_every_kind() {
     assert!(made.is_whole(&made.change));
 }
 
+/// Behind `--` a file is named by its path whatever it is called: like a flag, like a
+/// number, or like an address, which without it names another text. So is a folder that is
+/// brought in or written to.
+#[test]
+fn behind_two_dashes_a_file_is_named_whatever_it_is_called() {
+    let stand = Stand::new();
+    let names = ["-x", "3.14", "1.0.1.0.9", "--json"];
+    let folder = stand.folder("-x", &names.map(|name| (name, b"one red door\n".as_slice())));
+    let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
+    let change = begun(&new(&stand, &["--hidden", "-m", "x", "--tree", &project]));
+    let settings = ["--change", &change, "--tree", &project, "--board", &stand.at, "--dir", s(&stand.store)];
+    for (n, name) in names.into_iter().enumerate() {
+        let now = format!("green {n}");
+        let edited = skep(&[&["edit-text", "--old", "red", "--new", &now], &settings[..], &["--", name]].concat(), &[], None);
+        assert_eq!(edited.code, 0, "{name}: {edited:?}");
+        for verb in ["read-lines", "diff"] {
+            let shown = skep(&[&[verb], &settings[..], &["--", name]].concat(), &[], None);
+            assert!(shown.code == 0 && shown.out.contains(&format!("one {now} door")), "{verb} {name}: {shown:?}");
+        }
+    }
+    let another = skep(&[&["read-lines"], &settings[..], &["--", "-y"]].concat(), &[], None);
+    assert!(another.code == 3 && another.err.contains("-y"), "{another:?}");
+    let parent = folder.parent().unwrap();
+    stand.folder("-y", &[("3.14", b"alpha\n")]);
+    let plan = skep_in(parent, &["import", "--private", "--dry-run", "--board", &stand.at, "--dir", s(&stand.store), "--", "-y"], &[], None);
+    assert!(plan.code == 0 && plan.out.contains("3.14"), "{plan:?}");
+    for out in ["-out", "3.15"] {
+        let written = skep_in(parent, &["export", "--board", &stand.at, "--dir", s(&stand.store), "--", &project, out], &[], None);
+        assert!(written.code == 0 && parent.join(out).join("3.14").exists(), "{written:?}");
+    }
+}
+
 /// A file of which no word is left is shown whole, as it was and as it is.
 #[test]
 fn a_file_written_all_anew_is_shown_whole() {

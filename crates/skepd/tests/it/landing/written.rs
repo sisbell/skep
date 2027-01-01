@@ -7,6 +7,7 @@ use std::sync::Barrier;
 
 use serde_json::{json, Value};
 
+use super::read::reads_signed;
 use super::signed::{from_request, from_what_stands, is_good, land_frame};
 use super::*;
 
@@ -587,9 +588,11 @@ fn anybody_can_check_a_landing_from_what_stands() {
         assert_eq!(bytes, from_request(&ready, &ready.tree, &parts, &[]), "{what}: the signer's bytes and the checker's");
         assert!(is_good(&row, &bytes, &device_key()), "{what}");
         assert!(!is_good(&row, &bytes, &anchor_key()), "{what}: by another key");
+        reads_signed(port, None, &row, &parts);
         // What is written there afterwards changes nothing of it.
         ghost_link(port, &ready.signed, &ready.tree, 3);
         assert_eq!(from_what_stands(port, None, &row).unwrap(), bytes, "{what}");
+        reads_signed(port, Some(&ready.signed), &row, &parts);
     }
 }
 
@@ -616,6 +619,7 @@ fn a_record_from_a_public_document_is_signed_with_the_link_it_leaves_there() {
     expect_resp(&v, "ack_addr");
     let row = ready.row(None, v["at"].as_u64().unwrap());
     assert!(is_good(&row, &from_what_stands(ready.port, None, &row).unwrap(), &device_key()));
+    reads_signed(ready.port, None, &row, &parts);
 }
 
 /// Checks a private project: the signature is asked for there too, a link into
@@ -656,6 +660,7 @@ fn a_private_project_is_landed_in_and_checked_alike() {
     expect_resp(&v, "ack_addr");
     let row = ready.row(Some(&ready.signed), v["at"].as_u64().unwrap());
     assert!(is_good(&row, &from_what_stands(port, Some(&ready.signed), &row).unwrap(), &device_key()));
+    reads_signed(port, Some(&ready.signed), &row, &staged_there);
 }
 
 /// Checks a journal that cannot be written: the answer says so, nothing of the
@@ -1055,12 +1060,14 @@ pub fn landings_by_lot(seed: u64, rounds: usize) {
         let row = ready.row(None, v["at"].as_u64().unwrap());
         let stands = from_what_stands(port, None, &row).unwrap_or_else(|e| panic!("seed {seed}, round {round}: {e}"));
         assert!(stands == signed && is_good(&row, &stands, &device_key()), "seed {seed}, round {round}: {}", json!(parts));
+        reads_signed(port, None, &row, &parts);
         state = text(&v["addr"]);
         files = next;
     }
 }
 
-/// Checks landings drawn by lot, each from what stands and with no account.
+/// Checks landings drawn by lot, each from what stands and with no account, by
+/// the checker of these tests and by skep's own client.
 #[test]
 fn landings_drawn_by_lot_can_each_be_checked() {
     landings_by_lot(7, 15);

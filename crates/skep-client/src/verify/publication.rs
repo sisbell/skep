@@ -35,6 +35,16 @@ use crate::publication::price::REQUEST_BODY_BYTES;
 /// own word of a page costs so much whatever it is.
 const LEAST_WORD_BYTES: u64 = 4;
 
+/// The most links of one home that are read for one commit: more than a signed body can hold,
+/// whose least link takes more bytes than this leaves it.
+///
+/// No honest board has so many, nor so many in a row that it does not serve or gives no
+/// position for. One that says it has would else keep a reader for good.
+const MOST_LINKS: u64 = 1 << 18;
+
+/// The most links of one home that one request asks for, where many follow on each other.
+const MOST_AT_ONCE: u64 = 1024;
+
 /// The type that the statement of a change's seal names, its first word.
 pub(super) const SEAL: &str = "seal";
 
@@ -222,6 +232,66 @@ impl Shot {
         Ok(body)
     }
 
+    /// Returns what was placed, in order, as what stands of a landing's version is told:
+    /// each run of the document's own words, each run of another's, one that runs on into
+    /// the next being one with it, and the end of each stretch.
+    pub(super) fn pieces(&self) -> Result<Vec<Piece>, Met> {
+        let disagree = || Met::TermsDisagree(self.version.clone());
+        let mut out: Vec<Piece> = Vec::new();
+        let mut parts = self.filled.iter().peekable();
+        for stretch in 0..self.replaced.as_ref().map_or(1, Vec::len) {
+            // The window that the last piece is, where it is one of this stretch.
+            let mut before: Option<Stretch> = None;
+            while let Some(part) = parts.next_if(|part| part.stretch == stretch) {
+                let (start, width) = (parse_address(&part.run.address()).ok_or_else(disagree)?, NonZeroU64::new(part.run.width).ok_or_else(disagree)?);
+                if part.own {
+                    before = None;
+                    out.push(Piece::Words { start, at: part.at, width: part.run.width });
+                    continue;
+                }
+                match (&mut before, out.last_mut()) {
+                    (Some(run), Some(Piece::Window { width: held, .. })) if run.prefix == part.run.prefix && run.end() == part.run.first => {
+                        run.width += part.run.width;
+                        *held = held.saturating_add(part.run.width);
+                    }
+                    _ => {
+                        before = Some(part.run.clone());
+                        out.push(Piece::Window { start, width });
+                    }
+                }
+            }
+            if let Some((start, width, _)) = self.replaced.as_ref().and_then(|list| list.get(stretch)) {
+                out.push(Piece::Stretch { start: *start, width: *width });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Returns the values of the `width` places from `at` on, which it filled.
+    pub(super) fn values_at(&self, at: u64, width: u64) -> Result<Vec<&[u8]>, Met> {
+        let words = self.words_at(at, width);
+        if words.len() as u64 != width {
+            return Err(Met::TermsDisagree(self.version.clone()));
+        }
+        words.iter().map(|word| word.bytes().ok_or_else(|| Met::Withheld(self.version.clone()))).collect()
+    }
+
+    /// Returns how many places it filled.
+    pub(super) fn count(&self) -> u64 {
+        self.filled.iter().fold(0, |sum, part| sum.saturating_add(part.run.width))
+    }
+
+    /// Takes the words of the places that it filled into `seen`, and returns the first
+    /// address that has another word there.
+    pub(super) fn seen_in(&self, seen: &mut Seen) -> Option<String> {
+        self.filled.iter().find_map(|part| seen.take(&[Stretch { place: part.at, ..part.run.clone() }], self.words_at(part.at, part.run.width), part.at))
+    }
+
+    /// Returns whether every word of its page was read.
+    pub(super) fn is_whole(&self) -> bool {
+        self.whole
+    }
+
     /// Returns what stands at each filled place, `new` the words that are.
     pub(super) fn places(&self, new: &Places) -> Vec<Place> {
         let mut out: Vec<Place> = Vec::new();
@@ -252,6 +322,17 @@ impl Shot {
         let own = self.own().by_place();
         (self.filled.iter().any(|part| !part.own), own.iter().any(|run| new.lacks(run).iter().map(|gone| gone.width).sum::<u64>() > 0))
     }
+}
+
+/// One piece of what a version's publication placed ([`Shot::pieces`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Piece {
+    /// Words of the document itself: the first one's address, and their places in the version.
+    Words { start: Address, at: u64, width: u64 },
+    /// Words of another document, from this address on.
+    Window { start: Address, width: NonZeroU64 },
+    /// The end of a stretch: what it replaces of the base.
+    Stretch { start: u64, width: u64 },
 }
 
 /// Returns where the filled places stand in the version, each stretch as its first place
@@ -603,8 +684,8 @@ impl Lineage {
 /// no position is none that stood there before all others: where one could be of this
 /// commit, that is told.
 ///
-/// **Cost.** Two requests for each doubling of the home's links at the most, and one for
-/// each list of those found.
+/// **Cost.** Two requests for each doubling of the home's links at the most, and for those
+/// found one for the first 64 and then for twice as many each time.
 pub(super) fn written_at(door: &Door<'_>, home: &str, at: u64) -> Result<(Vec<Rides>, Option<Met>), Stop> {
     let address = |number: u64| format!("{home}.0.2.{number}");
     let mut held: BTreeMap<u64, Option<LinkValue>> = BTreeMap::new();
@@ -637,15 +718,23 @@ pub(super) fn written_at(door: &Door<'_>, home: &str, at: u64) -> Result<(Vec<Ri
     // The first link of the commit or of a later one.
     let (mut first, mut end) = (1, last + 1);
     let mut missing: Option<Met> = None;
+    let mut passed = 0u64;
     while first < end {
         let middle = first + (end - first) / 2;
         // Where a link gives no position, the next that gives one stands for it.
         let mut told = None;
-        let mut number = middle;
+        let (mut number, mut ahead) = (middle, 1);
         while told.is_none() && number < end {
-            let ahead = if number == middle { 1 } else { 64 };
-            read((number..end.min(number + ahead)).collect(), &mut held)?;
+            if !held.contains_key(&number) {
+                read((number..end.min(number + ahead)).collect(), &mut held)?;
+                ahead = (ahead * 8).min(MOST_AT_ONCE);
+            }
             told = held.get(&number).and_then(Option::as_ref).and_then(|link| link.at).map(|position| (number, position));
+            passed += u64::from(told.is_none());
+            if passed > MOST_LINKS {
+                let lacks = if held.get(&number).is_some_and(Option::is_some) { Met::NoPosition(address(number)) } else { Met::LinkMissing(address(number)) };
+                return Ok((Vec::new(), Some(lacks)));
+            }
             number += 1;
         }
         match told {
@@ -654,9 +743,12 @@ pub(super) fn written_at(door: &Door<'_>, home: &str, at: u64) -> Result<(Vec<Ri
         }
     }
     let mut out = Vec::new();
-    let mut number = first;
+    let (mut number, mut ahead) = (first, 64);
     while number <= last {
-        read((number..=last.min(number + 63)).collect(), &mut held)?;
+        if !held.contains_key(&number) {
+            read((number..=last.min(number + ahead - 1)).collect(), &mut held)?;
+            ahead = (ahead * 2).min(MOST_AT_ONCE);
+        }
         match held.get(&number).and_then(Option::as_ref) {
             None => missing = missing.or(Some(Met::LinkMissing(address(number)))),
             Some(link) => match link.at {
@@ -666,6 +758,9 @@ pub(super) fn written_at(door: &Door<'_>, home: &str, at: u64) -> Result<(Vec<Ri
             },
         }
         number += 1;
+        if number - first > MOST_LINKS {
+            return Err(Met::PastTheBound.into());
+        }
     }
     // One that is kept back behind the last shows where another stands behind it.
     if number > last {

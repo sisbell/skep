@@ -22,11 +22,22 @@
 //! the act is unsigned. A request that fails ends the read with its own fault and gives
 //! no word.
 //!
-//! **Kept between two questions** are the claim and the keys of each account, each once it
-//! was read whole. Nothing else is, and nothing of a read that failed, so a question asked
-//! again after a failure is answered as if it had been the first.
+//! **A landing is judged whole** (`landing`), whichever thing of it was asked about: its
+//! one signature covers every version, every document and every link that it wrote, and
+//! whatever else stands at its position is told to be none of these.
+//!
+//! **Kept between two questions** are the claim, the keys of each account, and each landing
+//! that was read whole and found signed, since what stands at an address never changes.
+//! Nothing else is, and nothing of a read that failed, so a question asked again after a
+//! failure is answered as if it had been the first. Whether the account has disavowed an act
+//! is looked for at each question. Keys that were read before a question can have been
+//! retired since: of a landing it is said as of when they were read. Whoever asks about many
+//! things in one go ([`Reader::words_of`]) has each link, each row and each look made once.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use serde_json::Value;
 use skep_address::{Address, Level};
@@ -35,8 +46,9 @@ use skep_registry::{t_allow_line, t_binding, t_disavowal, t_endpoint, Registrati
 
 use super::door::{Door, Stop};
 use super::keys::{home_of, KeyReader};
+use super::landing::{self, Spelled};
 use super::publication::{base_fits, link_read, spans, written_at, Lineage, Rides, Shot};
-use super::word::{Act, AtThisAddress, Before, Begins, Beside, Covers, FirstWentOut, Judged, LinkRead, Met, Other, Publication, Signed, WhatWasThere, Word, RESTS_ON};
+use super::word::{Act, AtThisAddress, Before, Begins, Beside, Covers, FirstWentOut, Judged, Landing, LandingUnfit, LinkRead, Met, Other, Publication, Signed, WhatWasThere, WhyUnfit, Word, RESTS_ON};
 use super::{verdict, Bounds, Entry, Verdict};
 use crate::address::{account_of, doc_1_of, document_of, parse_address};
 use crate::board::answers::{row_docs, versions_made};
@@ -52,6 +64,44 @@ pub struct Reader<'b> {
     /// Whether a word was given, and whether what they rest on was said.
     given: Cell<bool>,
     said: Cell<bool>,
+    /// The landings that were read whole, by their positions: those that are signed, and in
+    /// one go every other too.
+    landings: RefCell<HashMap<u64, Rc<Landed>>>,
+    /// The links of a disavowal's type that were found in this go, by account.
+    disavowals: RefCell<HashMap<String, Vec<String>>>,
+    /// How many goes are under way, each within the one before.
+    goes: Cell<usize>,
+}
+
+/// A landing that was read whole.
+struct Landed {
+    /// The account that owns its project.
+    account: String,
+    /// The state that it made, where that is known.
+    state: Option<String>,
+    /// Everything that it was put together of, where anything was.
+    spelled: Option<BTreeSet<String>>,
+    came: Result<Came, Met>,
+}
+
+/// What a landing's signature came to.
+enum Came {
+    Signed { key: skep_identity::Fingerprint, landing: Arc<Landing>, beside: Beside },
+    Not(WhatWasThere),
+}
+
+/// Many questions asked in one go, for as long as this lives.
+pub(super) struct Go<'r, 'b>(&'r Reader<'b>);
+
+impl Drop for Go<'_, '_> {
+    fn drop(&mut self) {
+        let goes = self.0.goes.get() - 1;
+        self.0.goes.set(goes);
+        if goes == 0 {
+            self.0.door.keeps(false);
+            self.0.forget();
+        }
+    }
 }
 
 /// The signature that a row shows.
@@ -116,7 +166,28 @@ fn shown(row: &Value, at: u64) -> Result<Shown, Met> {
 impl<'b> Reader<'b> {
     /// Returns a reader over `board`, which asks under `token` where there is one.
     pub fn new(board: &'b Board, token: Option<&'b Token>) -> Reader<'b> {
-        Reader { door: Door { board, token }, keys: KeyReader::default(), every: false, given: Cell::new(false), said: Cell::new(false) }
+        Reader { door: Door::new(board, token), keys: KeyReader::default(), every: false, given: Cell::new(false), said: Cell::new(false), landings: RefCell::default(), disavowals: RefCell::default(), goes: Cell::new(0) }
+    }
+
+    /// Returns the board that it reads, and the session that it asks under.
+    #[cfg(feature = "tree")]
+    pub(super) fn door(&self) -> &Door<'b> {
+        &self.door
+    }
+
+    /// Begins a go: until what it returns is dropped, nothing is asked for twice.
+    pub(super) fn one_go(&self) -> Go<'_, 'b> {
+        if self.goes.replace(self.goes.get() + 1) == 0 {
+            self.forget();
+            self.door.keeps(true);
+        }
+        Go(self)
+    }
+
+    /// Lets go of what holds within one go alone.
+    fn forget(&self) {
+        self.landings.borrow_mut().retain(|_, landed| matches!(landed.came, Ok(Came::Signed { .. })));
+        self.disavowals.borrow_mut().clear();
     }
 
     /// Has the reader read every version made before one that it is asked about, as
@@ -141,13 +212,19 @@ impl<'b> Reader<'b> {
     /// key records of its own and of the accounts above it (`verify::keys`). For a link
     /// its own read, its row, its home and the look for a disavowal. For a publication the
     /// same, its page and its base's, and its links by the homes that its row names; for a
-    /// change's seal every version before it too. None of it grows with the board's past.
+    /// change's seal every version before it too. For a landing the same of each version that
+    /// it made, and its links by the homes that its row names; once it was found signed, each
+    /// other thing of it costs the look for a disavowal alone. None of it grows with the
+    /// board's past.
     ///
     /// # Errors
     ///
     /// A request that failed, a session that ended, and an answer that is none of the
     /// wire's: no word on the act.
     pub fn word_of(&self, address: &str) -> Result<Judged, Halt> {
+        if self.goes.get() == 0 {
+            self.forget();
+        }
         let parsed = parse_address(address);
         let mut judged = Judged { asked: address.to_string(), account: account_of(address), act: None, word: Word::BeforeAttestation };
         judged.word = match self.judge(parsed.as_ref(), &mut judged.act) {
@@ -159,10 +236,29 @@ impl<'b> Reader<'b> {
         Ok(judged)
     }
 
+    /// Returns the word of each of `addresses`, in their order, asked about in one go.
+    ///
+    /// **Cost.** As [`Reader::word_of`] for each act. What two of them share, a landing that
+    /// wrote both or the look for a disavowal, is read once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Reader::word_of`]: then there is no word on any of them.
+    pub fn words_of<S: AsRef<str>>(&self, addresses: &[S]) -> Result<Vec<Judged>, Halt> {
+        let _go = self.one_go();
+        addresses.iter().map(|address| self.word_of(address.as_ref())).collect()
+    }
+
     fn judge(&self, address: Option<&Address>, act: &mut Option<Act>) -> Result<Word, Stop> {
         let Some(address) = address else { return Err(Met::NoAddress.into()) };
+        let name = address.to_string();
+        // What a landing wrote that was read whole is not asked about again.
+        let known = self.landings.borrow().iter().find(|(_, landed)| matches!(landed.came, Ok(Came::Signed { .. })) && landed.spelled.as_ref().is_some_and(|spelled| spelled.contains(&name))).map(|(at, landed)| (*at, landed.clone()));
+        if let Some((at, landed)) = known {
+            return self.of_the_landing(&name, at, &landed, act);
+        }
         match (address.level(), address.document_field(), address.element_field()) {
-            (Level::Document, Some([_]), _) => Err(Met::NotPutTogether(Other::Document).into()),
+            (Level::Document, Some([_]), _) => self.document(&name, act),
             (Level::Document, ..) => self.version(&address.to_string(), act),
             (Level::Element, _, Some([kind, _])) if kind.to_string() == "2" => self.link(&address.to_string(), act),
             (Level::Element, _, Some([kind, _])) if kind.to_string() == "1" => Err(Met::NotPutTogether(Other::Word).into()),
@@ -187,6 +283,7 @@ impl<'b> Reader<'b> {
         let Some((row, bare)) = self.above_the_claim(at)? else { return Ok(Word::BeforeAttestation) };
         match row["op"].as_str() {
             Some("publish") => {}
+            Some("land") => return self.landing(version, at, &row, bare, act),
             None if bare && row["link"].is_null() => {}
             Some(operation) => return Err(not_put_together(operation).into()),
             None => return Err(Met::RowOfAnother(at).into()),
@@ -195,6 +292,112 @@ impl<'b> Reader<'b> {
             return Err(Met::RowOfAnother(at).into());
         }
         Ok(self.publication(version, at, &row, bare)?.0)
+    }
+
+    /// Returns the word of a document by its own address: a landing's, where one made it.
+    /// Any other is no act by itself, and each of its versions is one.
+    fn document(&self, document: &str, act: &mut Option<Act>) -> Result<Word, Stop> {
+        let no_act = || Stop::Met(Met::NotPutTogether(Other::Document));
+        let meta = match self.door.metadata(document) {
+            Err(Stop::Met(_)) => return Err(no_act()),
+            meta => meta?,
+        };
+        let Some(at) = meta.at else { return Err(no_act()) };
+        let row = match self.above_the_claim(at) {
+            Ok(row) => row,
+            // One that has versions is asked about by those.
+            Err(Stop::Met(_)) if meta.head.is_some() || !meta.published => return Err(no_act()),
+            Err(stop) => return Err(stop),
+        };
+        match row {
+            Some((row, bare)) if row["op"] == "land" => {
+                *act = Some(Act { address: document.to_string(), position: at });
+                self.landing(document, at, &row, bare, act)
+            }
+            _ => Err(no_act()),
+        }
+    }
+
+    /// Returns the word of the landing at `at`, whose row is `row`, for `asked`, which
+    /// stands at its position.
+    fn landing(&self, asked: &str, at: u64, row: &Value, bare: bool, act: &mut Option<Act>) -> Result<Word, Stop> {
+        let kept = self.landings.borrow().get(&at).cloned();
+        let landed = match kept {
+            Some(landed) => landed,
+            None => {
+                let landed = Rc::new(self.read_landing(at, row, bare)?);
+                self.landings.borrow_mut().insert(at, landed.clone());
+                landed
+            }
+        };
+        self.of_the_landing(asked, at, &landed, act)
+    }
+
+    fn of_the_landing(&self, asked: &str, at: u64, landed: &Landed, act: &mut Option<Act>) -> Result<Word, Stop> {
+        if account_of(asked).as_deref() != Some(&landed.account) {
+            return Err(Met::RowOfAnother(at).into());
+        }
+        *act = Some(Act { address: landed.state.clone().unwrap_or_else(|| asked.to_string()), position: at });
+        let came = landed.came.as_ref().map_err(Clone::clone)?;
+        if landed.spelled.as_ref().is_some_and(|spelled| !spelled.contains(asked)) {
+            return Err(Met::NotOfTheLanding { state: landed.state.clone() }.into());
+        }
+        match came {
+            Came::Not(was_there) => Ok(Word::Unsigned(was_there.clone())),
+            Came::Signed { key, landing, beside } => {
+                let keys_as_of = self.keys.of(&self.door, &landed.account, at, self.door.term()?)?.head;
+                self.signed(&landed.account, at, *key, Covers::Landing { landing: landing.clone(), keys_as_of }, beside.clone())
+            }
+        }
+    }
+
+    /// Reads the landing at `at` whole, and tries its signature. What the board lacks or
+    /// contradicts is part of what it came to; a request that failed is not.
+    fn read_landing(&self, at: u64, row: &Value, bare: bool) -> Result<Landed, Stop> {
+        let signature = shown(row, at)?;
+        if bare {
+            return Err(Met::OperationLost(at).into());
+        }
+        let named: Vec<String> = row_docs(row).unwrap_or_default().into_iter().map(str::to_string).collect();
+        let account = named.first().and_then(|project| account_of(project)).ok_or(Met::RowOfAnother(at))?;
+        let mut landed = Landed { account, state: None, spelled: None, came: Ok(Came::Not(WhatWasThere::Nothing)) };
+        let Shown::Is { algorithm, bytes } = &signature else { return Ok(landed) };
+        let Some(form) = SigAlgRow::of_token(algorithm) else { return Err(Met::UnknownAlgorithm(algorithm.clone()).into()) };
+        let together = match landing::read(&self.door, &named, at, self.every, &mut landed.state) {
+            Ok(together) => together,
+            Err(Stop::Met(met)) => return Ok(Landed { came: Err(met), ..landed }),
+            Err(halt) => return Err(halt),
+        };
+        landed.spelled = Some(together.spelled());
+        let tried = together.tried_as().and_then(|spelled| {
+            let unfit = LandingUnfit { algorithm: algorithm.clone(), bytes: bytes.len(), expected: form.sig_len(), keys: None, digest: None, why: WhyUnfit::FitsNoKey, a_link_may_be_kept_back: true };
+            let body = match spelled {
+                Spelled::Body(body) => body,
+                Spelled::Unfit(why) => return Ok(Err(LandingUnfit { why, a_link_may_be_kept_back: false, ..unfit })),
+            };
+            Ok(match self.tried(&Composed { account: &landed.account, doc: &named[0], at, body: &body, bare: false, missing: None }, &signature)? {
+                Tried::Signed(key) => Ok(key),
+                Tried::Not(WhatWasThere::FitsNoKey { keys, digest, .. }) => Err(LandingUnfit { keys: Some(keys), digest: Some(digest), ..unfit }),
+                Tried::Not(WhatWasThere::WrongWidth { digest, .. }) => Err(LandingUnfit { digest: Some(digest), ..unfit }),
+                Tried::Not(_) => Err(unfit),
+            })
+        });
+        landed.came = match tried {
+            Ok(Ok(key)) => match &landed.state {
+                Some(state) => {
+                    let (landing, beside) = together.covered(state);
+                    Ok(Came::Signed { key, landing: Arc::new(landing), beside })
+                }
+                None => Err(Met::NoReplaces(at)),
+            },
+            Ok(Err(unfit)) => match together.signs(&self.door)? {
+                Some(met) => Err(met),
+                None => Ok(Came::Not(WhatWasThere::OverALanding(unfit))),
+            },
+            Err(Stop::Met(met)) => Err(met),
+            Err(halt) => return Err(halt),
+        };
+        Ok(landed)
     }
 
     fn link(&self, address: &str, act: &mut Option<Act>) -> Result<Word, Stop> {
@@ -207,6 +410,9 @@ impl<'b> Reader<'b> {
             Some("make_link") => {}
             None if bare && named.is_some() => {}
             Some("publish") => return self.link_of_a_publication(address, at, &row, bare, act),
+            Some("land") => return self.landing(address, at, &row, bare, act),
+            // No other write of a link loses both its operation and its link.
+            None if bare => return Err(shown(&row, at).map_or_else(|met| met, |_| Met::OperationLost(at)).into()),
             Some(operation) => return Err(not_put_together(operation).into()),
             None => return Err(Met::RowOfAnother(at).into()),
         }
@@ -417,6 +623,22 @@ impl<'b> Reader<'b> {
 
     /// Returns *signed* with what it rests on, once no disavowal was found.
     fn signed(&self, account: &str, at: u64, key: skep_identity::Fingerprint, covers: Covers, beside: Beside) -> Result<Word, Stop> {
+        let disavowals = self.disavowals_of(account)?;
+        if !disavowals.is_empty() {
+            return Err(Met::Disavowals(disavowals).into());
+        }
+        let signer = parse_address(account).ok_or(Met::NoAddress)?;
+        let term = self.door.term()?;
+        let retired = self.keys.of(&self.door, account, at, term)?.retired(&signer, at, &key);
+        Ok(Word::Signed(Box::new(Signed { account: account.to_string(), key, retired, covers, beside })))
+    }
+
+    /// Looks for a disavowal by `account`, and returns each link that is or may be one: once
+    /// in a go.
+    fn disavowals_of(&self, account: &str) -> Result<Vec<String>, Stop> {
+        if let Some(found) = self.disavowals.borrow().get(account) {
+            return Ok(found.clone());
+        }
         let home = doc_1_of(account);
         let ty = t_disavowal().to_string();
         let found = match self.door.found(&frames::find_links_ftt_home(&ty, &home), &home) {
@@ -427,13 +649,10 @@ impl<'b> Reader<'b> {
         // not served may be of it.
         let links = self.door.links(&found)?;
         let disavowals: Vec<String> = found.into_iter().zip(links).filter(|(_, link)| link.as_ref().is_none_or(|link| link.typed_at_or_under(&ty))).map(|(address, _)| address).collect();
-        if !disavowals.is_empty() {
-            return Err(Met::Disavowals(disavowals).into());
+        if self.goes.get() > 0 {
+            self.disavowals.borrow_mut().insert(account.to_string(), disavowals.clone());
         }
-        let signer = parse_address(account).ok_or(Met::NoAddress)?;
-        let term = self.door.term()?;
-        let retired = self.keys.of(&self.door, account, at, term)?.retired(&signer, at, &key);
-        Ok(Word::Signed(Box::new(Signed { account: account.to_string(), key, retired, covers, beside })))
+        Ok(disavowals)
     }
 }
 

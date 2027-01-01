@@ -12,8 +12,8 @@
 //! whoever wants a tree's files on a disk has a state of it written into a
 //! folder, and that folder brought up to date.
 //!
-//! Its thirteen parts, each knowing the ones before it alone, but for one leaf of
-//! the ninth that the third uses:
+//! Its fourteen parts, each knowing the ones before it alone, but for one leaf of
+//! the tenth that the fourth uses:
 //!
 //! - [`names`]: the names of a state as a value, by path, by document and by
 //!   link, and which published words a later act may name again.
@@ -21,6 +21,8 @@
 //!   pieces, the check that it is well formed, the fold of a chain, the
 //!   difference of two states, and how a writer cuts one into pieces. It
 //!   reads nothing.
+//! - [`landed`]: the statement of a landing's record, spelled in its one way, and what the
+//!   record of any act says of each file that it changed.
 //! - [`source`]: a project's files, read from a folder or a git commit.
 //! - [`typed`]: the lines that an answer gives a person to type.
 //! - [`record`]: what skep keeps in a working folder, its lock, and the
@@ -71,6 +73,7 @@ pub mod export;
 pub mod home;
 pub mod import;
 pub mod known;
+pub mod landed;
 pub mod names;
 pub mod plan;
 pub mod read;
@@ -147,6 +150,32 @@ pub mod statement {
     /// [`BASE`], over the bytes that the board stores, in lowercase hexadecimal
     /// (CHANGE-SETS-1492).
     pub const BASE_STATEMENT_SHA256: &str = "base_statement_sha256";
+    /// The member that holds the number of a landing's form (CHANGE-SETS-1499), as do all
+    /// that follow as far as [`BENEATH`].
+    pub const SCHEMA: &str = "schema";
+    /// The member that says whether the state at [`BASE`] was held to anything that the
+    /// lander's machine knew.
+    pub const BASE_HELD: &str = "base_held";
+    /// The member that holds the digest of what the lander read of the seal.
+    pub const READ: &str = "read";
+    /// The member that holds the position as of which the lander looked.
+    pub const READ_AT: &str = "read_at";
+    /// The member that lists each path that the act changes.
+    pub const FILES: &str = "files";
+    /// The member that says what was run over the change.
+    pub const RAN: &str = "ran";
+    /// The [`RAN`] where nothing was.
+    pub const RAN_NOTHING: &str = "nothing";
+    /// The member of one of [`FILES`] that holds its path.
+    pub const PATH: &str = "path";
+    /// The member of one of [`FILES`] that says whether it may be run.
+    pub const EXECUTABLE: &str = "executable";
+    /// The member of one of [`FILES`] that holds the SHA-256 of its bytes.
+    pub const SHA256: &str = "sha256";
+    /// The member of one of [`FILES`] that says that no file stands there afterwards.
+    pub const TAKEN_OUT: &str = "taken_out";
+    /// The member of one of [`FILES`] that says how the text beneath was held.
+    pub const BENEATH: &str = "beneath";
     /// The member that says whether the tree is published.
     pub const PUBLISHED: &str = "published";
     /// The member that lists the patterns given to leave files out, in order

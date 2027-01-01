@@ -6612,18 +6612,65 @@ same bytes together from what stands. No account is needed for a public one.
    terms, `image` what each stretch placed, and `retrieve_i` the values: as
    for a publication (§Arrangement).
 3. The documents made are those whose `doc_metadata` gives the row's `at`.
-4. Of each document in the row that you may read, take the links whose
-   `read_link` gives the row's `at`. Leave out the staging draft: the one
-   private document in the row that is not the project.
+   The document of a version that the row names is one of them too, where it
+   was made there.
+4. Of each document in the row that you may read, and of each made there,
+   take the links whose `read_link` gives the row's `at`. Leave out the
+   staging draft: the one private document in the row that is not the
+   project.
 5. Exactly one is typed `1.1.0.1.0.1.0.3.12`. It stands directly behind the
-   new state in the project, leads from it, and names what it replaces. Any
-   other finding makes the landing UNSIGNED.
-6. Turn each address that the landing made into its place, and compose the
-   body.
+   new state in the project, leads from it, and names what it replaces. At
+   least one is typed `1.1.0.1.0.1.0.3.67.1`, to what was sealed.
+6. Hold the addresses to each other. The record's new words stand at
+   `…0.1.1` and on, each at the next address after the one before, a word
+   placed again keeping its first. No address gives two different words, in
+   one version or in two. A version numbered `n` was made over the one
+   numbered `n - 1`, and the first over the file's own document.
+7. Turn each address that the landing made into its place, compose the body,
+   and try the signature by each key that the project's account had enrolled
+   at the row's `at`, and by no other.
 
-A row that names no operation, with an `attest` or without one, is of a
-landing or another write whose record was lost. Its signature is NOT
-DETERMINABLE HERE, and never unsigned.
+Then the landing has one of three words, and so has each thing that it
+wrote: SIGNED, UNSIGNED, or NOT DETERMINABLE HERE. The last says that you
+could not tell, and nothing against its owner. Go by the first line of this
+table that fits what you met:
+
+| What you met | The word |
+|--------------|----------|
+| the row names no operation, with an `attest` or without one. Its record was lost, as a landing's or another write's can be | not determinable here |
+| the row's `attest` is `null`, or the row has neither `attest` nor `key` | not determinable here |
+| the row has no `attest`, and a `key` | unsigned |
+| a version's terms, a position, or the record of a key is missing | not determinable here |
+| no link of step 5's first type is served | not determinable here |
+| no link to what was sealed is served | not determinable here |
+| step 6 meets anything else than it says | not determinable here |
+| the signature fits | signed, whatever hole there is in the numbers of a document's links: no link of the landing is missing |
+| the signature does not fit, or nothing can be composed, and something shows that a part is kept back (below) | not determinable here |
+| a second link of step 5's first type; or one that stands elsewhere than directly behind the new state; or a link that names by its address what the landing made, where it has a place | unsigned |
+| the signature does not fit, and nothing shows why | unsigned. Say with it that one of the landing's links may have been kept back |
+
+What shows that a part is kept back: a number is missing among one
+document's links, in front of the landing's first, between two or behind its
+last; a link of the landing names a link, a version or a document that is
+not served; it names one that stands at the row's `at` and is not in the
+row; or the row names a document in which nothing of the landing stands, or a
+version that was made at another position.
+
+**A link, a version or a document that stands at the row's `at` and that you
+did not put into the body is covered by nothing.** So is one in a document
+that the row does not name. Asked about, it is NOT DETERMINABLE HERE. It
+takes nothing from the landing, whose signature does not speak of it. Where
+you did put it in, since the row names its document, the signature does not
+fit.
+
+Before you say SIGNED, look for a link typed `1.1.0.1.0.1.0.3.58.2` in the
+account's first document, by which an owner disavows what was signed with
+their key. Where there is one and you cannot read it, the word is NOT
+DETERMINABLE HERE.
+
+SIGNED says that the owner signed this content for this project. It does not
+say at which address, so another landing of the same owner can be served in
+its place. Which one was meant, the record of the next landing says.
 
 **What this board does not take yet:** a new file, and a file sent whole.
 

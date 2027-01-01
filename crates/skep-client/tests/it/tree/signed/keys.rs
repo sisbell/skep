@@ -22,7 +22,7 @@ fn enrols(signer: &HybridSigner, label: &str) -> [Enrollment; 1] {
 }
 
 /// The hand of `signer` on the board of `rig`, as the principal of `account`.
-fn hand(rig: &Rig, account: &str, principal: u64, signer: HybridSigner) -> Rig {
+pub(super) fn hand(rig: &Rig, account: &str, principal: u64, signer: HybridSigner) -> Rig {
     let session = handshake(rig.board, Scope::Content, &signer, principal, Site::Session).expect("a session");
     let token = session.token().clone();
     Rig { bare: bare(rig.board, principal), session, token, signer, board: rig.board, account: account.to_string(), _daemon: None, dir: tempfile::tempdir().expect("a folder") }
@@ -30,7 +30,7 @@ fn hand(rig: &Rig, account: &str, principal: u64, signer: HybridSigner) -> Rig {
 
 /// An agent of the account of `above`, whose principal is `principal`: its keys come from
 /// the hand of `above`, by a record in the space where that account's agents stand.
-fn agent_of(above: &Rig, principal: u64, new: u64, seed: u8) -> Rig {
+pub(super) fn agent_of(above: &Rig, principal: u64, new: u64, seed: u8) -> Rig {
     let (board, space) = (above.board, format!("{}.1", above.account));
     let account = format!("{space}.1");
     let of_the_space = match principal_of(board, &space).expect("the read") {
@@ -98,10 +98,9 @@ fn a_key_counts_as_it_stood_when_the_act_was_made() {
     assert!(swept.publications >= 3 && swept.links >= 6 && swept.named.iter().filter(|one| *one == "record").count() >= 8, "{swept:?}");
 }
 
-/// A key of the other kind that skep makes, on a board that takes such keys: its acts read
-/// signed, and one that no key fits says how many of that kind were tried.
-#[test]
-fn a_key_of_the_other_kind_signs_too() {
+/// The owner's hand by a key of the other kind that skep makes, on a board that takes such
+/// keys.
+pub(super) fn of_the_other_kind() -> Rig {
     let (dir, store, key) = claimed_dir();
     let own = |port: u16| {
         let mut opts = skepd::AuthOptions::default();
@@ -114,17 +113,24 @@ fn a_key_of_the_other_kind_signs_too() {
     let signer = store.load(&store.key_path(&key)).expect("the device key").signer();
     let full = wire_session(board, 1, &signer);
     let other = signer_from_seed_under(3, &[64; 32]).expect("a kind that this build makes");
-    let fingerprint = Fingerprint::of(HybridSigner::public_key(&other));
     wire_enroll(board, &full, &signer, &doc_1_of(ACCOUNT), ACCOUNT, &enrols(&other, "preview")).expect("enrolled");
     let session = handshake(board, Scope::Content, &other, 1, Site::Session).expect("a session");
     let token = session.token().clone();
-    let rig = Rig { session, token, bare: bare(board, 1), signer: other, board, account: ACCOUNT.to_string(), _daemon: Some(daemon), dir };
+    Rig { session, token, bare: bare(board, 1), signer: other, board, account: ACCOUNT.to_string(), _daemon: Some(daemon), dir }
+}
+
+/// A key of the other kind that skep makes, on a board that takes such keys: its acts read
+/// signed, and one that no key fits says how many of that kind were tried.
+#[test]
+fn a_key_of_the_other_kind_signs_too() {
+    let rig = of_the_other_kind();
+    let fingerprint = Fingerprint::of(HybridSigner::public_key(&rig.signer));
     let (page, version) = rig.file("by the other kind");
     let note = rig.names(&page, &[], &[&version], T_NOTE, None);
     for act in [&version, &note] {
         assert_eq!(signed(&rig.word(act)).key, fingerprint);
     }
-    let other = sweep::rows(board, None).into_iter().find(|row| row["at"].as_u64() == rig.link(&note).at).unwrap()["attest"].clone();
+    let other = sweep::rows(rig.board, None).into_iter().find(|row| row["at"].as_u64() == rig.link(&note).at).unwrap()["attest"].clone();
     let judged = word(&rig.lying(row(rig.word(&version).act.unwrap().position, move |one| one["attest"] = other.clone())), &version);
     assert!(matches!(&judged.word, Word::Unsigned(WhatWasThere::FitsNoKey { algorithm, keys: 1, .. }) if algorithm == "fndsa512-preview-ed25519"), "{judged:?}");
 }

@@ -1,7 +1,8 @@
 //! The word by which an act reads, and what is told beside it.
 //!
 //! An act is one write that a key can sign: a publication with the links that went out
-//! with it, or a link that was written alone. [`Judged`] is what the
+//! with it, a link that was written alone, or a landing, the one write by which a
+//! finished change becomes the next state of its project. [`Judged`] is what the
 //! [`Reader`](super::reader::Reader) says of one: under which account it stands, which
 //! act it is, and one of four [`Word`]s. The fifth word of the design, disavowed, is
 //! none of them: this build looks for a disavowal and reads none, so an act beside
@@ -10,6 +11,8 @@
 //! **Everything here is a fact, and a program goes by it**: no sentence is spelled, but
 //! for [`RESTS_ON`]. What a signature cannot show stands in [`Beside`] and is never left
 //! out: the words say less than they seem to where a caller drops it.
+
+use std::sync::Arc;
 
 use skep_identity::Fingerprint;
 
@@ -39,7 +42,8 @@ pub struct Judged {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Act {
     /// The version that it made, or the link: for a link that a publication wrote, the
-    /// version of that publication, which is judged whole.
+    /// version of that publication, which is judged whole; and for whatever a landing
+    /// wrote, the project's new state that it made, where the board serves that.
     pub address: String,
     /// Its position, as the board answers it.
     pub position: u64,
@@ -89,11 +93,99 @@ pub enum Retired {
 
 /// What a signature covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Covers {
     /// A publication.
     Publication(Publication),
     /// A link that was written alone.
     Link(LinkRead),
+    /// A landing, whole, whichever thing of it was asked about.
+    Landing {
+        /// All that it wrote.
+        landing: Arc<Landing>,
+        /// The board's position when the keys were read by which the signature was tried:
+        /// a key that was retired behind it is not told as retired.
+        keys_as_of: u64,
+    },
+}
+
+/// A landing as its one signature covers it, all from the one reading that was verified.
+///
+/// Whatever stands at the landing's position and is not in here is covered by no
+/// signature (CHANGE-SETS-1413).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landing {
+    /// The project's document, for which it was signed.
+    pub project: String,
+    /// The project's new state: the snapshot.
+    pub state: String,
+    /// The state that it replaced.
+    pub replaced: String,
+    /// The link that says so, which the board wrote directly behind the new state.
+    pub replaces: String,
+    /// The documents that it made, in the order of their addresses: its record's, and the
+    /// lander's document of links where it made that.
+    pub documents: Vec<String>,
+    /// Each version that it made, in the order of their addresses, its record's among them.
+    pub versions: Vec<LandedVersion>,
+    /// Every other link that it wrote, home by home in the order of their addresses. The
+    /// new state's says what it replaces.
+    pub links: Vec<LinkRead>,
+}
+
+/// A version that a landing made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandedVersion {
+    /// The document that it is of.
+    pub document: String,
+    /// The version.
+    pub version: String,
+    /// Whether the landing made the document too.
+    pub made_the_document: bool,
+    /// The version that it was made over, and how many places of it that had.
+    pub base: Option<(String, u64)>,
+    /// Which places of the base it replaced, each as the first, how many, and how many it
+    /// put there.
+    pub replaced: Option<Vec<(u64, u64, u64)>>,
+    /// What it put there. What it only carries on from its base is not in here, and no
+    /// signature of this landing covers it.
+    pub places: Vec<Place>,
+    /// What the signature does not show of this version.
+    pub beside: Beside,
+}
+
+impl Landing {
+    /// Returns whether the landing's signature covers `address`: a document or a version
+    /// that it made, or a link that it wrote.
+    pub fn covers(&self, address: &str) -> bool {
+        self.replaces == address || self.documents.iter().any(|document| document == address) || self.versions.iter().any(|version| version.version == address) || self.links.iter().any(|link| link.address == address)
+    }
+
+    /// Returns the version that is its record: the one that the new state leads from.
+    pub fn record(&self) -> Option<&LandedVersion> {
+        let state = self.links.iter().find(|link| link.address == self.state)?;
+        let document = crate::address::document_of(&state.from.first()?.start)?;
+        self.versions.iter().find(|version| version.made_the_document && version.document == document)
+    }
+
+    /// Returns the first value of its record, which says what it did; `None` where the
+    /// record does not begin with a word of its own, or the new state leads from another
+    /// word than that.
+    pub fn statement(&self) -> Option<&[u8]> {
+        let leads_from = &self.links.iter().find(|link| link.address == self.state)?.from.first()?.start;
+        self.record()?.places.first().and_then(|place| match place {
+            Place::Words { at: 1, chain, first, values, .. } if format!("{chain}.{first}") == *leads_from => values.first().map(Vec::as_slice),
+            _ => None,
+        })
+    }
+
+    /// Returns each link from its record that says what was sealed for it. An honest landing
+    /// has one; where there are two, nobody goes by either (CHANGE-SETS-1395).
+    pub fn sealed(&self) -> impl Iterator<Item = &LinkRead> {
+        let record = self.record().map(|record| record.document.clone());
+        let is_one = |link: &LinkRead| matches!(link.ty.as_slice(), [one] if one.start == crate::board::frames::T_SEALED_FOR && one.is_unit());
+        self.links.iter().filter(move |link| is_one(link) && record.is_some() && link.from.first().and_then(|first| crate::address::document_of(&first.start)) == record)
+    }
 }
 
 /// A publication as its signature covers it.
@@ -261,6 +353,47 @@ pub enum WhatWasThere {
         /// The digest of the bytes that were put together: BLAKE3, in hex.
         digest: String,
     },
+    /// One over a landing, and it does not fit what the board serves of that.
+    OverALanding(LandingUnfit),
+}
+
+/// The signature of a landing that reads unsigned, and what is wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandingUnfit {
+    /// The algorithm that the signature names.
+    pub algorithm: String,
+    /// How many bytes it has.
+    pub bytes: usize,
+    /// How many such a one has.
+    pub expected: usize,
+    /// How many keys of that algorithm counted then, each of which was tried; `None` where
+    /// none was, since it is too long or too short or nothing could be put together.
+    pub keys: Option<usize>,
+    /// The digest of the bytes that were put together, BLAKE3 in hex; `None` where what
+    /// stands is nothing that anybody could have signed.
+    pub digest: Option<String>,
+    /// What is wrong.
+    pub why: WhyUnfit,
+    /// Whether one of its links may have been kept back, with nothing to show it. Whoever
+    /// shows the word says so too: an honest owner's landing reads so where a board hides a
+    /// link of it (CHANGE-SETS-1412, SIGNED-OPS-1512).
+    pub a_link_may_be_kept_back: bool,
+}
+
+/// What is wrong with a landing that reads unsigned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WhyUnfit {
+    /// The signature fits no key over what stands.
+    FitsNoKey,
+    /// This link is a second one that says which state was replaced.
+    SecondReplaces(String),
+    /// This link says which state was replaced, and does not stand directly behind the new
+    /// state, or does not lead from it to one address.
+    ReplacesOutOfPlace(String),
+    /// Something names this, which the landing made, by an address: its signer could not
+    /// have known it.
+    MadeNamedByAddress(String),
 }
 
 /// Why this reader could not tell.
@@ -305,6 +438,8 @@ pub enum WayOn {
     /// Whoever runs the board can put the signature back, if they kept a copy; else only
     /// the same act, done anew by its author, can read signed.
     OperatorRestoresOrAuthorAnew,
+    /// Whoever owns the project can land a change of the file, which holds it again.
+    LandTheFileAgain,
     /// There is none.
     None,
 }
@@ -362,7 +497,8 @@ pub enum Met {
     UnknownAlgorithm(String),
     /// The board does not have the terms by which this version was published.
     NoTerms(String),
-    /// The terms of this version do not fit what the board serves of it.
+    /// The terms of this version do not fit what the board serves of it, or an end of this
+    /// link that a landing wrote is none.
     TermsDisagree(String),
     /// The board names this account as the owner of the document, and its address stands
     /// under another.
@@ -426,6 +562,154 @@ pub enum Met {
     Disavowals(Vec<String>),
     /// The look for a disavowal could not be made: the board's word.
     DisavowalsNotLookedFor(String),
+    /// The row at this position lost its record and names no operation, though it may have
+    /// kept its signature: nobody can say of what that is. A landing's row reads so.
+    OperationLost(u64),
+    /// No link is served that says which state the landing at this position replaced.
+    NoReplaces(u64),
+    /// No link is served from the record of the landing at this position to what was sealed.
+    NoLinkToTheSeal(u64),
+    /// This stands at the position of a landing whose signature does not spell it.
+    NotOfTheLanding {
+        /// The state that the landing made, where the board serves it.
+        state: Option<String>,
+    },
+    /// This was made by a landing, by what the board serves of it, and the landing's row
+    /// does not name it.
+    RowLeavesOut(String),
+    /// A landing's row names this, and nothing of the landing is served there.
+    RowNamesToo(String),
+    /// The recorded base of this version is not the one that its address stands behind.
+    VersionAgainstBase {
+        /// The version.
+        version: String,
+        /// The recorded base, where one is.
+        base: Option<String>,
+    },
+    /// The project is private: its states name documents and no versions, and a text there
+    /// can still change, so no record holds one.
+    NothingPinned(String),
+    /// This state is none of those that lead to the project's current one.
+    NotInTheLine(String),
+    /// What the board serves of this state is no state that a reader takes, or a part of it
+    /// is kept back.
+    StateNotRead {
+        /// The state.
+        state: String,
+        /// Why, for a person.
+        why: String,
+    },
+    /// No file stands at this path in the state.
+    NoFile {
+        /// The state.
+        state: String,
+        /// The path.
+        path: String,
+    },
+    /// This link, or this version of a record, does not read *signed*, and the answer rests
+    /// on it: its own word.
+    NotSigned {
+        /// Its address.
+        address: String,
+        /// The word that it has.
+        word: Box<Word>,
+    },
+    /// The board gave this otherwise once its signature was looked at.
+    ServedOtherwise(String),
+    /// The record of this state does not hold, so nothing is held by it.
+    RecordDoesNotHold {
+        /// The state.
+        state: String,
+        /// Why not.
+        why: RecordFault,
+    },
+    /// A file is not as the newest record that names its path says.
+    NotAsRecorded {
+        /// The path.
+        path: String,
+        /// The state whose record it is.
+        by: String,
+        /// Each thing that differs.
+        differs: Vec<FileDiffers>,
+    },
+    /// No record names this path, and the state beneath the project's first landing has
+    /// another version there, or none.
+    NoRecordNames {
+        /// The path.
+        path: String,
+        /// The state beneath the first landing.
+        beneath: String,
+        /// The version that stands there; `None` where no file does.
+        there: Option<String>,
+    },
+    /// No record names this path as far back as this state, whose own record does not give
+    /// the SHA-256 of the one before it. A landing that changes the file holds it again.
+    BehindAnAct {
+        /// The path, where one was asked about.
+        path: Option<String>,
+        /// The state that the act made.
+        state: String,
+        /// The act, as its record names it.
+        act: Option<String>,
+    },
+    /// This state holds these paths otherwise than the one before it, and the record of the
+    /// act that made it does not say so.
+    Unsaid {
+        /// The state.
+        state: String,
+        /// The paths.
+        paths: Vec<String>,
+    },
+    /// The bytes of the file at this address did not come whole: why, for a person.
+    TextNotRead {
+        /// The version.
+        version: String,
+        /// Why.
+        why: String,
+    },
+}
+
+/// Why the record of a state does not hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RecordFault {
+    /// Its statement has not the SHA-256 that the record after it gives.
+    AnotherThanRecorded {
+        /// The state whose record gives it.
+        by: String,
+    },
+    /// The state leads from no record, and the record after it says that it has one.
+    NoneThere,
+    /// It says that the state beneath leads from no record, and that one does.
+    SaysNoneBeneath {
+        /// The state beneath.
+        beneath: String,
+    },
+    /// Its `base` is not the state that its snapshot replaces.
+    BaseIsNotTheReplaced {
+        /// What the record gives.
+        base: Option<String>,
+        /// What the snapshot replaces.
+        replaced: Option<String>,
+    },
+    /// No snapshot of the project stands at its address.
+    NoSnapshot,
+    /// Its statement does not stand in the one spelling that a record has: where it
+    /// departs from it, for a person.
+    Misspelt(String),
+    /// It is of a form that this build does not know: this number.
+    LaterForm(u64),
+}
+
+/// One thing by which a file is not as a record says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileDiffers {
+    /// The SHA-256 of its bytes.
+    Bytes,
+    /// Whether it may be run.
+    Mode,
+    /// The record has the path taken out.
+    TakenOut,
 }
 
 /// An act that this reader does not put together.
@@ -466,6 +750,17 @@ impl Met {
             Met::NoAddress => (Side::Reader, WayOn::None, Lasts),
             Met::NotPutTogether(Other::Document) => (Side::Reader, AskForAVersion, Lasts),
             Met::NotPutTogether(_) | Met::UnknownOperation(_) | Met::UnknownAlgorithm(_) | Met::AdditionBefore(_) | Met::Disavowals(_) => (Side::Reader, NewerBuild, Lasts),
+            Met::RecordDoesNotHold { why: RecordFault::LaterForm(_), .. } => (Side::Reader, NewerBuild, Lasts),
+            // A board that serves something else looks the same as a lander whose record says
+            // something else than was done.
+            Met::RecordDoesNotHold { .. } | Met::NotAsRecorded { .. } | Met::NoRecordNames { .. } => (Side::NotKnown, WayOn::None, Again::NotKnown),
+            Met::NotSigned { word, .. } => match word.as_ref() {
+                Word::NotDeterminable(told) => (told.side, told.way_on, told.again),
+                _ => (Side::NotKnown, WayOn::None, Lasts),
+            },
+            Met::BehindAnAct { .. } => (Side::NotKnown, LandTheFileAgain, Lasts),
+            Met::NothingPinned(_) | Met::NoFile { .. } => (Side::Reader, WayOn::None, Lasts),
+            Met::NotInTheLine(_) | Met::Unsaid { .. } | Met::TextNotRead { .. } | Met::StateNotRead { .. } => (Side::NotKnown, WayOn::None, Again::NotKnown),
             Met::KeysNotKnown { why: KeyGap::Unread, .. } => (Side::Reader, NewerBuild, Lasts),
             Met::KeysNotKnown { why: KeyGap::NotServed, .. } => (Side::Board, OperatorRestores, Again::NotKnown),
             Met::KeysNotKnown { why: KeyGap::NoPosition, .. } | Met::NoPosition(_) | Met::NoTerms(_) => (Side::Board, WayOn::None, Lasts),
@@ -474,11 +769,11 @@ impl Met {
             Met::RowsBeingMade => (Side::Board, AskAgain, MayHelp),
             Met::NoClaim { .. } => (Side::NotKnown, WayOn::None, Again::NotKnown),
             Met::NoFirstRecord | Met::NoRow(_) => (Side::Board, OperatorRestores, Again::NotKnown),
-            Met::SignatureLost(_) | Met::RecordLostAndUnfit(_) => (Side::Board, OperatorRestoresOrAuthorAnew, Lasts),
+            Met::SignatureLost(_) | Met::RecordLostAndUnfit(_) | Met::OperationLost(_) => (Side::Board, OperatorRestoresOrAuthorAnew, Lasts),
             Met::PastTheBound => (Side::Board, WayOn::None, Lasts),
             Met::TooMuch(_) => (Side::Reader, WayOn::None, Lasts),
             Met::DisavowalsNotLookedFor(_) => (Side::NotKnown, AskAgain, Again::NotKnown),
-            Met::NotAmongTheSigned { .. } => (Side::NotKnown, WayOn::None, Lasts),
+            Met::NotAmongTheSigned { .. } | Met::NotOfTheLanding { .. } => (Side::NotKnown, WayOn::None, Lasts),
             Met::RowOfAnother(_)
             | Met::SignatureUnread(_)
             | Met::TermsDisagree(_)
@@ -488,6 +783,12 @@ impl Met {
             | Met::BeginsTooLow(_)
             | Met::BeginsTooHigh { .. }
             | Met::OneAddressTwoWords(_)
+            | Met::NoReplaces(_)
+            | Met::NoLinkToTheSeal(_)
+            | Met::RowLeavesOut(_)
+            | Met::RowNamesToo(_)
+            | Met::VersionAgainstBase { .. }
+            | Met::ServedOtherwise(_)
             | Met::BaseAgainstAddress { .. } => (Side::Board, WayOn::None, Again::NotKnown),
         };
         NotDeterminable { met: self, side, way_on, again }

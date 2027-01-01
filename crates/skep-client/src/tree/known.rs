@@ -32,12 +32,14 @@
 //! nothing kept ([`Fault::Unread`], SP-14); and one that stands is replaced by whoever
 //! knew it alone ([`Known::keep`]).
 //!
-//! **The answer** ([`Verdict`]) is one of four: the same; a later one that leads back to
-//! what was kept; an older one or another; and nothing kept, which is said too where what
-//! was kept holds the state to nothing ([`Verdict::HeldToNothing`]). Whether a later state
-//! follows needs each state on the way to read *signed*. This build reads no landing's
-//! signature, so it says of such a state that this was not looked at, and by whom it
-//! will be.
+//! **The answer** ([`Verdict`]) is one of five: the same; one that follows it; a later one
+//! that leads back to what was kept and cannot be told as following it; an older one or
+//! another; and nothing kept, which is said too where what was kept holds the state to
+//! nothing ([`Verdict::HeldToNothing`]). A state follows the kept one where each state on
+//! the way reads *signed*, its record with it, where each record has the SHA-256 that the
+//! next one gives, and where none holds a path otherwise than the state before it without
+//! its record saying so (CHANGE-SETS-1500). The reader of signatures looks at all three
+//! ([`Project::follows`](crate::verify::line::Project::follows)).
 //!
 //! **What is not held here:** the bytes of the files. A state names versions, and a
 //! board could serve other bytes for one; whoever goes by the text of a file holds it to
@@ -62,6 +64,8 @@ use super::statement;
 use crate::address::is_address_text;
 use crate::board::Board;
 use crate::hex;
+use crate::verify::reader::Reader as Signatures;
+use crate::verify::word::{FileDiffers, Met, RecordFault, WhatWasThere, Word};
 
 pub use file::{Known, NotKept, FOLDER};
 
@@ -226,21 +230,33 @@ pub enum Differs {
 pub enum Verdict {
     /// The same state, and it reads as it was kept.
     Same,
-    /// A later one that leads back to the kept state, which reads as it was kept: each
-    /// record on the way names the one before by the SHA-256 of its statement.
-    ///
-    /// It is not «follows it»: nobody looked whether each state on the way reads
-    /// *signed*, and whoever lands over it has to first.
+    /// A later one that follows the kept state, which reads as it was kept: each state on
+    /// the way reads *signed*, each record names the one before by the SHA-256 of its
+    /// statement, and none was found to hold what its record does not say.
+    Follows {
+        /// Each state behind the kept one, the newest last.
+        way: Vec<String>,
+        /// Each of them of which it could not be told whether it holds a path otherwise
+        /// than the state before it and its record does not say so, with why.
+        not_compared: Vec<(String, Met)>,
+    },
+    /// A later one that leads back to the kept state by the SHA-256 in each record, and is
+    /// not told as following it: this state stands on the way, and does not read *signed*,
+    /// or its record does not hold, or it holds what that does not say.
     Later {
         /// Each state behind the kept one, the newest last.
         way: Vec<String>,
+        /// The first state that stops it.
+        stopped_by: String,
+        /// Why: its word, or what was met.
+        why: Box<Met>,
     },
     /// An older one, or another.
     Another(Vec<Differs>),
     /// Nothing is kept here of the project.
     Nothing,
-    /// The board shows what was kept, or a later state that leads back to it as
-    /// [`Verdict::Later`]'s does; and what was kept holds it to nothing, so that this is
+    /// The board shows what was kept, or a later state that leads back to it by the SHA-256
+    /// in each record; and what was kept holds it to nothing, so that this is
     /// nothing kept too. The kept state was itself only served; or an import that began
     /// here kept its record's statement, and never came to know the files.
     HeldToNothing {
@@ -254,7 +270,8 @@ impl Verdict {
     pub fn word(&self) -> &'static str {
         match self {
             Verdict::Same => "same",
-            Verdict::Later { .. } => "later_not_looked_at",
+            Verdict::Follows { .. } => "follows",
+            Verdict::Later { .. } => "later_not_followed",
             Verdict::Another(_) => "another",
             Verdict::Nothing | Verdict::HeldToNothing { .. } => "nothing_kept",
         }
@@ -287,7 +304,8 @@ impl Shown {
         let path = told(&self.path);
         let mut said = vec![match &self.verdict {
             Verdict::Same => format!("The board shows the state of {tree} that this machine last knew."),
-            Verdict::Later { way } => format!("The board shows a later state of {tree} than this machine last knew. It leads back to that one, record by record, by way of: {}.", way.join(", ")),
+            Verdict::Follows { way, .. } => format!("The board shows a later state of {tree} that follows the one that this machine last knew: each state on the way reads signed, and each record names the one before it, by way of: {}.", way.join(", ")),
+            Verdict::Later { way, .. } => format!("The board shows a later state of {tree} than this machine last knew. It leads back to that one, record by record, by way of: {}.", way.join(", ")),
             Verdict::Another(_) => format!("The board does not show the state of {tree} that this machine last knew: it shows an older one, or another. A board that was put back to an older copy looks the same."),
             Verdict::Nothing => format!("This machine has kept nothing of {tree}, so what the board shows was held to nothing."),
             Verdict::HeldToNothing { way } => {
@@ -296,8 +314,11 @@ impl Shown {
                 format!("This machine has kept nothing of {tree} that the board can be held to: {kept}. {shows}, and that was held to nothing either.")
             }
         }];
-        if matches!(&self.verdict, Verdict::Later { .. }) || matches!(&self.verdict, Verdict::HeldToNothing { way } if !way.is_empty()) {
-            said.push("Whether each of these states reads signed was not looked at, so nothing here says that the newest follows the one that was kept. The reader of a landing's signature will look, which this build does not have.".to_string());
+        match &self.verdict {
+            Verdict::Later { stopped_by, why, .. } => said.push(format!("It is not told that the newest follows the one that was kept, for this state on the way: {stopped_by}. {}", met(why))),
+            Verdict::Follows { not_compared, .. } => said.extend(not_compared.iter().map(|(state, why)| format!("Whether {state} holds a file otherwise than the state before it, and its record does not say so, was not told. {}", met(why)))),
+            Verdict::HeldToNothing { way } if !way.is_empty() => said.push("Whether each of these states reads signed was not looked at, since nothing that is kept here would be held by it.".to_string()),
+            _ => {}
         }
         said.push(self.kept.as_ref().map_or_else(|| "Kept here: nothing.".to_string(), |kept| format!("Kept here: {}.", kept.told())));
         said.push(self.newest.as_ref().map_or_else(|| "On the board: no state of it.".to_string(), |newest| format!("On the board: {}.", newest.told())));
@@ -369,6 +390,36 @@ impl From<Refusal> for Fault {
     }
 }
 
+/// Says what stood in the way of a state on the way, for a person.
+fn met(why: &Met) -> String {
+    match why {
+        Met::NotSigned { address, word } => format!("{address} {}.", word_of(word)),
+        Met::Unsaid { paths, .. } => format!("It holds otherwise than the state before it, and its record does not say so: {}.", paths.iter().map(|path| shown(path.as_bytes())).collect::<Vec<_>>().join(", ")),
+        Met::RecordDoesNotHold { state, why } => format!("The record of {state} does not hold: {}.", match why {
+            RecordFault::Misspelt(why) => format!("its statement does not stand in the one spelling that counts, since {why}"),
+            RecordFault::LaterForm(form) => format!("it is of the form {form}, which this build does not know"),
+            RecordFault::BaseIsNotTheReplaced { .. } => "the state that it names as the one beneath is not the one that was replaced".to_string(),
+            RecordFault::AnotherThanRecorded { by } => format!("it has not the SHA-256 that the record of {by} gives"),
+            _ => "it does not fit the record after it or the state beneath it".to_string(),
+        }),
+        Met::NotAsRecorded { path, differs, .. } => format!("{} is not as its record says{}.", shown(path.as_bytes()), if differs.contains(&FileDiffers::Mode) { ", in whether it may be run" } else { "" }),
+        other => format!("What was met: {other:?}."),
+    }
+}
+
+/// Says by which word an act reads, for a person.
+fn word_of(word: &Word) -> String {
+    match word {
+        Word::Signed(_) => "reads signed".to_string(),
+        Word::BeforeAttestation => "stands at or below the board's claim, where nothing was signed".to_string(),
+        // An honest owner's landing reads so too where a board hides a link of it.
+        Word::Unsigned(WhatWasThere::OverALanding(unfit)) if unfit.a_link_may_be_kept_back => "reads unsigned: a signature is there, and no key of the account fits it. One of its links may have been kept back by the board".to_string(),
+        Word::Unsigned(WhatWasThere::Nothing) => "reads unsigned: no signature is there".to_string(),
+        Word::Unsigned(_) => "reads unsigned: a signature is there, and it does not fit".to_string(),
+        Word::NotDeterminable(told) => format!("cannot be told here: {:?}", told.met),
+    }
+}
+
 /// Returns a path as a person reads it.
 fn told(path: &Path) -> String {
     shown(path.as_os_str().as_encoded_bytes())
@@ -382,7 +433,9 @@ impl Known {
     ///
     /// **Cost.** Where nothing was kept: the statement of the newest state's record. Else
     /// that of each state from the kept one on, a request each; and the kept state, where
-    /// it is not the newest.
+    /// it is not the newest. Where the board shows a later one, and what was kept holds it,
+    /// each state on the way is read by the act that made it, and compared with the one
+    /// before ([`Project::follows`](crate::verify::line::Project::follows)).
     ///
     /// # Errors
     ///
@@ -427,7 +480,7 @@ impl Known {
                         } else {
                             match on_the_way(reader, tree, &states[from..])? {
                                 Verdict::Same if !kept.holds() => Verdict::HeldToNothing { way: Vec::new() },
-                                Verdict::Later { way } if !kept.holds() => Verdict::HeldToNothing { way },
+                                Verdict::HeldToNothing { way } if kept.holds() => followed(reader, tree, kept, way)?,
                                 verdict => verdict,
                             }
                         }
@@ -457,9 +510,24 @@ fn differing(kept: &Kept, there: &Kept) -> Vec<Differs> {
     differs
 }
 
-/// Returns what `states`, the kept one first and the newest last, come to: each later
-/// one's record has to name the one before it, by its address and by the SHA-256 of its
-/// record's statement.
+/// Returns whether the states of `way`, which lead back to `kept` record by record, follow
+/// it: each by the signature of the act that made it.
+fn followed(reader: &Reader<'_>, tree: &str, kept: &Kept, way: Vec<String>) -> Result<Verdict, Fault> {
+    let (board, token) = reader.under();
+    let signatures = Signatures::new(board, token);
+    // Of an import whose answer was lost the address was never known: it is the first.
+    let mut project = signatures.project(tree)?;
+    let from = kept.state.clone().or_else(|| project.first().map(str::to_string)).unwrap_or_default();
+    let follows = project.follows(&from, kept.statement)?;
+    Ok(match follows.stopped_by {
+        Some((stopped_by, why)) => Verdict::Later { way, stopped_by, why: Box::new(why) },
+        None => Verdict::Follows { way, not_compared: follows.not_compared },
+    })
+}
+
+/// Returns what `states`, the kept one first and the newest last, come to by their records
+/// alone: each later one's has to name the one before it, by its address and by the SHA-256
+/// of its record's statement. Where they do the way is given, held to nothing so far.
 fn on_the_way(reader: &mut Reader<'_>, tree: &str, states: &[String]) -> Result<Verdict, Fault> {
     let [first, way @ ..] = states else { return Ok(Verdict::Same) };
     if way.is_empty() {
@@ -476,5 +544,5 @@ fn on_the_way(reader: &mut Reader<'_>, tree: &str, states: &[String]) -> Result<
         }
         before = (state, statement);
     }
-    Ok(Verdict::Later { way: way.to_vec() })
+    Ok(Verdict::HeldToNothing { way: way.to_vec() })
 }

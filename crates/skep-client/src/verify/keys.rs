@@ -69,7 +69,7 @@ pub(super) struct Keys {
     pub(super) table: FilteredTable,
     gaps: Vec<Gap>,
     /// The board's position before the records were read.
-    head: u64,
+    pub(super) head: u64,
 }
 
 impl Keys {

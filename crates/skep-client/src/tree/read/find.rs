@@ -1530,6 +1530,36 @@ impl Reader<'_> {
         Ok(snapshots.iter().map(|snapshot| told.get(snapshot).or_else(|| kept.statements.get(snapshot).map(|stated| &stated.says)).cloned()).collect())
     }
 
+    /// Returns the tree at `tree` with all its honored snapshots, the first one first: the
+    /// last is its current one.
+    ///
+    /// # Errors
+    ///
+    /// As [`Reader::current`], but for what is wrong with the state itself.
+    pub(crate) fn honored(&mut self, tree: &str) -> Result<(Tree, Vec<String>), Refusal> {
+        let tree = self.tree(tree)?;
+        let chain = self.chain(&tree)?;
+        self.last_of(&tree, &chain)?;
+        Ok((tree, chain.honored))
+    }
+
+    /// Returns of each of `snapshots`, honored ones of the tree at `tree`, its position and
+    /// whether the statement of its record names a landing: `None` where it has none that
+    /// reads.
+    ///
+    /// **Cost.** One `retrieve_i` for each 4,096 whose statements the reader does not hold.
+    pub(crate) fn landings_among(&mut self, tree: &str, snapshots: &[String]) -> Result<Vec<(Option<u64>, Option<bool>)>, Refusal> {
+        let statements = self.statements(tree, snapshots)?;
+        let links = self.links(tree, snapshots)?;
+        let says = |statement: Option<Result<Statement, StatementFault>>| statement.and_then(Result::ok).map(|statement| statement.act == Some(Act::Landing));
+        Ok(links.into_iter().zip(statements).map(|(link, statement)| (link.and_then(|link| link.at), says(statement))).collect())
+    }
+
+    /// Returns the link at `address` of the tree at `tree` as this reader goes by it.
+    pub(crate) fn link_held(&mut self, tree: &str, address: &str) -> Result<Option<LinkValue>, Refusal> {
+        Ok(self.links(tree, &[address.to_string()])?.pop().flatten())
+    }
+
     /// Returns the honored snapshots of the tree at `tree` as far as `snapshot`, the first
     /// one first: each `replaces` the one before it. None where `snapshot` is not honored.
     pub(in crate::tree) fn led_to(&mut self, tree: &str, snapshot: &str) -> Result<Vec<String>, Refusal> {

@@ -23,6 +23,16 @@ enum Comes {
 
 pub(super) type Told = Box<dyn Fn(&str, &Value, &mut Value) + Send + Sync>;
 
+/// Changes every answer to `op` whose request says `of`.
+pub(super) fn in_answers(op: &'static str, of: &str, change: impl Fn(&Value, &mut Value) + Send + Sync + 'static) -> Told {
+    let of = format!("\"{of}\"");
+    Box::new(move |_, asked, told| {
+        if asked["op"] == op && asked.to_string().contains(&of) {
+            change(asked, told);
+        }
+    })
+}
+
 /// Changes what the board says of `address` in a list answer of `op`.
 pub(super) fn entry(op: &'static str, address: &str, change: impl Fn(&mut Value) + Send + Sync + 'static) -> Told {
     let address = address.to_string();
@@ -47,11 +57,11 @@ pub(super) fn link(address: &str, change: impl Fn(&mut Value) + Send + Sync + 's
     entry("read_link", address, change)
 }
 
-/// Changes the row at `at`.
+/// Changes the row at `at`, on whichever page it is served.
 pub(super) fn row(at: u64, change: impl Fn(&mut Value) + Send + Sync + 'static) -> Told {
     Box::new(move |path, _, told| {
-        if path.starts_with(&format!("/changes?since={}&", at - 1)) && told["changes"][0]["at"] == at {
-            change(&mut told["changes"][0]);
+        if path.starts_with("/changes?") {
+            told["changes"].as_array_mut().into_iter().flatten().filter(|one| one["at"] == at).for_each(&change);
         }
     })
 }
@@ -75,7 +85,7 @@ pub(super) fn values(version: &str, change: impl Fn(&mut Vec<Value>) + Send + Sy
 }
 
 /// Changes the addresses at the places of `version`, one a place.
-fn addresses(version: &str, change: impl Fn(&mut Vec<String>) + Send + Sync + 'static) -> Told {
+pub(super) fn addresses(version: &str, change: impl Fn(&mut Vec<String>) + Send + Sync + 'static) -> Told {
     let version = version.to_string();
     Box::new(move |_, asked, told| {
         if asked["op"] == "image" && asked["d"] == version.as_str() && asked.get("own").is_none() {

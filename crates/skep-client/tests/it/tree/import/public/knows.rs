@@ -8,6 +8,7 @@
 
 use sha2::{Digest, Sha256};
 use skep_client::ceremony::handshake::Session;
+use skep_client::verify::word::Met;
 use skep_client::tree::known::{Differs, Entry as Is, Kept, NotKept, Shown, Text, Verdict};
 use tempfile::TempDir;
 
@@ -148,8 +149,8 @@ fn an_import_keeps_the_state_that_it_made_and_no_working_folder_holds_it() {
     });
 }
 
-/// THE FOUR ANSWERS, on real boards. A later state is told as one, with what nobody
-/// looked at; one whose record does not give the statement beneath it is another. The
+/// THE FOUR ANSWERS, on real boards. A later state is told as one, with what stops it
+/// from being told as following; one whose record does not give the statement beneath it is another. The
 /// board put back to a copy from before the state that was kept is told so, and what was
 /// kept stays as it is. A second machine knows nothing.
 #[test]
@@ -167,9 +168,12 @@ fn the_same_a_later_one_an_older_one_and_nothing_kept_are_told_apart() {
         let second = lands(&rig, &tree, &first, &[&more[0], &more[1]], json!({}));
         let third = lands(&rig, &tree, &second, &[], json!({}));
         let shown = asked(&bench, &board, &tree);
-        assert_eq!(shown.verdict, Verdict::Later { way: vec![second.clone(), third.clone()] }, "{:?}", shown.said());
+        // Each is several acts by hand, and the record of the first is spelled in no landing's
+        // way: so the newest is not told as following what was kept. Where it does, see
+        // `tree::signed::landed`.
+        assert!(matches!(&shown.verdict, Verdict::Later { way, stopped_by, why } if *way == [second.clone(), third.clone()] && *stopped_by == second && matches!(**why, Met::RecordDoesNotHold { .. })), "{:?}", shown.verdict);
         let said = shown.said().join("\n");
-        for words in [&first, &second, &third, "Whether each of these states reads signed was not looked at", "The reader of a landing's signature will look", "Kept here: ", "On the board: "] {
+        for words in [&first, &second, &third, "It is not told that the newest follows the one that was kept", "does not stand in the one spelling that counts", "Kept here: ", "On the board: "] {
             assert!(said.contains(words), "`{words}`: {said}");
         }
 

@@ -11,7 +11,8 @@
 //! **What is looked at on the way,** since the body does not show it:
 //!
 //! * exactly one `replaces` link stands directly behind the snapshot, and
-//!   leads from it to one address (CHANGE-SETS-1412). It is left out of the
+//!   leads from it to one address (CHANGE-SETS-1412). A landing of which none
+//!   was handed in is not told, and never unsigned. The link is left out of the
 //!   count and never out of the look: what it names becomes what the snapshot
 //!   replaces, so a signature that named another state does not verify;
 //! * a file's version is the next one after its base, and never a version
@@ -108,9 +109,23 @@ pub struct StoredLink<'a> {
 
 /// Why what stands is no landing that anybody could have signed.
 ///
-/// A landing met with any of these reads *unsigned*, save
-/// [`StoredFault::LinkMissing`]: there the caller lacks a link, and what it
-/// can say is that the landing is not determinable.
+/// By three of these a landing reads *unsigned*: [`StoredFault::SecondReplaces`],
+/// [`StoredFault::ReplacesOutOfPlace`] and [`StoredFault::MadeNamedByAddress`].
+/// Somebody else than its owner put there what stands, as long as nothing shows
+/// that a link of it is kept back.
+///
+/// By every other it is *not determinable*, since its owner is at no fault
+/// (CHANGE-SETS-1412, SIGNED-OPS-1493). The caller lacks a link of it, the
+/// `replaces` link among them: [`StoredFault::LinkMissing`],
+/// [`StoredFault::NoReplaces`]. Or the board contradicts itself in what it
+/// serves of an address: [`StoredFault::NotOfItsKind`],
+/// [`StoredFault::TwoAccounts`], [`StoredFault::NotTheNextVersion`],
+/// [`StoredFault::WordsOfAnotherDocument`].
+///
+/// That no link to what was sealed is handed in is no fault here, for this
+/// module knows no type but that of a `replaces` link. Whoever reads a landing
+/// looks for that one too: where none is served, the landing is not
+/// determinable either.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StoredFault {
@@ -126,7 +141,8 @@ pub enum StoredFault {
     NotTheNextVersion(Address),
     /// The words of this version are said to stand in another document.
     WordsOfAnotherDocument(Address),
-    /// No `replaces` link stands at the position.
+    /// No `replaces` link was handed in. The board writes one at every
+    /// landing, so one is kept back.
     NoReplaces,
     /// This `replaces` link is a second one.
     SecondReplaces(Address),
@@ -156,7 +172,9 @@ impl fmt::Display for StoredFault {
             StoredFault::WordsOfAnotherDocument(a) => {
                 write!(f, "words of version {a} are given at an address of another document")
             }
-            StoredFault::NoReplaces => f.write_str("no link says which state the snapshot replaces"),
+            StoredFault::NoReplaces => {
+                f.write_str("no link that says which state the snapshot replaces was handed in")
+            }
             StoredFault::SecondReplaces(a) => write!(f, "{a} is a second link that says what is replaced"),
             StoredFault::ReplacesOutOfPlace(a) => {
                 write!(f, "{a} says what is replaced, and does not stand directly behind its snapshot")

@@ -132,6 +132,10 @@ pub const MAX_WORDS: u64 = BUDGET * 64;
 /// board, the dialer's cap at most.
 pub const MAX_WORD_BYTES: u64 = MAX_WORDS;
 
+/// The most pages of a tree's own links of one kind that are read: over four million of
+/// them, which only its owner writes. A board that goes on behind them has made them up.
+const MOST_PAGES: usize = 1024;
+
 /// The links that the first page of one account's links asks for: an account
 /// says few things of one thing, and past them stand other accounts' links.
 const FIRST_OF: u64 = 64;
@@ -665,6 +669,11 @@ impl<'a> Reader<'a> {
         self
     }
 
+    /// Returns the board that it reads, and the session that it reads under.
+    pub(in crate::tree) fn under(&self) -> (&'a Board, Option<&'a Token>) {
+        (self.board, self.token)
+    }
+
     // ── the dial ──────────────────────────────────────────────────────
 
     /// Sends one frame and answers its document.
@@ -854,9 +863,19 @@ impl<'a> Reader<'a> {
     }
 
     /// Reads every link `asked` matches that `keep` keeps, in address order.
-    pub(crate) fn every(&self, asked: Asked<'_>, mut keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
-        let (mut rows, mut cur) = (Vec::new(), None);
+    pub(crate) fn every(&self, asked: Asked<'_>, keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
+        self.every_within(usize::MAX, asked, keep)
+    }
+
+    /// Reads as [`Reader::every`] does, `most` pages at the most: a list that goes on behind
+    /// them is no answer.
+    fn every_within(&self, most: usize, asked: Asked<'_>, mut keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
+        let (mut rows, mut cur, mut pages) = (Vec::new(), None, 0);
         loop {
+            pages += 1;
+            if pages > most {
+                return Err(Refusal::shape("window_ftt"));
+            }
             let page = self.page(asked, cur.as_deref(), MAX_WIRE_LIST as u64)?;
             rows.extend(page.links.into_iter().filter(|(address, value)| keep(address, value)));
             if page.exhausted {
@@ -1007,8 +1026,8 @@ impl<'a> Reader<'a> {
     fn folded(&self, tree: &Tree, kind: &str, keep: impl Fn(&LinkValue) -> bool) -> Result<Folded, Refusal> {
         let home = tree.address.as_str();
         let of_kind = |ty: &'static str| move |address: &str, value: &LinkValue| home_of(address) == Some(home) && value.typed_exactly(ty);
-        let links = self.every(Asked { home: Some(home), ty: &[kind], ..Asked::default() }, |address, value| home_of(address) == Some(home) && value.typed_exactly(kind) && keep(value))?;
-        let follows = self.every(Asked { home: Some(home), ty: &[T_REPLACES], ..Asked::default() }, of_kind(T_REPLACES))?;
+        let links = self.every_within(MOST_PAGES, Asked { home: Some(home), ty: &[kind], ..Asked::default() }, |address, value| home_of(address) == Some(home) && value.typed_exactly(kind) && keep(value))?;
+        let follows = self.every_within(MOST_PAGES, Asked { home: Some(home), ty: &[T_REPLACES], ..Asked::default() }, of_kind(T_REPLACES))?;
         Ok(Folded::of(kind, links, &follows))
     }
 

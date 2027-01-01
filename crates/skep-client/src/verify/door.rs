@@ -8,7 +8,13 @@
 //!
 //! **Nothing here is without end.** Whoever runs a board can make a count up, so a read
 //! of a page is held to the requests that so many places can take.
+//!
+//! **Nothing read is kept**, but while many things are asked about in one go
+//! ([`Door::keeps`]): then each link, each row and each version's terms are asked for
+//! once. None of them changes for good, and a failed read is never kept.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -104,10 +110,34 @@ impl Read {
 }
 
 /// A board, and the session that it is asked under.
-#[derive(Clone, Copy)]
 pub(super) struct Door<'b> {
     pub(super) board: &'b Board,
     pub(super) token: Option<&'b Token>,
+    /// What was read in this go, `None` between two.
+    kept: RefCell<Option<Kept>>,
+}
+
+/// What was read in one go.
+#[derive(Default)]
+struct Kept {
+    links: HashMap<String, Option<LinkValue>>,
+    metadata: HashMap<String, Result<Metadata, Stop>>,
+    rows: HashMap<u64, Value>,
+}
+
+impl<'b> Door<'b> {
+    pub(super) fn new(board: &'b Board, token: Option<&'b Token>) -> Door<'b> {
+        Door { board, token, kept: RefCell::new(None) }
+    }
+
+    /// Has what is read from now on kept, or no more, and lets go of what was.
+    pub(super) fn keeps(&self, keeps: bool) {
+        *self.kept.borrow_mut() = keeps.then(Kept::default);
+    }
+
+    fn with<T>(&self, read: impl FnOnce(&mut Kept) -> Option<T>) -> Option<T> {
+        self.kept.borrow_mut().as_mut().and_then(read)
+    }
 }
 
 impl Door<'_> {
@@ -139,6 +169,21 @@ impl Door<'_> {
 
     /// Returns the metadata of each of `addresses`, or the board's refusal of it.
     pub(super) fn metadata_of(&self, addresses: &[String]) -> Result<Vec<Result<Metadata, Stop>>, Stop> {
+        let held = |address: &String| self.with(|kept| kept.metadata.get(address).cloned());
+        let (known, missing): (Vec<_>, Vec<String>) = (addresses.iter().map(held).collect(), addresses.iter().filter(|address| held(address).is_none()).cloned().collect());
+        if missing.is_empty() && !addresses.is_empty() {
+            return Ok(known.into_iter().flatten().collect());
+        }
+        let read = self.metadata_read(&missing)?;
+        self.with(|kept| {
+            kept.metadata.extend(missing.into_iter().zip(read.iter().cloned()));
+            Some(())
+        });
+        let mut read = read.into_iter();
+        Ok(known.into_iter().filter_map(|known| known.or_else(|| read.next())).collect())
+    }
+
+    fn metadata_read(&self, addresses: &[String]) -> Result<Vec<Result<Metadata, Stop>>, Stop> {
         let entries = answers::metadata_answers(addresses, |frame| self.ask(frame), too_large)?;
         let mut out = Vec::with_capacity(entries.len());
         for (address, answer) in addresses.iter().zip(&entries) {
@@ -161,10 +206,15 @@ impl Door<'_> {
 
     /// Returns each of the links at `addresses`, `None` where none stands for this reader.
     pub(super) fn links(&self, addresses: &[String]) -> Result<Vec<Option<LinkValue>>, Stop> {
-        if addresses.is_empty() {
-            return Ok(Vec::new());
-        }
-        Ok(answers::link_values(addresses, |frame| self.ask(frame), too_large)?)
+        let held = |address: &String| self.with(|kept| kept.links.get(address).cloned());
+        let (known, missing): (Vec<_>, Vec<String>) = (addresses.iter().map(held).collect(), addresses.iter().filter(|address| held(address).is_none()).cloned().collect());
+        let read = if missing.is_empty() { Vec::new() } else { answers::link_values(&missing, |frame| self.ask(frame), too_large)? };
+        self.with(|kept| {
+            kept.links.extend(missing.into_iter().zip(read.iter().cloned()));
+            Some(())
+        });
+        let mut read = read.into_iter();
+        Ok(known.into_iter().filter_map(|known| known.or_else(|| read.next())).collect())
     }
 
     /// Returns the addresses that a search answers; `about` names it in a refusal.
@@ -179,6 +229,15 @@ impl Door<'_> {
 
     /// Returns the feed's row at `at`.
     pub(super) fn row(&self, at: u64) -> Result<Value, Stop> {
+        if let Some(row) = self.with(|kept| kept.rows.get(&at).cloned()) {
+            return Ok(row);
+        }
+        let row = self.row_read(at)?;
+        self.with(|kept| kept.rows.insert(at, row.clone()));
+        Ok(row)
+    }
+
+    fn row_read(&self, at: u64) -> Result<Value, Stop> {
         let Some(since) = at.checked_sub(1) else { return Err(Met::NoRow(at).into()) };
         let query = ChangesQuery { since, limit: Some(1), ..ChangesQuery::default() };
         match self.board.changes(self.token, &query) {

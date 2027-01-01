@@ -6565,9 +6565,10 @@ document made. A SLOT is `0x05 ‖ be64(n)`, then its elements:
 - A record staged in a PUBLIC document, or in the project itself, leaves one
   link there, typed `1.1.0.1.0.1.0.3.102.1`, for each piece of its words.
   `land_preview` gives them among `links`, with the record's `part`. Whoever
-  reads the project reads them, so they are signed. They are counted, and
-  stand ahead of the landing's other links into that document, in the order
-  that `land_preview` gives. The end that leads into the record is spelled as
+  reads the project reads them, so they are signed. They are counted. They are
+  made with the record, in the order that `land_preview` gives: so they stand
+  behind the links into that document that the request gives ahead of the
+  record, and ahead of those that it gives behind it. The end that leads into the record is spelled as
   the record's own words, and the other as the span that it is. Stage the
   record in a private draft of its own and there are none.
 

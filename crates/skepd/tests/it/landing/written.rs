@@ -17,23 +17,23 @@ type Change = Box<dyn Fn(&mut Vec<Value>)>;
 impl Ready {
     /// The frame of `parts`, signed by the owner's device key over what the
     /// request itself says.
-    fn signed_frame(&self, parts: &[Value]) -> Value {
+    pub(super) fn signed_frame(&self, parts: &[Value]) -> Value {
         land_frame(&self.tree, parts, &from_request(self, &self.tree, parts, &[]), &device_key())
     }
 
-    fn send(&self, frame: &Value) -> Value {
+    pub(super) fn send(&self, frame: &Value) -> Value {
         op_as_written(self.port, Some(&self.signed), &frame.to_string())
     }
 
     /// Lands `parts` and returns the state and the position.
-    fn land(&self, parts: &[Value]) -> (String, u64) {
+    pub(super) fn land(&self, parts: &[Value]) -> (String, u64) {
         let v = self.send(&self.signed_frame(parts));
         assert_eq!(v["resp"], json!("ack_addr"), "{v}");
         (text(&v["addr"]), v["at"].as_u64().expect("a position"))
     }
 
     /// The feed's row at `at`, as `token` is served it.
-    fn row(&self, token: Option<&str>, at: u64) -> Value {
+    pub(super) fn row(&self, token: Option<&str>, at: u64) -> Value {
         row_at(self.port, token, at)
     }
 
@@ -185,7 +185,8 @@ fn the_write_refuses_what_the_word_refuses() {
         ("second_seal", Some(17), Box::new(|p| p.push(p[15].clone()))),
         ("gated_type", Some(16), Box::new(|p| p[16]["ty"] = json!({"addrs": [T_RETRACTION]}))),
         ("version_sent_whole", Some(3), Box::new(|p| drop(p[3].as_object_mut().map(|m| m.remove("stretches"))))),
-        ("new_file", Some(17), Box::new(|p| p.push(json!({"make": "file"})))),
+        ("no_first_version", Some(17), Box::new(|p| p.push(json!({"make": "file"})))),
+        ("version_not_in_state", Some(17), Box::new(|p| p.push(json!({"make": "file", "ispans": []})))),
         ("private_document", Some(15), Box::new(move |p| p[15]["home"] = json!(draft))),
         ("private_document", Some(16), Box::new(move |p| p[16]["home"] = json!(private_home))),
         ("base_extent_too_large", Some(3), Box::new(|p| p[3]["base_extent"] = json!("11"))),

@@ -1,8 +1,8 @@
 //! A landing's row: which documents it names, and how a lost one is told.
 //!
 //! A landing puts a finished change into its tree. Its one commit makes a
-//! next version of each file that the change alters, writes the tree's new
-//! snapshot, and may write into other documents beside them. It has one row
+//! next version of each file that the change alters, makes a document with its
+//! first version for each that it brings in, writes the tree's new snapshot, and may write into other documents beside them. It has one row
 //! in the change feed all the same, and this module says what that row
 //! names: the tree first, then each version the commit makes, by its own
 //! address, then every other document it writes (CHANGE-SETS-1179). The

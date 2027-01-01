@@ -22,7 +22,10 @@ fn a_part_is_read_by_its_make_and_refused_by_its_place() {
         link(json!({"addrs": ["1.0.2", {"part": 0}]})),
         link(json!({"spans": [{"start": "1.0.1.0.64.0.1.2", "width": "3"}]})),
         link(json!({"words": {"part": 7, "spans": [{"ordinal": "2", "width": "99999999999999999999999"}]}})),
-        {"make": "file", "whatever": [1]},
+        {"make": "file", "ispans": [{"origin": "1.0.1.0.65", "i_start": "1.0.1.0.65.0.1.1", "width": "3"}]},
+        {"make": "file", "ispans": []},
+        {"make": "file"},
+        link(json!({"addrs": [{"document": 4}]})),
     ]))
     .expect("sound forms");
     let from = |at: usize| match &landing.parts[at] {
@@ -33,7 +36,12 @@ fn a_part_is_read_by_its_make_and_refused_by_its_place() {
     assert_eq!(from(1), End::Named(vec![Named::Address(one), Named::Part(0)]));
     assert!(matches!(from(2), End::Spans(spans) if spans.len() == 1));
     assert_eq!(from(3), End::Words { part: 7, spans: vec![(2, u64::MAX)] }, "a width past a word lies in no record");
-    assert_eq!(landing.parts[4], Part::NewFile);
+    let placed = |at: usize| match &landing.parts[at] {
+        Part::NewFile(shot) => shot.as_ref().map(|shot| (shot.ispans.len(), shot.base.is_none() && shot.draft.is_none())),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!([placed(4), placed(5), placed(6)], [Some((1, true)), Some((0, true)), None], "an empty file is no file without a version");
+    assert_eq!(from(7), End::Named(vec![Named::Document(4)]));
 
     for (part, said) in [
         (json!({"make": "other"}), "field 'make': expected"),
@@ -43,6 +51,10 @@ fn a_part_is_read_by_its_make_and_refused_by_its_place() {
         (json!({"make": "version", "doc": "1.0.1.0.65", "base": "1.0.1.0.65.1", "ispans": []}), "base_extent"),
         (link(json!({"addrs": [], "spans": []})), "exactly one of"),
         (link(json!({"addrs": [{"part": -1}]})), "part"),
+        (link(json!({"addrs": [{"part": 0, "document": 0}]})), "one of"),
+        (json!({"make": "file", "ispans": [], "doc": "1.0.1.0.72"}), "unknown field"),
+        (json!({"make": "file", "ispans": [], "draft": "1.0.1.0.72"}), "unknown field"),
+        (json!({"make": "file", "ispans": null}), "ispans"),
         (link(json!([{"source": "1.0.1.0.64", "span": {"start": "1.1", "width": "0.1"}}])), "from"),
     ] {
         let (detail, at) = parse(json!([{"make": "links_document"}, part])).expect_err("a wrong form");

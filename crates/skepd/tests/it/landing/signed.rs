@@ -116,6 +116,11 @@ pub fn body_of_request(
                 documents.push(MadeDocument { first_version: Some(pieces) });
                 record = Some(it);
             }
+            "file" => {
+                numbers.insert(place, documents.len() as u64 + 1);
+                let window = |(start, width): (String, u64)| ShotSegmentPiece::Window { start: at(&start), width: NonZeroU64::new(width).unwrap() };
+                documents.push(MadeDocument { first_version: Some(runs(&covered(&part["ispans"]).concat()).into_iter().map(window).collect()) });
+            }
             "links_document" => {
                 numbers.insert(place, documents.len() as u64 + 1);
                 documents.push(MadeDocument { first_version: None });
@@ -161,29 +166,36 @@ pub fn body_of_request(
         1
     };
     let mut links = Vec::new();
-    for link in noted {
-        // From the record's words to where they stood, as the word tells it.
-        let home = LinkHome::Standing(at(&text(&link["home"])).clone());
-        count(&home);
-        let spans = |v: &Value| list(v).iter().map(|s| LandedEnd::Span(span(&text(&s["start"]), &text(&s["width"])))).collect::<Vec<_>>();
-        let own = |v: &Value| list(v).iter().map(|s| {
-            let start = text(&s["start"]);
-            let ordinal = start.rsplit('.').next().unwrap().parse().unwrap();
-            let width = text(&s["width"]).rsplit('.').next().unwrap().parse().unwrap();
-            if start.contains(&record.draft) { LandedEnd::Span(span(&start, &text(&s["width"]))) } else { LandedEnd::Words { document: record.number, ordinal, width } }
-        }).collect::<Vec<_>>();
-        links.push(LandedLink { home, ty: spans(&link["ty"]), from: own(&link["from"]), to: own(&link["to"]), replaces: None });
-    }
     let mut placed: BTreeMap<usize, (LinkHome, u64)> = BTreeMap::new();
-    for (place, part) in parts.iter().enumerate().filter(|(_, part)| part["make"] == "link") {
+    for (place, part) in parts.iter().enumerate() {
+        // The board's own notes are made with the record, where that stands.
+        for link in noted.iter().filter(|_| part["make"] == "record") {
+            // From the record's words to where they stood, as the word tells it.
+            let home = LinkHome::Standing(at(&text(&link["home"])).clone());
+            count(&home);
+            let spans = |v: &Value| list(v).iter().map(|s| LandedEnd::Span(span(&text(&s["start"]), &text(&s["width"])))).collect::<Vec<_>>();
+            let own = |v: &Value| list(v).iter().map(|s| {
+                let start = text(&s["start"]);
+                let ordinal = start.rsplit('.').next().unwrap().parse().unwrap();
+                let width = text(&s["width"]).rsplit('.').next().unwrap().parse().unwrap();
+                if start.contains(&record.draft) { LandedEnd::Span(span(&start, &text(&s["width"]))) } else { LandedEnd::Words { document: record.number, ordinal, width } }
+            }).collect::<Vec<_>>();
+            links.push(LandedLink { home, ty: spans(&link["ty"]), from: own(&link["from"]), to: own(&link["to"]), replaces: None });
+        }
+        if part["make"] != "link" {
+            continue;
+        }
         let home = home_of(&part["home"]);
         placed.insert(place, (home.clone(), count(&home)));
         let end = |v: &Value| -> Vec<LandedEnd<'static>> {
             if let Some(named) = v["addrs"].as_array() {
                 return named.iter().map(|named| {
+                    if let Some(file) = named["document"].as_u64() {
+                        return LandedEnd::Document(numbers[&(file as usize)]);
+                    }
                     let Some(to) = named["part"].as_u64() else { return LandedEnd::Span(Box::leak(Box::new(unit_span(at(&text(named)))))) };
                     match parts[to as usize]["make"].as_str().unwrap() {
-                        "record" => LandedEnd::FirstVersion(numbers[&(to as usize)]),
+                        "record" | "file" => LandedEnd::FirstVersion(numbers[&(to as usize)]),
                         "links_document" => LandedEnd::Document(numbers[&(to as usize)]),
                         "version" => LandedEnd::NextVersion(at(&text(&parts[to as usize]["doc"])).clone()),
                         _ => {

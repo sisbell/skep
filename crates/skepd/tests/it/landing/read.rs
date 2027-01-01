@@ -58,7 +58,8 @@ pub fn reads_signed(port: u16, token: Option<&str>, row: &Value, parts: &[Value]
     let landing = met.expect("something that it wrote");
     assert_eq!(landing.project, docs[0]);
 
-    // What was asked for: each file's version over its base, with what each
+    // What was asked for: each new file's words, in the order of the request;
+    // each file's version over its base, with what each
     // stretch takes out, and every word that it put there.
     let number = |v: &Value| text(v).parse::<u64>().expect("a number");
     let versions: Vec<&Value> = parts.iter().filter(|part| part["make"] == "version").collect();
@@ -83,8 +84,22 @@ pub fn reads_signed(port: u16, token: Option<&str>, row: &Value, parts: &[Value]
         assert_eq!(covered, wanted, "{}", part["doc"]);
         assert!(made.beside.quoted.is_some() || !wanted.iter().any(|word| !word.starts_with(&format!("{}.", made.document))));
     }
-    let record = list(&parts[0]["ispans"]).iter().map(|one| number(&one["width"])).sum::<u64>();
-    let of_record = landing.versions.iter().find(|version| version.made_the_document).expect("the record");
+    let position = |make: &str| parts.iter().filter(|part| part["make"] == "record" || part["make"] == "file").position(|part| part["make"] == make);
+    let mut first: Vec<_> = landing.versions.iter().filter(|version| version.made_the_document).collect();
+    first.sort_by_key(|version| version.document.rsplit('.').next().and_then(|n| n.parse::<u64>().ok()));
+    let of_record = first.remove(position("record").expect("a record"));
+    let files: Vec<&Value> = parts.iter().filter(|part| part["make"] == "file").collect();
+    assert_eq!(first.len(), files.len(), "each new file");
+    for (made, part) in first.iter().zip(files) {
+        assert!(made.base.is_none() && made.replaced.is_none(), "{made:?}");
+        let covered: Vec<String> = made.places.iter().flat_map(|place| match place {
+            Place::Quoted { from, width, .. } => expand_ispans(&[(from.clone(), *width)]),
+            Place::Words { .. } => panic!("no word of a new file is its own: {made:?}"),
+        }).collect();
+        assert_eq!(covered, quoted(&part["ispans"]), "{part}");
+    }
+    let asked = parts.iter().find(|part| part["make"] == "record").expect("a record");
+    let record = list(&asked["ispans"]).iter().map(|one| number(&one["width"])).sum::<u64>();
     let placed: u64 = of_record.places.iter().map(|place| match place {
         Place::Words { values, .. } => values.len() as u64,
         Place::Quoted { width, .. } => *width,

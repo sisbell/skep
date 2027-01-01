@@ -27,14 +27,15 @@
 //! is arithmetic on the request, but for four reads: the units and the bytes
 //! of the record's words in the staging draft, which is the caller's own by
 //! step 1; the words of another document that the record quotes, read only
-//! where the caller may read that document; and at each changed stretch the
-//! two positions beside it in the version that the file is made over.
+//! where the caller may read that document; at each changed stretch the two
+//! positions beside it in the version that the file is made over; and how long
+//! the name of a new file is, as far as the caller may read its words.
 
 use std::collections::BTreeSet;
 
 use skep_address::{ordinal, parent, shift, validate, Address, Nat, Span, Tumbler};
 use skep_arrangement::{
-    ordinal_vspan, trunk_of, Caller, HasM5, Ispan, Shot, VPos, MAX_PLACED_ISPANS, MAX_REINSERTED_VALUES,
+    ordinal_vspan, trunk_of, Caller, HasM5, Ispan, Shot, ShotIspan, VPos, MAX_PLACED_ISPANS, MAX_REINSERTED_VALUES,
 };
 use skep_content::{HasContent, Piece};
 use skep_engine::landing::{is_version_of, End, Foretold, Landing, LandingError, Named, NewLink, Part};
@@ -167,7 +168,8 @@ pub fn landing_admission(
             Part::Link(NewLink { home: Named::Address(home), .. }) => {
                 own(Some(at), home, RejectCode::HomeNotRegistered)?;
             }
-            Part::Link(_) | Part::LinksDocument | Part::NewFile => {}
+            // A new document is made in the tree's account.
+            Part::Link(_) | Part::LinksDocument | Part::NewFile(_) => {}
         }
     }
     if signer.is_none() {
@@ -398,9 +400,9 @@ fn record_target(landing: &Landing) -> PublishTarget {
 ///
 /// `request` is the length of the body that asked, with no signature in it
 /// ([`landing_question_bytes`]). A figure that is reckoned
-/// is never too little: every number that the board would give out is taken at
-/// the widest that a number under 2^32 is written, and no address is worked
-/// out. The figures of the whole come first, and then those of a part alone
+/// is never too little, however many documents the landing makes: every number
+/// that the board would give out is taken at the widest that a number under
+/// 2^32 is written, and no address is worked out. The figures of the whole come first, and then those of a part alone
 /// that passes its limit.
 ///
 /// **Cost.** A step for each element of the request, two reads for each
@@ -428,6 +430,12 @@ pub fn landing_price(world: &World, landing: &Landing, principal: PrincipalId, r
 /// The commit marker's own bytes in the journal, with room to spare.
 const MARKER_BYTES: u64 = 256;
 
+/// How long a new file's path may be before the reading of it is counted.
+const PATH_READ_FREE: u64 = 4096;
+
+/// How many bytes of a longer path count as one read.
+const PATH_READ_BYTES: u64 = 64;
+
 /// The figures as they are summed, part by part.
 struct Sum<'a> {
     world: &'a World,
@@ -437,6 +445,9 @@ struct Sum<'a> {
     widest: Vec<Address>,
     /// An address as wide as any document's that the landing makes.
     made: Address,
+    /// Whether the landing makes a new file, so that a document's number can
+    /// be wider than that of the account's next.
+    makes_files: bool,
     signed: u64,
     answer: u64,
     journal: u64,
@@ -446,11 +457,13 @@ struct Sum<'a> {
     /// What bounds one part alone, where it is passed.
     alone: Vec<Measured>,
     /// The record's ispans, for the words that a link names.
-    record: Option<RecordWords>,
+    record: Option<RecordWords<'a>>,
 }
 
 /// How the record's words lie, as far as the request says.
-struct RecordWords {
+struct RecordWords<'a> {
+    /// What the record places, in order.
+    ispans: &'a [ShotIspan],
     /// The position behind each ispan.
     reaches: Vec<Nat>,
     /// A run of its words as wide as any.
@@ -467,16 +480,17 @@ impl<'a> Sum<'a> {
         let mut widest: Vec<Address> = Vec::with_capacity(landing.parts.len());
         for part in &landing.parts {
             widest.push(match part {
-                Part::Record(_) => below(&made, &[u32::MAX]),
+                Part::Record(_) | Part::NewFile(_) => below(&made, &[u32::MAX]),
                 Part::Version { doc, .. } => below(&trunk_of(doc), &[u32::MAX]),
                 Part::Link(link) => {
                     let home = match &link.home {
                         Named::Address(home) => home,
                         Named::Part(place) => widest.get(*place).unwrap_or(&made),
+                        Named::Document(_) => &made,
                     };
                     below(home, &[0, 2, u32::MAX])
                 }
-                Part::LinksDocument | Part::NewFile => made.clone(),
+                Part::LinksDocument => made.clone(),
             });
         }
         Sum {
@@ -485,6 +499,7 @@ impl<'a> Sum<'a> {
             principal,
             widest,
             made,
+            makes_files: landing.parts.iter().any(|part| matches!(part, Part::NewFile(_))),
             signed: 24,
             answer: 0,
             journal: MARKER_BYTES,
@@ -512,10 +527,12 @@ impl<'a> Sum<'a> {
                     made += listed(&self.made) + listed(widest);
                     standing.extend(&shot.draft);
                 }
+                // A new file's document, and its version.
+                Part::NewFile(_) => made += listed(&self.made) + listed(widest),
                 Part::Version { .. } => made += listed(widest),
                 Part::Link(NewLink { home: Named::Address(home), .. }) => drop(standing.insert(home)),
                 Part::Link(_) => {}
-                Part::LinksDocument | Part::NewFile => made += listed(&self.made),
+                Part::LinksDocument => made += listed(&self.made),
             }
         }
         // The signature, and the row's other members.
@@ -532,7 +549,8 @@ impl<'a> Sum<'a> {
                 }
                 Part::Version { doc, shot } => self.add_version(at, doc, shot),
                 Part::Link(link) => self.add_link(at, link),
-                Part::LinksDocument | Part::NewFile => {
+                Part::NewFile(shot) => self.add_file(at, shot.as_ref()),
+                Part::LinksDocument => {
                     self.sign(9 + text(&self.made));
                     self.answer = self.answer.saturating_add(answer_bytes::document(text(&self.made)));
                     self.journal = self.journal.saturating_add(price_document_bytes(&self.made)).saturating_add(64);
@@ -559,8 +577,38 @@ impl<'a> Sum<'a> {
         self.hold(at, "stretches", shot.stretches.len() as u64, false);
     }
 
-    fn add_record(&mut self, at: usize, shot: &Shot) {
-        self.add_shot(at, &record_target(self.landing), &self.made.clone(), shot);
+    /// Adds what the first version of a document that the landing makes
+    /// stages, places and has signed.
+    ///
+    /// Behind new files the document's number can be any, so it is taken at
+    /// the widest, and the making of the document is added by itself.
+    fn add_first(&mut self, at: usize, shot: &Shot) {
+        let made = self.made.clone();
+        if self.makes_files {
+            self.journal = self.journal.saturating_add(price_document_bytes(&made));
+            self.add_shot(at, &PublishTarget::Document(made.clone()), &made, shot);
+        } else {
+            self.add_shot(at, &record_target(self.landing), &made, shot);
+        }
+    }
+
+    /// Adds a new file: its document, and its first version with each run of
+    /// addresses that its words are quoted from. One with no first version is
+    /// refused by the steps.
+    fn add_file(&mut self, at: usize, shot: Option<&Shot>) {
+        let Some(shot) = shot else { return };
+        self.add_first(at, shot);
+        let longest = shot.ispans.iter().map(|entry| ispan_text(&entry.ispan)).max().unwrap_or(0);
+        self.answer = self
+            .answer
+            .saturating_add(answer_bytes::document(text(&self.made)))
+            .saturating_add(answer_bytes::version(text(&self.widest[at])))
+            .saturating_add(answer_bytes::change(0))
+            .saturating_add((shot.ispans.len() as u64).saturating_mul(answer_bytes::ispan(longest)));
+    }
+
+    fn add_record(&mut self, at: usize, shot: &'a Shot) {
+        self.add_first(at, shot);
         let positions = shot.reinserted_values();
         self.positions = self.positions.saturating_add(u64::try_from(&positions).unwrap_or(u64::MAX));
         let native = |entry: &&skep_arrangement::ShotIspan| shot.is_draft_native(&trunk_of(&origin(&entry.ispan)));
@@ -609,7 +657,7 @@ impl<'a> Sum<'a> {
             .chain([widest_run(&Ispan::new(fresh, Nat::from(u32::MAX)).expect("a content position"))])
             .max_by_key(span_text)
             .expect("one at the least");
-        self.record.get_or_insert(RecordWords { reaches, widest, overlaps });
+        self.record.get_or_insert(RecordWords { ispans: &shot.ispans, reaches, widest, overlaps });
     }
 
     fn add_version(&mut self, at: usize, doc: &Address, shot: &Shot) {
@@ -650,7 +698,51 @@ impl<'a> Sum<'a> {
         shot.stretches.iter().filter_map(beside).max().unwrap_or(0)
     }
 
+    /// Adds what it takes to compare the path of a new file with the others':
+    /// nothing for a path of ordinary length, and past
+    /// [`PATH_READ_FREE`] bytes a read for each [`PATH_READ_BYTES`] of it.
+    ///
+    /// Each run of words that are stored together counts as that many bytes
+    /// more. Words that the caller may not read are not compared by what they
+    /// are, and not counted.
+    fn add_path(&mut self, from: &End) {
+        let spans: Vec<(Tumbler, Nat)> = match from {
+            End::Named(_) => return,
+            End::Spans(spans) => spans.iter().map(|span| (span.start().clone(), ordinal(span.width()).clone())).collect(),
+            End::Words { spans, .. } => {
+                let Some(record) = &self.record else { return };
+                spans.iter().flat_map(|&(first, width)| record.stood(first, width)).collect()
+            }
+        };
+        let reader = self.world.reader_class(Some(self.principal));
+        // Past the limit it is refused whatever the rest comes to, so no more
+        // than that is looked at, in this name and in all of them.
+        let most = MAX_PUBLICATION_READS as u64;
+        let enough = most.saturating_sub(self.reads).saturating_add(1).saturating_mul(PATH_READ_BYTES).saturating_add(PATH_READ_FREE);
+        let mut bytes = 0u64;
+        for (start, width) in spans {
+            let document = validate(start.clone()).ok().and_then(|start| skep_address::document_of(&start));
+            if bytes > enough || !document.is_some_and(|document| reader.readable(&document)) {
+                continue;
+            }
+            for piece in self.world.content().pieces(&start, &width) {
+                let held = match piece {
+                    Piece::Bytes(bytes) => bytes.len(),
+                    Piece::Value(value) => value.len(),
+                };
+                bytes = bytes.saturating_add(held as u64 + PATH_READ_BYTES);
+                if bytes > enough {
+                    break;
+                }
+            }
+        }
+        self.reads = self.reads.saturating_add(bytes.saturating_sub(PATH_READ_FREE).div_ceil(PATH_READ_BYTES));
+    }
+
     fn add_link(&mut self, at: usize, link: &NewLink) {
+        if matches!(&link.to, End::Named(named) if named.iter().any(|named| matches!(named, Named::Document(_)))) {
+            self.add_path(&link.from);
+        }
         let home = self.standing_for(&link.home).clone();
         self.add_stored_link(&home);
         for end in [&link.from, &link.to] {
@@ -692,6 +784,7 @@ impl<'a> Sum<'a> {
         match named {
             Named::Address(address) => address,
             Named::Part(place) => self.widest.get(*place).unwrap_or(&self.made),
+            Named::Document(_) => &self.made,
         }
     }
 
@@ -748,7 +841,25 @@ impl<'a> Sum<'a> {
     }
 }
 
-impl RecordWords {
+impl RecordWords<'_> {
+    /// Returns where the record's words at `width` positions from `first` on
+    /// stand before the landing, in order, each run by its start and width.
+    fn stood(&self, first: u64, width: u64) -> Vec<(Tumbler, Nat)> {
+        // Counted from 0, `at` is the position whose words come next.
+        let (mut at, past) = (Nat::from(first.saturating_sub(1)), Nat::from(first.saturating_sub(1)) + Nat::from(width));
+        let mut out = Vec::new();
+        for (reach, entry) in self.reaches.iter().zip(self.ispans).skip(self.reaches.partition_point(|reach| *reach <= at)) {
+            if at >= past {
+                break;
+            }
+            let end = reach.min(&past).clone();
+            let into = &at + entry.ispan.width() - reach;
+            out.push((shift(entry.ispan.i_start().tumbler(), &into), &end - &at));
+            at = end;
+        }
+        out
+    }
+
     /// Returns the most runs that `width` positions from `first` on lie in.
     fn runs(&self, first: u64, width: u64) -> u64 {
         if self.overlaps || width == 0 {

@@ -1,12 +1,12 @@
 //! A landing: the one write that makes a finished change its tree's next
 //! state, by the steps that the board takes for it.
 //!
-//! A landing makes a version of each file that the change alters, the links
-//! of the tree's new state, the record of what was done and the links that
-//! lead from that record, all in one commit or none of it
-//! (CHANGE-SETS-1152). [`Landing`] is the request for one: the tree, and a
-//! list of [`Part`]s in the order in which they are made (CHANGE-SETS-1409).
-//! A part that leads to what an earlier one makes names it by its place in
+//! A landing makes a version of each file that the change alters, a document
+//! for each file that it brings in, the links of the tree's new state, the
+//! record of what was done and the links that lead from that record, all in
+//! one commit or none of it (CHANGE-SETS-1152). [`Landing`] is the request
+//! for one: the tree, and a list of [`Part`]s in the order in which they are
+//! made (CHANGE-SETS-1409). A part that leads to what an earlier one makes names it by its place in
 //! that list, counted from 0, since nobody holds its address before the
 //! commit (CHANGE-SETS-1331).
 //!
@@ -35,11 +35,26 @@
 //! that goes into another private document is refused
 //! ([`Fault::PrivateDocument`]), in a private tree as in a public one.
 //!
-//! **What this build does not take.** A landing that makes a file is refused
-//! by name ([`Fault::NewFile`]), and so is one that sends a file whole and not
-//! as its change ([`Fault::VersionSentWhole`]). The document of its record and the lander's
-//! document of links are the two that it may make. A removed file is only a
-//! name that the new pieces lack, and asks nothing of the board.
+//! **A new file is two things** to whatever leads to it: its name leads to
+//! the document, and the new state to the first version. So a part of it is
+//! named in two ways, [`Named::Part`] for the version, as of every part that
+//! makes one, and [`Named::Document`] for the document. Once all is staged,
+//! each new file is held to the new state as it would stand
+//! (`check_new_files`): its version is named there, its document has one
+//! name there, and no two of them have one path. That is read off the links
+//! as they are stored, by the forms that a reader of trees takes a piece and
+//! a name for: a link that no reader would count is none here.
+//!
+//! **What is not looked at.** Of a name nothing else is asked: not whether
+//! its path stands in the state already or lies inside another, nor whether a
+//! folder can have it. A second reader of trees, in the board, would drift
+//! from the lander's (CHANGE-SETS-1343). A removed file is only a version and
+//! its links that the new pieces lack, and asks nothing of the board; that it
+//! has a newer version than the state names is not told.
+//!
+//! **What this build does not take.** A landing that sends a standing file
+//! whole, and not as its change, is refused by name
+//! ([`Fault::VersionSentWhole`]).
 //!
 //! The module's cases are the daemon core's, whose steps wrap it, and the
 //! served board's: they need a request as the wire spells one.
@@ -47,11 +62,11 @@
 //! What a stranger may learn, whose each document is, what a landing costs
 //! and its form on the wire are the daemon's, and not told here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
-use skep_address::{document_of, parent, Address, Level, Nat, Span};
+use skep_address::{document_of, ordinal, parent, shift, subtree_of, validate, Address, Level, Nat, Span, Tumbler};
 use skep_arrangement::{ordinal_vspan, trunk_head, trunk_of, Caller, HasM5, Ispan, Shot, VPos, VSpec};
 use skep_content::{HasContent, Piece, Val};
 use skep_kernel::Staging;
@@ -72,6 +87,20 @@ use crate::world::{Record, World};
 /// [`types`](crate::types), which holds the class that it is a kind of.
 pub fn t_sealed_for() -> &'static Address {
     static ADDR: LazyLock<Address> = LazyLock::new(|| commons_type(&[67, 1]));
+    &ADDR
+}
+
+/// Returns the type of a piece, a link that names some of what a tree's state
+/// holds: `1.1.0.1.0.1.0.3.31.2`.
+fn t_piece() -> &'static Address {
+    static ADDR: LazyLock<Address> = LazyLock::new(|| commons_type(&[31, 2]));
+    &ADDR
+}
+
+/// Returns the type of a name, the link from the words of a path to the
+/// document of the file there: `1.1.0.1.0.1.0.3.27.1`.
+fn t_path() -> &'static Address {
+    static ADDR: LazyLock<Address> = LazyLock::new(|| commons_type(&[27, 1]));
     &ADDR
 }
 
@@ -106,8 +135,12 @@ pub enum Part {
     },
     /// A link; the tree's new snapshot is one.
     Link(NewLink),
-    /// A new file, which this build refuses.
-    NewFile,
+    /// A new file: a document made with its first version, whose words are
+    /// quoted from where they stand.
+    ///
+    /// The shot names no base and no draft. One that places nothing makes an
+    /// empty file. `None` is a file with no first version, which is refused.
+    NewFile(Option<Shot>),
 }
 
 /// A link that a landing writes.
@@ -130,9 +163,11 @@ pub struct NewLink {
 pub enum Named {
     /// Something that stands before the landing.
     Address(Address),
-    /// What the part at this place makes: a record's or a file's version, the
-    /// document of links, or a link.
+    /// What the part at this place makes: a record's or a file's version, a
+    /// new file's first one among them, the document of links, or a link.
     Part(usize),
+    /// The document of the new file at this place.
+    Document(usize),
 }
 
 /// One end of a [`NewLink`].
@@ -224,13 +259,19 @@ pub enum Fault {
     /// A file's next version is not sent as its change, which this build does
     /// not take.
     VersionSentWhole,
-    /// The landing makes a new file, which this build does not take.
-    NewFile,
+    /// A new file has no first version. One with no words has an empty one.
+    NoFirstVersion,
+    /// The new state leads to no name that the landing gives this new file.
+    NoName,
+    /// A new file is given a second name in the new state.
+    SecondName,
+    /// Two new files are given one path.
+    SamePath,
 }
 
 impl Fault {
     /// Every fault, for a text that names each.
-    pub const ALL: [Fault; 30] = [
+    pub const ALL: [Fault; 33] = [
         Fault::TreeNotADocument,
         Fault::NoState,
         Fault::SecondState,
@@ -260,7 +301,10 @@ impl Fault {
         Fault::AddressOfMade,
         Fault::Uncheckable,
         Fault::VersionSentWhole,
-        Fault::NewFile,
+        Fault::NoFirstVersion,
+        Fault::NoName,
+        Fault::SecondName,
+        Fault::SamePath,
     ];
 
     /// Returns the fault's name on the wire.
@@ -295,7 +339,10 @@ impl Fault {
             Fault::AddressOfMade => "address_of_made",
             Fault::Uncheckable => "uncheckable",
             Fault::VersionSentWhole => "version_sent_whole",
-            Fault::NewFile => "new_file",
+            Fault::NoFirstVersion => "no_first_version",
+            Fault::NoName => "no_name",
+            Fault::SecondName => "second_name",
+            Fault::SamePath => "same_path",
         }
     }
 }
@@ -380,10 +427,10 @@ struct HeldTo<'l> {
 /// over and for no other (CHANGE-SETS-1343).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Foretold {
-    /// Each document made, with its part: the record's, and the document of
-    /// links where the landing makes it.
+    /// Each document made, with its part: the record's, each new file's, and
+    /// the document of links where the landing makes it.
     pub documents: Vec<(usize, Address)>,
-    /// Each file's next version.
+    /// Each file's version: a standing one's next, and a new one's first.
     pub versions: Vec<ForetoldVersion>,
     /// The record.
     pub record: ForetoldRecord,
@@ -410,7 +457,7 @@ impl Foretold {
     }
 }
 
-/// A file's next version.
+/// A file's version: its next, or a new file's first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForetoldVersion {
     /// Its part.
@@ -419,12 +466,12 @@ pub struct ForetoldVersion {
     pub doc: Address,
     /// The version.
     pub version: Address,
-    /// The version that it is made over.
-    pub base: Address,
+    /// The version that it is made over, or `None` at a new file's first.
+    pub base: Option<Address>,
     /// How many positions it has.
     pub extent: Nat,
-    /// For each changed stretch, in order, where its words are quoted from
-    /// (CHANGE-SETS-1406).
+    /// For each changed stretch, in order, where its words are quoted from; of
+    /// a new file one entry over all its positions (CHANGE-SETS-1406).
     pub changes: Vec<Quoted>,
 }
 
@@ -584,7 +631,8 @@ impl Landing {
         let (mut record, mut links_document) = (None, None);
         for (at, part) in self.parts.iter().enumerate() {
             match part {
-                Part::NewFile => return Err(refused(at, Fault::NewFile)),
+                Part::NewFile(None) => return Err(refused(at, Fault::NoFirstVersion)),
+                Part::NewFile(Some(_)) => {}
                 Part::Record(_) if record.is_some() => return Err(refused(at, Fault::SecondRecord)),
                 Part::Record(_) => record = Some(at),
                 Part::LinksDocument if links_document.is_some() => {
@@ -624,15 +672,20 @@ impl Landing {
             Some(part) if !fits(part) => Err(refused(at, Fault::PlaceOfAnotherKind)),
             Some(part) => Ok(part),
         };
-        if let Named::Part(home) = &link.home {
-            place(*home, |part| matches!(part, Part::LinksDocument))?;
+        match &link.home {
+            Named::Address(_) => {}
+            Named::Part(home) => drop(place(*home, |part| matches!(part, Part::LinksDocument))?),
+            // A file holds no link of the landing that makes it.
+            Named::Document(home) => drop(place(*home, |_| false)?),
         }
         for end in [&link.from, &link.to] {
             match end {
                 End::Named(named) => {
                     for named in named {
-                        if let Named::Part(named) = named {
-                            place(*named, |_| true)?;
+                        match named {
+                            Named::Address(_) => {}
+                            Named::Part(named) => drop(place(*named, |_| true)?),
+                            Named::Document(named) => drop(place(*named, |part| matches!(part, Part::NewFile(_)))?),
                         }
                     }
                 }
@@ -676,8 +729,11 @@ impl Landing {
         is_it.then_some(*home)
     }
 
-    /// Checks that the new state names every version that the landing makes,
-    /// its record's apart (CHANGE-SETS-1330).
+    /// Checks that the new state names the next version of every file that the
+    /// landing gives one (CHANGE-SETS-1330).
+    ///
+    /// A new file's first is held to the state as it is stored, and more
+    /// closely (`check_new_files`).
     ///
     /// The state is walked down from the snapshot, through the `to` end of
     /// each link of the request that it leads to.
@@ -746,7 +802,9 @@ impl Landing {
                     .map_err(|error| LandingError::Version { part, error })
             };
             made.push(match wanted {
-                Part::Record(shot) => version(stg, PublishTarget::Mint { account: account.clone() }, shot)?,
+                Part::Record(shot) | Part::NewFile(Some(shot)) => {
+                    version(stg, PublishTarget::Mint { account: account.clone() }, shot)?
+                }
                 Part::Version { doc, shot } => version(stg, PublishTarget::Document(doc.clone()), shot)?,
                 Part::LinksDocument => {
                     let (document, record) = stg
@@ -761,6 +819,8 @@ impl Landing {
                     let named = |named: &Named| match named {
                         Named::Address(address) => address.clone(),
                         Named::Part(place) => made[*place].clone(),
+                        // Of a new file its first version stands in `made`.
+                        Named::Document(place) => trunk_of(&made[*place]),
                     };
                     let slot = |end: &End| match end {
                         End::Named(all) => SlotArg::Addrs(all.iter().map(named).collect()),
@@ -780,7 +840,7 @@ impl Landing {
                     }
                     .map_err(|error| LandingError::Link { part, error })?
                 }
-                Part::NewFile => return Err(refused(part, Fault::NewFile)),
+                Part::NewFile(None) => return Err(refused(part, Fault::NoFirstVersion)),
             });
             ends.push(stg.records().len());
         }
@@ -810,6 +870,127 @@ impl Landing {
             }
         }
         Ok(())
+    }
+
+    /// Checks that the new state holds each new file as a reader can take it:
+    /// its version is named there, its document has exactly one name there,
+    /// and no two of the new files have one path (CHANGE-SETS-1330).
+    ///
+    /// `made` is what stands in `world`, where the landing is staged. Only
+    /// pieces and names in the form that a reader of trees takes are followed
+    /// and counted: homed in the tree, typed as that and nothing else, a piece
+    /// from nothing, a name to one document.
+    ///
+    /// **Cost.** A step for each link that the landing makes and for each
+    /// address that a piece of it names, a look in the tree for each new file,
+    /// and the words of their names. Where a name that stood before leads to an
+    /// address that a new file has now got, the whole new state is walked.
+    ///
+    /// # Errors
+    ///
+    /// By new file, in the request's order: [`Fault::VersionNotInState`]; then
+    /// by new file [`Fault::NoName`], and [`Fault::SecondName`] with the part
+    /// of the second name; then [`Fault::SamePath`] with the part of the later
+    /// of two names.
+    fn check_new_files(&self, world: &World, caller: Caller, made: &Foretold) -> Result<(), LandingError> {
+        let files: Vec<&ForetoldVersion> = made.versions.iter().filter(|version| version.base.is_none()).collect();
+        if files.is_empty() {
+            return Ok(());
+        }
+        let own: BTreeMap<&Address, &ForetoldLink> = made.links.iter().map(|link| (&link.address, link)).collect();
+        let mut named: BTreeSet<Address> = BTreeSet::new();
+        // What the landing's own pieces name that it did not make.
+        let mut standing: Vec<Address> = Vec::new();
+        let state = self.states().next().map(|(at, _)| at);
+        let snapshot = made.links.iter().find(|link| Some(link.part) == state);
+        let mut open = vec![snapshot.expect("a landing makes one snapshot")];
+        while let Some(link) = open.pop() {
+            for address in link.link.to_slot().spans().filter_map(named_by) {
+                if named.contains(&address) {
+                    continue;
+                }
+                match own.get(&address) {
+                    Some(link) if is_piece(&self.tree, &address, &link.link) => open.push(link),
+                    Some(_) => {}
+                    None => standing.push(address.clone()),
+                }
+                named.insert(address);
+            }
+        }
+        if let Some(file) = files.iter().find(|file| !named.contains(&file.version)) {
+            return Err(refused(file.part, Fault::VersionNotInState));
+        }
+
+        let names = {
+            let mut names: BTreeMap<Address, Vec<&ForetoldLink>> = BTreeMap::new();
+            for link in made.links.iter().filter(|link| named.contains(&link.address)) {
+                if let Some(document) = names_document(&self.tree, &link.address, &link.link) {
+                    names.entry(document).or_default().push(link);
+                }
+            }
+            names
+        };
+        // A name can have been written before there was anything at the address
+        // that it leads to. Where one leads to a new file now, the state is
+        // walked for it, which costs what the state is long.
+        let ty = enc([t_path()]);
+        let links = world.links();
+        let mut ahead: BTreeMap<Address, &ForetoldVersion> = BTreeMap::new();
+        for file in &files {
+            let span = subtree_of(file.doc.tumbler());
+            let found = links.match_links_in(&self.tree, (skep_links::TO, [&span]), &[(skep_links::TYPE, &ty)], skep_links::View::Audit);
+            for name in found.iter().filter(|name| !own.contains_key(name)) {
+                let link = links.readlink(name).expect("a link that was found stands").to_link();
+                if names_document(&self.tree, name, &link).as_ref() == Some(&file.doc) {
+                    ahead.insert(name.clone(), file);
+                }
+            }
+        }
+        let named_ahead = if ahead.is_empty() { BTreeSet::new() } else { self.reached(world, standing, &ahead) };
+
+        let mut paths = Vec::with_capacity(files.len());
+        for file in &files {
+            let given = names.get(&file.doc).map_or(&[][..], Vec::as_slice);
+            let Some(name) = given.first() else { return Err(refused(file.part, Fault::NoName)) };
+            if let Some(second) = given.get(1).or(named_ahead.contains(&file.doc).then_some(name)) {
+                return Err(refused(second.part, Fault::SecondName));
+            }
+            paths.push(*name);
+        }
+        paths.sort_by_key(|name| name.part);
+        let mut taken = BTreeSet::new();
+        for name in paths {
+            if !taken.insert(path_of(world, caller, &name.link)) {
+                return Err(refused(name.part, Fault::SamePath));
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the document of each name in `wanted` that the state leads to
+    /// from `open`, addresses that stood before the landing, through the
+    /// pieces that did.
+    fn reached(
+        &self,
+        world: &World,
+        mut open: Vec<Address>,
+        wanted: &BTreeMap<Address, &ForetoldVersion>,
+    ) -> BTreeSet<Address> {
+        let mut seen: BTreeSet<Address> = BTreeSet::new();
+        let mut found = BTreeSet::new();
+        while let Some(address) = open.pop() {
+            if !seen.insert(address.clone()) {
+                continue;
+            }
+            if let Some(file) = wanted.get(&address) {
+                found.insert(file.doc.clone());
+            }
+            let piece = world.links().readlink(&address).map(|link| link.to_link());
+            if let Some(piece) = piece.filter(|link| is_piece(&self.tree, &address, link)) {
+                open.extend(piece.to_slot().spans().filter_map(named_by));
+            }
+        }
+        found
     }
 
     /// Reads what was made off the staged records, `ends` saying up to which
@@ -926,13 +1107,18 @@ impl Checked<'_> {
     /// [`LandingError::Version`], [`LandingError::Link`] or
     /// [`LandingError::Document`]. Then [`Fault::AddressOfMade`], where the
     /// request gives by its address something that the landing has now made.
+    /// Then what the new state would be of a new file:
+    /// [`Fault::VersionNotInState`], [`Fault::NoName`], [`Fault::SecondName`]
+    /// and [`Fault::SamePath`].
     ///
     /// **Precondition.** The transaction's base is the world that
     /// [`Held::check`] was asked of, and nothing is staged yet.
     pub fn stage(self, stg: &mut Staging<World>) -> Result<Foretold, LandingError> {
         let ends = self.landing.stage_parts(stg, self.caller)?;
         self.landing.check_given(stg.records())?;
-        Ok(self.landing.foretold(stg, &ends))
+        let made = self.landing.foretold(stg, &ends);
+        self.landing.check_new_files(stg.working(), self.caller, &made)?;
+        Ok(made)
     }
 }
 
@@ -965,7 +1151,7 @@ impl Part {
     fn addresses(&self) -> Vec<Address> {
         let mut given = Vec::new();
         match self {
-            Part::Record(shot) => add_shot(&mut given, shot),
+            Part::Record(shot) | Part::NewFile(Some(shot)) => add_shot(&mut given, shot),
             Part::Version { doc, shot } => {
                 given.push(doc.clone());
                 add_shot(&mut given, shot);
@@ -979,7 +1165,7 @@ impl Part {
                     match end {
                         End::Named(named) => given.extend(named.iter().filter_map(|named| match named {
                             Named::Address(address) => Some(address.clone()),
-                            Named::Part(_) => None,
+                            Named::Part(_) | Named::Document(_) => None,
                         })),
                         End::Spans(spans) => add_spans(&mut given, spans),
                         End::Words { .. } => {}
@@ -991,7 +1177,7 @@ impl Part {
                     SlotArg::Resolve(_) => {}
                 }
             }
-            Part::LinksDocument | Part::NewFile => {}
+            Part::LinksDocument | Part::NewFile(None) => {}
         }
         given
     }
@@ -1010,7 +1196,8 @@ fn add_spans(given: &mut Vec<Address>, spans: &[Span]) {
 }
 
 /// Reads a file's new version, and where the words at each changed stretch
-/// and at one position on either side are quoted from.
+/// and at one position on either side are quoted from, or all its words where
+/// it is a new file's first.
 ///
 /// The stretches are the ones that the version's own record keeps, so what is
 /// told is what was stored of the request, and not the request.
@@ -1036,9 +1223,86 @@ fn version_made(world: &World, part: usize, version: Address) -> ForetoldVersion
         };
         Quoted { at, ispans }
     });
-    let changes = changes.collect();
-    let base = terms.base.clone().expect("a file's next version is made over one");
+    let mut changes: Vec<Quoted> = changes.collect();
+    let base = terms.base.clone();
+    if base.is_none() {
+        let whole = (extent >= one).then(|| world.m5().resolve(&version, &positions(one.clone(), extent.clone())));
+        changes = vec![Quoted { at: one, ispans: whole.unwrap_or_default() }];
+    }
     ForetoldVersion { part, doc: trunk_of(&version), base, extent, changes, version }
+}
+
+/// Returns the address that a stored span names by itself, or `None` where it
+/// covers more or less than one address and all beneath it.
+fn named_by(span: &Span) -> Option<Address> {
+    (subtree_of(span.start()) == *span).then(|| validate(span.start().clone()).ok()).flatten()
+}
+
+/// Returns whether the link at `address` stands in `tree` and is typed `ty`
+/// and nothing else.
+fn is_typed(tree: &Address, address: &Address, link: &Link, ty: &Address) -> bool {
+    document_of(address).as_ref() == Some(tree) && *link.type_slot() == enc([ty])
+}
+
+/// Returns whether the link at `address` is a piece of `tree`, as a reader of
+/// trees takes one: it leads from nothing.
+fn is_piece(tree: &Address, address: &Address, link: &Link) -> bool {
+    is_typed(tree, address, link, t_piece()) && link.from_slot().is_empty()
+}
+
+/// Returns the document that the link at `address` names in `tree`, or `None`
+/// where it is no name there.
+fn names_document(tree: &Address, address: &Address, link: &Link) -> Option<Address> {
+    let mut to = link.to_slot().spans();
+    let document = to.next().and_then(named_by).filter(|_| to.next().is_none())?;
+    (is_typed(tree, address, link, t_path()) && trunk_of(&document) == document).then_some(document)
+}
+
+/// Some of a path, for comparing two: its bytes, or where they stand.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum OfPath {
+    Bytes(Vec<u8>),
+    /// Words that the lander may not read, or that are not there.
+    At(Tumbler, Nat),
+}
+
+/// Returns the path that `name` gives, so that two names of one path are
+/// equal, wherever the words of each are quoted from.
+///
+/// Words that `caller` may not read are taken by where they stand, and never
+/// read: whether two of them are the same would else tell what they are
+/// (PUB-1715).
+fn path_of(world: &World, caller: Caller, name: &Link) -> Vec<OfPath> {
+    let readable = World::visible_to(caller);
+    let mut path: Vec<OfPath> = Vec::new();
+    for span in name.from_slot().spans() {
+        let width = ordinal(span.width()).clone();
+        let origin = validate(span.start().clone()).ok().and_then(|start| document_of(&start));
+        let mut covered = Nat::default();
+        if origin.is_some_and(|origin| readable(world, &origin)) {
+            for piece in world.content().pieces(span.start(), &width) {
+                let (bytes, positions) = match piece {
+                    Piece::Bytes(bytes) => (bytes, Nat::from(bytes.len())),
+                    Piece::Value(value) => (value.as_bytes(), Nat::from(1u32)),
+                };
+                covered += positions;
+                match path.last_mut() {
+                    Some(OfPath::Bytes(before)) => before.extend_from_slice(bytes),
+                    _ if bytes.is_empty() => {}
+                    _ => path.push(OfPath::Bytes(bytes.to_vec())),
+                }
+            }
+        }
+        if covered < width {
+            let (start, rest) = (shift(span.start(), &covered), &width - &covered);
+            match path.last_mut() {
+                // Cut in two or not, the same words are one path.
+                Some(OfPath::At(first, width)) if shift(first, width) == start => *width += rest,
+                _ => path.push(OfPath::At(start, rest)),
+            }
+        }
+    }
+    path
 }
 
 /// Returns the span of `width` positions from `first` on.

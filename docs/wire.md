@@ -6187,6 +6187,7 @@ positions at `p` in `d` orphan? Nothing is written. → `orphans`.
 
 A landing is the one write that makes a finished change the next state of
 its project. It gives each file that the change alters its next version,
+makes each file that it brings in, leaves out each that it takes out,
 writes the links of the project's new state, publishes a record of what
 was done, and leads from that record to what was sealed. All of it goes
 in by one commit, or none of it.
@@ -6226,22 +6227,60 @@ signature: whether one would be taken is not foretold.
   `ispans` is empty where words only go out.
 - `{"make": "link", "home": …, "from": …, "to": …, "ty": …,
   "replaces": …}`: a link. One of them is the project's new state: typed
-  `1.1.0.1.0.1.0.3.31.1` and nothing else, homed in `tree`, with
-  `replaces`, the state that you planned over. No other link carries
+  `1.1.0.1.0.1.0.3.31.1` and nothing else, homed in `tree`, from words of
+  the record, by which a reader finds that, with `replaces`, the state that
+  you planned over. No other link carries
   `replaces`. One of them leads to what was sealed: typed
   `1.1.0.1.0.1.0.3.67.1` and nothing else, from the record, to the sealed
   version's own address.
-- `{"make": "file"}`: a new file. This board does not take one yet, and
-  refuses the landing.
+- `{"make": "file", "ispans": […]}`: a new file, which the project did not
+  have: a document of its own, made in the project's account, with its first
+  version. `ispans` say where its words stand already, one after the other.
+  None of them is sent again. A file with no words has `"ispans": []`.
+  Without `ispans` it has no first version, and is refused. The part gives
+  no address of what it makes. Its name is a link of its own (below).
 
-A removed file has no part. Leave its name out of the new pieces.
+**A new file is public for good**, its words and its name, in a private
+project too.
+
+**The state's links.** The new state names, by the `to` of its own link and
+of the PIECES that it leads to, all that the project now holds:
+
+- a piece: a link typed `1.1.0.1.0.1.0.3.31.2` and nothing else, homed in
+  `tree`, with an empty `from`. It names versions, names and other pieces.
+  One that stands already is named again by its address, and leads to what
+  it led to;
+- of each file its version;
+- of each file its NAME: a link typed `1.1.0.1.0.1.0.3.27.1` and nothing
+  else, homed in `tree`, from the words of the path, such as `src/a.txt`, to
+  the file's document. The words can be the record's own, by `words`, or
+  stand elsewhere, by `spans`. To the document, and not to the version: so a name
+  stays as it is when the file changes;
+- of a file that can be run one link more, typed `1.1.0.1.0.1.0.3.27.2.1`,
+  homed in `tree`, from nothing to the file's document.
+
+So a new file takes three things: its part; its name, a link part that leads
+to `{"document": n}`; and a piece, or the state's own link, that names both
+`{"part": n}`, the version, and the name by its place.
+
+**To take a file out**, write new pieces that leave out its version, its name
+and, where it has one, the link that lets it be run. It has no part. Leave
+out all of them: every reader refuses a state that keeps one of these links
+without the version, or the version without the name. This board does not look
+at that. The file's document, its versions and every older state stay as they
+are. Neither the request nor the answer says what goes out, so a file that
+you forget to name goes out too, unsaid: hold your new pieces to the state
+that you planned over. A later landing brings the file back by naming the same version and links
+again. In one landing a file can go out and a new one come in at its path.
 
 **What a link names.** `home` is an address, or `{"part": n}` for the
 document of links. `from` and `to` are each one of:
 
 - `{"addrs": [...]}`: each an address, or `{"part": n}` for what an
-  earlier part makes. That is the file's version, the record's version,
-  the document of links, or the link;
+  earlier part makes. That is the file's version, a new file's first
+  version, the record's version, the document of links, or the link; or
+  `{"document": n}` for the document of the new file that part `n` makes,
+  and of no other part;
 - `{"spans": [{"start": …, "width": …}]}`: words that stand already, as
   in `make_link`;
 - `{"words": {"part": n, "spans": [{"ordinal": …, "width": …}]}}`: words
@@ -6251,7 +6290,32 @@ document of links. `from` and `to` are each one of:
 
 A part names only parts ahead of it. What the landing itself makes is
 never given by an address. The links of one home are made in the order of
-the request.
+the request, and so are the new documents.
+
+**What this board does not look at, and you have to before you send it.**
+What is public cannot be called back, so look first:
+
+- whether a new file's path stands already in the new state, in a part that
+  this landing makes or in a piece that it names again; whether one path lies
+  inside another, as `a` and `a/b`; whether a folder can have the path, which
+  has no empty part, no `.` or `..`, and no `.git`. Every reader would refuse
+  the state for good;
+- whether everybody may read the words that a new file, or a name, quotes. A
+  word from a private draft is a hole in the file for everybody else, and in a
+  name it keeps them out of the whole project. `land_preview` shows where
+  each word is quoted from;
+- whether a new file quotes a picture, or is given the link that lets it be
+  run. It takes both as it takes any other word and link;
+- whether a file that you take out has a newer version than the state names.
+  The landing holds you to the versions that you build on, and to no file that
+  you leave out. Ask for its newest version, `head` in `doc_metadata`, before
+  you write;
+- whether the project is private. skep's reader takes no state of a private
+  project that names a version. So it refuses what any landing with a file's
+  version leaves there, a changed file's as a new one's.
+
+What the board does at each of these is the same in `land_preview` and in
+`land`.
 
 **Where a landing may write.** Every `doc` and every `home` is a public
 document, or the project's own. Whoever reads the project has to be able to
@@ -6271,12 +6335,14 @@ no document of links of yours yet:
 comes of.
 
 - `documents`: each document that the landing would make.
-- `versions`: each file's next version, as `doc`, `version`, `base` and
-  `extent`, how many positions it has. `changes` holds one entry for each
+- `versions`: each file's version, its next or a new one's first, as `doc`,
+  `version`, `base` and `extent`, how many positions it has. `changes` holds one entry for each
   of your stretches, in their order. Its `ispans` say where the words are
   quoted from, from position `at` on: the position ahead of the stretch,
   what the stretch puts in, and the position behind it, as far as there
-  are such. A word quoted from the wrong place shows by its true address,
+  are such. Of a new file `base` is `null`, and `changes` has one entry, at
+  `1`, over all its words, from the first to the last. Its `ispans` are empty
+  where it has none. A word quoted from the wrong place shows by its true address,
   though its letters are the same.
 - THE WORDS OF A FILE ARE NOT IN THE ANSWER. What stands at an address
   never changes, so read them there with `retrieve_i`.
@@ -6289,7 +6355,8 @@ comes of.
   state, with the state's `part`.
 - `draft`: your staging draft, and under `links` how many links the
   landing would write into it, one for each piece of the record's words.
-  They stay private.
+  They stay private. Where you staged the record in a public document, it is
+  `0`, and they are told whole under `links` of the answer.
 - `as_of`: the position that all of it holds for. Once you have made
   anything else, the addresses can be others.
 
@@ -6322,7 +6389,11 @@ and no write permit.
     a `publish` or a `make_link` of it gets (§Rejection codes). A
     picture's cell among the record's words meets the media door first
     (§Media).
-12. What the landing would leave can be checked by its signature: else
+12. No address in the request is one that the landing makes, and the new
+    state holds each new file whole: else `landing_refused`, with
+    `address_of_made`, or for a new file `version_not_in_state`, `no_name`,
+    `second_name` or `same_path`, in this order.
+13. What the landing would leave can be checked by its signature: else
     `landing_refused`, `uncheckable`.
 
 A refusal from step 3 on carries `part`, the place of the part at fault,
@@ -6365,17 +6436,20 @@ has not:
 | `file_not_a_document` | `doc` is no document's own address |
 | `base_not_a_version` | `base` is missing, or is no version of `doc` |
 | `second_version` | two parts give one file a version. Send one |
-| `version_not_in_state` | the new state does not lead to this version. Name it in a piece, or leave the part out |
+| `version_not_in_state` | the new state does not lead to this version. Name it in a piece, or leave the part out. A new file's has to be named by the state's own link or by a piece of the form above |
+| `no_first_version` | a new file has no `ispans`. Give its words, or `[]` for an empty file |
+| `no_name` | the new state leads to no name of this new file. Write one from its path to `{"document": n}`, and name it in a piece |
+| `second_name` | `part` is a second name of one new file, or the one that you wrote while an older link in the new state leads to the same document. Leave one out |
+| `same_path` | `part` is the name of a new file whose path another new file of this landing has: the same bytes, wherever they are quoted from. Words that you may not read are compared by where they stand alone |
 | `place_empty` | a place holds nothing: the request has no such part |
 | `place_not_ahead` | a place is the part's own or a later one. Move what it names ahead |
-| `place_of_another_kind` | a place holds another kind of part than is asked for there |
+| `place_of_another_kind` | a place holds another kind of part than is asked for there. `{"document": n}` is for a new file alone, and no link is homed in one |
 | `words_outside_record` | `words` names positions that the record does not have |
 | `gated_type` | the link's type names one that only a write of its own may make: a key's record, a registry's, a retraction, a supersession, a `replaces`, a correspondence record, an edition claim, or a read-with but the one that finds the new document of links |
 | `private_document` | the part writes into a private document other than the project. Give a public one |
-| `address_of_made` | an address in the part is one that this landing itself makes. Name it by its place |
+| `address_of_made` | an address in the part is one that this landing itself makes, a new file's document and version among them. Name it by its place |
 | `uncheckable` | what the landing would leave is nothing that a signature could be held to. No request is known to meet it. Report it |
 | `version_sent_whole` | a file's version has no `stretches`. This board does not take one sent whole yet |
-| `new_file` | the landing makes a new file. This board does not take one yet |
 
 **The limits, and `landing_over_budget`.** `over` holds one entry for each
 limit that the landing passes: `figure`, its `value`, the `limit`, by how
@@ -6388,7 +6462,7 @@ several that land one after another.
 | `request_bytes` | 8388608 | the bytes of this request, and 6791 for the signature that will come with it |
 | `signed_bytes` | 8388608 | reckoned: the bytes of what will be signed |
 | `answer_bytes` | 8454144 | reckoned: the bytes of this answer, the most that a client reads |
-| `reads` | 708608 | one for each piece placed and for each span of a link's end, and two for each stretch |
+| `reads` | 708608 | one for each piece placed and for each span of a link's end, and two for each stretch. Of a new file's name that is longer than 4096 bytes, one more for each 64 bytes past that, where each run of it that is stored apart counts 64 more |
 | `pieces` | 65536 | the entries of all `ispans` together |
 | `record_positions` | 1048576 | the different positions of the draft that the record takes |
 | `journal_bytes` | 67108864 | reckoned: the bytes that the commit adds to the journal |
@@ -6396,8 +6470,9 @@ several that land one after another.
 | `stretches` | 4096 | the stretches of one file. It carries `part` |
 | `end_spans` | 4096 | what one end of one link names. It carries `part`, and is reckoned where the end is the record's words |
 
-The first eight hold for the landing whole. There is no limit on the
-number of files or of links but what these make. A request past 8 MiB is
+The first eight hold for the landing whole, its new files with the rest.
+There is no limit on the number of files, new ones among them, or of links
+but what these make. A request past 8 MiB is
 refused before any of it is read, `413 payload_too_large`.
 
 ```json
@@ -6441,7 +6516,7 @@ The two differ in this alone:
 - Between steps 9 and 10 it asks for the signature: `credential_refused`,
   with `attestation_invalid:board_unavailable`, `attestation_required` or
   `attestation_invalid:malformed` (§Credential refusals).
-- Behind step 12 it checks the signature:
+- Behind step 13 it checks the signature:
   `attestation_invalid:not_enrolled_at_position`, or
   `attestation_invalid:signature`. Any key that your account has enrolled at
   that moment will do, and no retired one.
@@ -6495,8 +6570,9 @@ it gives out is in the body, since nobody holds one before the commit.
 Whatever it makes is named by its PLACE among what is made, counted from 1:
 
 - a document made, by its number among them, in the order of the request:
-  the record's document, and the document of links;
-- a document's first version, by that document's number;
+  the record's document, each new file's, and the document of links;
+- a document's first version, a new file's or the record's, by that
+  document's number;
 - a file's next version, by the file's address;
 - a link, by its home and its number among the links that the landing makes
   there;
@@ -6512,9 +6588,10 @@ The body is three lists, each `be64(n)` and then its entries:
 1. THE DOCUMENTS, in the order of the request. Each is `0x01`, then
    `be32(len) ‖ the account's address`, then its first version as one
    length-delimited `publish` body (§Arrangement), its base group empty,
-   `be32(0)`, and no stretch row. For the document of links, made empty, the
-   whole version is empty, `be32(0)`.
-2. THE FILES, in the order of their addresses. Each is `0x02`, then
+   `be32(0)`, and no stretch row. So a new file with no words has a version
+   that places none. For the document of links, made empty, the whole version
+   is empty, `be32(0)`.
+2. THE FILES that get a next version, in the order of their addresses. Each is `0x02`, then
    `be32(len) ‖ the file's address`, then its next version as one
    length-delimited `publish` body, with its base group and its stretch row.
 3. THE LINKS. Each is `0x03`, its HOME, its type slot, its `from` slot, its
@@ -6529,8 +6606,8 @@ has, with no deposit rows:
 - By their VALUES: in the record, the words taken from the staging draft; in
   a file, the words first written in that same file, which its change puts
   in again. Values at positions that follow one another are one segment.
-- By where they are quoted from: every other word, a word of the staging
-  draft in a FILE among them. Two runs in a row whose addresses follow one
+- By where they are quoted from: every other word, each word of a new file
+  and a word of the staging draft in a FILE among them. Two runs in a row whose addresses follow one
   another are one segment, within one stretch.
 
 A HOME is `0x01 ‖ be32(len) ‖ address`, or `0x02 ‖ be64(number)` for a
@@ -6549,8 +6626,9 @@ document made. A SLOT is `0x05 ‖ be64(n)`, then its elements:
   twice stands twice. The spans of `addrs` and `spans` are spelled as they
   are given and never joined. A span of `n` words from `start` has a width
   of zeros and then `n`, as many numbers as `start` has.
-- `{"part": n}` names the version of a record, `0x02`, and of a file, `0x03`.
-  Of the document of links it names the document, `0x01`.
+- `{"part": n}` names the version of a record and the first version of a new
+  file, `0x02`, and a file's next version, `0x03`. Of the document of links it
+  names the document, `0x01`, and so does `{"document": n}` of a new file.
 - `words` that the record took from the staging draft are the record's own.
   Name each by its position in the record; where the record places the same
   word twice, by the lower one. Then join those of the slot that stand
@@ -6600,6 +6678,48 @@ The request above, sent as `land` with the staged words `landed`, has this
 000000000c312e302e312e302e36382e310000000b302e302e302e302e302e3100000000
 ```
 
+A landing that brings in one file and takes one out. The new file stands
+ahead of the record, so it is document 1 and the record document 2. Its two
+words and the path, five bytes, are quoted from what was sealed. The project
+had two files: `1.0.1.0.65`, which the new piece leaves out, and
+`1.0.1.0.66`, which it names again with its name. The document of links
+stands already, `1.0.1.0.67`:
+
+```json
+{"op":"land_preview","parts":[{"ispans":[{"i_start":"1.0.1.0.68.0.1.1","origin":"1.0.1.0.68","width":"2"}],"make":"file"},{"draft":"1.0.1.0.69","ispans":[{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"6"}],"make":"record"},{"from":{"spans":[{"start":"1.0.1.0.68.0.1.3","width":"5"}]},"home":"1.0.1.0.64","make":"link","to":{"addrs":[{"document":0}]},"ty":{"addrs":["1.1.0.1.0.1.0.3.27.1"]}},{"from":{"addrs":[]},"home":"1.0.1.0.64","make":"link","to":{"addrs":[{"part":0},{"part":2},"1.0.1.0.66.1","1.0.1.0.64.0.2.1"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.31.2"]}},{"from":{"words":{"part":1,"spans":[{"ordinal":"1","width":"6"}]}},"home":"1.0.1.0.64","make":"link","replaces":"1.0.1.0.64.0.2.5","to":{"addrs":[{"part":3}]},"ty":{"addrs":["1.1.0.1.0.1.0.3.31.1"]}},{"from":{"words":{"part":1,"spans":[{"ordinal":"1","width":"1"}]}},"home":"1.0.1.0.67","make":"link","to":{"addrs":["1.0.1.0.68.1"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.67.1"]}}],"tree":"1.0.1.0.64"}
+```
+
+With the staged words `landed` its `body` is:
+
+```text
+00000000000000020100000005312e302e31000000290000000000000002010000001031
+2e302e312e302e36382e302e312e310000000000000002000000000100000005312e302e
+31000000330000000000000006020000000000000006000000016c000000016100000001
+6e0000000164000000016500000001640000000000000000000000000000000000000004
+03010000000a312e302e312e302e36340500000000000000010000000014312e312e302e
+312e302e312e302e332e32372e3100000013302e302e302e302e302e302e302e302e302e
+310500000000000000010000000010312e302e312e302e36382e302e312e330000000f30
+2e302e302e302e302e302e302e3505000000000000000101000000000000000100000000
+03010000000a312e302e312e302e36340500000000000000010000000014312e312e302e
+312e302e312e302e332e33312e3200000013302e302e302e302e302e302e302e302e302e
+3105000000000000000005000000000000000402000000000000000104010000000a312e
+302e312e302e36340000000000000001000000000c312e302e312e302e36362e31000000
+0b302e302e302e302e302e310000000010312e302e312e302e36342e302e322e31000000
+0f302e302e302e302e302e302e302e310000000003010000000a312e302e312e302e3634
+0500000000000000010000000014312e312e302e312e302e312e302e332e33312e310000
+0013302e302e302e302e302e302e302e302e302e31050000000000000001050000000000
+0000020000000000000001000000000000000605000000000000000104010000000a312e
+302e312e302e363400000000000000020000001d01000000000000000100000010312e30
+2e312e302e36342e302e322e3503010000000a312e302e312e302e363705000000000000
+00010000000014312e312e302e312e302e312e302e332e36372e3100000013302e302e30
+2e302e302e302e302e302e302e3105000000000000000105000000000000000200000000
+000000010000000000000001050000000000000001000000000c312e302e312e302e3638
+2e310000000b302e302e302e302e302e3100000000
+```
+
+A file that is taken out is nowhere in the body. What is signed is the piece
+without it.
+
 **What is not signed:** the staging draft and where the words stood in it,
 how you mixed the files and the links of different homes in `parts`, and
 `id`.
@@ -6612,9 +6732,12 @@ same bytes together from what stands. No account is needed for a public one.
 2. A version named there was made by the landing. `doc_metadata` gives its
    terms, `image` what each stretch placed, and `retrieve_i` the values: as
    for a publication (§Arrangement).
-3. The documents made are those whose `doc_metadata` gives the row's `at`.
-   The document of a version that the row names is one of them too, where it
-   was made there.
+3. The documents made are those whose `doc_metadata` gives the row's `at`:
+   the record's, each new file's, and the document of links. Their numbers go
+   by the order of their addresses. The document of a version that the row
+   names is one of them too, where it was made there. A new file's first
+   version has no base and no stretches, and all its words are quoted from
+   where `image` says.
 4. Of each document in the row that you may read, and of each made there,
    take the links whose `read_link` gives the row's `at`. Leave out the
    staging draft: the one private document in the row that is not the
@@ -6626,7 +6749,8 @@ same bytes together from what stands. No account is needed for a public one.
    `…0.1.1` and on, each at the next address after the one before, a word
    placed again keeping its first. No address gives two different words, in
    one version or in two. A version numbered `n` was made over the one
-   numbered `n - 1`, and the first over the file's own document.
+   numbered `n - 1`, and the first over the file's own document. The first
+   of a document that the landing made, a new file's too, has no base.
 7. Turn each address that the landing made into its place, compose the body,
    and try the signature by each key that the project's account had enrolled
    at the row's `at`, and by no other.
@@ -6673,7 +6797,8 @@ SIGNED says that the owner signed this content for this project. It does not
 say at which address, so another landing of the same owner can be served in
 its place. Which one was meant, the record of the next landing says.
 
-**What this board does not take yet:** a new file, and a file sent whole.
+**What this board does not take yet:** a next version of a standing file that
+is sent whole, and not as its change.
 
 ## Reading history
 
@@ -6951,7 +7076,7 @@ Each entry:
   A `land` (§Landings) names, in this order:
   - the project, whose new state the landing is;
   - each version that it made, by the version's own address, in address
-    order, the record's among them;
+    order, the record's and each new file's first among them;
   - every other document that it wrote, in address order: the documents
     that it made, the homes of its links, and the staging draft.
 

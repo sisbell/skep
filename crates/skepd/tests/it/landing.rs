@@ -20,6 +20,7 @@ use skepd::{Daemon, Skepd};
 
 use crate::common::*;
 
+mod files;
 mod read;
 pub mod signed;
 mod written;
@@ -436,7 +437,8 @@ fn each_fault_refuses_the_whole_and_names_its_part() {
         ("links_document_not_found", Some(1), Box::new(|p| p[2]["ty"] = json!({"addrs": [T_FIXES]}))),
         ("base_not_a_version", Some(3), Box::new(|p| p[3]["base"] = json!(format!("{}.1", ready.files[1])))),
         ("version_sent_whole", Some(3), Box::new(|p| drop(p[3].as_object_mut().map(|m| m.remove("stretches"))))),
-        ("new_file", Some(17), Box::new(|p| p.push(json!({"make": "file", "draft": "anything"})))),
+        ("no_first_version", Some(17), Box::new(|p| p.push(json!({"make": "file"})))),
+        ("version_not_in_state", Some(17), Box::new(|p| p.push(json!({"make": "file", "ispans": []})))),
     ];
     for (fault, part, change) in &faults {
         let v = ready.ask_with(change);

@@ -3,9 +3,10 @@
 //! The request is one frame: the tree, and `parts`, the list of what the
 //! landing makes, in order. A part says by `make` what it is. Where it leads
 //! to what an earlier part makes, it names that part by its place in the
-//! list, `{"part": n}`, counted from 0 (CHANGE-SETS-1331). The question what a
-//! landing would make and the write that makes it are one frame under two
-//! names, `land_preview` and `land`; the write carries its signature beside
+//! list, `{"part": n}`, counted from 0 (CHANGE-SETS-1331). Of a new file that
+//! is its first version, and `{"document": n}` is its document. The question
+//! what a landing would make and the write that makes it are one frame under
+//! two names, `land_preview` and `land`; the write carries its signature beside
 //! it. So [`p_landing`] is the one parse for both.
 //!
 //! **What the parse refuses is form alone.** A place that leads nowhere, a
@@ -129,8 +130,12 @@ fn p_part(v: &Value) -> PResult<Part> {
                 replaces,
             }))
         }
-        // Refused whatever it holds, so what it holds is not read.
-        "file" => Ok(Part::NewFile),
+        "file" => {
+            let m = p_obj(v, &["ispans", "make"])?;
+            // One with no list of words is told as a landing's fault, by its
+            // part: an empty file says so with an empty list.
+            Ok(Part::NewFile(if m.contains_key("ispans") { Some(p_change(m)?) } else { None }))
+        }
         _ => Err(PErr("field 'make': expected 'record', 'links_document', 'version', 'link' or 'file'".into())),
     }
 }
@@ -145,11 +150,15 @@ fn p_change(m: &Map<String, Value>) -> PResult<Shot> {
     Ok(Shot { base: None, draft: None, also: Vec::new(), keep_base: false, ispans, stretches })
 }
 
-/// Parses an address, or `{"part": n}`.
+/// Parses an address, `{"part": n}`, or `{"document": n}`.
 fn p_named(v: &Value) -> PResult<Named> {
     if v.is_object() {
-        let m = p_obj(v, &["part"])?;
-        return field(m, "part", p_place).map(Named::Part);
+        let m = p_obj(v, &["document", "part"])?;
+        return match (m.get("document"), m.get("part")) {
+            (Some(_), Some(_)) => Err(PErr("expected one of 'part' and 'document'".into())),
+            (Some(_), None) => field(m, "document", p_place).map(Named::Document),
+            (None, _) => field(m, "part", p_place).map(Named::Part),
+        };
     }
     p_addr(v).map(Named::Address)
 }
@@ -214,7 +223,7 @@ pub fn landing_reply(as_of: Seq, word: &Foretold) -> Vec<u8> {
             ("part", j_usize(v.part)),
             ("doc", j_addr(&v.doc)),
             ("version", j_addr(&v.version)),
-            ("base", j_addr(&v.base)),
+            ("base", v.base.as_ref().map_or(Value::Null, j_addr)),
             ("extent", j_nat(&v.extent)),
             ("changes", list(changes.collect())),
         ])

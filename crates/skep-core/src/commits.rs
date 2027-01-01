@@ -2483,10 +2483,12 @@ pub fn landing_meta(landing: &Landing) -> FrameMeta {
                 minting = Minting::Landing { tree: tree.clone(), nth: documents, reinserted };
                 documents += 1;
             }
-            Part::LinksDocument => documents += 1,
+            // A new file's words are quoted, so it mints no cell. It is
+            // counted, since the record can stand behind it.
+            Part::LinksDocument | Part::NewFile(_) => documents += 1,
             Part::Version { doc, .. } => files.push(doc.clone()),
             Part::Link(NewLink { home: Named::Address(home), .. }) => written.push(home.clone()),
-            Part::Link(_) | Part::NewFile => {}
+            Part::Link(_) => {}
         }
     }
     let docs = AffectedDocs::Landed { tree, files, written };

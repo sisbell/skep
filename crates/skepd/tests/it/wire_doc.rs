@@ -713,7 +713,7 @@ fn landing_word() -> Vec<u8> {
                 part: 3,
                 doc: a(&[1, 0, 1, 0, 65]),
                 version: a(&[1, 0, 1, 0, 65, 4]),
-                base: a(&[1, 0, 1, 0, 65, 3]),
+                base: Some(a(&[1, 0, 1, 0, 65, 3])),
                 extent: n(12),
                 changes: vec![Quoted {
                     at: n(3),
@@ -1852,6 +1852,15 @@ fn doc_states_the_word_on_a_landing_its_refusals_and_its_limits() {
         assert!(text.contains(&format!("| `{}` | {} | {counted}", figure.figure, figure.limit)), "{figure:?}");
     }
     let most = 4096;
+    // What it leaves to whoever sends one is said, and no more that it takes no
+    // new file.
+    for said in [
+        "**A new file is public for good**", "**To take a file out**", "**What this board does not look at",
+        "`{\"document\": n}`", "whether the project is private", "a next version of a standing file that is sent whole",
+    ] {
+        assert!(text.contains(said), "§Landings says {said:?}");
+    }
+    assert!(!text.contains("`new_file`"));
     for figure in ["stretches", "end_spans"] {
         assert!(text.contains(&format!("| `{figure}` | {most} |")), "{figure}");
     }
@@ -1887,6 +1896,17 @@ fn doc_states_the_write_of_a_landing_and_what_is_signed() {
     let body: String = body.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
     let shown = text.split("```text ").nth(1).and_then(|rest| rest.split(" ```").next()).expect("the body").replace(' ', "");
     assert_eq!(shown, body, "the example's body");
+    // The second example, with a new file ahead of the record and one file
+    // that the new state no longer names.
+    let other = text.split("A landing that brings in one file and takes one out").nth(1).expect("the second example");
+    let request = other.split("```json ").nth(1).and_then(|rest| rest.split(" ```").next()).expect("its request");
+    let Ok(DaemonOp::LandPreview { landing }) = JsonCodec.parse_daemon(request.as_bytes()) else { panic!("its request parses") };
+    assert!(matches!(&landing.parts[0], skep_engine::landing::Part::NewFile(Some(shot)) if shot.ispans.len() == 1));
+    let parts: Value = serde_json::from_str(request).expect("JSON");
+    let body = crate::landing::signed::body_of_request(tree, parts["parts"].as_array().expect("the parts"), &[], &staged);
+    let body: String = body.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let shown = other.split("```text ").nth(1).and_then(|rest| rest.split(" ```").next()).expect("its body").replace(' ', "");
+    assert_eq!(shown, body, "the second example's body");
     // Its answer.
     let answer = text.split("```json ").nth(1).and_then(|rest| rest.split(" ```").next()).expect("an answer");
     let answer: Value = serde_json::from_str(answer).expect("JSON");

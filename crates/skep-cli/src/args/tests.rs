@@ -869,7 +869,7 @@ fn the_page_of_a_judgment_has_a_line_for_each_word() {
     assert_eq!(lines.len(), 4, "{lines:?}");
     assert!(lines.iter().zip(["show", "--accept", "--decline", "--ask"]).all(|(line, word)| line.contains(word)), "{lines:?}");
     let said = collapsed(&help::of(Command::Judge));
-    for words in ["public for good", "waits for your yes to exactly that", "finds the word where it stands, writes nothing and ends 0", "is typed by a person and needs a terminal", "which is another than the one of --read", "this build lands nothing"] {
+    for words in ["public for good", "waits for your yes to exactly that", "finds the word where it stands, writes nothing and ends 0", "is typed by a person and needs a terminal", "which is another than the one of --read", "A yes lands nothing by itself", "lands it, by `skep land <seal>`"] {
         assert!(said.contains(words), "`{words}`: {said}");
     }
 }
@@ -911,7 +911,11 @@ fn a_landing_takes_its_seal_and_no_yes() {
         assert!(refusal(&["land", "1.0.1.0.70.1", option]).contains("a landing asks for no yes"), "{}", refusal(&["land", "1.0.1.0.70.1", option]));
     }
     assert!(refusal(&["land", "1.0.1.0.70.1", "--tree", "1.0.1.0.64"]).contains("a seal says itself which project it is of"));
-    assert!(help::of(Command::Land).contains("It writes nothing, on the board or on this machine"));
+    let help = help::of(Command::Land);
+    for words in ["It asks for no yes", "after one second, after two and after\n  five", "It lands nothing\n  twice"] {
+        assert!(help.contains(words), "`{words}`: {help}");
+    }
+    assert_eq!(skep_client::landing::act::PAUSES.map(|pause| pause.as_secs()), [1, 2, 5], "as the page says them");
 }
 
 /// `judge`'s row (SOURCE-CLIENT-1145): the seal first, the reason once, a digest for each

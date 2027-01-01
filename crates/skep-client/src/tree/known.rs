@@ -402,6 +402,30 @@ fn told(path: &Path) -> String {
     shown(path.as_os_str().as_encoded_bytes())
 }
 
+impl Shown {
+    /// Returns the same where what was kept holds the state to nothing and the board shows a
+    /// later one, once each state on the way was read by its signature: a state that only its
+    /// records lead on from is gone by for nothing that is for good (CHANGE-SETS-1497). Where
+    /// one does not hold that is what it comes to, and else the answer stays that nothing was
+    /// kept.
+    ///
+    /// **Cost.** As [`Known::beside`]'s, for each state on the way.
+    ///
+    /// # Errors
+    ///
+    /// What fails of a read.
+    pub(crate) fn read_by_signatures(self, reader: &Reader<'_>) -> Result<Shown, Fault> {
+        let (Verdict::HeldToNothing { way }, Some(kept)) = (&self.verdict, &self.kept) else { return Ok(self) };
+        if way.is_empty() {
+            return Ok(self);
+        }
+        Ok(match followed(reader, &self.tree, kept, way.clone())? {
+            stopped @ Verdict::Later { .. } => Shown { verdict: stopped, ..self },
+            _ => self,
+        })
+    }
+}
+
 impl Known {
     /// Holds what `board` shows of the project `tree` to what this machine kept of it.
     ///

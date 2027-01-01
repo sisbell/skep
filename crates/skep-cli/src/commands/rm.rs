@@ -318,7 +318,7 @@ impl Line<'_, '_> {
 
         if !outs.is_empty() {
             let (all, it) = (self.all(outs.iter().map(|(path, ..)| *path), ", "), if outs.len() == 1 { "it" } else { "them" });
-            said.push(format!("{all}: out in the change {change} alone, which is private. The project {} has {it} still, for everybody, until the change lands, and no build of skep lands such a change yet.", within.tree()));
+            said.push(format!("{all}: out in the change {change} alone, which is private. The project {} has {it} still, for everybody, until the change lands, and this build of skep lands no such change yet.", within.tree()));
             let paths: Vec<&str> = outs.iter().map(|(path, ..)| *path).collect();
             let (same, other, nothing) = (that(&|path| is_here[path] == Here::Same, &paths), that(&|path| is_here[path] == Here::Other, &paths), that(&|path| is_here[path] == Here::Nothing, &paths));
             let line = if is_in { format!("skep export{words}") } else { exports(self.reading, change) };

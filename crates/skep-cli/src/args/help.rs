@@ -61,7 +61,7 @@ const GROUPS: [(&str, &[Page]); 7] = [
             page(Command::ChangeUpdate, "", include_str!("help/change-update.txt")),
             page(Command::Seal, PUBLIC, include_str!("help/seal.txt")),
             page(Command::Judge, PUBLIC, include_str!("help/judge.txt")),
-            page(Command::Land, "", include_str!("help/land.txt")),
+            page(Command::Land, UNASKED, include_str!("help/land.txt")),
         ],
     ),
     (
@@ -281,7 +281,7 @@ const GITS: [(&[&str], &str); 23] = [
     (&["rebase", "cherry-pick"], "`skep change update` moves a change of yours to the project's newest state"),
     (&["stash"], "nothing has to be put aside: a change keeps its edits by itself. `skep export` moves a file that was edited by hand to .skep-folder/aside, and writes the project's there"),
     (&["reset"], "nothing is staged here, and there is no commit to go back to: `skep restore <draft> --at <position> --as-of <position>` puts a draft back, and `skep export` the files of a folder"),
-    (&["revert"], "this build takes no landed change back, since it lands none. `skep restore <draft> --at <position> --as-of <position>` puts a draft back"),
+    (&["revert"], "this build takes no landed change back: what should be otherwise is brought in by another change. `skep restore <draft> --at <position> --as-of <position>` puts a draft back"),
     (&["tag", "describe"], "a release needs no tag: each state of a project has an address, which is its name for good, and `skep list-tree <tree>` gives the newest"),
     (&["init"], "`skep import . --private` makes a tree of a folder that you alone and those near you read, and `skep import . --published` one that is public for good"),
     (&["mv"], "this build gives no file of a project another name: `skep rm <path>` takes one out in a change, and `skep import <file>` brings a new one in, which is then another document, with none of the links on the first"),

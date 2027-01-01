@@ -23,6 +23,8 @@ use super::at_once::AtOnce;
 use super::lies::unsigned;
 use super::*;
 
+mod acts;
+
 /// A file whose version the snapshot itself names.
 const README: &str = "README.md";
 
@@ -82,17 +84,18 @@ impl Bench {
     /// The plan for `seal` by the owner, over `board`: nothing is written by it.
     #[track_caller]
     fn over(&self, board: &Board, seal: &str) -> Planned {
-        let stood = self.position();
+        let here = || std::fs::read_dir(self.store.path().join("store")).map_or(0, Iterator::count);
+        let (stood, kept) = (self.position(), here());
         let planned = plan(&self.asks(board, seal, &OwnSecrets::none(), &self.known())).unwrap_or_else(|no| panic!("{no:?}"));
         assert_eq!(self.position(), stood, "nothing is written");
-        assert!(!self.store.path().join("store").exists(), "nor on this machine");
+        assert_eq!(here(), kept, "nor on this machine");
         planned
     }
 
     #[track_caller]
     fn plan(&self, seal: &str) -> Planned {
         let planned = self.over(self.case.files.rig.board, seal);
-        assert_eq!(planned.lands(), planned.keeps_out.is_empty());
+        assert_eq!(planned.lands(), planned.keeps_out.is_empty() && planned.is_in_since().is_none());
         planned
     }
 
@@ -257,7 +260,7 @@ fn what_is_planned_lands_and_makes_what_was_sealed() {
     let made = bench.lands(&planned);
     bench.holds(&planned, &made);
     let again = bench.plan(&seal);
-    assert!(why(&again).contains(&"Moved".to_string()) && !again.is_not_yet(), "{:?}", why(&again));
+    assert!(again.is_in_since().is_some_and(|since| since.state == made) && why(&again).is_empty() && !again.lands(), "{:?}", why(&again));
 
     let next = bench.case.whole_file(&bench.case.maker, MAIN, "all of it anew\n");
     bench.says_yes(&next);
@@ -477,7 +480,7 @@ fn what_cannot_land_is_refused_by_its_name() {
     let stray = rig.version(&stray.file, Some((&stray.version, 10)), None, &[Run::New { atom: None, text: "stray\n" }]);
     let planned = bench.plan(&newer);
     assert!(why(&planned) == ["Versions"] && !planned.is_not_yet());
-    assert!(matches!(&planned.keeps_out[0], KeepsOut::Cause(Cause::Versions(files)) if files[..] == [(SCRIPT.to_string(), stray.clone())]));
+    assert!(matches!(&planned.keeps_out[0], KeepsOut::Cause(Cause::Versions(files)) if files.iter().map(|one| (one.path.as_str(), &one.version, one.time.is_some())).collect::<Vec<_>>() == [(SCRIPT, &stray, true)]));
 
     let later = bench.case.files.state(statement::ACT_COMMIT, &[]);
     let planned = bench.plan(&seal);
@@ -491,6 +494,36 @@ fn what_cannot_land_is_refused_by_its_name() {
     bench.says_yes(&over_it);
     let planned = bench.plan(&over_it);
     assert!(why(&planned) == ["Follows"] && planned.is_not_yet(), "{:?}", why(&planned));
+}
+
+/// A landing's record goes on from the one beneath. Where that holds a member that this build
+/// does not know, an import's or a landing's, nothing lands over it, and the member is named with
+/// the build that wrote it.
+#[test]
+fn a_record_beneath_that_says_more_than_this_build_knows_is_named() {
+    let mut bench = Bench::new();
+    for act in [statement::ACT_COMMIT, statement::ACT_LANDING] {
+        let record = bench.case.files.rig.record(&json!({statement::TYPE: statement::TYPE_SNAPSHOT, statement::ACT: act, "novelty": 1, statement::BY: "skep 9.9.9"}), "");
+        bench.case.files.writes(&record);
+        let seal = bench.case.whole_file(&bench.case.maker, MAIN, act);
+        bench.says_yes(&seal);
+        let planned = bench.plan(&seal);
+        let named = planned.keeps_out.iter().find_map(|one| if let KeepsOut::NotKnownBeneath { members, by } = one { Some((members.clone(), by.clone())) } else { None });
+        assert_eq!(named, Some((vec!["novelty".to_string()], Some("skep 9.9.9".to_string()))), "{act}: {:?}", why(&planned));
+        assert!(planned.landing.is_none() && !planned.lands(), "{act}");
+    }
+}
+
+/// The project's first landing has a record in no spelling that counts: no record holds a text
+/// then, and that is given as why the text beneath a file is held to less.
+#[test]
+fn older_records_that_do_not_hold_together_are_told_as_why() {
+    let bench = Bench::new();
+    let seal = bench.case.seal.clone();
+    bench.says_yes(&seal);
+    let planned = bench.plan(&seal);
+    assert!(planned.lands() && planned.older_records.as_ref().is_some_and(|said| said.starts_with("The record of ") && said.contains("does not hold")), "{:?}", planned.older_records);
+    assert_eq!(planned.landing.unwrap().record.files[0].beneath, Some(Beneath::NotLookedAt));
 }
 
 /// A seal that names a link, or that brings a file in or takes one out, is of a form that this

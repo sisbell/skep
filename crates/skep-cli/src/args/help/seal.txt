@@ -27,16 +27,16 @@ What to know:
   take it back; what the check for secrets found, by its kind and its place and
   never by its words; where somebody has judged the last seal, whose word that is
   and what it says; and last what speaks against it now: an older seal, which
-  this one ends; a later state of the project; that this build lands no change;
-  that skep itself ran no test over it; and, in the project's folder, each file
+  this one ends, or that has landed; a later state of the project; that skep
+  itself ran no test over it; and, in the project's folder, each file
   whose words are others than the change has, with the line that brings the
   folder level. New files in the folder are not looked for. Then it waits for
   your yes to exactly that: the word seal, typed at a terminal, or
   --yes=<digest>. If you seal because somebody asked you to, an agent say, put
   what it says to that person first, where they are there, and give the yes once
   they have said it. Where anything that would be public is another by then, or
-  a newer seal stands, nothing goes out, and it is said anew, at a terminal with
-  what has changed.
+  a newer seal stands, or the last one has landed, nothing goes out, and it is
+  said anew, at a terminal with what has changed.
   What others say of the last seal while you read does not hold you up, an
   asking for something altered neither: it is told once the new seal stands.
   Where the yes came by --yes, all that was said of that seal is told, each with
@@ -44,7 +44,8 @@ What to know:
   What is handed in is public for good, as a version of a public page of the
   change's own. Your drafts stay private and as they were. What is edited later
   is in no seal until you seal again; a newer seal takes the older one's place,
-  and the older one stays public and can never land.
+  and the older one stays public and can never land. Once a judge has said yes,
+  the account that owns the project lands it, by `skep land <seal>`.
   It is refused where the change is not whole, which `skep change mend` settles,
   has nothing in it, is another account's, needs more than one publication, has
   a merge in it or holds something this build does not know, and where the

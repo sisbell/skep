@@ -28,7 +28,8 @@
 //!    edition by the title.
 //!
 //! **A no that counts is looked for once more** ahead of the publication of a further seal,
-//! behind everything else that could take time (CHANGE-SETS-1225). Its maker may have read
+//! behind everything else that could take time (CHANGE-SETS-1225), and so is a landing of the
+//! last seal, which voids the yes (CHANGE-SETS-1364). Its maker may have read
 //! the statement for minutes, and nothing takes a seal back. Where one holds, or the look
 //! fails, nothing of the change goes out ([`Why::Declined`], [`Why::NotLooked`]). A change
 //! that was never handed in has no seal for anybody to have said no to.
@@ -53,7 +54,7 @@ use super::foreseen::composed::{spelled, Composed};
 use super::foreseen::lines::others;
 use super::foreseen::{edition_of, made_by, Foreseen, Ready};
 use super::sealed::{self, Sealed};
-use super::standing::{ahead::documents_of_links, declined, Declined, NotRead};
+use super::standing::{ahead::documents_of_links, declined, landed::is_in, Declined, InProject, NotRead};
 use super::{acked_addr, acked_at, id, read, types_all, write, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::address::document_of;
 use crate::allow::Lines as OwnersLines;
@@ -137,6 +138,9 @@ pub enum Why {
     Declined(Box<Declined>),
     /// Whether one does is not known.
     NotLooked(NotRead),
+    /// The last seal has landed since the yes was given, or is not known to be out of the
+    /// project any more (CHANGE-SETS-1364).
+    Landed(InProject),
     /// The session came with no key to sign by, or the board gave nothing to sign over:
     /// why.
     NotSigned(String),
@@ -296,6 +300,7 @@ impl Run<'_, '_> {
         let publication = Publication { account: by.account, onto, judged: &judged, words: &words, draft: &foreseen.staging, also: &also, places: &[], keep_base: true, id: &id() };
         let frame = publication.signed(by.board, Some(by.signer))?;
         self.is_not_declined()?;
+        self.has_not_landed()?;
         let (seal, at, was_found) = match write(by.board, by.token, &frame) {
             Ok(answer) => match acked_addr(&answer) {
                 Some(seal) => (seal.to_string(), acked_at(&answer), false),
@@ -335,6 +340,17 @@ impl Run<'_, '_> {
             Ok(None) => Ok(()),
             Ok(Some(declined)) => Err(Why::Declined(Box::new(declined))),
             Err(not) => Err(Why::NotLooked(not)),
+        }
+    }
+
+    /// Asks that the last seal, which this one ends, has not landed since the yes was given.
+    fn has_not_landed(&self) -> Result<(), Why> {
+        let Some(prior) = self.foreseen.prior.as_ref().filter(|prior| prior.is_in == InProject::No) else { return Ok(()) };
+        let mut reader = Reader::new(self.by.board, Some(self.by.token));
+        let Ok(sealed) = sealed::read(&reader, &prior.version)? else { return Ok(()) };
+        match is_in(&mut reader, &sealed)? {
+            InProject::No => Ok(()),
+            landed => Err(Why::Landed(landed)),
         }
     }
 

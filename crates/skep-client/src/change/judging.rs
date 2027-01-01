@@ -11,7 +11,7 @@
 //!
 //! **What is refused** ([`NotJudged`]): what is no seal; one of which any part is not read or
 //! not known; a project whose record of the judges counts and lists files or folders that wait
-//! for the person's own yes, since no build lands a change there yet but one of that record
+//! for the person's own yes, since this build lands no change there but one of that record
 //! alone (CHANGE-SETS-1204), on which a word is taken; one whose record does not read, since it
 //! could list some, but for such a change too; a yes to a new record that does
 //! not read whole; an earlier word of the same account that this build does not know
@@ -54,7 +54,7 @@ use super::judged::{history, statement, History, Holding, Judgment, NotTold, Of,
 use super::judges::{Judges, PATH};
 use super::sealed::{self, At, Look, NoSeal, Sealed};
 use super::sealing::{document_of_links, links_made, By, Links, Step, Why};
-use super::standing::{self, new_record, Cause, Earlier, NotKnown, Reason, Standing, MAX_REASON_BYTES};
+use super::standing::{self, new_record, Cause, Earlier, InProject, NotKnown, Reason, Standing, MAX_REASON_BYTES};
 use super::whose::{Change, Is, Word};
 use super::{acked_addr, acked_at, id, staging_draft, staging_made, types_all, write, Unwritten};
 use crate::address::document_of;
@@ -173,6 +173,8 @@ pub struct Weighed {
 /// gone since the statement the yes is void.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held<'s> {
+    /// The state by whose landing the change is in the project, where it is.
+    pub landed: Option<&'s str>,
     /// The causes that keep the change out.
     pub causes: Vec<&'s Cause>,
     /// The words on an earlier seal.
@@ -192,9 +194,10 @@ impl<'s> Held<'s> {
             // Each goes by what the maker signed, or by how the board answers.
             Cause::NotSigned { .. } | Cause::NoDigest(_) | Cause::ReadTwoWays => is_a_yes,
             Cause::Newer(_) | Cause::NewerUnread(..) => !(is_the_person && verdict == Verdict::Declined),
-            Cause::Recorded(_) | Cause::Moved { .. } | Cause::Follows(_) | Cause::Versions(_) | Cause::NoJudge(_) | Cause::NoneCounts(_) | Cause::RecordUnread(_) | Cause::NotTakenIn(_) | Cause::ListsFiles(_) | Cause::NothingLands => true,
+            Cause::Recorded(_) | Cause::Moved { .. } | Cause::Follows(_) | Cause::Versions(_) | Cause::NoJudge(_) | Cause::NoneCounts(_) | Cause::RecordUnread(_) | Cause::NotTakenIn(_) | Cause::ListsFiles(_) | Cause::LandedNotKnown { .. } => true,
         };
         Held {
+            landed: if let InProject::Since(since) = &standing.is_in { Some(&since.state) } else { None },
             causes: standing.causes.iter().filter(holds).collect(),
             earlier: standing.earlier.iter().filter(|one| is_a_yes && one.word.no_counts).collect(),
             not_known: standing.earlier_not_known.iter().filter(|one| is_a_yes && one.no_counts).collect(),
@@ -211,6 +214,9 @@ pub enum Altered {
     CorrectsNoMore(Corrects),
     /// Whether the word counts.
     Counts,
+    /// The change is in the project by now, since the landing that made this state, and was not
+    /// told as that.
+    Landed(String),
     /// This cause keeps the change out now, and did not.
     Comes(Cause),
     /// This one keeps it out no more.
@@ -237,6 +243,7 @@ impl Weighed {
         let mut altered: Vec<Altered> = self.corrects.iter().filter(|one| !before.corrects.contains(one)).cloned().map(Altered::Corrects).collect();
         altered.extend(before.corrects.iter().filter(|one| !self.corrects.contains(one)).cloned().map(Altered::CorrectsNoMore));
         altered.extend(((before.word.is, &before.word.yes, before.word.no_counts) != (self.word.is, &self.word.yes, self.word.no_counts)).then_some(Altered::Counts));
+        altered.extend(now.landed.filter(|state| then.landed != Some(state)).map(|state| Altered::Landed(state.to_string())));
         altered.extend(now.causes.iter().filter(|cause| !then.causes.contains(cause)).map(|cause| Altered::Comes((*cause).clone())));
         altered.extend(then.causes.iter().filter(|cause| !now.causes.contains(cause)).map(|cause| Altered::Goes((*cause).clone())));
         altered.extend(now.earlier.iter().filter(|one| !then.earlier.iter().any(|known| link(known) == link(one))).map(|one| Altered::Says((*one).clone())));
@@ -370,6 +377,10 @@ fn weighed(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Weighed, NotJud
     digest.list(held.causes.iter(), |digest, cause| digest.field(format!("{cause:?}")));
     digest.list(held.earlier.iter(), |digest, one| digest.field(&one.judged.judgment.link));
     digest.list(held.not_known.iter(), |digest, one| digest.field(format!("{one:?}")));
+    // A landing makes another state, which voids each word as any other state does.
+    if let Some(state) = held.landed {
+        digest.field(state);
+    }
     Ok(Weighed { digest: digest.end(), checked: answer.said(), sealed, look, standing, word, corrects, stands, hands, links, says, answer })
 }
 
@@ -614,13 +625,15 @@ mod tests {
         let by = || "1.0.1.1.3".to_string();
         let of_words = [Cause::Declined { by: by(), of: String::new() }, Cause::Asked { by: by() }, Cause::NotKnown { by: by(), why: String::new() }, Cause::NoYes(vec![by()]), Cause::NoYesOfThePerson { by: by(), files: vec![] }, Cause::YesLacks { by: by(), link: String::new(), why: String::new() }, Cause::GoesFirst(String::new()), Cause::CountsOn(vec![]), Cause::NoDigest(String::new()), Cause::ReadTwoWays];
         let of_versions = [Cause::Newer("1.0.1.0.70.2".to_string()), Cause::NewerUnread("1.0.1.0.70.2".to_string(), NoSeal::NoSeal)];
-        let of_the_project = [Cause::Recorded(String::new()), Cause::Moved { state: String::new(), is_later: true }, Cause::Follows(vec![]), Cause::Versions(vec![]), Cause::NoJudge(Nobody::NoRecord), Cause::NoneCounts(vec![]), Cause::RecordUnread(String::new()), Cause::NotTakenIn(vec![]), Cause::ListsFiles(vec![]), Cause::NothingLands];
+        let recorded = standing::Recorded { link: String::new(), act: Ok(String::new()) };
+        let of_the_project = [Cause::Recorded(recorded), Cause::LandedNotKnown { why: String::new(), link: None, state: None }, Cause::Moved { state: String::new(), is_later: true }, Cause::Follows(vec![]), Cause::Versions(vec![]), Cause::NoJudge(Nobody::NoRecord), Cause::NoneCounts(vec![]), Cause::RecordUnread(String::new()), Cause::NotTakenIn(vec![]), Cause::ListsFiles(vec![])];
         let whose = Whose { tree: String::new(), state: String::new(), owner: String::new(), person: "1.0.1".to_string(), record: None, none: crate::change::whose::NoRecord::AsServed };
         let unknown = |no_counts| NotKnown { seal: String::new(), by: by(), no_counts, why: String::new() };
         let standing = Standing {
             current: String::new(),
             whose,
             label: None,
+            is_in: InProject::No,
             causes: of_words.iter().chain(&of_versions).chain(&of_the_project).cloned().collect(),
             turn: standing::Turn::NotKnown,
             said: vec![],

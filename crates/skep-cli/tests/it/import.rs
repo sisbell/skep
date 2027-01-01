@@ -668,6 +668,11 @@ impl Stand {
         read
     }
 
+    /// The origin at which the daemon itself is met, and no door.
+    pub fn at_the_board(&self) -> String {
+        crate::common::origin(self._daemon.port())
+    }
+
     /// The board as it is reached past the door, and a session there that stays
     /// open: for a second program that writes while the door is asked.
     pub fn past_the_door(&self) -> (Board, Token) {

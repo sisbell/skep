@@ -14,11 +14,11 @@ use skep_client::change::judged::says::word_of;
 use skep_client::change::judged::{Judgment, Verdict};
 use skep_client::change::judges::PATH;
 use skep_client::change::rests::thing::{Reads, Side};
-use skep_client::change::rests::{Rests, Voice};
+use skep_client::change::rests::{Rests, RetiredSince, Voice};
 use skep_client::change::sealed::says::Moved;
 use skep_client::change::sealed::{Look, Sealed};
 use skep_client::change::shown::{File, Rank};
-use skep_client::change::standing::{Cause, CountsOn, Judged, NotSigned, OnIt, Others, Reason, Said, SaysOfCode, Standing, Stands, Turn};
+use skep_client::change::standing::{Cause, CountsOn, InProject, Judged, NotSigned, OnIt, Others, Reason, Recorded, Said, SaysOfCode, Since, Standing, Stands, Stray, Turn};
 use skep_client::change::whose::{Is, Nobody, WhyNot, Word, Yes};
 use skep_client::tree::typed::Settings;
 
@@ -46,7 +46,7 @@ pub(in crate::commands) const NOT_LOOKED: [&str; 2] = [
 
 /// That nobody looks whether the text beneath a changed file reads signed, and when a false
 /// one shows (CHANGE-SETS-1490).
-pub(in crate::commands) const TEXT_BENEATH: &str = "Nobody looked whether the text beneath each changed file reads signed, and `skep land` does not look either. A false one, shown alike to whoever judges and to whoever lands, would not be found here. It shows once the true text is served, since the file then differs from what the landing's record gives.";
+pub(in crate::commands) const TEXT_BENEATH: &str = "Nobody looked whether the text beneath each changed file reads signed, and `skep land` does not look at that either. It holds the text to the SHA-256 that the record of an earlier act of the project gives, or that the owner's own machine has of it, where there is one. Where there is none a false text, shown alike to whoever judges and to whoever lands, is not found: it shows once the true one is served, since the file then differs from what the landing's record gives.";
 
 /// How many things of one kind a cause names.
 const NAMED: usize = 3;
@@ -108,14 +108,18 @@ impl Place<'_> {
         match cause {
             Cause::Newer(newer) => format!("A newer seal has taken its place, {newer}, so this one can never land any more. That one is shown by `skep change show {newer}{settings}`"),
             Cause::NewerUnread(version, _) => format!("The page of the change has a newer version, {version}, which this build of skep does not read as a seal. So this one can never land any more, and whether the change was handed in anew, or given up, is not known here."),
-            Cause::Recorded(link) => format!("The account that owns the project, {}, has recorded something of this very seal, by the link {link}, as a landing does. This build cannot read what became of it, so whether the change is in the project already is not known here. A seal lands once: where its landing was taken back, its maker hands the change in again.", self.standing.whose.owner),
+            Cause::Recorded(Recorded { link, act }) => format!("The account that owns the project, {}, has recorded something of this very seal, by the link {link}. {} So what it says of the change is not known here, and nothing lands past it.", self.standing.whose.owner, match act {
+                Ok(act) => format!("It leads from the record of an act that this build of skep does not know, {}.", named(act.as_bytes())),
+                Err(why) => format!("Of which act it is could not be read: {why}."),
+            }),
+            Cause::LandedNotKnown { why, link, .. } => format!("Whether the change is in the project already is not known: {why}.{} So nobody has to move it or to hand it in again for that.", link.as_ref().map(|link| format!(" The link to this seal is {link}.")).unwrap_or_default()),
             Cause::Declined { by, of } if *of == self.sealed.version => format!("{} said no to it, and that word counts. It holds until the same account takes it back.", self.who(by)),
             Cause::Declined { by, of } => format!("{} said no to an earlier seal of this change, {of}. That holds over each later seal too, until the same account takes it back.", self.who(by)),
             Cause::Asked { by } => format!("{} asks for another seal in its place, with something altered, and that word counts.", self.who(by)),
             Cause::NotKnown { by, why } => format!("The word of {} counts, and this build does not know what it says: {why}.", self.who(by)),
             Cause::Moved { state: now, is_later } => format!("The project has {} state by now, {now}. A change lands only over the state that it was made over, {state}, so its maker has to move it to the newer one, by `skep change update`, and hand it in again.", if *is_later { "a later" } else { "another" }),
             Cause::Follows(branch) => format!("The project follows the branch {} of a git repository, so its files are git's to write, and no change made in skep goes into it while that is so.", named(branch)),
-            Cause::Versions(files) => format!("Files of it have a newer version that no state of the project names, as an act leaves behind that was stopped, or is still at work: {}. The account that owns the project has to settle that first.", files.iter().map(|(path, version)| format!("{} ({version})", path_of(path))).collect::<Vec<_>>().join(", ")),
+            Cause::Versions(files) => format!("Files of it have a newer version that no state of the project names, as an act leaves behind that was stopped, or is still at work: {}. The account that owns the project has to settle that first.", files.iter().map(|Stray { path, version, time }| format!("{} ({version}, {})", path_of(path), time.map_or_else(|| "made at a time that the board does not say".to_string(), |time| format!("made {}", utc_time(time))))).collect::<Vec<_>>().join(", ")),
             Cause::NoJudge(nobody) => {
                 let more = if *nobody == Nobody::NoRecord { " This build hands in no change that brings a file in, so a project has to have it from its import on." } else { "" };
                 format!("Nobody could let it in, for {nobody}. A judge counts only once a change of that file has landed, on the yes of {}.{more}", self.who(&self.standing.whose.person))
@@ -125,7 +129,7 @@ impl Place<'_> {
             Cause::NoYesOfThePerson { by, files } => format!("It lacks the yes of {}, for whom these files wait: {}.", self.who(by), files.iter().map(|path| path_of(path)).collect::<Vec<_>>().join(", ")),
             Cause::RecordUnread(met) => format!("It would put a file `{PATH}` in place that names who judges the project, and no build that reads it as this one does could go by that: {met}. Its maker has to mend that file and hand the change in again."),
             Cause::NotTakenIn(files) if files.is_empty() => "It changes no file, and no landing is made of that.".to_string(),
-            Cause::NotTakenIn(files) => format!("It does what no build can land yet: {}. So its maker hands it in again without that, or it waits for a build that can.", files.iter().map(|(path, what)| format!("at {} {what}", path_of(path))).collect::<Vec<_>>().join("; ")),
+            Cause::NotTakenIn(files) => format!("It does what this build cannot land yet: {}. So its maker hands it in again without that, or it waits for a build that can.", files.iter().map(|(path, what)| format!("at {} {what}", path_of(path))).collect::<Vec<_>>().join("; ")),
             Cause::NotSigned { side, things } => {
                 let whose = if *side == Side::Change { "Something of the change does not read signed, so it can be another thing than its maker handed in" } else { "Something of the project's state beneath it does not read signed, so it can be another thing than its owner made" };
                 format!("{whose}: {}.", some(things, |NotSigned { said, .. }| said.clone()))
@@ -140,8 +144,7 @@ impl Place<'_> {
                 SaysOfCode::NotKnown => "something that this build does not know is said of",
             }, path_of(path)))),
             Cause::GoesFirst(seal) => format!("A change of the list of who judges goes first: {seal}, to which {} has said yes. Once it has landed, the project has another state, and this change has to be moved and handed in again.", self.who(&self.standing.whose.person)),
-            Cause::ListsFiles(files) => format!("The project's list of its judges names files and folders that wait for the yes of {}: {}. No build lands a change there yet, whatever it alters, but one of that list alone.", self.who(&self.standing.whose.person), files.iter().map(|path| path_of(path)).collect::<Vec<_>>().join(", ")),
-            Cause::NothingLands => "This build of skep lands no change, whatever is said of it.".to_string(),
+            Cause::ListsFiles(files) => format!("The project's list of its judges names files and folders that wait for the yes of {}: {}. This build lands no change there yet, whatever it alters, but one of that list alone.", self.who(&self.standing.whose.person), files.iter().map(|path| path_of(path)).collect::<Vec<_>>().join(", ")),
         }
     }
 
@@ -153,12 +156,13 @@ impl Place<'_> {
         match cause {
             Cause::Newer(_) => "Nobody mends that: the change goes on with the newer seal.".to_string(),
             Cause::NewerUnread(..) | Cause::Recorded(_) | Cause::NotKnown { .. } => "A build of skep that knows it can tell what is so.".to_string(),
+            Cause::LandedNotKnown { .. } => "Nobody here mends that. Read it once more, and where that comes again ask whoever runs the board.".to_string(),
             Cause::Declined { by, .. } => format!("{by} mends that, by another word of their own.{no_word}"),
             Cause::Asked { by } => format!("The maker mends that, by handing the change in again; or {by}, by another word of their own.{no_word}"),
             Cause::Moved { .. } | Cause::RecordUnread(_) | Cause::NotTakenIn(_) | Cause::NoDigest(_) => format!("The maker, {maker}, mends that."),
             Cause::Follows(_) => format!("{owner}, the account that owns the project, mends that, by ending that it follows the branch. This build has no command for it."),
             Cause::Versions(_) => format!("{owner}, the account that owns the project, mends that, by writing its state anew past those versions. This build has no command for it. The change has to be moved and handed in again afterwards."),
-            Cause::NoJudge(_) => format!("{person}, the person whose project it is, mends that, once a build lands a change of that file."),
+            Cause::NoJudge(_) => format!("{person}, the person whose project it is, mends that, by saying yes to a change of that file, which {owner} then lands."),
             Cause::NoneCounts(_) => "Another maker mends that, or the person whose project it is, by naming another judge.".to_string(),
             Cause::NoYes(_) => format!("One of those judges mends that.{no_word}"),
             Cause::NoYesOfThePerson { by, .. } => format!("{by} mends that.{no_word}"),
@@ -173,7 +177,6 @@ impl Place<'_> {
             Cause::CountsOn(_) => format!("Whoever wrote such a link mends that, by taking it back where it holds no more; else it waits for a build by which {owner}, the account that owns the project, can say what becomes of it."),
             Cause::GoesFirst(_) => format!("{owner}, the account that owns the project, mends that, by landing that one; or {person}, by taking their yes back."),
             Cause::ListsFiles(_) => format!("A later build mends that; or {person}, by saying yes to a change of that list which names no file."),
-            Cause::NothingLands => "Nobody here mends that: it takes a later build.".to_string(),
         }
     }
 
@@ -191,19 +194,27 @@ impl Place<'_> {
     /// Returns whether the judgment that holds counts, as a sentence, with whether it reads
     /// signed where that was looked at.
     pub(in crate::commands) fn counted(&self, word: &Word, judgment: &Judgment) -> String {
+        if judgment.verdict != Verdict::Accepted && word.no_counts && matches!(self.standing.is_in, InProject::Since(_)) {
+            return "That word counts, and takes the change out no more: it is in the project.".to_string();
+        }
         let Some(voice) = self.voice(&word.account).filter(|_| matches!(word.yes, Yes::Counts { .. }) && judgment.verdict == Verdict::Accepted) else { return counts(word, judgment) };
         let of = voice.said.judged.iter().flatten().find(|one| one.judgment.link == judgment.link).and_then(|one| one.accepts.as_ref());
         match (of, word.is) {
             (Some(Err(lacks)), _) => format!("That word does NOT count: {lacks}."),
-            (Some(Ok(())), Is::ThePersons) => format!("It reads signed. {}", counts(word, judgment)),
-            (Some(Ok(())), _) => "That word counts, and reads signed.".to_string(),
+            (Some(Ok(())), Is::ThePersons) => format!("It reads signed. {}{}", counts(word, judgment), self.retired_key_of(&word.account)),
+            (Some(Ok(())), _) => format!("That word counts, and reads signed.{}", self.retired_key_of(&word.account)),
             (None, _) => counts(word, judgment),
         }
+    }
+
+    fn retired_key_of(&self, account: &str) -> String {
+        self.standing.rests.retired_since().iter().find(|one| one.yes_of.as_deref() == Some(account)).map_or_else(String::new, |one| format!(" {}", retired(one)))
     }
 
     /// Returns whose act comes next.
     pub(in crate::commands) fn turn(&self) -> String {
         match &self.standing.turn {
+            Turn::Landed(state) => format!("nobody's. The change is in the project, by the landing that made the state {state}."),
             Turn::Newer(newer) => format!("nobody's here. The change goes on with its newer seal, {newer}."),
             Turn::NotKnown => "not known, since this build does not read all that it goes by. The causes say what it met.".to_string(),
             Turn::WhoDeclined(by) => format!("nobody's, while the no of {by} holds. Its maker stops at that; only {by} can take it back."),
@@ -238,6 +249,22 @@ impl Place<'_> {
     }
 }
 
+/// Returns that a change is in its project, since when and by which state.
+pub(in crate::commands) fn in_since(Since { state, at, time, link, .. }: &Since) -> String {
+    let when = time.map_or_else(|| "at a time that the board does not say".to_string(), utc_time);
+    format!("it is in the project, since {when}, by the landing that made the state {state} at position {at} of the board. The signature of that landing covers its link to this seal, {link}. What has landed since alters nothing of that.")
+}
+
+/// Returns whether a change is in its project as a member of a document: `null` where nothing
+/// says that it is.
+pub(in crate::commands) fn landed_of(is_in: &InProject) -> Value {
+    match is_in {
+        InProject::No => Value::Null,
+        InProject::Since(since) => json!({"is": "in_the_project", "state": since.state, "at": since.at, "time": since.time, "link": since.link}),
+        InProject::NotKnown { why, link, state } => json!({"is": "not_known", "why": why, "state": state, "link": link}),
+    }
+}
+
 /// Returns the first of `all`, each as `one` says it, and how many more there are.
 fn some<T>(all: &[T], one: impl Fn(&T) -> String) -> String {
     let first: Vec<String> = all.iter().take(NAMED).map(one).collect();
@@ -253,7 +280,18 @@ pub(in crate::commands) fn seal_reads(rests: &Rests) -> String {
     }
     let of_the_change = rests.amiss().any(|thing| thing.side == Side::Change);
     let others = if of_the_change { "Something else of the change does not, as is said above." } else { "So do each earlier version of its page, and the words that it takes in of others or moves." };
-    format!("The seal reads signed, for {}. {others}", rests.maker)
+    let retired = rests.retired_since().iter().find(|one| one.yes_of.is_none()).map_or_else(String::new, |one| format!(" {}", retired(one)));
+    format!("The seal reads signed, for {}. {others}{retired}", rests.maker)
+}
+
+/// Returns that a key was retired after it signed what counts still, as sentences
+/// (CHANGE-SETS-1514).
+pub(in crate::commands) fn retired(RetiredSince { yes_of, at }: &RetiredSince) -> String {
+    let (what, it) = yes_of.as_ref().map_or_else(|| ("the seal".to_string(), "the seal"), |by| (format!("the yes of {by}"), "that yes"));
+    match at {
+        Some(at) => format!("THE KEY that signed {what} was retired since, at position {at} of the board. What it signed before then counts as it did, so {it} does too. Where the key was taken from whoever held it, the person whose project it is keeps the change out by a no, as long as it has not landed."),
+        None => format!("Whether the key that signed {what} was retired since is not known: not every record of that account's keys was read."),
+    }
 }
 
 /// Returns the same for a program.
@@ -346,10 +384,13 @@ impl Told<'_> {
     }
 
     fn where_it_stands(&self) -> Vec<String> {
-        let mut said = vec!["Where it stands: it is handed in, and cannot land now. All that keeps it out, each by itself:".to_string()];
-        if self.standing.causes.iter().any(|cause| matches!(cause, Cause::Recorded(_))) {
-            said[0] = "Where it stands: it is handed in, and whether it has landed is not known here. What is to be said to that, each by itself:".to_string();
-        }
+        let Standing { is_in, causes, whose, .. } = self.standing;
+        let mut said = vec![match is_in {
+            InProject::Since(since) => format!("Where it stands: {}", in_since(since)),
+            InProject::NotKnown { .. } => "Where it stands: it is handed in, and whether it is in the project is not known here. What is to be said to that:".to_string(),
+            InProject::No if causes.is_empty() => format!("Where it stands: it is handed in, and nothing that is looked for here keeps it out. The account that owns the project, {}, lands it by `skep land {}`, with the board and their own key. That looks at all of it again, and at what this does not: secrets in its words, its size, and what the machine of that account last knew of the project.", whose.owner, self.sealed.version),
+            InProject::No => "Where it stands: it is handed in, and cannot land now. All that keeps it out, each by itself:".to_string(),
+        }];
         said.extend(self.standing.causes.iter().map(|cause| format!("  - {}", self.at().cause(cause))));
         said.push(format!("Whose turn it is: {}", self.at().turn()));
         said
@@ -396,6 +437,10 @@ impl Told<'_> {
         ];
         said.extend(self.said_by_others().map(|one| format!("  - {one}")));
         said.extend(NOT_LOOKED.iter().map(|one| format!("  - {one}")));
+        if matches!(self.standing.is_in, InProject::Since(_)) {
+            said.push("What is left to you: nothing. The change is in the project, and no word on it takes it out again.".to_string());
+            return said;
+        }
         said.push(format!("What is left to you: read each line below; build it and run its tests yourself, in a new folder that `skep export --seal {} <a new folder>{}` writes, and only where that can read no key of yours, for what runs there is what its maker wrote; and make up your own mind. Your word on it, public for good, is given by `skep judge {} --accept -m <why> --read=<digest>`, with the board and the key as on this line, or with --decline or --ask in the place of --accept: <digest> is the one that stands beneath, and nothing is said before you have been shown it and said yes.", self.sealed.version, self.reading.settings.words(), self.sealed.version));
         said
     }
@@ -508,6 +553,7 @@ impl Told<'_> {
             "current_state": standing.current,
             "as_of": self.at,
             "digest": self.look.digest,
+            "landed": landed_of(&standing.is_in),
             "causes": standing.causes.iter().map(|cause| joined(cause_of(cause), json!({"said": self.at().cause(cause)}))).collect::<Vec<_>>(),
             "turn": turn_of(&standing.turn),
             "judged": said,
@@ -596,13 +642,14 @@ pub(in crate::commands) fn cause_of(cause: &Cause) -> Value {
     match cause {
         Cause::Newer(seal) => json!({"is": "newer_seal", "seal": seal}),
         Cause::NewerUnread(version, _) => json!({"is": "newer_version_not_known", "version": version}),
-        Cause::Recorded(link) => json!({"is": "recorded_by_the_owner", "link": link}),
+        Cause::Recorded(Recorded { link, act }) => json!({"is": "recorded_by_the_owner", "link": link, "act": act.as_ref().ok()}),
+        Cause::LandedNotKnown { link, state, .. } => json!({"is": "landed_not_known", "link": link, "state": state}),
         Cause::Declined { by, of } => json!({"is": "declined", "account": by, "seal": of}),
         Cause::Asked { by } => json!({"is": "asked", "account": by}),
         Cause::NotKnown { by, .. } => json!({"is": "judgment_not_known", "account": by}),
         Cause::Moved { state, is_later } => json!({"is": "another_state", "state": state, "is_later": is_later}),
         Cause::Follows(branch) => joined(json!({"is": "follows_a_branch"}), Value::Object([text_or_hex("branch", branch)].into_iter().collect())),
-        Cause::Versions(files) => json!({"is": "version_of_no_state", "files": files.iter().map(|(path, version)| json!({"path": path, "version": version})).collect::<Vec<_>>()}),
+        Cause::Versions(files) => json!({"is": "version_of_no_state", "files": files.iter().map(|Stray { path, version, time }| json!({"path": path, "version": version, "time": time})).collect::<Vec<_>>()}),
         Cause::NoJudge(_) => json!({"is": "no_judge"}),
         Cause::NoneCounts(words) => json!({"is": "no_judge_counts_on_it", "judges": words.iter().map(|word| &word.account).collect::<Vec<_>>()}),
         Cause::NoYes(judges) => json!({"is": "no_yes_of_a_judge", "judges": judges}),
@@ -616,7 +663,6 @@ pub(in crate::commands) fn cause_of(cause: &Cause) -> Value {
         Cause::CountsOn(links) => json!({"is": "links_count_on_it", "links": links.iter().map(|CountsOn { link, path, .. }| json!({"link": link, "path": path})).collect::<Vec<_>>()}),
         Cause::GoesFirst(seal) => json!({"is": "list_of_judges_goes_first", "seal": seal}),
         Cause::ListsFiles(files) => json!({"is": "files_wait_for_the_person", "files": files}),
-        Cause::NothingLands => json!({"is": "build_lands_nothing"}),
     }
 }
 
@@ -626,6 +672,7 @@ pub(in crate::commands) fn turn_of(turn: &Turn) -> Value {
         return json!({"is": "maker", "accounts": [maker], "asked_by": by});
     }
     let (whose, accounts) = match turn {
+        Turn::Landed(_) => ("landed", vec![]),
         Turn::Newer(_) => ("newer_seal", vec![]),
         Turn::NotKnown => ("not_known", vec![]),
         Turn::WhoDeclined(by) => ("declined", vec![by]),

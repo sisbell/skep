@@ -4,9 +4,9 @@
 //! same before and after; WHOSE CHANGE IT IS, where somebody else made it; and NO HOOK run,
 //! one that is a file and one that a setting names.
 //!
-//! No command of skep's lands a change yet, so a landing is composed here ([`lands`]) and
-//! sent straight to the board, over a project that `skep import --git` brought in and seals
-//! that `skep seal` made.
+//! A landing is composed here ([`lands`]), since most of these are such as `skep land` makes
+//! none of, with new files among them, and sent straight to the board, over a project that
+//! `skep import --git` brought in and seals that `skep seal` made.
 
 use std::collections::BTreeMap;
 use std::fs;

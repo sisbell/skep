@@ -50,14 +50,16 @@ What to know:
   The word of the person whose project it is is typed by a person and needs a
   terminal: --yes stands for nothing there. Without a terminal it prints the line
   for them to type.
-  No yes lets a change in yet: this build lands nothing, and no judge counts
-  before a first change of the file that names them has landed. A maker's yes on
-  their own change never counts as a judge's. A no of the person whose project it
-  is counts already: it keeps the change out, each later seal of it too, and
-  stops its maker from handing it in again, until it is corrected. To have
-  something altered say --ask, and not --decline. An asking stops nobody: the
-  maker's next seal can go out, for good, before they have read it. Only a no
-  that counts stops that.
+  A yes lands nothing by itself: once nothing keeps the change out, the account
+  that owns the project lands it, by `skep land <seal>`. No judge counts before
+  a first change of the file that names them has landed. Of a change that is in
+  the project already that is said first, and no word takes it out again. A
+  maker's yes on their own change never counts as a judge's. A no of the person
+  whose project it is counts already: it keeps the change out, each later seal
+  of it too, and stops its maker from handing it in again, until it is
+  corrected. To have something altered say --ask, and not --decline. An asking
+  stops nobody: the maker's next seal can go out, for good, before they have
+  read it. Only a no that counts stops that.
   It takes no issue yet. Where the file that names the judges counts, and
   lists files that wait for that person's own yes, it takes no change but one
   of that file alone. It is refused too for a secret in the reason, and on a

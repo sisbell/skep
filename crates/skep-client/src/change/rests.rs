@@ -49,7 +49,7 @@ use crate::board::{Board, Token};
 use crate::tree::read::{home_of, Asked, Found, Reader, Refusal, Statement, StatementFault};
 use crate::tree::state::order;
 use crate::verify::reader::Reader as Signatures;
-use crate::verify::word::RESTS_ON;
+use crate::verify::word::{Retired, RESTS_ON};
 
 use super::judged::{Of, Verdict};
 use super::judges::{Judges, PATH};
@@ -183,6 +183,17 @@ pub struct Voice {
     pub earlier: Vec<Said>,
 }
 
+/// A key that signed what a landing would rest on, and was retired after that act. The act
+/// counts as it did (CHANGE-SETS-1514).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredSince {
+    /// Whose yes it signed; `None` where it signed the seal.
+    pub yes_of: Option<String>,
+    /// At which position it was retired; `None` where a record of the account was not read, so
+    /// that it is not known whether it was.
+    pub at: Option<u64>,
+}
+
 /// What of an account's keeps the change out.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Against<'v> {
@@ -218,6 +229,22 @@ impl Rests {
     /// signed, for the account whose it has to be, and a digest was made.
     pub fn is_signed(&self) -> bool {
         self.another_state.is_none() && self.digest.is_ok() && self.amiss().next().is_none()
+    }
+
+    /// Returns each key that was retired since it signed: that of the seal, and that of each yes
+    /// that counts on the change.
+    pub fn retired_since(&self) -> Vec<RetiredSince> {
+        let told = |yes_of: Option<&String>, retired| match retired {
+            Retired::No => None,
+            Retired::Since(at) => Some(RetiredSince { yes_of: yes_of.cloned(), at: Some(at) }),
+            Retired::NotKnown => Some(RetiredSince { yes_of: yes_of.cloned(), at: None }),
+        };
+        let seal = self.things.iter().find(|thing| thing.address == self.seal && thing.holds()).and_then(|thing| match &thing.reads {
+            thing::Reads::Signed { retired, .. } => told(None, *retired),
+            _ => None,
+        });
+        let yeses = self.voices.iter().filter_map(|voice| told(Some(&voice.account), voice.yes()?.retired()));
+        seal.into_iter().chain(yeses).collect()
     }
 
     /// Returns an answer that holds nothing, for a test of what stands beside one.

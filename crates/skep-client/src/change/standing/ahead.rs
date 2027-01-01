@@ -58,7 +58,7 @@ pub(crate) fn documents_of_links(reader: &Reader<'_>, account: &str, tree: &str)
 }
 
 /// Finds the seal of a change of the list of judges alone that is to land before any other in
-/// the project `tree`, `current` being its state and `person` whose it is; `edition` is the
+/// the project `tree`, with the position at which the person's yes to it was given; `current` being its state and `person` whose it is; `edition` is the
 /// page of the change that is asked about, which waits for none of its own seals.
 ///
 /// **Cost.** One query for the person's documents of links, and one for the yeses in each. Of
@@ -68,7 +68,7 @@ pub(crate) fn documents_of_links(reader: &Reader<'_>, account: &str, tree: &str)
 /// # Errors
 ///
 /// What fails of a read.
-pub(super) fn goes_first(reader: &Reader<'_>, tree: &str, current: &str, person: &str, edition: &str) -> Result<Option<String>, Refusal> {
+pub(crate) fn goes_first(reader: &Reader<'_>, tree: &str, current: &str, person: &str, edition: &str) -> Result<Option<(String, Option<u64>)>, Refusal> {
     let mut seals = BTreeSet::new();
     for home in documents_of_links(reader, person, tree)? {
         for (_, value) in reader.every(Asked { home: Some(&home), ty: &[T_ACCEPTED], ..Asked::default() }, |link, value| home_of(link) == Some(home.as_str()) && value.typed_exactly(T_ACCEPTED))? {
@@ -88,10 +88,10 @@ pub(super) fn goes_first(reader: &Reader<'_>, tree: &str, current: &str, person:
             continue;
         }
         let rests = Asks::new(board, token).about(&seal, current)?;
-        let has_their_yes = rests.voices.iter().any(|voice| voice.account == person && voice.yes().is_some());
+        let their_yes = rests.voices.iter().find(|voice| voice.account == person).and_then(|voice| voice.yes()).map(|yes| yes.judgment.at);
         let reads_whole = rests.files.iter().any(|file| file.path == PATH && new_record(&file.after.bytes).is_ok());
-        if has_their_yes && rests.is_signed() && reads_whole {
-            return Ok(Some(seal));
+        if let (Some(at), true, true) = (their_yes, rests.is_signed(), reads_whole) {
+            return Ok(Some((seal, at)));
         }
     }
     Ok(None)

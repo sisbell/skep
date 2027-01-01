@@ -67,7 +67,8 @@
 //! `send_write`, behind `merge` and `tree`: once, and under the id the frame
 //! carries, so nothing lands twice. It tells its caller which ask answered
 //! (`Asked`). `share` asks again by itself, since there a gateway's answer is a lost one
-//! too (PUB-1295).
+//! too (PUB-1295); and so does `landing::act`, which looks whether the landing stands before it
+//! sends that again (CHANGE-SETS-1358).
 
 use std::fmt;
 use std::io::Read;

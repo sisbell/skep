@@ -8,9 +8,9 @@
 //!
 //! **Who asks.** [`Seals::of`] tells it of a state to whoever moves a change past its own
 //! landing, and [`Seals::change_of`] names the change that brought a line in, with its maker
-//! (CHANGE-SETS-1063). [`recorded`] finds the landing of a seal for whoever tells where a
-//! change stands. [`at_its_position`] is for a landing that goes into git, which is refused
-//! for no word of its signature (TREE-RECORD-2054).
+//! (CHANGE-SETS-1063). [`at_its_position`] is for a landing that goes into git, which is refused
+//! for no word of its signature (TREE-RECORD-2054). Whether a seal has landed, asked from the
+//! seal's end, the module `standing::landed` tells.
 //!
 //! **Held to the records** (CHANGE-SETS-1501). `verify::line` walks back from the project's
 //! current state, and holds the seal to the digest in the landing's record. Where a record
@@ -253,41 +253,6 @@ pub(crate) fn at_its_position(reader: &Reader<'_>, signatures: &Signatures<'_>, 
         },
         several => SealedFor::Unknown(two(several.len())),
     })
-}
-
-/// Finds the link by which a landing of `owner`'s says that it brought in the seal at
-/// `version`. One of which it could not be determined whether a landing's signature covers it
-/// is given too: whether the seal has landed is not known then.
-///
-/// **Cost.** A query, and the act of each such link of the owner's.
-///
-/// # Errors
-///
-/// What fails of a read.
-pub(crate) fn recorded(reader: &Reader<'_>, version: &str, owner: &str) -> Result<Option<String>, Refusal> {
-    let keep = |_: &str, value: &LinkValue| value.typed_exactly(T_SEALED_FOR) && value.to_exactly(version);
-    let links = reader.every_of(owner, Asked { to: Some(version), ty: &[T_SEALED_FOR], ..Asked::default() }, keep)?;
-    if links.is_empty() {
-        return Ok(None);
-    }
-    let (board, token) = reader.under();
-    let mut signatures = Signatures::new(board, token);
-    if let Some(answered) = reader.answers() {
-        signatures = signatures.in_one_reading(answered);
-    }
-    for (link, _) in links {
-        let counts = match signatures.word_of(&link).map_err(Refusal::Halt)?.word {
-            Word::Signed(signed) => matches!(&signed.covers, Covers::Landing { landing, .. } if landing.sealed().any(|one| one.address == link)),
-            // No act's signature covers it, whatever it stands beside.
-            Word::NotDeterminable(NotDeterminable { met: Met::NotOfTheLanding { .. } | Met::NotAmongTheSigned { .. }, .. }) => false,
-            Word::NotDeterminable(_) => true,
-            _ => false,
-        };
-        if counts {
-            return Ok(Some(link));
-        }
-    }
-    Ok(None)
 }
 
 /// Returns whether `seal` is a version of the page `edition`.

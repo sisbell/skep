@@ -2017,7 +2017,7 @@ fn no_file_of_a_project_is_published_by_itself() {
         assert!(said.contains(E) && said.contains(TREE) && said.contains("nothing was published"), "{said}");
     }
     assert!(branch.contains("refs/heads/main") && branch.contains("a commit") && branch.contains(&format!("`skep sync {TREE}`")) && branch.contains("end the following"), "{branch}");
-    assert!(none.contains("a change of the project") && none.contains("`skep change new`") && none.contains("`skep seal`") && none.contains("cannot land one yet") && !none.contains("skep sync"), "{none}");
+    assert!(none.contains("a change of the project") && none.contains("`skep change new`") && none.contains("`skep seal`") && none.contains("the account that owns the project lands it (`skep land`)") && !none.contains("yet") && !none.contains("skep sync"), "{none}");
 }
 
 /// The base world in which `home`, a draft of the account's, is marked by one of the two

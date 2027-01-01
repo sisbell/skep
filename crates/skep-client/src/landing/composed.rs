@@ -22,8 +22,10 @@
 //!
 //! **How large it is** (`Landing::over`, CHANGE-SETS-1221) is counted here for what can be
 //! counted without the board: the request, the pieces of text, the stretches of each file and
-//! the ends of each link. The board reckons the rest when it is asked.
+//! the ends of each link. The board reckons the rest when it is asked, and its figures are told
+//! in the same form ([`Over::of`]).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -41,9 +43,10 @@ use crate::tree::state::order;
 /// (wire.md §Landings, `request_bytes`).
 const SIGNATURE_BYTES: u64 = 6791;
 
-/// What a draft's address is taken to be at most, where the record's words are not staged yet:
-/// its last component has this many digits.
-const DIGITS: usize = 9;
+/// What a draft's address is taken to be at least, where the record's words are not staged yet:
+/// its last component has this many digits. So what is counted here is never more than the
+/// board counts, and nothing is refused that the board would take.
+const DIGITS: usize = 1;
 
 /// The next version of a file, as its change alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +63,8 @@ pub struct Version {
     pub stretches: Vec<Stretch>,
     /// The pieces that come, in order, by the addresses of their words.
     pub pieces: Vec<StoredIspan>,
+    /// The words of each of them, as they were read for the file that was sealed.
+    pub texts: Vec<Vec<u8>>,
     /// How many of its words go, and how many come.
     pub words: (u64, u64),
 }
@@ -75,6 +80,18 @@ pub enum LinkIs {
     State,
     /// It leads from the record to what was sealed for this landing.
     SealedFor,
+}
+
+impl LinkIs {
+    /// Returns the type of the link.
+    pub(super) fn ty(&self) -> &'static str {
+        match self {
+            LinkIs::LeadsToLinks => T_READ_WITH,
+            LinkIs::Piece(_) => T_PIECE,
+            LinkIs::State => T_SNAPSHOT,
+            LinkIs::SealedFor => T_SEALED_FOR,
+        }
+    }
 }
 
 /// An address that a link names, or what the landing itself makes.
@@ -105,7 +122,7 @@ pub struct Link {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Over {
     /// What is counted, by the board's own name for it (wire.md §Landings).
-    pub figure: &'static str,
+    pub figure: Cow<'static, str>,
     /// How much there is of it.
     pub value: u64,
     /// The most that one landing may have.
@@ -255,14 +272,14 @@ fn version(file: &Changed) -> Result<Version, NoLanding> {
     let all = cuts(file).ok_or_else(does_not_fit)?;
     let (gone, come) = all.iter().fold((0, 0), |(gone, come), cut| (gone + (cut.goes.end - cut.goes.start), come + cut.comes.iter().map(|(run, _)| run.width).sum::<u64>()));
     let count = all.len() as u64;
-    let over = || NoLanding::TooLarge(vec![Over { figure: "stretches", value: count, limit: MAX_WIRE_LIST as u64, path: Some(file.path.clone()) }]);
+    let over = || NoLanding::TooLarge(vec![Over { figure: "stretches".into(), value: count, limit: MAX_WIRE_LIST as u64, path: Some(file.path.clone()) }]);
     let all = joined(all, MAX_WIRE_LIST, &file.before.bytes, file.stood.as_deref()).ok_or_else(over)?;
     if applied(&file.before.bytes, &all).as_deref() != Some(&file.after.bytes[..]) {
         return Err(does_not_fit());
     }
     let stretches = all.iter().map(|cut| Stretch { start: cut.goes.start + 1, width: cut.goes.end - cut.goes.start, count: cut.comes.len() }).collect();
-    let pieces = all.into_iter().flat_map(|cut| cut.comes).map(|(run, _)| run).collect();
-    Ok(Version { path: file.path.clone(), file: file.file.clone(), base: file.version.clone(), extent: file.before.bytes.len() as u64, stretches, pieces, words: (gone, come) })
+    let (pieces, texts) = all.into_iter().flat_map(|cut| cut.comes).unzip();
+    Ok(Version { path: file.path.clone(), file: file.file.clone(), base: file.version.clone(), extent: file.before.bytes.len() as u64, stretches, pieces, texts, words: (gone, come) })
 }
 
 /// Composes the landing of `seal` by `owner` in `tree`: `record` what its record says, and
@@ -306,7 +323,41 @@ pub(super) fn composed(rests: &Rests, record: Landed, links: Option<String>, sea
     Ok(Landing { tree: tree.to_string(), owner: owner.to_string(), base: rests.state.clone(), seal: seal.to_string(), record, statement, versions, links: written, document_of_links: links })
 }
 
+impl Over {
+    /// Reads each limit that the board says the landing passes, by its answer
+    /// `landing_over_budget`: `None` where that names none. A figure that this build does not
+    /// know is told by the board's own name for it.
+    pub(super) fn of(answer: &Value, landing: &Landing) -> Option<Vec<Over>> {
+        let of_a_file = |one: &Value| {
+            let part = usize::try_from(one["part"].as_u64()?).ok()?;
+            Some(landing.versions.get(part.checked_sub(landing.first_version())?)?.path.clone())
+        };
+        let over = |one: &Value| Some(Over { figure: one["figure"].as_str()?.to_string().into(), value: one["value"].as_u64()?, limit: one["limit"].as_u64()?, path: of_a_file(one) });
+        let all: Vec<Over> = answer["over"].as_array()?.iter().map(over).collect::<Option<_>>()?;
+        (!all.is_empty() && all.iter().all(|one| one.value > one.limit)).then_some(all)
+    }
+}
+
+impl Version {
+    /// Returns the address of the version that the landing makes: the one that stands behind
+    /// its base.
+    pub fn next(&self) -> Option<String> {
+        let (document, number) = self.base.rsplit_once('.')?;
+        Some(format!("{document}.{}", number.parse::<u64>().ok()?.checked_add(1)?))
+    }
+}
+
 impl Landing {
+    /// Returns the place of the first version among the parts of the request.
+    pub(super) fn first_version(&self) -> usize {
+        if self.document_of_links.is_none() { 2 } else { 1 }
+    }
+
+    /// Returns the place of the first link among them.
+    pub(super) fn first_link(&self) -> usize {
+        self.first_version() + self.versions.len()
+    }
+
     /// Returns the parts of the request, in their order: the record, whose one value stands at
     /// the address `stands` in the private draft `draft`; the document of links, where the
     /// landing makes one; the versions; and the links.
@@ -315,13 +366,13 @@ impl Landing {
         if self.document_of_links.is_none() {
             parts.push(json!({"make": "links_document"}));
         }
-        let first_version = parts.len();
+        let first_version = self.first_version();
         for version in &self.versions {
             let stretches: Vec<Value> = version.stretches.iter().map(|cut| json!({"start": cut.start.to_string(), "width": cut.width.to_string(), "count": cut.count.to_string()})).collect();
             let ispans: Vec<Value> = version.pieces.iter().map(|run| shot_ispan(&run.document().unwrap_or_default(), &format!("{}.{}", run.chain, run.first), run.width)).collect();
             parts.push(json!({"make": "version", "doc": version.file, "base": version.base, "base_extent": version.extent.to_string(), "stretches": stretches, "ispans": ispans}));
         }
-        let first_link = parts.len();
+        let first_link = self.first_link();
         let of_the_record = json!({"words": {"part": 0, "spans": [{"ordinal": "1", "width": "1"}]}});
         for link in &self.links {
             let name = |name: &Names| match name {
@@ -330,14 +381,13 @@ impl Landing {
                 Names::Link(at) => json!({"part": first_link + at}),
                 Names::Links => json!({"part": 1}),
             };
-            let (ty, from) = match link.is {
-                LinkIs::LeadsToLinks => (T_READ_WITH, json!({"addrs": [self.tree]})),
-                LinkIs::Piece(_) => (T_PIECE, json!({"addrs": []})),
-                LinkIs::State => (T_SNAPSHOT, of_the_record.clone()),
-                LinkIs::SealedFor => (T_SEALED_FOR, of_the_record.clone()),
+            let from = match link.is {
+                LinkIs::LeadsToLinks => json!({"addrs": [self.tree]}),
+                LinkIs::Piece(_) => json!({"addrs": []}),
+                LinkIs::State | LinkIs::SealedFor => of_the_record.clone(),
             };
             let home = link.home.as_ref().map_or_else(|| json!({"part": 1}), |home| json!(home));
-            let mut part = json!({"make": "link", "home": home, "from": from, "to": {"addrs": link.to.iter().map(name).collect::<Vec<_>>()}, "ty": {"addrs": [ty]}});
+            let mut part = json!({"make": "link", "home": home, "from": from, "to": {"addrs": link.to.iter().map(name).collect::<Vec<_>>()}, "ty": {"addrs": [link.is.ty()]}});
             if link.is == LinkIs::State {
                 part["replaces"] = json!(self.base);
             }
@@ -353,7 +403,7 @@ impl Landing {
         let pieces = 1 + self.versions.iter().map(|version| version.pieces.len() as u64).sum::<u64>();
         let whole = [("request_bytes", request.to_string().len() as u64 + SIGNATURE_BYTES, REQUEST_BODY_BYTES as u64), ("pieces", pieces, MAX_WIRE_ISPANS as u64)];
         let of_links = self.links.iter().map(|link| ("end_spans", link.to.len() as u64, MAX_WIRE_LIST as u64));
-        whole.into_iter().chain(of_links).filter(|(_, value, limit)| value > limit).map(|(figure, value, limit)| Over { figure, value, limit, path: None }).collect()
+        whole.into_iter().chain(of_links).filter(|(_, value, limit)| value > limit).map(|(figure, value, limit)| Over { figure: figure.into(), value, limit, path: None }).collect()
     }
 }
 

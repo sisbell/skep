@@ -6,11 +6,13 @@ use skep_client::address::document_of;
 use skep_client::change::foreseen::Foreseen;
 use skep_client::change::sealed::{self, Sealed};
 use skep_client::change::sealing::{edited_since, Altered, HandedIn, Since};
-use skep_client::change::standing::{Before, Spoken};
+use skep_client::change::standing::landed::is_in;
+use skep_client::change::standing::{Before, InProject, Spoken};
 use skep_client::tree::read::Reader;
 
 use super::super::in_change::{find, In};
 use super::super::reading::{document_text, joined, named, prints, Unread};
+use super::super::show::told::{in_since, landed_of};
 use super::super::talk;
 use super::statement::{behind, folder_of, of_the_folder, waits, STILL};
 use super::{judges, meanwhile, Run};
@@ -122,7 +124,10 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
         });
     }
     if let Some(prior) = &foreseen.prior {
-        said.push(format!("The seal before it, {}, can no longer land. It stays public.", prior.version));
+        said.push(match &prior.is_in {
+            InProject::Since(since) => format!("The seal before it, {}, has landed: it is in the project, by the state {}.", prior.version, since.state),
+            _ => format!("The seal before it, {}, can no longer land. It stays public.", prior.version),
+        });
     }
     let said_meanwhile = foreseen.prior.as_ref().map(|prior| meanwhile::told(run, &prior.version, stated)).map(|(told, facts)| {
         said.extend(told);
@@ -148,7 +153,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
     }
     said.push(waits(&foreseen.tree, run.account, Some(before)));
     said.push(judges::last_acted(before));
-    said.push("This build lands no change. Any other change of the project that lands first leaves this one to be moved to the new state and sealed again.".to_string());
+    said.push("Any other change of the project that lands first leaves this one to be moved to the new state and sealed again.".to_string());
     said.push(STILL.to_string());
     said.push("skep itself ran nothing over it, and that is all that the seal says of it: what you ran the summary alone can tell. This build did not look whether anything of it is signed.".to_string());
     said.push(shows(run, seal));
@@ -188,7 +193,16 @@ pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: 
     } else {
         format!("The seal {version} of the change {} stands, and says all that a new one would: no file was edited since, and the summary is the same. So nothing was published, and nothing is to be.", run.change)
     }];
-    if !is_newest {
+    // What is in the project is waited for by nobody.
+    let landed = is_in(&mut Reader::new(run.reading.board(), Some(run.token)), sealed);
+    let is_landed = matches!(landed, Ok(InProject::Since(_)));
+    match &landed {
+        Ok(InProject::Since(since)) => said.push(format!("It has landed: {}", in_since(since))),
+        Ok(InProject::NotKnown { why, .. }) => said.push(format!("Whether it has landed is not known: {why}.")),
+        Ok(InProject::No) => {}
+        Err(refusal) => said.push(format!("Whether it has landed was not read: {refusal}.")),
+    }
+    if !is_newest && !is_landed {
         said.push(format!("A newer seal has taken its place since, so it can no longer land. The newest version of {edition} is the one that counts."));
     }
     said.push("What it says is public for good.".to_string());
@@ -205,21 +219,23 @@ pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: 
     let within = find(run.reading, &mut reader, run.account, run.change, true).ok();
     let has_left_out = within.as_ref().is_some_and(|within| within.left.is_some());
     if let Some(within) = &within {
-        if within.state() != sealed.says.state {
+        if within.state() != sealed.says.state && !is_landed {
             said.push(format!("The change was moved since: it is over the state {} now, and this seal over {}. So this seal can no longer land, and what was moved lands by a new seal alone, with a new yes to it.", within.state(), sealed.says.state));
         }
         said.extend(within.left_out(run.reading));
         said.extend(within.heard(run.reading));
-        said.extend(behind(run.reading, within, within.later.as_ref().filter(|_| !has_left_out), false));
+        said.extend(behind(run.reading, within, within.later.as_ref().filter(|_| !has_left_out && !is_landed), false));
     }
     let unnamed = if run.c.is_a_dry_run() { None } else { run.names(edition) };
     let before = judges::of_the_seal(run, sealed);
-    said.push(waits(sealed.project().unwrap_or_default(), run.account, before.as_ref()).replacen("Once it is handed in, the", "The", 1));
-    said.extend(before.as_ref().map(judges::last_acted));
+    if !is_landed {
+        said.push(waits(sealed.project().unwrap_or_default(), run.account, before.as_ref()).replacen("Once it is handed in, the", "The", 1));
+        said.extend(before.as_ref().map(judges::last_acted));
+    }
     said.push(shows(run, version));
     // No seal takes a change that a move left something out of.
     said.extend((!has_left_out).then(|| further(run)));
     said.extend(unnamed.as_deref().map(not_named));
-    let facts = json!({"outcome": "stands", "is_newest": is_newest, "in_no_seal": in_no_seal, "said_meanwhile": said_meanwhile, "tree": sealed.project(), "state": sealed.says.state, "signed": "not_looked_at"});
+    let facts = json!({"outcome": "stands", "is_newest": is_newest, "in_no_seal": in_no_seal, "said_meanwhile": said_meanwhile, "tree": sealed.project(), "state": sealed.says.state, "landed": landed.as_ref().ok().map(landed_of), "signed": "not_looked_at"});
     gives(run, "stands", version, &said, facts)
 }

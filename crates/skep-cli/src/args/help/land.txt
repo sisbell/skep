@@ -1,46 +1,75 @@
-Plan a landing.
+Land a change.
 
-  To see what landing a change would write, or why it cannot land:
+  To see what it would write, or why it cannot land, with nothing written:
       skep land <seal> --dry-run --board <origin>
+  To land it, public for good, with no question asked:
+      skep land <seal> --board <origin>
 
 Options:
   <seal>                the change that was handed in, by its seal's address, as
                         `skep seal` gave it
-  -n, --dry-run         required in this build, which lands nothing yet
+  -n, --dry-run         look for all of it, and write nothing
 
 What to know:
   A landing makes a change that was handed in and judged the next state of its
-  project. The account that owns the project lands; anybody else is told which
-  account that is. This looks for all that a landing looks for.
-  Where the change would land, the first line says so, by its title and its
-  maker. Behind it stand each file and each link that would be written; the
-  record of the landing, word for word; how the text beneath each file was held;
-  what this machine last knew of the project; and what was not looked for. The
-  board is not asked what it would say of the landing, and no test is run.
-  Where it would not land, every cause is told, each with who can mend it, and
-  whose turn it is. It says not yet where the change can land as it was handed
-  in once something else has happened: a judge's yes is missing, one that was
-  given does not read signed, somebody whose word counts said no or asks for
-  something altered, or the project names no judge who counts. It says refused
-  where the change has to be handed in again: the project has another state by
-  now, which the maker's `skep change update` moves it to, a newer seal
-  stands, a file has a version that no state names, what looks like a secret
-  stands in its words, or it is too large. `skep change show` and `skep judge`
-  tell of the same causes, but for a secret, the size and what this machine
-  last knew.
+  project, all of it at one stroke: each file, the record of the landing and the
+  link to the seal. The account that owns the project lands; anybody else is
+  told which account that is. It asks for no yes: the words had theirs at the
+  seal and at the judgment. Nothing takes it back: this build has no command for
+  that.
+  First it looks for all that could keep the change out. Where nothing does, it
+  says which change it is about to land, what was said of an earlier seal of it,
+  whether the key of a yes or of the seal was retired since, and what nobody
+  looked for: skep runs no test over it. Then it looks at all of it once more,
+  asks the board what the landing would make, holds that to what was sealed,
+  signs, and sends it. Where the two looks differ, or the board says another
+  thing, nothing public is written.
+  Where the change does not land, every cause is told, each with who can mend
+  it, and whose turn it is. It says not yet where the change can land as it was
+  handed in once something else has happened: a judge's yes is missing, one
+  that was given does not read signed, somebody whose word counts said no or asks
+  for something altered, or the project names no judge who counts. It says
+  refused where the change has to be handed in again: the project has another
+  state by now, which the maker's `skep change update` moves it to, a newer
+  seal stands, a file has a version that no state names, what looks like a
+  secret stands in its words, or it is too large and has to be made in parts.
+  `skep change show` and `skep judge` tell of the same causes, but for a secret,
+  the size and what this machine last knew.
+  This build lands no change that brings a file in, takes one out or alters
+  whether one may be run, and none in a project that follows a git branch.
   A change of the file that names the judges, and of nothing else, waits for the
   yes of the person whose project it is alone. Once it has that, and for as long
   as it could land, it goes ahead of every other change.
-  It writes nothing, on the board or on this machine, and asks for no yes.
+  A no, an asking or a newer seal that comes between the last look and the
+  landing is told beside landed. It takes the change out no more.
+  This machine keeps the state that it landed. Where a board shows an older one
+  later, or another, nothing lands, and both are shown, with the file here that
+  holds what was kept.
+
+The same line again:
+  It finds the landing where it stands, prints unchanged and the state that it
+  made, writes nothing and ends 0, also where others have landed since. Where it
+  is not known whether an earlier landing stands, it says so. It lands nothing
+  twice.
 
 What it reads:
-  Six requests to open and close a session, some sixty of the change and the
-  project, three or more for each file, and some seven for each name that stands
-  beside a changed file.
+  Six requests to open and close a session; some sixty of the change and the
+  project, three or more for each file, some seven for each name that stands
+  beside a changed file, and some fifteen for each landing since the file that
+  names the judges was last changed, all of it twice, and what came since once
+  more. It writes twice, the first time in a project four times.
 
 @busy
+  From its first look on, a step that gets no answer, or finds the board busy
+  still, is made again three times more: after one second, after two and after
+  five. A landing that got no answer is looked for each time before it is sent
+  again.
 
 How it ends:
-  0 it would land. 1 the board refuses a read. 2 the line is wrong. 3 it would
-  not land, or the line is not the owner's, or has no --dry-run. 4 no answer
-  came.
+  0 it is in the project: landed or unchanged is printed, and the state; or a
+  --dry-run found that it would land. 1 the board refuses a read. 2 the line is
+  wrong. 3 it did not land, or would not, or the line is not the owner's; or it
+  was stopped once something was written, if only private words; or it is not
+  known whether it is in, as where the last try got no answer or the board has
+  halted: it names the line that tells. 4 no answer came, and nothing was
+  written.

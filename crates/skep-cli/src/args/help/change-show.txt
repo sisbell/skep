@@ -12,8 +12,9 @@ Options:
 
 What to know:
   Anybody can ask, with an account or with none. It says the title, the
-  summary, the maker, when it was sealed and over which state; all that keeps
-  it from landing now, and whose turn it is; each yes and no that was given to
+  summary, the maker, when it was sealed and over which state; whether it is in
+  the project already, since when and by which state; all that keeps it from
+  landing else, and whose turn it is; each yes and no that was given to
   it or to an earlier seal, with its reason, whether it counts and whether it
   was taken back, by the maker, the person whose project it is, their agents
   and the judges whom the project names; the line of `skep diff` that shows

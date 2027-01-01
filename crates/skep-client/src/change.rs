@@ -509,8 +509,8 @@ pub enum NoTitle {
 /// Finds the changes that `account` has open on the project `tree`, in the order that
 /// they were begun (CODE-ORGANIZATION-1142).
 ///
-/// In this build a change that was begun stays open, one that was handed in too: nothing
-/// lands one or gives one up.
+/// In this build a change that was begun stays open, one that was handed in and one that has
+/// landed too: nothing gives a change up, and a landing closes none.
 ///
 /// **Cost.** One query; for each change two reads, more only at more files than one
 /// answer holds, and one for its title.
@@ -804,7 +804,7 @@ fn staged_title(board: &Board, token: &Token, reader: &Reader<'_>, plan: &Plan, 
 
 /// Makes the draft in which `account` stages its new words for the project `tree`, with the
 /// link that leads from it to the project (CODE-ORGANIZATION-1130), and returns its address.
-fn staging_made(board: &Board, token: &Token, account: &str, tree: &str, left: &mut bool) -> Result<String, Unwritten> {
+pub(crate) fn staging_made(board: &Board, token: &Token, account: &str, tree: &str, left: &mut bool) -> Result<String, Unwritten> {
     let (draft, _) = mint(board, token, account, left)?;
     let link = stages_for(&draft, tree, Some(&id())).map_err(|fault| no_form(&fault))?;
     write(board, token, &link.frame)?;
@@ -822,7 +822,7 @@ fn types(board: &Board, token: &Token, reader: &Reader<'_>, draft: &str, words: 
 /// `draft`, by one write, and returns where they stand.
 ///
 /// The write is made again where another run of the account wrote there first.
-fn types_all(board: &Board, token: &Token, reader: &Reader<'_>, draft: &str, contents: &[Content<'_>], width: u64, left: &mut bool) -> Result<StoredIspan, Unwritten> {
+pub(crate) fn types_all(board: &Board, token: &Token, reader: &Reader<'_>, draft: &str, contents: &[Content<'_>], width: u64, left: &mut bool) -> Result<StoredIspan, Unwritten> {
     let mut tries = 0;
     loop {
         let (count, as_of) = stands(reader, draft).map_err(|refusal| match refusal {
@@ -883,6 +883,6 @@ fn no_form(fault: &FormFault) -> Unwritten {
 }
 
 /// Returns an id for a write that no other bears.
-fn id() -> String {
+pub(crate) fn id() -> String {
     hex::encode(&fresh_bytes(12))
 }

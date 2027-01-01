@@ -9,12 +9,12 @@
 use serde_json::{json, Value};
 use skep_client::change::judged::{Judgment, Verdict};
 use skep_client::change::judging::{met, Given, Met, Weighed};
-use skep_client::change::standing::{Cause, Earlier, Standing};
+use skep_client::change::standing::{Cause, Earlier, InProject, Standing};
 use skep_client::tree::read::Reader;
 
 use super::super::reading::{document_text, joined, prints, Unread};
 use super::super::show::meanwhile::{each, each_not_known, holds_over_all};
-use super::super::show::told::{cause_of, verdict, Place};
+use super::super::show::told::{cause_of, in_since, landed_of, verdict, Place};
 use super::super::talk;
 use super::statement::{facts, place, shows, what_it_does};
 use super::Run;
@@ -30,6 +30,12 @@ fn gives(run: &Run<'_>, weighed: &Weighed, first: &str, link: &str, said: &[Stri
     prints(&text).map_err(|_| Unread::in_part(format!("your word on the seal {} stands, public for good, by the link {link}, but whoever reads this output took no more of it.", weighed.sealed.version)))?;
     said.iter().for_each(talk);
     Ok(())
+}
+
+/// Returns `sentence` as it opens a line.
+fn capital(sentence: &str) -> String {
+    let mut signs = sentence.chars();
+    signs.next().map(|first| first.to_uppercase().chain(signs).collect()).unwrap_or_default()
 }
 
 /// Returns under whom the line acted, and on which board.
@@ -53,11 +59,15 @@ fn between(run: &Run<'_>, weighed: &Weighed, link: Option<&str>) -> (Vec<String>
     let mut said = Vec::new();
     let is_no_of_the_person = run.line.verdict == Verdict::Declined && run.account == standing.whose.person;
     let is_new = |cause: &&Cause| !weighed.standing.causes.contains(cause);
-    let new: Vec<&Cause> = standing.causes.iter().filter(is_new).filter(|cause| matches!(cause, Cause::Newer(_) | Cause::NewerUnread(..) | Cause::Recorded(_) | Cause::Moved { .. })).collect();
+    let new: Vec<&Cause> = standing.causes.iter().filter(is_new).filter(|cause| matches!(cause, Cause::Newer(_) | Cause::NewerUnread(..) | Cause::Recorded(_) | Cause::LandedNotKnown { .. } | Cause::Moved { .. })).collect();
+    if let (InProject::Since(since), false) = (&standing.is_in, matches!(weighed.standing.is_in, InProject::Since(_))) {
+        said.push(format!("This came meanwhile, and was not in what you said yes to: THE CHANGE HAS LANDED. {} Your word came too late to be looked at by that landing, or behind its last look, and takes the change out no more. It stays to be read beside it.", capital(&in_since(since))));
+    }
     for cause in &new {
         let then = match cause {
             Cause::Newer(_) | Cause::NewerUnread(..) if is_no_of_the_person => " Your no holds over that one too, until you correct it.".to_string(),
             Cause::Newer(newer) => format!(" What you said is of the older one. Look at the newer one and judge that: `{}`", shows(run, newer)),
+            Cause::LandedNotKnown { .. } => String::new(),
             Cause::NewerUnread(..) | Cause::Recorded(_) => " A build of skep that knows it can tell more.".to_string(),
             _ => " Your word stays with this seal, and a newer one starts without it.".to_string(),
         };
@@ -72,7 +82,7 @@ fn between(run: &Run<'_>, weighed: &Weighed, link: Option<&str>) -> (Vec<String>
     }
     let (words, words_as_facts) = of_others(run, weighed, &standing, &reader);
     said.extend(words);
-    let facts = json!({"words": words_as_facts, "causes": new.iter().map(|cause| cause_of(cause)).collect::<Vec<_>>(), "beside": beside.iter().map(|one| &one.link).collect::<Vec<_>>(), "corrected_by": corrected_by});
+    let facts = json!({"landed": landed_of(&standing.is_in), "words": words_as_facts, "causes": new.iter().map(|cause| cause_of(cause)).collect::<Vec<_>>(), "beside": beside.iter().map(|one| &one.link).collect::<Vec<_>>(), "corrected_by": corrected_by});
     (said, facts)
 }
 
@@ -167,7 +177,7 @@ pub(super) fn stands(run: &Run<'_>, weighed: &Weighed, judgment: &Judgment) -> R
     let mut said = vec![format!("Your word on the seal {} stands already, with this very reason, by the link {}{}: it {}. Nothing was written now, and no yes is asked for. This line went by {}.", weighed.sealed.version, judgment.link, judgment.at.map(|at| format!(", given at position {at}")).unwrap_or_default(), verdict(judgment.verdict), under(run))];
     said.push("It is public for good. A later word of yours can correct it.".to_string());
     let place = place(run, weighed);
-    said.extend(weighed.standing.causes.iter().filter(|cause| matches!(cause, Cause::Newer(_) | Cause::NewerUnread(..) | Cause::Recorded(_))).map(|cause| place.cause(cause)));
+    said.extend(weighed.standing.causes.iter().filter(|cause| matches!(cause, Cause::Newer(_) | Cause::NewerUnread(..) | Cause::Recorded(_) | Cause::LandedNotKnown { .. })).map(|cause| place.cause(cause)));
     said.extend(what_it_does(run, weighed));
     gives(run, weighed, "stands", &judgment.link, &said, json!({"outcome": "unchanged", "ending": "stands", "link": judgment.link, "at": judgment.at}))
 }

@@ -34,7 +34,7 @@
 //! thirty-sixth, a word on a change that was handed in (SOURCE-CLIENT-1145), `to-git`, the
 //! thirty-seventh, landings put into git, each as one commit (TREE-RECORD-2045), `rm`, the
 //! thirty-eighth, files taken out of a project in a change (SOURCE-CLIENT-1137), and `land`, the
-//! thirty-ninth, what the landing of a change would do (SOURCE-CLIENT-1146) — each a `pub fn` that
+//! thirty-ninth, a change that was handed in put into its project (SOURCE-CLIENT-1146) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person

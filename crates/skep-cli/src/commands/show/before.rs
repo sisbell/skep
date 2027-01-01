@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use skep_client::change::judged::Verdict;
 use skep_client::change::sealed::{self, Look, Sealed};
 use skep_client::change::since::since;
-use skep_client::change::standing::{last_judged, Standing};
+use skep_client::change::standing::{last_judged, InProject, Standing};
 use skep_client::change::whose::Is;
 use skep_client::tree::read::{Reader, Refusal};
 
@@ -82,6 +82,7 @@ impl Before {
         for earlier in &place.standing.earlier {
             let judgment = &earlier.judged.judgment;
             let counts = match (earlier.word.no_counts, earlier.word.is, judgment.verdict) {
+                (true, ..) if matches!(place.standing.is_in, InProject::Since(_)) => "That word counts, and takes the change out no more: it is in the project.".to_string(),
                 (true, Is::ThePersons, Verdict::Declined) => "That word counts, and holds over this seal too.".to_string(),
                 (true, ..) => "That word counts. It was of that seal, and by itself it keeps this one out no more.".to_string(),
                 (false, ..) => counts(&earlier.word, judgment),

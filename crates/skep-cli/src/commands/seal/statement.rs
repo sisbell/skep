@@ -13,7 +13,7 @@ use skep_client::change::foreseen::beside::{beside, Beside, How};
 use skep_client::change::foreseen::lines::Lines;
 use skep_client::change::foreseen::{Foreseen, Touched};
 use skep_client::change::sealed::says::Moved;
-use skep_client::change::standing::Before;
+use skep_client::change::standing::{Before, InProject};
 use skep_client::leak_gate::{checked_json, lines_read, Said};
 use skep_client::tree::read::Found;
 use skep_client::tree::record::{self, Standing};
@@ -21,6 +21,7 @@ use skep_client::tree::record::{self, Standing};
 use super::super::in_change::In;
 use super::super::reading::{document_text, inert, joined, named, prints, text_or_hex, Reading, Unread};
 use super::super::review::utc_time;
+use super::super::show::told::landed_of;
 use super::{judges, Run, NOTHING};
 use crate::args::CommandLine;
 
@@ -221,7 +222,11 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
     }
     let mut against = Vec::new();
     if let Some(prior) = prior {
-        against.push(format!("This seal ends the last one, {}: once this one stands, that one can no longer land, whatever becomes of this one. It stays public for good.", prior.version));
+        against.push(match &prior.is_in {
+            InProject::No => format!("This seal ends the last one, {}: once this one stands, that one can no longer land, whatever becomes of this one. It stays public for good.", prior.version),
+            InProject::Since(since) => format!("THE LAST SEAL HAS LANDED, {}: what the change was then is in the project, by the state {}, and stays there whatever becomes of this seal. So this one is to bring in what was edited since. It lands only over the state that it is made over, so the change has to be moved to one that has the landing in it.", prior.version, since.state),
+            InProject::NotKnown { why, .. } => format!("Whether the last seal, {}, has landed is not known: {why}. Where it has not, this one ends it, and it can no longer land then. It stays public for good.", prior.version),
+        });
     }
     against.extend(all_against(reading, within, folder));
     Shown { goes_out, for_good, check, against, facts: joined(document(reading, within, foreseen, folder, principal), judges::facts(before)) }
@@ -241,7 +246,7 @@ pub(super) fn behind(reading: &Reading, within: &In, current: Option<&Found>, se
 fn all_against(reading: &Reading, within: &In, folder: &Folder) -> Vec<String> {
     let mut said = Vec::new();
     said.extend(behind(reading, within, within.later.as_ref(), false));
-    said.push("This build lands no change, so nobody can let this one in with it yet. And any other change of the project that lands first, on whatever lines, leaves this one to be moved to the new state and sealed again.".to_string());
+    said.push("Any other change of the project that lands first, on whatever lines, leaves this one to be moved to the new state and sealed again.".to_string());
     said.push("skep itself ran nothing over it, no build and no test of the project, and does not know what you ran: that the summary can say, in your words. A seal would say to everybody that skep ran nothing.".to_string());
     said.extend(of_the_folder(reading, within, folder));
     said
@@ -376,6 +381,7 @@ fn document(reading: &Reading, within: &In, foreseen: &Foreseen, folder: &Folder
         "checked": check,
         "digest": foreseen.digest,
         "ends_the_seal": foreseen.prior.as_ref().map(|prior| &prior.version),
+        "last_seal_landed": foreseen.prior.as_ref().map(|prior| landed_of(&prior.is_in)),
         "nothing_was_edited": foreseen.prior.as_ref().is_some_and(|prior| prior.same_files && prior.same_state),
         "no_longer": foreseen.prior.as_ref().map(|prior| &prior.no_longer),
         "document_of_links": foreseen.links,

@@ -293,8 +293,9 @@
 //!   `merge` on `change::judging` gives such a word.
 //! * `landing` — what the landing of a sealed change would write, worked out whole and sent
 //!   nowhere, or why it cannot land: `landing::plan`, by the one reading of `change::rests`
-//!   and the causes of `change::standing`, which `change show` and `judge` give too. The
-//!   `skep` command's `land --dry-run` prints it.
+//!   and the causes of `change::standing`, which `change show` and `judge` give too; and with
+//!   `merge` on `landing::act`, which plans it twice, holds the board's word to that, signs and
+//!   sends it. The `skep` command's `land` runs both.
 //!
 //! No async runtime, no HTTP crate, no argument-parsing crate (§1.1's
 //! dependency paragraph). The fence (§1.1): this crate reads no content save

@@ -1,8 +1,8 @@
 //! Whose word counts on a change, by `skep_client::change::whose`, and which judgment
 //! of an account holds, by `skep_client::change::judged`: over judgments, a record of
-//! the judges and landings that are written by hand on the running board, since no
-//! build lands a change yet, each by a seal that holds what it puts in and a yes that says
-//! what was read (`by_hand`); and what a further seal goes by
+//! the judges and landings that are written by hand on the running board, some of them such
+//! as no build makes, each by a seal that holds what it puts in and a yes that says what was
+//! read (`by_hand`); and what a further seal goes by
 //! (`skep_client::change::standing::before`).
 
 use skep_client::board::frames::{T_ACCEPTED, T_ASKED, T_DECLINED, T_JUDGMENT, T_SEALED_FOR};

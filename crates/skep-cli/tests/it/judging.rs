@@ -260,7 +260,7 @@ fn nothing_is_public_without_a_yes_to_that_very_word() {
     let owed = reader.runs(stand, &bench.line("--accept", "It works.", &[]));
     let digest = digest_in(&document_of(&reader.runs(stand, &bench.line("--accept", "It works.", &["--json"]))));
     assert!(owed.code == 3 && owed.out.contains("Your word, as it will stand:") && owed.err.contains(&format!("`--yes={digest}`, on the same line, beside the same `--read`")), "{owed:?}");
-    for words in ["public for good", "A later word of yours can correct it, and takes nothing away", "0 comments stand on it", "too large to land was not worked out", "does not tell of issues", "That is no word that there is none.", "You have none yet, so one is made first", "NO YES LETS THE CHANGE IN NOW", "It is not the one for `--read`"] {
+    for words in ["public for good", "A later word of yours can correct it, and takes nothing away", "0 comments stand on it", "too large to land was not worked out", "does not tell of issues", "That is no word that there is none.", "You have none yet, so one is made first", "No yes lands the change by itself.", "It is not the one for `--read`"] {
         assert!(owed.out.contains(words), "`{words}`: {}", owed.out);
     }
     let yes = format!("--yes={digest}");
@@ -697,7 +697,7 @@ fn whom_a_change_lets_judge_is_said_before_the_yes() {
     }
     let (code, _, seen) = crate::publish::at_a_terminal(&stand, &line, "accept\n");
     assert_eq!(code, 0, "{seen}");
-    assert_eq!(causes(&look(&stand, &seal)), ["build_lands_nothing"], "their yes is there, and no judge is asked");
+    assert_eq!(causes(&look(&stand, &seal)), Vec::<&str>::new(), "their yes is there, and no judge is asked");
 
     // A file and a folder come to wait, and nobody judges.
     edits("[\n    \"1.0.2\"\n  ]", "[]");

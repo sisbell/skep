@@ -19,39 +19,40 @@ use crate::judging::{agent, digest_in, look};
 use crate::sealing::A;
 use crate::showing::causes;
 
-const SAYS: &str = "It stuck in winter.";
+pub const SAYS: &str = "It stuck in winter.";
 
 /// A project of the claimant's with a list of judges that an import brought and that names
 /// nobody, and a change of it that an agent of theirs handed in.
-struct Bench {
-    stand: Stand,
-    project: String,
+pub struct Bench {
+    pub stand: Stand,
+    pub project: String,
 }
 
 impl Bench {
-    fn new() -> Bench {
+    pub fn new() -> Bench {
         let stand = Stand::new();
         let folder = stand.folder("project", &[("a.txt", A.as_bytes()), ("src/b.txt", b"alpha\nbeta\n"), (PATH, Judges::default().text().as_bytes())]);
         let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
         Bench { stand, project }
     }
 
-    fn on(&self, args: &[&str]) -> Run {
+    pub fn on(&self, args: &[&str]) -> Run {
         skep(&[args, &["--board", &self.stand.at, "--dir", s(&self.stand.store)]].concat(), &[], None)
     }
 
     /// Hands in a change by `by`: `path` with `new` in the place of `old`.
     #[track_caller]
-    fn sealed(&self, by: &dyn Fn(&[&str]) -> Run, title: &str, path: &str, old: &str, new: &str) -> String {
+    pub fn sealed(&self, by: &dyn Fn(&[&str]) -> Run, title: &str, path: &str, old: &str, new: &str) -> String {
         let change = begun(&by(&["change", "new", "--hidden", "-m", title, "--tree", &self.project]));
-        assert_eq!(by(&["edit-text", path, "--change", &change, "--old", old, "--new", new]).code, 0);
+        let edited = by(&["edit-text", path, "--change", &change, "--old", old, "--new", new]);
+        assert_eq!(edited.code, 0, "{edited:?}");
         let told = document_of(&by(&["seal", "-m", SAYS, "--change", &change, "--dry-run", "--json"]));
         sealed_at(&by(&["seal", "-m", SAYS, "--change", &change, &format!("--yes={}", digest_in(&told))]))
     }
 
     /// The dry run of a landing by the owner, in words and as a document: neither writes.
     #[track_caller]
-    fn lands(&self, seal: &str, code: i32) -> (Run, Value) {
+    pub fn lands(&self, seal: &str, code: i32) -> (Run, Value) {
         let stood = head(&self.stand);
         let (run, document) = (self.on(&["land", seal, "--dry-run"]), self.on(&["land", seal, "-n", "--json"]));
         assert_eq!((run.code, document.code, head(&self.stand)), (code, code, stood), "{run:?} {document:?}");
@@ -70,7 +71,7 @@ fn a_change_that_waits_says_what_for_and_others_are_told_who_lands() {
     assert!(run.out.is_empty() && run.err.starts_with(&format!("skep: not yet: 'Mend the door', made by {}, as it was sealed at {seal}, would not land. Nothing was written.", maker.account)), "{run:?}");
     let shown = look(stand, &seal);
     assert_eq!((&told["ending"], &told["outcome"], &told["next"], &told["signed"]), (&json!("not_yet"), &json!("refused"), &Value::Null, &json!("signed")), "{told}");
-    assert_eq!([causes(&told), vec!["build_lands_nothing"]].concat(), causes(&shown));
+    assert_eq!(causes(&told), causes(&shown));
     assert_eq!((&told["turn"], &told["digest"], &shown["signed"]), (&shown["turn"], &shown["digest"], &json!("signed")));
     for cause in told["causes"].as_array().unwrap() {
         let said = cause["said"].as_str().unwrap();
@@ -86,9 +87,9 @@ fn a_change_that_waits_says_what_for_and_others_are_told_who_lands() {
     let told = document_of(&stranger.runs(stand, &["land", &seal, "--dry-run", "--json"]));
     assert_eq!((&told["is"], &told["owner"], &told["maker"]), (&json!("not_the_owners"), &json!("1.0.1"), &json!(maker.account)), "{told}");
 
-    // Without the dry run, and of what is no seal.
+    // Without the dry run it is the same, and of what is no seal.
     let real = bench.on(&["land", &seal]);
-    assert!(real.code == 3 && real.err.contains("this build lands no change yet. Nothing was written.") && real.err.contains(&format!("`skep land {seal} --dry-run ")), "{real:?}");
+    assert_eq!((real.code, real.err), (3, run.err.replace("would not land", "did not land")));
     let page = seal.rsplit_once('.').unwrap().0;
     let run = bench.on(&["land", page, "--dry-run"]);
     assert!(run.code == 3 && run.err.contains(&format!("Its newest is {seal}: `skep change show {seal} ")), "{run:?}");
@@ -125,13 +126,13 @@ fn the_list_of_judges_would_land_on_the_persons_word_and_goes_first() {
     let record = Landed::of(statement.as_bytes()).expect("the one spelling");
     assert_eq!((&json!(record.base), record.base_held, record.files.len(), record.files[0].beneath), (&shown["state"], BaseHeld::Kept, 1, Some(Beneath::Kept)), "the import stands here: {statement}");
     assert_eq!(told["links"].as_array().unwrap().last().unwrap()["names"], json!([list]));
-    for words in ["The board was not asked what it would make of this landing", "No build and no test was run over the change", "does not hold your yes to that yet", "A landing asks for no yes", "The board could have kept back a decline", "the next version of ", "it was held to the SHA-256 that this machine has of it"] {
+    for words in ["The board was not asked what it would make of this landing", "No build and no test was run over the change", "does not hold the person's yes to that yet", "It asks for no yes", "The board could have kept back a decline", "the next version of ", "it was held to the SHA-256 that this machine has of it"] {
         assert!(run.out.contains(words), "`{words}`: {}", run.out);
     }
 
     let (_, behind) = bench.lands(&other, 3);
     assert_eq!((causes(&behind), &behind["causes"][1]["seal"]), (vec!["no_judge", "list_of_judges_goes_first"], &json!(list)), "{behind}");
-    assert_eq!(causes(&look(stand, &other)), ["no_judge", "list_of_judges_goes_first", "build_lands_nothing"]);
+    assert_eq!(causes(&look(stand, &other)), ["no_judge", "list_of_judges_goes_first"]);
 }
 
 /// Over another state it is refused with both states and the maker's next line; and a token

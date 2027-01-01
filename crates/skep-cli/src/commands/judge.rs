@@ -38,8 +38,9 @@
 //! decides it is `end_of`, by what the run has sent, as for every command. Under `--json` each of these is one document, whose `outcome` is one of six
 //! words, but for a line that is refused as wrong, which prints none (CLIENT-2220).
 //!
-//! **What this build cannot do is named by no command**: a landing is spoken of in words
-//! alone, and no next line follows a word (CHANGE-SETS-1477).
+//! **No next line follows a word** (CHANGE-SETS-1477): whoever judged has nothing left to do.
+//! That the account which owns the project lands the change, and by which line, is said in words
+//! and is no `next` of theirs.
 
 use std::sync::Arc;
 
@@ -270,6 +271,7 @@ impl Run<'_> {
             Altered::Corrects(one) => format!("Another word of your own account stands by now, which {}, by the link {}: this one would correct it.", verdict(one.judgment.verdict), one.judgment.link),
             Altered::CorrectsNoMore(one) => format!("Your earlier word {} is no longer one that this one would correct.", one.judgment.link),
             Altered::Counts => "Whether your word counts, or why it does not, is another.".to_string(),
+            Altered::Landed(state) => format!("The change has landed: it is in the project, by the landing that made the state {state}."),
             Altered::Comes(cause) => format!("This keeps the change out now, and did not: {}", place.cause(cause)),
             Altered::Goes(cause) => format!("This keeps the change out no more: {}", before.cause(cause)),
             Altered::Says(one) => format!("{} {} to the earlier seal {}, by the link {}, and that word counts.", place.who(&one.by), verdict(one.judged.judgment.verdict), one.seal, one.judged.judgment.link),
@@ -318,7 +320,7 @@ impl Run<'_> {
                 json!({"is": "another_read"}),
             ),
             NotJudged::Lists(files) => refused(
-                format!("the record of who judges this project lists files that wait for the yes of the person whose project it is: {}. No build lands a change there yet but one of that record alone, so no word is taken on any other. A change of that record alone is judged as ever, and can take the list away.", files.iter().map(|path| named(self.reading.typed(path).as_bytes())).collect::<Vec<_>>().join(", ")),
+                format!("the record of who judges this project lists files that wait for the yes of the person whose project it is: {}. This build lands no change there but one of that record alone, so no word is taken on any other. A change of that record alone is judged as ever, and can take the list away.", files.iter().map(|path| named(self.reading.typed(path).as_bytes())).collect::<Vec<_>>().join(", ")),
                 json!({"is": "files_wait_for_the_person", "files": files}),
             ),
             NotJudged::ListsNotKnown(met) => refused(format!("the record of who judges this project does not read ({met}), so whether it lists files that wait for the yes of the person whose project it is is not known, and this build takes no word on a change where it does. A change of that file alone, which mends it, is judged all the same."), json!({"is": "record_not_read", "met": met})),
@@ -380,8 +382,8 @@ impl Run<'_> {
                 Unread::refused(format!("no word was given: what looks like a secret in the reason was let pass by a line of its owner's, and by now none lets it pass. {stands}")).also(&each).knowing(json!({"ends": "secret"}))
             }
             Why::NotSigned(why) => Unread::refused(format!("no word was given: {why}. {stands}")),
-            // These four are of a seal alone.
-            Why::Differs(_) | Why::Newer(_) | Why::Declined(_) | Why::NotLooked(_) => Unread::refused(format!("no word was given. {stands}")),
+            // These five are of a seal alone.
+            Why::Differs(_) | Why::Newer(_) | Why::Declined(_) | Why::NotLooked(_) | Why::Landed(_) => Unread::refused(format!("no word was given. {stands}")),
         };
         // What the run has sent decides its exit, and so its outcome (`end_of`, CLIENT-2960).
         end.knowing(facts)

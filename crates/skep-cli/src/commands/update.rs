@@ -361,7 +361,7 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
         several => Some(format!("{} seals of this change have landed, the oldest first: {}. What they brought is the project's, and the change holds only what is in none of them.", several.len(), several.iter().map(|landed| format!("{}, which made the state {}", landed.seal, landed.state)).collect::<Vec<_>>().join("; then "))),
     });
     if is_all {
-        said.push(format!("The change is private, as before, and the project {tree} stays as it is, for everybody. This build lands no change."));
+        said.push(format!("The change is private, as before, and the project {tree} stays as it is, for everybody."));
     } else {
         said.extend(match &back {
             Some(back) => [of_the_way_back(change, back, reading), "An edit of any file in the change closes that way.".to_string()].to_vec(),

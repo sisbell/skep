@@ -34,9 +34,9 @@ What to know:
   It stays private until you hand it in, by `skep seal`: no publication, no
   merge, no public link and no share by itself lets out its title or its new
   words. From its seal on everybody can read it, whether it lands or not: so a
-  change that closes a hole is public while the project still has the hole. This
-  build lands no change. It is refused in a private look, where the project
-  follows a git branch, and where its import has not ended.
+  change that closes a hole is public while the project still has the hole. It
+  is refused in a private look, where the project follows a git branch, and
+  where its import has not ended.
 
 The same line again:
   It begins another change. Those that you have open in the project are said

@@ -1,6 +1,6 @@
-//! A PROJECT WHOSE LIST OF JUDGES HAS LANDED: no command lands a change yet, so the landing
-//! is written by hand, as the one signed act that the board takes, over an import, a change and
-//! a yes that skep's own commands made. Whom the list names is then told by signatures
+//! A PROJECT WHOSE LIST OF JUDGES HAS LANDED, by a landing of another program's: it is
+//! written by hand, as the one signed act that the board takes, over an import, a change and a
+//! yes that skep's own commands made. Whom the list names is then told by signatures
 //! (CHANGE-SETS-1435), and no command says that it looked at none; and what a landing of the
 //! next change would rest on reads signed, with the judge's yes by `skep judge`
 //! (CHANGE-SETS-1250, CHANGE-SETS-1289, CHANGE-SETS-1487).
@@ -201,7 +201,7 @@ fn where_a_list_of_judges_has_landed_signatures_tell_whom_it_names() {
     let shown = as_a_guest(&stand, &[&seal]);
     assert!(shown.code == 0 && shown.out.contains(READS_SIGNED), "{}", shown.out);
     let told = document_of(&as_a_guest(&stand, &[&seal, "--json"]));
-    assert_eq!((&told["signed"], causes(&told)), (&json!("signed"), vec!["no_yes_of_a_judge", "build_lands_nothing"]), "{told}");
+    assert_eq!((&told["signed"], causes(&told)), (&json!("signed"), vec!["no_yes_of_a_judge"]), "{told}");
     let of_the_list = as_a_guest(&stand, &[&listed]);
     assert!(of_the_list.out.contains(READS_SIGNED), "{}", of_the_list.out);
     assert_eq!(document_of(&as_a_guest(&stand, &[&listed, "--json"]))["signed"], json!("signed"));
@@ -214,12 +214,11 @@ fn where_a_list_of_judges_has_landed_signatures_tell_whom_it_names() {
     assert_eq!(owed["counts"], json!(true), "{owed}");
     let given = judge.runs(&stand, &[&line[..], &[&format!("--yes={}", owed["digest"].as_str().unwrap())]].concat());
     assert_eq!(given.code, 0, "{given:?}");
-    // Whoever shows the change tells now that the yes is signed, and no cause is left but that
-    // no build lands.
+    // Whoever shows the change tells now that the yes is signed, and no cause is left.
     let accepted = as_a_guest(&stand, &[&seal]);
     assert!(accepted.out.contains("That word counts, and reads signed."), "{}", accepted.out);
     let told = document_of(&as_a_guest(&stand, &[&seal, "--json"]));
-    assert_eq!(causes(&told), ["build_lands_nothing"], "{told}");
+    assert_eq!(causes(&told), Vec::<&str>::new(), "{told}");
 
     // What a landing of it would rest on.
     let board = Board::new(Origin::parse(&stand.at).unwrap(), PlainHttp::patient());

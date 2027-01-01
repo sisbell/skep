@@ -265,10 +265,10 @@ fn each_cause_that_keeps_it_out_is_told() {
     let seal = sealed_at(&made.yes(change, SAYS));
     let now = |seal: &str| told(&as_a_guest(stand, &[seal, "--json"]));
     let fresh = now(&seal);
-    assert_eq!((causes(&fresh), &fresh["turn"]), (vec!["no_judge", "build_lands_nothing"], &json!({"is": "person", "accounts": ["1.0.1"]})));
+    assert_eq!((causes(&fresh), &fresh["turn"]), (vec!["no_judge"], &json!({"is": "person", "accounts": ["1.0.1"]})));
     let (_, later) = stand.asked(|board, token| later_state(&stand.store, board, token, &made.project, None));
     let moved = now(&seal);
-    assert_eq!((causes(&moved), &moved["turn"]), (vec!["another_state", "no_judge", "build_lands_nothing"], &json!({"is": "maker", "accounts": ["1.0.1"]})));
+    assert_eq!((causes(&moved), &moved["turn"]), (vec!["another_state", "no_judge"], &json!({"is": "maker", "accounts": ["1.0.1"]})));
     assert_eq!((&moved["causes"][0]["state"], &moved["causes"][0]["is_later"], &moved["current_state"]), (&json!(later), &json!(true), &json!(later)));
     assert_eq!(moved["digest"], fresh["digest"], "it is of the change over its own state");
     let hand = Hand::of(stand, &stand.store, 1, "1.0.1");
@@ -278,9 +278,9 @@ fn each_cause_that_keeps_it_out_is_told() {
     // Behind the newer seal: while a no of theirs holds none is handed in.
     hand.says(&why, &[&seal], T_DECLINED);
     let all = now(&seal);
-    assert_eq!((causes(&all), &all["turn"]["is"]), (vec!["newer_seal", "declined", "another_state", "no_judge", "build_lands_nothing"], &json!("newer_seal")));
+    assert_eq!((causes(&all), &all["turn"]["is"]), (vec!["newer_seal", "declined", "another_state", "no_judge"], &json!("newer_seal")));
     let text = shown(&as_a_guest(stand, &[&seal]));
-    for words in [format!("  - A newer seal has taken its place, {next}, so this one can never land"), format!("  - The project has a later state by now, {later}."), "  - Nobody could let it in, for the project names no judge".to_string(), "  - This build of skep lands no change".to_string(), format!("Whose turn it is: nobody's here. The change goes on with its newer seal, {next}.")] {
+    for words in [format!("  - A newer seal has taken its place, {next}, so this one can never land"), format!("  - The project has a later state by now, {later}."), "  - Nobody could let it in, for the project names no judge".to_string(), format!("Whose turn it is: nobody's here. The change goes on with its newer seal, {next}.")] {
         assert!(text.contains(&words), "`{words}`: {text}");
     }
     // The person's no of the older seal holds over the newer one, until they take it back.
@@ -341,25 +341,47 @@ fn what_the_projects_owner_left_is_told_and_a_link_by_hand_is_no_landing() {
     let version = acked_addr(&newer).unwrap_or_else(|| panic!("{newer}")).to_string();
     let told_now = || told(&as_a_guest(stand, &[&seal, "--json"]));
     let left = told_now();
-    assert_eq!((causes(&left), &left["causes"][0]["files"], &left["turn"]), (vec!["version_of_no_state", "no_judge", "build_lands_nothing"], &json!([{"path": "a.txt", "version": version}]), &json!({"is": "owner", "accounts": ["1.0.1"]})), "{left}");
-    let link = hand.says(&why, &[&seal], T_SEALED_FOR);
+    let stray = &left["causes"][0]["files"][0];
+    assert_eq!((causes(&left), &stray["path"], &stray["version"], &left["turn"]), (vec!["version_of_no_state", "no_judge"], &json!("a.txt"), &json!(version), &json!({"is": "owner", "accounts": ["1.0.1"]})), "{left}");
+    assert!(stray["time"].is_u64() && shown(&as_a_guest(stand, &[&seal])).contains(&format!("a.txt ({version}, made ")), "with its time: {left}");
     // A link that no landing wrote says of no seal that it landed.
+    let link = hand.says(&why, &[&seal], T_SEALED_FOR);
     let linked = told_now();
-    assert_eq!((causes(&linked), &linked["turn"]), (causes(&left), &left["turn"]), "{link}: {linked}");
+    assert_eq!((&linked["causes"], &linked["turn"], &linked["landed"]), (&left["causes"], &left["turn"], &Value::Null), "{link}: {linked}");
 }
 
-/// Where a landing of the project's owner says that it brought the very seal in, no state of it
-/// is guessed, since this build does not read what became of it.
+/// Where a landing of the project's owner says that it brought the very seal in, by a link that
+/// its signature covers, the change is told as in the project, by whatever program it landed.
 #[test]
-fn of_a_seal_that_a_landing_brought_in_no_state_is_guessed() {
+fn a_seal_that_a_landing_brought_in_is_told_as_in_the_project() {
     let made = Made::new();
     made.edit("a.txt", "red", "blue");
     let seal = sealed_at(&made.yes(&made.change, SAYS));
     let state = crate::landed::lands(&made.stand, &made.project, &seal);
     let told = told(&as_a_guest(&made.stand, &[&seal, "--json"]));
-    let link = told["causes"][0]["link"].as_str().unwrap_or_else(|| panic!("{told}"));
-    assert_eq!((causes(&told)[0], &told["turn"]["is"], link.starts_with(&format!("{}.0.2.", made.project))), ("recorded_by_the_owner", &json!("not_known"), true), "{state}: {told}");
-    assert!(shown(&as_a_guest(&made.stand, &[&seal])).contains("Where it stands: it is handed in, and whether it has landed is not known here."));
+    let link = told["landed"]["link"].as_str().unwrap_or_else(|| panic!("{told}"));
+    assert_eq!((causes(&told), &told["turn"]["is"], &told["landed"]["is"], &told["landed"]["state"]), (vec![], &json!("landed"), &json!("in_the_project"), &json!(state)), "{told}");
+    assert!(link.starts_with(&format!("{}.0.2.", made.project)), "{told}");
+    assert!(shown(&as_a_guest(&made.stand, &[&seal])).contains(&format!("by the landing that made the state {state}")));
+}
+
+/// What the project's owner has recorded of the very seal by an act that this build does not
+/// know is named, and no state of the seal is guessed: nobody is told that it has landed, and
+/// nothing lands it.
+#[test]
+fn a_record_of_an_act_that_is_not_known_keeps_it_out_by_its_name() {
+    let made = Made::new();
+    let (stand, change) = (&made.stand, &made.change);
+    made.edit("a.txt", "red", "blue");
+    let seal = sealed_at(&made.yes(change, SAYS));
+    crate::landed::lands_with(stand, &made.project, &seal, r#"{"type":"snapshot","act":"sent_back"}"#);
+    let recorded = told(&as_a_guest(stand, &[&seal, "--json"]));
+    assert_eq!((causes(&recorded)[0], &recorded["causes"][0]["act"], &recorded["turn"]["is"], &recorded["landed"]), ("recorded_by_the_owner", &json!("sent_back"), &json!("not_known"), &Value::Null), "{recorded}");
+    let run = skep(&["land", &seal, "--board", &stand.at, "--dir", s(&stand.store)], &[], None);
+    for text in [&shown(&as_a_guest(stand, &[&seal])), &run.err] {
+        assert!(text.contains("has recorded something of this very seal") && text.contains("sent_back"), "{text}");
+    }
+    assert_eq!((run.code, run.out.as_str()), (3, ""));
 }
 
 fn lines_of_show(text: &str) -> Vec<String> {
@@ -412,7 +434,7 @@ fn of_strangers_words_only_the_number_is_given() {
     assert_eq!(document["strangers"], json!({"judgments": 2, "comments": 2, "is_all": true}));
     let judged: Vec<(&str, &str)> = document["judged"].as_array().unwrap().iter().map(|said| (said["account"].as_str().unwrap(), said["is"].as_str().unwrap())).collect();
     assert_eq!(judged, [("1.0.1.2", "person"), ("1.0.1", "another")], "whoever handed the account out does not count by it");
-    assert_eq!(causes(&document), ["no_judge", "build_lands_nothing"]);
+    assert_eq!(causes(&document), ["no_judge"]);
 }
 
 /// An agent hands a change in to its person's project; it, another agent and the person
@@ -447,7 +469,7 @@ fn each_judgment_stands_with_its_reason_and_a_corrected_one_marked_so() {
     let no = reader.says(&why("It loses a word."), &[&seal], T_DECLINED);
     let first = person.says(&why("It loses a word."), &[&seal], T_ASKED);
     let asks = told(&as_a_guest(&stand, &[&seal, "--json"]));
-    assert_eq!((causes(&asks), &asks["turn"]), (vec!["asked", "no_judge", "build_lands_nothing"], &json!({"is": "maker", "accounts": [maker.account]})));
+    assert_eq!((causes(&asks), &asks["turn"]), (vec!["asked", "no_judge"], &json!({"is": "maker", "accounts": [maker.account]})));
     let second = person.says(&why("So it does."), &[&seal, &first], T_ACCEPTED);
 
     let text = shown(&as_a_guest(&stand, &[&seal]));
@@ -468,7 +490,7 @@ fn each_judgment_stands_with_its_reason_and_a_corrected_one_marked_so() {
         assert!(text.contains(&words), "`{words}`: {text}");
     }
     let document = told(&as_a_guest(&stand, &[&seal, "--json"]));
-    assert_eq!((&document["strangers"], causes(&document)), (&json!({"judgments": 0, "comments": 0, "is_all": true}), vec!["no_judge", "build_lands_nothing"]), "the asking was taken back");
+    assert_eq!((&document["strangers"], causes(&document)), (&json!({"judgments": 0, "comments": 0, "is_all": true}), vec!["no_judge"]), "the asking was taken back");
     let judged = document["judged"].as_array().unwrap();
     let of = |account: &str| judged.iter().find(|said| said["account"] == account).unwrap_or_else(|| panic!("{account}: {document}"));
     assert_eq!(judged.len(), 3);

@@ -613,7 +613,7 @@ impl fmt::Display for Fault {
                 write!(f, "{document} is a file of your published project {project}, and no file of a project is published by itself: the project's state would not have it, and whoever reads the file alone would. ")?;
                 match follows {
                     Some(branch) => write!(f, "The project follows {branch}, so make the change there by a commit, and bring that in by `skep sync {project}`; or end the following first, and make it in skep. Neither act stands in this build yet, and there is nothing to do for either but to wait; nothing was published"),
-                    None => f.write_str("It goes out as a change of the project, which is begun, sealed and landed. This build begins one (`skep change new`), edits the project's files in it (`skep edit-text`) and hands it in (`skep seal`), but cannot land one yet, and there is nothing to do for that but to wait; nothing was published"),
+                    None => f.write_str("It goes out as a change of the project, which you begin (`skep change new`), edit the project's files in (`skep edit-text`) and hand in (`skep seal`); the account that owns the project lands it (`skep land`); nothing was published"),
                 }
             }
             Fault::OfAChange(kept) => kept.fmt(f),

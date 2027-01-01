@@ -81,7 +81,7 @@ fn an_asking_is_told_at_the_next_seal_where_no_judge_counts() {
     let link = says(stand, &reader, &first, "--ask", WHY);
     let now = look(stand, &first);
     assert_eq!(now["turn"], json!({"is": "maker", "accounts": ["1.0.1"], "asked_by": [reader.account]}));
-    assert_eq!(causes(&now), ["no_judge", "build_lands_nothing"], "it keeps nothing out");
+    assert_eq!(causes(&now), ["no_judge"], "it keeps nothing out");
     let text = as_a_guest(stand, &[&first]).out;
     assert!(text.contains(&format!("Whose turn it is: that of its maker, 1.0.1: {} asks for another seal, with something altered. That word does not count", reader.account)), "{text}");
 
@@ -159,7 +159,7 @@ fn an_asking_of_a_judge_who_counts_is_told_as_one() {
     let nobody = Judges { judges: vec!["1.0.1.1.9".to_string()], ..Judges::default() }.text();
     let folder = stand.folder("project", &[("a.txt", A.as_bytes()), (PATH, nobody.as_bytes())]);
     let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
-    // No build lands a change, so the one that names the judge is landed by hand.
+    // The change that names the judge is landed by the board's one commit, composed here.
     let change = begun(&new(&stand, &["--hidden", "-m", "Who judges", "--tree", &project]));
     let (listed, read) = hands_in(&stand, &change, PATH, "1.0.1.1.9", &judge.account);
     lands_on_a_yes(&stand, &project, &listed, &read);
@@ -174,17 +174,17 @@ fn an_asking_of_a_judge_who_counts_is_told_as_one() {
     assert_eq!(look(stand, &first)["turn"], json!({"is": "judge", "accounts": [judge.account]}));
     says(stand, &other, &first, "--ask", "Not by me.");
     let now = look(stand, &first);
-    assert_eq!((&now["turn"]["is"], causes(&now)), (&json!("judge"), vec!["no_yes_of_a_judge", "build_lands_nothing"]), "{now}");
+    assert_eq!((&now["turn"]["is"], causes(&now)), (&json!("judge"), vec!["no_yes_of_a_judge"]), "{now}");
     says(stand, &judge, &first, "--ask", WHY);
     let now = look(stand, &first);
-    assert_eq!((&now["turn"], causes(&now)), (&json!({"is": "maker", "accounts": ["1.0.1"]}), vec!["asked", "no_yes_of_a_judge", "build_lands_nothing"]));
+    assert_eq!((&now["turn"], causes(&now)), (&json!({"is": "maker", "accounts": ["1.0.1"]}), vec!["asked", "no_yes_of_a_judge"]));
     let heard = made.on(&change, &["diff"]).err;
     assert!(heard.contains(&format!("{} asks for another seal, with something altered (that word counts)", judge.account)) && heard.contains(&format!("{} asks for another seal, with something altered (that word does not count)", other.account)), "{heard}");
 
     made.edit("a.txt", "grey", "pink");
     let second = sealed_at(&made.yes(&change, "It stuck."));
     let now = look(stand, &second);
-    assert_eq!((&now["turn"]["is"], causes(&now)), (&json!("judge"), vec!["no_yes_of_a_judge", "build_lands_nothing"]));
+    assert_eq!((&now["turn"]["is"], causes(&now)), (&json!("judge"), vec!["no_yes_of_a_judge"]));
     let counts: Vec<(&str, bool)> = now["judged_before"].as_array().unwrap().iter().map(|one| (one["account"].as_str().unwrap(), one["no_counts"].as_bool().unwrap())).collect();
     let mut expected = [(judge.account.as_str(), true), (other.account.as_str(), false)];
     expected.sort();

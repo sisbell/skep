@@ -116,6 +116,11 @@ impl Unread {
         Unread { printed: true, ..Unread::refused(said) }
     }
 
+    /// Returns the end of an act whose answer is printed already, `said` by itself.
+    pub(super) fn printed(self) -> Unread {
+        Unread { printed: true, ..self }
+    }
+
     /// Returns the same with each of `more` said beneath it, a line each, where
     /// nothing is printed yet that says it.
     pub(super) fn also<'m>(mut self, more: impl IntoIterator<Item = &'m String>) -> Unread {
@@ -551,6 +556,19 @@ impl Reading {
             return Err(Unread::refused(format!("{}: a draft is given to nobody who does not sign in, and {why}. A key is named by `--dir` or `--key`.", self.undone)));
         }
         self.asking.session_with_its_key().map_err(|halt| self.no_answer(halt))
+    }
+
+    /// Opens one so, and again where a fault of the board's passes by itself, as often as the
+    /// steps of a landing are made again.
+    ///
+    /// # Errors
+    ///
+    /// [`Reading::signed_in`]'s.
+    pub(super) fn signed_in_to_land(&self) -> Result<(Session<'_>, Arc<dyn Signer>), Unread> {
+        if self.guest.is_some() {
+            return self.signed_in_with_its_key();
+        }
+        skep_client::landing::act::tried(|| self.asking.session_with_its_key()).map_err(|halt| self.no_answer(halt))
     }
 
     /// Opens another in the place of one that the board has ended.

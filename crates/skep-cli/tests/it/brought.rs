@@ -178,6 +178,9 @@ fn what_cannot_be_told_of_a_landing_is_said_by_its_state() {
     assert!(run.code == 3 && run.out.contains("(whose change it was, and so who wrote the lines, is not known, for the statement of its record is of a later form, 2, which this build does not know"), "{run:?}");
     let (run, told) = bench.updates(None, &theirs);
     assert!(run.code == 3 && told["causes"][0]["state"] == json!(later) && told["causes"][0]["why"].as_str().unwrap().contains("of a later form, 2"), "{told}");
+    let shown = document_of(&as_a_guest(&bench.stand, &[&seal, "--json"]));
+    let landed = &shown["landed"];
+    assert!(causes(&shown) == ["landed_not_known"] && landed["state"] == json!(later) && landed["why"].as_str().unwrap().contains("of a later form, 2"), "{shown}");
     let run = bench.into_git();
     assert!(run.code == 3 && run.err.contains(&later) && run.err.contains("of a later form, 2"), "{run:?}");
 }
@@ -205,7 +208,7 @@ fn only_a_link_that_the_landings_signature_covers_says_what_landed() {
 
     let holds = |what: &str| {
         let shown = document_of(&as_a_guest(&bench.stand, &[&other, "--json"]));
-        assert!(!causes(&shown).contains(&"recorded_by_the_owner") && shown["turn"]["is"] != "not_known", "{what}: {shown}");
+        assert!(!causes(&shown).contains(&"recorded_by_the_owner") && shown["turn"]["is"] != "not_known" && shown["landed"].is_null(), "{what}: {shown}");
         let run = bench.into_git();
         assert!(run.code == 0 && run.out.contains("Paint the door") && !run.out.contains("Mend b"), "{what}: {run:?}");
         let (run, told) = bench.updates(None, &waits);
@@ -228,7 +231,7 @@ fn only_a_link_that_the_landings_signature_covers_says_what_landed() {
 
     // The one that did land is told so, and goes past it.
     let shown = document_of(&as_a_guest(&bench.stand, &[&seal, "--json"]));
-    assert_eq!(causes(&shown)[0], "recorded_by_the_owner", "{shown}");
+    assert_eq!((causes(&shown), &shown["landed"]["state"]), (vec![], &json!(state)), "{shown}");
     let (run, told) = bench.updates(None, &landed);
     assert_eq!((run.code, &told["landed"]["seal"], &told["files"][0]["let_go"]), (0, &json!(seal), &json!(true)), "{told}");
 }

@@ -146,7 +146,8 @@ the export asks before it writes one, for the `skep` command's `change new`:
 | `change::whose` | whose word counts on a change: `Whose::read(reader, found)`, by the record as it stands in one state, with how it came there (`Brought`). Where anything has landed, that is held to signatures (CHANGE-SETS-1435): the states back to the landing that brought the record, the link to its seal, the seal, the person's yes with the digest that it names, and the words of the record, which the seal has to hold byte for byte. Of a landing in one commit the link is one that its signature covers, and `verify::line` tells the seal: it has to have the digest that the landing's record gives (`Otherwise::AnotherSeal`). `Record::looked` has each with its word, `Brought::Otherwise` says what is otherwise, `Brought::Unknown` what could not be determined, and `has_looked()` and `has_looked_at(address)` whether any signature was looked at, and that of one act. Where nothing has landed none is. `judges()`, whom it names, or why nobody (`Nobody`), and `none`, how it is known that there is no record (`NoRecord`); `word_of(board, account, change) → Word {is, yes, no_counts}`, each reason why a yes does not count among it (`WhyNot`), a maker that is no account's address among those, by the keys as they are now or, with `Change::before`, as they were before a landing; `words_of_the_judges`, the same of each judge, for whether anybody could let the change in; and `person_of(owner)`, the person whose project it is, by the owner's address alone |
 | `change::judged` | what one account says of a seal: `holding(reader, Of {seal, account, is_the_person, before}) → Holding`, the public judgment that nothing corrects, with those beside it and those that were corrected; `history`, the same with the links of what corrects each, also where nothing holds any more; `statement(reader, &Judgment)`, what its words say was read, and `judged::says`, the form of that, `Says` (*What a judgment says was read*, below); `Signed`, whether it reads signed, which neither of the two looks at |
 | `change::rests` | what a landing of a sealed change would rest on, held to its signatures by one reading (*What a landing would rest on*, below): `Asks::new(board, token).about(seal, state) → Rests`, and `rests_on()`, what is said once a run |
-| `landing` | what the landing of a sealed change would write, or why it cannot land, with nothing sent (*What a landing would write*, below): `plan(&Asked {board, token, account, seal, own, known, commit}) → Planned {sealed, standing, keeps_out, landing, known, checked, rests_on}`, or `NoPlan::{NoSeal, NotTheOwners, Refused}`; `landing::composed::Landing {record, statement, versions, links, …}`, whose `parts(draft, stands)` are the request's |
+| `landing` | what the landing of a sealed change would write, or why it cannot land, with nothing sent (*What a landing would write*, below): `plan(&Asked {board, token, account, seal, own, known, commit}) → Planned {sealed, standing, keeps_out, landing, known, checked, older_records, rests_on}`, or `NoPlan::{NoSeal, NotTheOwners, Refused}`; `landing::composed::Landing {record, statement, versions, links, …}`, whose `parts(draft, stands)` are the request's |
+| `landing::act` (behind `merge` too) | the landing itself (*The landing*, below): `first_look(&Asked) → Planned`, and `land(&Asked, signer, first) → Outcome {planned, staged, ended}`, `Ended::{Landed(Landed {state, at, was_found, read_back, since, kept}), Unchanged, KeptOut, Differs, Refused {why, was_sent}, NotKnown {why, is_halted}, Stopped {why, step, is_halted, is_lost}}`; `landing::foretold::Differs`, by what the board's word beforehand is another thing; `landing::since::Meanwhile`, what came between the last look and the commit, and `ahead_of`, the same for a later run |
 | `change::judging` (behind `merge`) | a word on a sealed change: `reason(text)`, a reason's form; `weigh(&Asked {by, seal, verdict, reason, reads, own, commit}, reader) → Weighed {sealed, look, standing, word, corrects, stands, hands, links, checked, says, digest}`, all that whoever judges is told first, held to the digest of each look that is handed over, with nothing written; or `NotJudged::{NoSeal, AnotherRead, Lists, ListsNotKnown, NewRecord, Earlier, Secret, NotKept, Refused}`; `give(&Asked, reader, &Weighed) → Given {link, page, at, links, links_made, was_found}`, which publishes the reason, what stands ahead of it and the link in one publication, or `Stopped {why, step, links, wrote}`; `Weighed::held() → Held {causes, earlier, not_known}`, what the yes to it is held to beside the word itself, which at a no and an asking is no word of another account's; `altered_since(&before) → Vec<Altered>`, what of that is another than in an earlier statement; and `met`, how the change stands once the word does |
 | `tree::to_git` | the landings of a published project put into a git repository, each as one commit (TREE-RECORD-2044 to TREE-RECORD-2080): `run(board, reader, &Asked {tree, upto, branch, folder, is_dry}) → Answer`, onto a branch that is checked out nowhere, with no hook run; `Answer`, with each commit that was `Made`, the word by which its landing's signature reads, the `Owner` whom the settings name, and `notes`, what may want an act; or a `Stop`: `No`, a refusal with what it `is`, its `ways` past it and its `facts`, nothing written, or `Late`, one that came once the objects went over, with the branch where it stood; `to_git::message`, a commit's message and the two keys in it that are for good, `STATE` and `ACCEPTED_BY`, with `Names`, what the last line gives, spelled and read; and `setting_of(board, account)`, the setting that gives the e-mail address of another person |
 | `tree::typed` | the lines that an import, a list of trees and an export hand on to be typed, each from any folder: `Typed`, over a folder's whole path and a commit's id, with the `Settings` that stand behind each and what else the run goes by (`Besides`), which a line for a folder with no record of skep's names too; `for_another`, a line for somebody else, who is given the board where they reach it and nothing else; `makes`, `goes_on`, `gives_up`, `trees` and the rest; and `pattern_of`, the pattern that leaves one path out |
@@ -313,8 +314,8 @@ file, names what it met, and by that record nobody counts (CHANGE-SETS-1246).
 
 The record counts only where a landing brought it on the yes of the person whose project
 it is, and where it is word for word the last one that was (CHANGE-SETS-1206). One that
-came in with an import names nobody. No build lands a change yet, so no project has a
-judge who counts.
+came in with an import names nobody, so a project has no judge who counts before a first
+change of that file has landed.
 
 ## What a seal says
 
@@ -448,13 +449,17 @@ project add none, and however many links one act wrote beside one of those, they
 sends nothing.
 
 - It makes one reading of the change and the state beneath it, and everything is made of that:
-  no request goes out twice. Another plan reads anew.
-- `keeps_out` has each thing that keeps the change out: the causes of `change::standing`, but
-  that no build lands yet; that this machine last knew the project otherwise, or that what it
-  knew does not read; that the text beneath a file is another than an earlier record or this
-  machine has it; that the record beneath does not read; a secret; and a landing that is too
-  large. `is_not_yet()` says of each, and of all together, whether the change can land as it is
-  sealed once that is over.
+  no request of it goes out twice. Another list of judges that has the person's yes is looked at
+  by a reading of its own. Another plan reads anew.
+- `standing.is_in` says whether the change is in the project already, by the landing's own
+  signature (`change::standing::InProject`); then nothing is composed, and
+  `is_in_since()` gives the landing.
+- `keeps_out` has each thing that keeps the change out: the causes of `change::standing`; that
+  this machine last knew the project otherwise, or that what it knew does not read; that the
+  text beneath a file is another than an earlier record or this machine has it; that the record
+  beneath does not read, or has a member that this build does not know; a secret; and a landing
+  that is too large. `is_not_yet()` says of each, and of all together, whether the change can
+  land as it is sealed once that is over.
 - `landing` is what would be written, where that can be worked out, also of a change that still
   waits for a yes. Each file goes as its change alone, also where all of it is written anew and
   however many versions stand in a row; of more places than one list takes the nearest are
@@ -464,7 +469,28 @@ sends nothing.
   other words. At a change of the list of who judges it does not hold the person's yes.
 - `parts(draft, stands)` gives the parts of `land_preview` and `land` (`docs/wire.md`,
   *Landings*), where the statement stands at the address `stands` in the private draft `draft`.
-- What the board would say is not asked (`UNASKED`).
+- What the board would say is not asked (`UNASKED`): `landing::act` asks it.
+
+## The landing
+
+`landing::act::land` lands what `plan` found nothing in the way of, signed by the key that opened
+the session, and gives no error: each way in which it can end is an `Outcome`.
+
+- It plans once more, from nothing that the first plan was answered, and goes on by that one
+  alone. Where it is otherwise than the first, or keeps the change out, nothing is written; and
+  nothing where a key was retired between the two that signed the seal or a yes, which whoever
+  lands is told before (`Rests::retired_since`).
+- It reads each new word as a guest, types the record's one value into the private draft where
+  the account stages its new words for the project, asks `land_preview`, and holds the answer to
+  the plan: `foretold` goes through every member, and walks the new state by the code that any
+  reader of a state runs.
+- It signs last, over a body of its own (`docs/wire.md`, *What is signed*), and sends the same
+  request with its signature. No `land` goes out, and no signature is made, where anything differs.
+- `PAUSES` is how long it waits ahead of each further try. A commit that got no answer is looked
+  for before it is sent again: `Ended::NotKnown` where nobody can tell, where the board says that
+  it took the landing and shows none, and at a halted board always.
+- Once it stands the machine keeps the new state (`tree::known`), as it was sent; it is read back;
+  and `since` has what came behind the last look. None of these makes a landing fail.
 
 ## Features
 

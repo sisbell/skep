@@ -60,7 +60,7 @@ use skep_client::change::foreseen::{foresee, made_by, summary, Altered, Asked, F
 use skep_client::change::judges::PATH;
 use skep_client::change::sealed::Sealed;
 use skep_client::change::sealing::{hand_in, names_the_edition, By, Step, Stopped, Why};
-use skep_client::change::standing::{Before, NotRead, Spoken};
+use skep_client::change::standing::{Before, InProject, NotRead, Spoken};
 use skep_client::change::{self, NoTitle, Unwritten};
 use skep_client::leak_gate::OwnSecrets;
 use skep_client::sign::Signer;
@@ -231,6 +231,8 @@ impl Run<'_> {
             Altered::Prior(_, Some(now)) => format!("the change was handed in meanwhile, by the seal {now}: a further seal would end that one"),
             Altered::Prior(Some(then), None) => format!("the last seal, {then}, is found no more"),
             Altered::Prior(None, None) => "which seal this one would end".to_string(),
+            Altered::Landed(InProject::Since(since)) => format!("the last seal has landed: the change, as it was then, is in the project by the state {}", since.state),
+            Altered::Landed(_) => "whether the last seal has landed is not known by now".to_string(),
             Altered::State(state) => format!("the change was moved: it is over the state {state} now"),
             Altered::Title => "the title is another".to_string(),
             Altered::Comes(path) => format!("{} is changed now, and was not", typed(path)),
@@ -307,6 +309,13 @@ impl Run<'_> {
             Why::Declined(no) => judges::declined(self, &no).also(&[format!("It was met at the last look, just before the seal would have been published. {is_private}")]),
             Why::NotLooked(NotRead::Unknown { by, seal, why }) => judges::not_known(self, &by, &seal, &why).also(&[is_private]),
             Why::NotLooked(NotRead::Refused(refusal)) => Unread::refused(format!("the change {change} was not handed in: whether somebody whose word counts has said no to it meanwhile could not be read, just before the seal would have been published ({refusal}), and nothing goes out past a no. {is_private} {again}")).knowing(json!({"is": "no_not_looked_for"})),
+            Why::Landed(is_in) => {
+                let (what, state) = match &is_in {
+                    InProject::Since(since) => (format!("the last seal has landed meanwhile, and made the state {} of the project", since.state), Some(since.state.clone())),
+                    _ => ("whether the last seal has landed is not known by now".to_string(), None),
+                };
+                Unread::refused(format!("the change {change} was not handed in: {what}, and the yes was given to end that seal, with no word of it. {is_private} The same line without `--yes` shows what a further seal would do now.")).knowing(json!({"is": "last_seal_landed", "state": state, "outcome": "restated"}))
+            }
             Why::NotSigned(why) => Unread::refused(format!("the change {change} was not handed in: {why}. {is_private}")),
             Why::Failed(refusal) => self.reading.refused(reader, refusal).also(&[is_private]),
             Why::Unwritten(Unwritten::Unknown(why)) if step == Step::Seal => Unread::not_known(format!("whether the change {change} is handed in is not known: no answer says it ({why}), and it was not found by a look for it.{page} It can stand by now, public for good, or come to stand once the board goes on. The same line, typed again with the same yes, finds the seal where it stands, and else hands the change in: never twice.")).knowing(json!({"outcome": "not_known"})),

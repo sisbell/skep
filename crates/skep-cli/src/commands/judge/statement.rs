@@ -20,7 +20,7 @@ use skep_client::change::judged::says::word_of;
 use skep_client::change::judged::Verdict;
 use skep_client::change::judges::{Judges, PATH};
 use skep_client::change::judging::{Corrects, Hands, Weighed};
-use skep_client::change::standing::{Cause, Others};
+use skep_client::change::standing::{Cause, InProject, Others, Standing};
 use skep_client::change::whose::{Is, WhyNot, Yes};
 use skep_client::leak_gate::checked_json;
 
@@ -29,7 +29,7 @@ use super::super::review::utc_time;
 use super::super::seal::statement::counted;
 use super::super::show::before::Before;
 use super::super::show::theirs;
-use super::super::show::told::{cause_of, seal_reads, seal_signed, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS, TEXT_BENEATH};
+use super::super::show::told::{cause_of, in_since, landed_of, seal_reads, seal_signed, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS, TEXT_BENEATH};
 use super::{Run, NOTHING};
 
 /// What is owed for what was shown.
@@ -101,7 +101,13 @@ fn of_the_change(run: &Run<'_>, weighed: &Weighed, is_an_answer: bool) -> Vec<St
 
 fn of_its_causes(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
     let place = place(run, weighed);
-    let mut said = vec!["The change is not in the project, and cannot land now. All that keeps it out, each by itself, and who can mend it:".to_string()];
+    let Standing { is_in, causes, whose, .. } = &weighed.standing;
+    let mut said = vec![match is_in {
+        InProject::Since(since) => format!("THE CHANGE HAS LANDED: {} No word on it takes it out again, yours neither.", in_since(since)),
+        InProject::NotKnown { .. } => "Whether the change is in the project is not known here. What is to be said to that:".to_string(),
+        InProject::No if causes.is_empty() => format!("The change is not in the project, and nothing that is looked for here keeps it out now: the account that owns the project, {}, can land it at any time.", whose.owner),
+        InProject::No => "The change is not in the project, and cannot land now. All that keeps it out, each by itself, and who can mend it:".to_string(),
+    }];
     said.extend(weighed.standing.causes.iter().map(|cause| format!("  - {} {}", place.cause(cause), mends(run, weighed, cause))));
     said.push(format!("Whose turn it is, as long as nothing more is said: {}", place.turn()));
     said
@@ -172,6 +178,14 @@ pub(super) fn what_it_does(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
     let is_the_person = weighed.word.is == Is::ThePersons;
     let not = does_not_count(weighed, run.line.verdict);
     let mut said = Vec::new();
+    if let InProject::Since(since) = &weighed.standing.is_in {
+        said.push(format!("The change is in the project already, by the landing that made the state {}. So a yes lets nothing in any more, and neither a no nor an asking takes anything out: your word is there to be read beside the change. What should be otherwise in the project is brought in by another change.", since.state));
+        if let Some(why) = &not {
+            said.push(format!("This word would not have counted either: {why}."));
+        }
+        said.push(format!("No word is sent to the maker: they see it where they look, by `{}`", shows(run, &weighed.sealed.version)));
+        return said;
+    }
     match run.line.verdict {
         Verdict::Accepted => {
             let of_the_record = weighed.hands.is_some();
@@ -185,7 +199,7 @@ pub(super) fn what_it_does(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
             if weighed.sealed.says.maker == run.account && !is_the_person {
                 said.push("A maker's yes on their own change is never a judge's yes, whoever the project names.".to_string());
             }
-            said.push("NO YES LETS THE CHANGE IN NOW, this one neither: this build of skep lands nothing. After your yes the change is where it was, outside of the project.".to_string());
+            said.push(format!("No yes lands the change by itself. Once nothing keeps it out any more, the account that owns the project, {}, lands it by `skep land {}`.", whose.owner, weighed.sealed.version));
             if whose.judges().is_err() {
                 said.push(format!("Nobody counts as a judge in this project yet. That begins once a change of the file that names the judges has landed, and that one change waits for the yes of the person whose project it is, {}, alone.", whose.person));
             }
@@ -348,6 +362,7 @@ pub(super) fn facts(run: &Run<'_>, weighed: &Weighed) -> Value {
         "does_not_count": does_not_count(weighed, run.line.verdict),
         "is_a_stranger": !standing.is_no_stranger(run.account, &sealed.says.maker),
         "causes": standing.causes.iter().map(|cause| joined(cause_of(cause), json!({"said": place.cause(cause), "mends": mends(run, weighed, cause)}))).collect::<Vec<_>>(),
+        "landed": landed_of(&standing.is_in),
         "turn": turn_of(&standing.turn),
         "strangers": others,
         "judges": weighed.hands.as_ref().map(|hands| json!({"before": named_in(&hands.before), "after": named_in(&hands.after)})),

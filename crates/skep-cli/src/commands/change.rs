@@ -238,7 +238,7 @@ fn before(reading: &Reading, found: &Found, plan: &Plan, whose: &Whose<'_>) -> V
     said.extend(reading.beside_a_change(found));
     said.extend(opened(plan));
     said.extend(readers(plan));
-    said.push("How long hidden holds: until you hand the change in, by `skep seal`, which shows you first what that makes public and waits for your yes. From then on everybody can read it, its title and all that it does, for good, until it lands and also where it never does: so a change that closes a hole is public while the project still has the hole. This build lands no change, so none is put into the project yet.".to_string());
+    said.push("How long hidden holds: until you hand the change in, by `skep seal`, which shows you first what that makes public and waits for your yes. From then on everybody can read it, its title and all that it does, for good, until it lands and also where it never does: so a change that closes a hole is public while the project still has the hole.".to_string());
     said
 }
 

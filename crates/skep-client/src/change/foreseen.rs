@@ -98,6 +98,7 @@ use super::sealed::says::{Moved, Part, Says};
 use super::judges::PATH;
 use super::sealed::{self, NoSeal, Sealed};
 use super::standing::new_record;
+use super::standing::landed::{is_in, InProject};
 use super::{Kept, NoTitle};
 
 pub mod beside;
@@ -253,7 +254,23 @@ pub struct Prior {
     pub same_state: bool,
     /// The paths of the files that it has and that this one would not.
     pub no_longer: Vec<String>,
+    /// Whether it is in the project already: a landing voids the yes that was given to end it
+    /// (CHANGE-SETS-1364).
+    pub is_in: InProject,
 }
+
+/// What the landing of the last seal adds to what the digest of the next one is of: nothing
+/// where none of it is known.
+fn landed_word(is_in: &InProject) -> Option<&'static str> {
+    match is_in {
+        InProject::No => None,
+        InProject::Since(_) => Some(LANDED[0]),
+        InProject::NotKnown { .. } => Some(LANDED[1]),
+    }
+}
+
+/// The two words that it can add.
+const LANDED: [&str; 2] = ["landed", "landed_not_known"];
 
 /// A seal that is ready to be sent: what was shown, and nothing else.
 #[derive(Debug, Clone, PartialEq)]
@@ -486,6 +503,8 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
     let composed = composed(&composed::Of { maker: account, state: &found.acted.snapshot, read_at: kept.as_of, by: &by, title: (stands, &title), summary, summary_stands, files: &all, published: &published });
     let page = composed.page();
     let content = SaysToAll::of(&composed.says, &page);
+    let landed = earlier.as_ref().map(|sealed| is_in(reader, sealed)).transpose()?.unwrap_or(InProject::No);
+    let landed_word = landed_word(&landed);
     let prior = earlier.map(|sealed| {
         let own = SaysToAll::of(&sealed.says, sealed.page());
         let has = |path: &String| composed.says.files.iter().any(|file| file.path == *path);
@@ -497,6 +516,7 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
             no_longer: sealed.says.files.iter().map(|file| &file.path).filter(|path| !has(path)).cloned().collect(),
             version: sealed.version,
             edition: sealed.edition,
+            is_in: landed,
         }
     });
     let links = super::sealing::document_of_links(reader, account, &tree)?;
@@ -517,7 +537,7 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
     let (checked, ready) = match (of_the_files, of_the_page) {
         (Ok(of_the_files), Ok(of_the_page)) => {
             let said = of_the_files.said();
-            let digest = named.digest(prior.as_ref().map(|prior| prior.version.as_str()), &content);
+            let digest = named.digest(prior.as_ref().map(|prior| prior.version.as_str()), landed_word, &content);
             let publics = publics(reader, &composed.says)?;
             let files = all.iter().zip(publics).map(|(file, public)| AsRead { path: file.touched.path.clone(), beneath: file.before.clone(), words: file.words.clone(), executable: file.touched.executable, public }).collect();
             (Ok(said), Some(Box::new(Ready { composed: composed.clone(), files, of_the_files, of_the_page, digest })))
@@ -616,7 +636,7 @@ fn earlier(reader: &Reader<'_>, kept: &Kept) -> Result<Option<Sealed>, NotForese
 pub fn made_by(board: &Board, account: &str, reader: &Reader<'_>, kept: &Kept, yes: &str) -> Result<Option<(Sealed, bool)>, NotForeseen> {
     let Some(made) = AllMade::of(board, account, reader, kept)? else { return Ok(None) };
     for n in (1..=made.last).rev() {
-        if let Some((sealed, _)) = made.read(reader, n)?.filter(|(_, digest)| digest == yes) {
+        if let Some((sealed, _)) = made.read(reader, n)?.filter(|(_, digests)| digests.iter().any(|digest| digest == yes)) {
             return Ok(Some((sealed, n == made.last)));
         }
     }
@@ -642,14 +662,17 @@ impl<'m> AllMade<'m> {
         Ok(Some(AllMade { board, account, change: kept.address(), term, edition, last }))
     }
 
-    /// Reads the one of the number `n`, with the digest of what it says; `None` where this
-    /// build does not read it.
-    fn read(&self, reader: &Reader<'_>, n: u64) -> Result<Option<(Sealed, String)>, NotForeseen> {
+    /// Reads the one of the number `n`, with each digest that a yes to what it says can have
+    /// named: by whether the seal before it had landed then. `None` where this build does not
+    /// read it.
+    fn read(&self, reader: &Reader<'_>, n: u64) -> Result<Option<(Sealed, Vec<String>)>, NotForeseen> {
         let Ok(sealed) = sealed::read(reader, &sealed::version(&self.edition, n))? else { return Ok(None) };
         let prior = (n > 1).then(|| sealed::version(&self.edition, n - 1));
         let named = NamedBy { term: self.term.as_deref(), board: self.board, account: self.account, change: self.change };
-        let digest = named.digest(prior.as_deref(), &SaysToAll::of(&sealed.says, sealed.page()));
-        Ok(Some((sealed, digest)))
+        let content = SaysToAll::of(&sealed.says, sealed.page());
+        let landed = if prior.is_some() { &LANDED[..] } else { &[] };
+        let digests = std::iter::once(None).chain(landed.iter().copied().map(Some)).map(|landed| named.digest(prior.as_deref(), landed, &content)).collect();
+        Ok(Some((sealed, digests)))
     }
 }
 
@@ -699,13 +722,18 @@ struct NamedBy<'n> {
 }
 
 impl NamedBy<'_> {
-    fn digest(&self, prior: Option<&str>, content: &SaysToAll) -> String {
+    /// Returns the digest: `landed` is what the landing of `prior` adds, where there is any.
+    fn digest(&self, prior: Option<&str>, landed: Option<&str>, content: &SaysToAll) -> String {
         let mut digest = Digest::of(SEALS);
         digest.maybe(self.term);
         for field in [&self.board.dialed().to_string(), self.account, self.change] {
             digest.field(field);
         }
         digest.maybe(prior);
+        // Where nothing has landed nothing is added. No state's address is such a word.
+        if let Some(landed) = landed {
+            digest.field(landed);
+        }
         digest.field(&content.state);
         digest.field(&content.title);
         digest.field(&content.summary);
@@ -1044,6 +1072,8 @@ fn composed_summary(composed: &Composed) -> Vec<u8> {
 pub enum Altered {
     /// The seal that this one would take the place of: that one then, and this one now.
     Prior(Option<String>, Option<String>),
+    /// The last seal has landed since, or is not known to be out of the project any more.
+    Landed(InProject),
     /// The state that the change is over, now.
     State(String),
     /// The title.
@@ -1065,6 +1095,10 @@ impl Foreseen {
         let mut altered = Vec::new();
         if prior(before) != prior(self) {
             altered.push(Altered::Prior(prior(before), prior(self)));
+        }
+        let is_in = |of: &Foreseen| of.prior.as_ref().map(|prior| prior.is_in.clone());
+        if let Some(now) = is_in(self).filter(|now| prior(before) == prior(self) && is_in(before).as_ref().map(landed_word) != Some(landed_word(now))) {
+            altered.push(Altered::Landed(now));
         }
         if before.state != self.state {
             altered.push(Altered::State(self.state.clone()));

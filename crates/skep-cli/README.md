@@ -1143,8 +1143,9 @@ change that was handed in before has each word on its last seal told in the stat
 digest is not over those, nor over anything else that others do or say (CHANGE-SETS-1364).
 
 Last stands all that speaks against a seal now (CHANGE-SETS-1369): that it ends the seal
-before it, which can then never land (CHANGE-SETS-1368); a later state of the project;
-that this build lands no change; that skep itself ran nothing over it; and, in the project's
+before it, which can then never land (CHANGE-SETS-1368), or that this one has landed, which
+voids a yes that was given before (CHANGE-SETS-1364); a later state of the project;
+that skep itself ran nothing over it; and, in the project's
 folder, two things that are told apart (CHANGE-SETS-1021): each file that was edited there
 by hand and is not so in the change, and each whose words in the change are not in the
 folder, since they were edited, or put back, after its last `export`. What was tested
@@ -1234,7 +1235,9 @@ not, why, and what it stops and leaves (CHANGE-SETS-1125); whether the seal read
 skep has not looked at. Of a
 change of the file that names the judges it says who becomes one and who is one no more, which
 files come to wait for the person's own yes, and what a judge's yes can then let in
-(CHANGE-SETS-1243, CHANGE-SETS-1287). No yes lets a change in: no build lands one yet.
+(CHANGE-SETS-1243, CHANGE-SETS-1287). A yes lands nothing by itself: the account that owns the
+project does, by `skep land`. Of a change that is in the project already that is said first, and
+that no word takes it out again.
 
 **The yes** is given to that very statement: the word `accept`, `decline` or `ask`, typed at
 a terminal, or `--yes=<digest>`, the digest of the statement, which is another than the one of
@@ -1263,7 +1266,7 @@ public.
 
 It is refused with exit 3 for an issue, which no build judges yet; on a project whose record
 of its judges counts and lists files or folders for the person's own yes, but for a change of
-that record alone, since no build lands any other there yet (CHANGE-SETS-1230); for a yes to a record of the judges that cannot be read whole; for a secret in the reason, told
+that record alone, since this build lands no other there yet (CHANGE-SETS-1230); for a yes to a record of the judges that cannot be read whole; for a secret in the reason, told
 by its kind and place; and on a board that does not answer that it keeps such a word for good
 (CHANGE-SETS-1417).
 
@@ -1275,41 +1278,86 @@ that goes on. A statement has `causes`, each with `said` and `mends`; `counts` a
 answer has `link`, `page`, `document_of_links`, `document_of_links_made`, `account_named_by`
 and `came_meanwhile`, with the new `causes` and the `words` of others.
 
-`land` says what the landing of a change would do, or why it cannot land (SOURCE-CLIENT-1146):
-`skep land <seal> --dry-run`, by the account that owns the project. This build lands nothing, so
-a line without `--dry-run` is refused. It writes nothing, and asks for no yes
-(CHANGE-SETS-1322).
+`land` puts a change that was handed in and judged into its project (SOURCE-CLIENT-1146):
+`skep land <seal>`, by the account that owns the project. It asks for no yes
+(CHANGE-SETS-1322). With `--dry-run` it looks for the same and writes nothing.
 
-**Where the change would land** it ends 0. The first line names it by its title and its maker,
-as it was sealed (CHANGE-SETS-1321). Then come each file that would get a next version, with
+**A change that is in the project already** is told as that, by the landing whose signature
+covers its link to the seal (CHANGE-SETS-1168, CHANGE-SETS-1395): the line writes nothing,
+prints `unchanged` and the state that landing made, and ends 0, whatever has landed since. Where
+it cannot be told whether a landing stands, that is said, and nobody is sent to move the change
+or to hand it in again.
+
+**What it does.** It looks for all that could keep the change out. Where nothing does, it says
+in one line which change it is about to land, by its title and its maker, that what goes out is
+public for good, and that where the project moves first nothing lands (CHANGE-SETS-1321); what
+was said of an earlier seal and not taken back; each key that signed the seal or a yes and was
+retired since, which alters nothing of what it signed (CHANGE-SETS-1514); and what was not
+looked for (CHANGE-SETS-1498). Then it makes the whole look once more (CHANGE-SETS-1222), types the
+landing's record into the account's private draft for the project, asks the board what the one
+commit would make, and holds that to what was sealed: each file, each link and each word of the
+record, each new word read as somebody with no account reads it (CHANGE-SETS-1340,
+CHANGE-SETS-1339). Only then it signs, and sends the very request that it asked about
+(CHANGE-SETS-1344). Each file's next version, the links, the record and the project's new state
+stand at one position of the board, or nothing does (CHANGE-SETS-1152).
+
+**Stdout is `landed` and the address of the project's new state.** Stderr says what came between
+the last look and the landing, a no among it, with whose it is (CHANGE-SETS-1303); whether the
+new state was read back; and whether this machine keeps it, by which the next landing is held
+(CHANGE-SETS-1497). Whatever of these fails, the change has landed and the line ends 0
+(CHANGE-SETS-1157).
+
+**Where it did not land** the line ends 3, or would not, with `--dry-run`: with every cause, each
+with whose act mends it, and whose turn it is: the maker's where their act mends one and nobody's
+no holds (CHANGE-SETS-1048, CHANGE-SETS-1510), and never a judge's while the list of judges names
+files that wait for the person, since no word is taken on the change then. The causes of
+`change show` and `judge` are the same, by the same read (CHANGE-SETS-1404). Looked for here
+alone are that the board shows the project otherwise than this machine last knew it; that the
+board answers the last look otherwise than the first; a secret in the words that the change
+brings in, told by its kind and place (CHANGE-SETS-1288); a landing that is too large, with each
+limit, also one that only the board counts, and by how much it is passed (CHANGE-SETS-1221); and
+what the board says beforehand, where that is another thing than was sealed. It opens with "not
+yet" where the change can land as it is sealed once something else has happened
+(CHANGE-SETS-1166), and with "refused" where it has to be handed in again. Over another state of
+the project it names both, and `skep change update`, which is the maker's line
+(CHANGE-SETS-1349). At the most the record's words are left in the private draft, which the
+answer names (CHANGE-SETS-1263).
+
+**A fault that passes** is no stop (CHANGE-SETS-1156): each step is made again, three times more,
+after one second, two and five. Where the landing was sent and no answer came, it is looked for
+before it is sent again, and the board takes one of two at the most. Where the last try got no
+answer and nothing is found, the line ends 3, `unknown`, and names `skep change show`. So it does
+where the board has halted, whatever a look finds (CHANGE-SETS-1396). Where the board refuses a
+landing that was sent, it says all that moved, that nothing stands at this look, and that the
+board holds the signed request still (CHANGE-SETS-1502).
+
+**With `--dry-run`** it ends 0 where the change would land. The first line names it by its title
+and its maker, as it was sealed. Then come each file that would get a next version, with
 how many bytes go and come; each link, with what it stands in the place of; the record of the
 landing, word for word (CHANGE-SETS-1499); how the text beneath each file was held, to the
-SHA-256 of an earlier record, to the one that this machine has, or to nothing
-(CHANGE-SETS-1490); what this machine last knew of the project (CHANGE-SETS-1497); and what was
-not looked for: what the board would say, which is not asked (CHANGE-SETS-1387), any test, and
-what the board could have kept back (CHANGE-SETS-1498).
-
-**Where it would not** it ends 3, with every cause, each with whose act mends it, and whose
-turn it is: the maker's where their act mends one and nobody's no holds (CHANGE-SETS-1048,
-CHANGE-SETS-1510), and never a judge's while the list of judges names files that wait for the
-person, since no word is taken on the change then. The causes of `change show` and `judge` are
-the same, by the same read (CHANGE-SETS-1404). Three are looked for here alone: that the board shows the project otherwise
-than this machine last knew it; a secret in the words that the change brings in, told by its
-kind and place (CHANGE-SETS-1288); and a landing that is too large, with the limit and by how
-much (CHANGE-SETS-1221). It opens with "not yet" where the change can land as it is sealed once
-something else has happened (CHANGE-SETS-1166), and with "refused" where it has to be handed in
-again. Over another state of the project it names both, and `skep change update`, which is the
-maker's line (CHANGE-SETS-1349).
+SHA-256 of an earlier record, to the one that this machine has, or to nothing, and where the
+project's older records do not hold together that this is why (CHANGE-SETS-1490); what this
+machine last knew of the project; and what was not looked for, what the board would say among it
+(CHANGE-SETS-1387).
 
 **A change of the file that names the judges,** and of nothing else, waits for the yes of the
 person whose project it is, and for nobody else's (CHANGE-SETS-1204). Once it has that, and for
-as long as it could land as it was sealed, every other change waits for it.
+as long as it could land as it was sealed, every other change waits for it. The record of its
+landing does not hold that yes yet, and the answer says so.
+
+**What it does not land yet:** a change that brings a file in, takes one out or alters whether
+one may be run, one that stored links count on, one in a project that follows a git branch, and
+one over a later state than its own (CHANGE-SETS-1388). Each is refused by its name.
 
 Anybody but the owner is told which account lands, and a maker that their part ended at the
-seal (CHANGE-SETS-1145). With `--json` it is one document: `ending` is `would_land`, `not_yet`,
-`refused`, or why nothing is told; `files`, `links` and `record` say what would be written,
-`causes` what keeps it out, each with `said`, `mends` and `is_not_yet`, `not_looked_for` what
-was not looked for, and `next` the line that mends it all, with `whose` it is to type.
+seal (CHANGE-SETS-1145). With `--json` it is one document, which holds all that is said.
+`outcome` is `done`, `unchanged`, `refused`, `stopped` or `unknown` (SOURCE-CLIENT-1279), and
+`ending` `landed`, `unchanged`, `would_land`, `not_yet`, `refused`, `stopped`, `unknown`, or why
+nothing is told. `state_now` is the state by which the change is in the project, with `state_at`,
+`came_meanwhile`, `read_back` and `kept_here` beside it; `files`, `links` and `record` say what
+is written, `causes` what keeps it out, each with `said`, `mends` and `is_not_yet`, `staged_in`
+the private draft that has the record's words, and `next` the line that mends it all, with
+`whose` it is to type.
 
 `allow` lets one exact value past the check for secrets, where it is no secret
 or is a dead one (SOURCE-CLIENT-1687). `skep allow <draft>`, by the draft's
@@ -1590,7 +1638,7 @@ variable the source reads to a row here.
 |---|---|---|---|---|---|
 | `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `judge`, `land`, `merge`, `share`, `restore`, `allow` and `export` typed in one, it is the one that the folder's `.skep-folder/` names, ahead of the variable | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
 | `--dir` | `SKEP_KEYSTORE` | `~/.skep`, under `HOME`, else `USERPROFILE` | the home an absolute path, else refused | every command but `health`, `hint`, `review`, `claim --hosted` and `session --close`; at a plan of `import` beside a board alone | the key store: `keys/` (each file 0600, the directory 0700), `bindings` and `lock`; `resolve`'s registry mirror in `registry/<genesis>/` under it (the directories 0700, `feed.jsonl`, `fetched.jsonl` and `lock` 0600), which no reader of the store's keys or bindings opens; what a published `import` keeps of each project's state in `states/<chain>/<project>` under it (the directories 0700, the files and `lock` 0600); `skep-dev seed`'s manifest in `<store>-seed/` beside it |
-| `--key` | `SKEP_KEY` | none | the file, as the command reads it; an anchor's file refused where the key signs | `session`, `verify`, `bind`, `fingerprint`, `merge`, `share`, `restore`, `deposit`, `register`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `export`, `allow`, `accept --reprint`; refused at `enroll`, `retire` and `hire` | one key file, bypassing the store's lookup; at `fingerprint`, the one key listed; at `register`, the device key the request is signed by, where the store holds several; at `approve --auto`, the registrar's labeled device key the unattended hand signs with |
+| `--key` | `SKEP_KEY` | none | the file, as the command reads it; an anchor's file refused where the key signs | `session`, `verify`, `bind`, `fingerprint`, `merge`, `share`, `restore`, `deposit`, `register`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `judge`, `land`, `export`, `allow`, `accept --reprint`; refused at `enroll`, `retire` and `hire` | one key file, bypassing the store's lookup; at `fingerprint`, the one key listed; at `register`, the device key the request is signed by, where the store holds several; at `approve --auto`, the registrar's labeled device key the unattended hand signs with |
 | `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `judge`, `land`, `merge`, `share`, `restore`, `allow` and `export` typed in one, the one that the folder's `.skep-folder/` names, ahead of the variable; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
 | `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `judge`, `land`, `export`; at `merge`, `share`, `restore` and `allow` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
 | `--root-hint` | `SKEP_ROOT_HINT` | none: required at `resolve` (the hint a build ships with is decided at launch, REG-3.72) | one root-hint line as the resolver reads it — one or more canonical origins, `realm:<64 hex>`, and on a forked lineage `fork:<address>` — before any socket opens and before the mirror's directory is made | `resolve` | the registry an address is resolved through: its roots in the order they are tried, and its realm (REG-3.2); the line `skep hint` prints |

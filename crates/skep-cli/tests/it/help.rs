@@ -270,8 +270,10 @@ fn every_line_on_a_project_does_what_the_help_says() {
     let looked = lines.ends(0, "skep change show <seal> --board <origin>", &home, &root).out;
     assert!(looked.contains("Mend the door"), "{looked}");
     // Nobody judges in that project, so it would not land, which is said.
-    let waits = lines.typed("skep land <seal> --dry-run --board <origin>", &home, &root);
-    assert!(waits.code == 3 && waits.err.contains("not yet: 'Mend the door', made by 1.0.1"), "{waits:?}");
+    for line in ["skep land <seal> --dry-run --board <origin>", "skep land <seal> --board <origin>"] {
+        let waits = lines.typed(line, &home, &root);
+        assert!(waits.code == 3 && waits.err.contains("not yet: 'Mend the door', made by 1.0.1"), "{waits:?}");
+    }
     let altered = lines.ends(0, "skep diff <seal> --since <older seal> --board <origin>", &home, &root).out;
     assert!(altered.contains("no file reads otherwise") && altered.contains("The summary is another one"), "{altered}");
     let judged = root.join("judged");

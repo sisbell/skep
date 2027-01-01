@@ -144,7 +144,7 @@ pub enum Act {
 
 impl Act {
     /// Returns the act `name` spells.
-    fn of(name: &str) -> Act {
+    pub(crate) fn of(name: &str) -> Act {
         match name {
             statement::ACT_FIRST_IMPORT => Act::FirstImport,
             statement::ACT_COMMIT => Act::Commit,

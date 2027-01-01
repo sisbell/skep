@@ -193,7 +193,8 @@ fn clipped(text: &str) -> &str {
 /// thirty-sixth (SOURCE-CLIENT-1145: a word on a change that was handed in), `to-git`,
 /// the thirty-seventh (TREE-RECORD-2045: landings put into git, each as one commit),
 /// `rm`, the thirty-eighth (SOURCE-CLIENT-1137: files taken out of a project in a change), and
-/// `land`, the thirty-ninth (SOURCE-CLIENT-1146: what the landing of a change would do).
+/// `land`, the thirty-ninth (SOURCE-CLIENT-1146: a change that was handed in put into its
+/// project).
 /// Beneath `change` stand four verbs of two words (SOURCE-CLIENT-1123): `change new`,
 /// `change show` (SOURCE-CLIENT-1142), `change mend` (SOURCE-CLIENT-1588) and
 /// `change update` (SOURCE-CLIENT-1601). `Change` itself is the first word with none of

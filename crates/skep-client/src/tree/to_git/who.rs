@@ -26,7 +26,7 @@ use crate::board::Board;
 use crate::change::judged::{holding, NotTold, Of, Verdict};
 use crate::change::judges::PATH;
 use crate::change::standing::waits_for_the_person;
-use crate::change::whose::{has_keys, person_of, stands_beneath, Change, Whose, Yes};
+use crate::change::whose::{has_keys, person_of, stands_beneath, Brought, Change, Nobody, Whose, Yes};
 use crate::derive::records::credential_records;
 use crate::hex;
 use crate::tree::read::{Found, Reader};
@@ -154,7 +154,8 @@ impl<'p> People<'p> {
     /// # Errors
     ///
     /// Where another person made it and no setting gives their e-mail address; where a
-    /// judgment holds what this build does not know; and what fails of a read.
+    /// judgment holds what this build does not know, or it could not be determined whom the
+    /// project names as its judges; and what fails of a read.
     pub(super) fn stand(&mut self, reader: &mut Reader<'_>, beneath: &Found, of: &Lands<'_>) -> Result<Stand, Stop> {
         let behind = self.behind(of.maker, of.at)?;
         let (author, author_from) = if behind == self.person {
@@ -191,6 +192,11 @@ impl<'p> People<'p> {
         };
         let (mut lines, mut lacking) = (Vec::new(), Vec::new());
         if !is_of_the_record_alone {
+            // A commit says for good whose accept was not found, so it says so of nobody where
+            // it could not be determined who judges.
+            if let Err(nobody @ (Nobody::NotTold(_) | Nobody::NotBrought(Brought::Unknown { .. }))) = whose.judges() {
+                return Err(No::new("not_known", format!("whose accept the change that made the state {} needed is not known: {nobody}", of.state)).into());
+            }
             let mut judges = Vec::new();
             if let Ok(words) = whose.words_of_the_judges(self.board, &change)? {
                 for word in words.iter().filter(|word| matches!(word.yes, Yes::Counts { .. }) && word.account != whose.person) {

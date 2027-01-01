@@ -20,6 +20,11 @@
 //! 4. how many files there are, and for each its path; and then its bytes and one byte, 1
 //!    where it may be run and 0 where not, as it was, and the same as it would be. Both are
 //!    empty for the side on which the file is not there.
+//!
+//! **None is made where a path is taken** ([`Taken`], CHANGE-SETS-1517): a file that the
+//! change brings in, at a path at which the state has one that the change does not take out.
+
+use std::collections::BTreeSet;
 
 use sha2::{Digest, Sha256};
 use skep_identity::SEAL_READ_TAG;
@@ -54,18 +59,33 @@ pub(super) struct Read<'r> {
     pub(super) statement: &'r [u8],
     pub(super) page: &'r [u8],
     pub(super) files: Vec<File<'r>>,
+    /// Each path at which the state beneath has something.
+    pub(super) stands: BTreeSet<&'r str>,
 }
 
+/// That a file which the change brings in would take the place of one that stands, at this
+/// path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Taken(pub(super) String);
+
 /// Returns the digest of `read`, in 64 lowercase hexadecimal digits.
-pub(super) fn of(read: &Read<'_>) -> String {
+///
+/// # Errors
+///
+/// [`Taken`]: a judge was shown as new what would take the place of a file that stands.
+pub(super) fn of(read: &Read<'_>) -> Result<String, Taken> {
+    let goes = |path: &str| read.files.iter().any(|file| file.path == path && file.before.is_some() && file.after.is_none());
+    if let Some(file) = read.files.iter().find(|file| file.before.is_none() && read.stands.contains(file.path) && !goes(file.path)) {
+        return Err(Taken(file.path.to_string()));
+    }
     let mut hash = Sha256::new();
     spell(read, &mut |bytes| hash.update(bytes));
-    hex::encode(&hash.finalize())
+    Ok(hex::encode(&hash.finalize()))
 }
 
 /// Hands `put` the tag, and then each field behind its length.
 fn spell(read: &Read<'_>, put: &mut dyn FnMut(&[u8])) {
-    let Read { seal, base, places, statement, page, files } = read;
+    let Read { seal, base, places, statement, page, files, stands: _ } = read;
     put(SEAL_READ_TAG.as_bytes());
     field(put, seal.as_bytes());
     of_the_base(put, *base);
@@ -149,7 +169,7 @@ mod tests {
             before: Some(Side { bytes: before, executable: false }),
             after: Some(Side { bytes: after, executable: file.executable }),
         });
-        with(Read { seal: "1.0.2.0.70.2", base: Some(("1.0.2.0.70.1", 12)), places: &places(), statement: STATEMENT.as_bytes(), page: PAGE, files: files.collect() })
+        with(Read { seal: "1.0.2.0.70.2", base: Some(("1.0.2.0.70.1", 12)), places: &places(), statement: STATEMENT.as_bytes(), page: PAGE, files: files.collect(), stands: says.files.iter().map(|file| file.path.as_str()).collect() })
     }
 
     /// The design's worked example, whole: the bytes that go into the hash, and the digest.
@@ -157,7 +177,7 @@ mod tests {
     fn the_worked_example_gives_the_digest_of_the_design() {
         assert_eq!(STATEMENT.len(), 699);
         let spelled = worked(|read| {
-            assert_eq!(of(&read), "f97b5744720fe9a55b5a49d3a23ca8ffb423a650189fa058a5d2211a9ad47be9");
+            assert_eq!(of(&read).as_deref(), Ok("f97b5744720fe9a55b5a49d3a23ca8ffb423a650189fa058a5d2211a9ad47be9"));
             let mut spelled = Vec::new();
             spell(&read, &mut |bytes| spelled.extend_from_slice(bytes));
             spelled
@@ -183,16 +203,34 @@ mod tests {
         assert_eq!(spelled(&|put| of_the_base(put, Some(("1.0.2.0.70", 0)))), "0000000a312e302e322e302e3730000000080000000000000000");
     }
 
+    /// A file that is called new takes the place of none that stands: there is no digest then,
+    /// unless the change takes that one out.
+    #[test]
+    fn no_digest_is_made_where_a_new_file_has_a_path_that_is_taken() {
+        let side = |bytes| Some(Side { bytes, executable: false });
+        let of_files = |files: &[File<'static>]| worked(|mut read| {
+            read.files.extend(files);
+            read.stands.insert("n.txt");
+            of(&read)
+        });
+        let new = |path| File { path, before: None, after: side(b"hi") };
+        assert_eq!(of_files(&[new("n.txt")]), Err(Taken("n.txt".to_string())));
+        assert_eq!(of_files(&[new("m.txt"), new("a.txt")]), Err(Taken("a.txt".to_string())), "one that the change alters stands all the same");
+        assert!(of_files(&[new("m.txt")]).is_ok());
+        assert!(of_files(&[File { path: "n.txt", before: side(b"old"), after: None }, new("n.txt")]).is_ok());
+    }
+
     /// Each thing that goes in moves it, how a file was among them.
     #[test]
     fn whatever_was_read_otherwise_gives_another_digest() {
-        let own = worked(|read| of(&read));
+        let own = worked(|read| of(&read)).expect("a digest");
         let mut met = vec![own];
         let mut other = |alter: &dyn Fn(&mut Read<'_>)| {
             let digest = worked(|mut read| {
                 alter(&mut read);
                 of(&read)
-            });
+            })
+            .expect("a digest");
             assert!(!met.contains(&digest));
             met.push(digest);
         };

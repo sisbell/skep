@@ -29,7 +29,7 @@ use super::super::review::utc_time;
 use super::super::seal::statement::counted;
 use super::super::show::before::Before;
 use super::super::show::theirs;
-use super::super::show::told::{cause_of, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS};
+use super::super::show::told::{cause_of, signed_in, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS};
 use super::{Run, NOTHING};
 
 /// What is owed for what was shown.
@@ -293,14 +293,25 @@ fn of_the_judges(run: &Run<'_>, weighed: &Weighed, hands: &Hands) -> Vec<String>
     said
 }
 
-fn of_what_skep_did_not_look_at() -> Vec<String> {
+fn of_what_skep_did_not_look_at(weighed: &Weighed) -> Vec<String> {
+    let signatures = of_the_signatures(weighed);
     let mut said = vec![
         NOT_SKEPS.to_string(),
         format!("  - {NOT_RUN}"),
-        "  - This build did not look whether the seal is signed, nor whether anything is that was said of it.".to_string(),
+        format!("  - {signatures}"),
     ];
     said.extend(NOT_LOOKED.iter().map(|one| format!("  - {one}")));
     said
+}
+
+/// Returns of what the signatures were not looked at. The seal that the project's list of its
+/// judges landed from was looked at, for that list.
+pub(super) fn of_the_signatures(weighed: &Weighed) -> &'static str {
+    if weighed.standing.whose.has_looked_at(&weighed.sealed.version) {
+        "This build looked whether the seal is signed, and what the person whose project it is said of it, for one thing alone: how the project's list of its judges came there. It did not look whether anything else is signed that was said of the seal."
+    } else {
+        "This build did not look whether the seal is signed, nor whether anything is that was said of it."
+    }
 }
 
 /// Returns the statement, a line each; `owed` where it is an answer by itself.
@@ -310,7 +321,7 @@ pub(super) fn lines(run: &Run<'_>, weighed: &Weighed, before: &Before, owed: Opt
     parts.push(of_the_word(run, weighed));
     parts.push([vec!["What it does, and what it leaves:".to_string()], what_it_does(run, weighed).into_iter().map(|one| format!("  - {one}")).collect()].concat());
     parts.extend(weighed.hands.as_ref().map(|hands| of_the_judges(run, weighed, hands)));
-    parts.push(of_what_skep_did_not_look_at());
+    parts.push(of_what_skep_did_not_look_at(weighed));
     let mut check = vec!["Looked through for secrets were the reason and what stands ahead of it:".to_string()];
     check.extend(weighed.checked.told().into_iter().map(|line| format!("  {line}")));
     let is_the_person = run.account == weighed.standing.whose.person;
@@ -364,7 +375,7 @@ pub(super) fn facts(run: &Run<'_>, weighed: &Weighed) -> Value {
         "judges": weighed.hands.as_ref().map(|hands| json!({"before": named_in(&hands.before), "after": named_in(&hands.after)})),
         "document_of_links": weighed.links,
         "checked": checked_json(&weighed.checked),
-        "signed": "not_looked_at",
+        "signed": signed_in(&standing.whose, &sealed.version),
         "was_run": false,
         "not_looked_at": NOT_LOOKED,
     });

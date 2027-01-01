@@ -12,6 +12,7 @@ mod gate;
 mod judges;
 mod knows;
 mod parts;
+mod rests;
 mod stands;
 mod told;
 

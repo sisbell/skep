@@ -8,17 +8,16 @@
 //! two of them.
 
 use serde_json::{json, Value};
-use skep_client::board::frames::{self, T_ACCEPTED, T_ASKED, T_SEALED_FOR};
-use skep_client::board::Answer;
+use skep_client::board::frames::T_ASKED;
 use skep_client::change::judges::{Judges, PATH};
-use skep_client::tree::names::Entry;
 use skep_client::tree::read::Reader;
 
-use crate::change::{asked, begun, new, publishes};
-use crate::common::{s, skep, Passing, Run};
+use crate::change::{begun, new, publishes};
+use crate::common::{s, skep, Run};
 use crate::handing_in::sealed_at;
-use crate::import::{document_of, op_of, typed, Stand};
+use crate::import::{document_of, typed, Stand};
 use crate::judging::{agent, digest_in, judged, look, Agent};
+use crate::landed::{hands_in, lands_on_a_yes};
 use crate::sealing::{Made, A};
 use crate::showing::{as_a_guest, causes, words_of, Hand};
 use crate::updating::{made as at_the_root, Of};
@@ -157,40 +156,15 @@ fn whose_turn_it_is_follows_the_last_word_of_an_account() {
 fn an_asking_of_a_judge_who_counts_is_told_as_one() {
     let stand = Stand::new();
     let (judge, other) = (agent(&stand, "judge"), agent(&stand, "other"));
-    let empty = Judges::default().text();
-    let folder = stand.folder("project", &[("a.txt", A.as_bytes()), (PATH, empty.as_bytes())]);
+    let nobody = Judges { judges: vec!["1.0.1.1.9".to_string()], ..Judges::default() }.text();
+    let folder = stand.folder("project", &[("a.txt", A.as_bytes()), (PATH, nobody.as_bytes())]);
     let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
+    // No build lands a change, so the one that names the judge is landed by hand.
+    let change = begun(&new(&stand, &["--hidden", "-m", "Who judges", "--tree", &project]));
+    let (listed, read) = hands_in(&stand, &change, PATH, "1.0.1.1.9", &judge.account);
+    lands_on_a_yes(&stand, &project, &listed, &read);
     let made = Made { stand, folder, project, change: String::new() };
     let stand = &made.stand;
-    // No build lands a change: the record of the state is read here as that of a landing, and
-    // the person has said yes to what it names as sealed for it.
-    let record = stand.asked(|board, token| {
-        let state = Reader::new(board, Some(token)).current(&made.project).unwrap().acted.snapshot;
-        let answer = asked(board, Some(token), &frames::read_link(&[&state]));
-        answer["links"][0]["link"]["slots"][0][0]["start"].as_str().unwrap_or_else(|| panic!("{answer}")).to_string()
-    });
-    let version = stand.asked(|board, token| {
-        let found = Reader::new(board, Some(token)).current(&made.project).unwrap();
-        let Some(Entry::File(file)) = found.state.names().at("a.txt") else { panic!("no such file") };
-        file.version.clone().unwrap()
-    });
-    let person = Hand::of(stand, &stand.store, 1, "1.0.1");
-    person.says(&words_of(stand, &made.project, "a.txt", 1, 3), &[&version], T_ACCEPTED);
-    person.says(&(record.clone(), 1), &[&version], T_SEALED_FOR);
-    let names = Judges { judges: vec![judge.account.clone()], ..Judges::default() }.text();
-    made.lands(PATH, &empty, &[Of::New(&names)]);
-    let (board, _) = stand.past_the_door();
-    let document = record.split(".0.1.").next().unwrap().to_string();
-    stand.under(move |_, body| {
-        let sent = String::from_utf8_lossy(body);
-        if !op_of(body).starts_with("retrieve") || !sent.contains(&format!("{document}.")) && !sent.contains(&format!("\"{document}\"")) {
-            return Passing::On;
-        }
-        let Ok(Answer::Document(answer)) = board.op(None, &serde_json::from_slice(body).unwrap()) else { return Passing::On };
-        let answer = answer.to_string();
-        // What else is asked with it may be for its own account alone.
-        if answer.contains("first_import") { Passing::Answered(200, answer.replace("first_import", "landing")) } else { Passing::On }
-    });
 
     let change = begun(&new(stand, &["--hidden", "-m", "Mend the door", "--tree", &made.project]));
     let made = Made { change: change.clone(), ..made };

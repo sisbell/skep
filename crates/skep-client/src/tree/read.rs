@@ -72,12 +72,14 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use serde_json::{json, Value};
 use skep_registry::{honored_links, ChainLink, ChainTypes};
 
 use crate::address::{account_of, document_of};
 pub use crate::board::PAUSES;
+use crate::board::answered::Answered;
 use crate::board::answers::{self, at_document, ListFault};
 use crate::board::frames::{self, Slot, MAX_WIRE_LIST, T_REPLACES, T_SNAPSHOT};
 use crate::board::{
@@ -494,7 +496,7 @@ impl Refusal {
     /// Returns whether the read itself failed, whatever it was asked of: a
     /// question about many trees stops at one of these, and passes over a tree
     /// that is refused for a cause of its own.
-    fn is_of_the_read(&self) -> bool {
+    pub(crate) fn is_of_the_read(&self) -> bool {
         matches!(self, Refusal::Halt(_) | Refusal::SessionEnded)
     }
 
@@ -559,6 +561,8 @@ pub struct Reader<'a> {
     newest: Cell<Option<u64>>,
     /// The oldest.
     oldest: Cell<Option<u64>>,
+    /// What was answered in this reading, where it is one in which nothing is asked twice.
+    answered: Option<Rc<Answered>>,
 }
 
 /// What a reader keeps of one tree. None of it is an authority: each was
@@ -644,7 +648,15 @@ impl<'a> Reader<'a> {
     /// Returns a reader over `board` that reads under `token`, or as a guest
     /// where it is `None`, with [`BUDGET`] and no folder. Nothing is read.
     pub fn new(board: &'a Board, token: Option<&'a Token>) -> Reader<'a> {
-        Reader { board, token, budget: BUDGET, most: MAX_WORD_BYTES, folder: None, trees: BTreeMap::new(), newest: Cell::new(None), oldest: Cell::new(None) }
+        Reader { board, token, budget: BUDGET, most: MAX_WORD_BYTES, folder: None, trees: BTreeMap::new(), newest: Cell::new(None), oldest: Cell::new(None), answered: None }
+    }
+
+    /// Returns the reader making one reading, in which it asks the board for nothing twice, nor
+    /// for what `answered` holds: what can change is then told as it stood when it was first
+    /// asked for.
+    pub(crate) fn in_one_reading(mut self, answered: Rc<Answered>) -> Reader<'a> {
+        self.answered = Some(answered);
+        self
     }
 
     /// Returns the reader with a budget of `named` addresses a state, each
@@ -670,14 +682,27 @@ impl<'a> Reader<'a> {
     }
 
     /// Returns the board that it reads, and the session that it reads under.
-    pub(in crate::tree) fn under(&self) -> (&'a Board, Option<&'a Token>) {
+    pub(crate) fn under(&self) -> (&'a Board, Option<&'a Token>) {
         (self.board, self.token)
+    }
+
+    /// Returns the links of the project at `tree` that it has read so far, by address: what
+    /// the board answered, whatever signs it.
+    pub(crate) fn links_read(&self, tree: &str) -> impl Iterator<Item = (&String, &LinkValue)> {
+        self.trees.get(tree).into_iter().flat_map(|kept| &kept.links)
     }
 
     // ── the dial ──────────────────────────────────────────────────────
 
     /// Sends one frame and answers its document.
     pub(crate) fn op(&self, frame: &Value) -> Result<Value, Refusal> {
+        match &self.answered {
+            Some(answered) => answered.document(frame, || self.sends(frame)),
+            None => self.sends(frame),
+        }
+    }
+
+    fn sends(&self, frame: &Value) -> Result<Value, Refusal> {
         match patiently(self.board, || self.board.op(self.token, frame))? {
             Answer::Document(answer) => {
                 self.answered_at(&answer);
@@ -703,6 +728,13 @@ impl<'a> Reader<'a> {
 
     /// Sends one frame and answers it as a list, its entries left as bytes.
     pub(crate) fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
+        match &self.answered {
+            Some(answered) => answered.list(frame, || self.sends_for_a_list(frame)),
+            None => self.sends_for_a_list(frame),
+        }
+    }
+
+    fn sends_for_a_list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
         let answer = patiently(self.board, || self.board.op_list(self.token, frame))?.ok_or(Refusal::SessionEnded)?;
         self.answered_at(answer.document());
         Ok(answer)

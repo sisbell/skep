@@ -661,7 +661,8 @@ which commits would come, by the ids that they will have, and writes nothing.
   lacking the line stops and gives the `git config` that sets it. No address comes from the
   board, and each that stands in a title, a summary or a label is taken out.
 - **What it says**: the change's title and summary; a `Skep-Accepted-By` line for each
-  accept that the change needed, or that one was not found; and last `Skep-State`, with the
+  accept that the change needed, or that one was not found, whom the project names as a
+  judge being told by signatures (CHANGE-SETS-1435); and last `Skep-State`, with the
   board's first chain value, the state's address and the SHA-256 of its record's statement.
   Both dates are the landing's. So two clones make one and the same commit.
 - **Typed again** it finds the commits by their last lines, writes nothing and says
@@ -673,8 +674,9 @@ which commits would come, by the ids that they will have, and writes nothing.
 - **It is refused**, with the repository as it was, where somebody committed to the branch
   by hand, where it is checked out, held by a rebase or locked, where a landing has its
   commit on another branch, where a later state was brought in from git, in a repository that
-  lacks the project's commit, and where a name or an address is not set. Each refusal says
-  what gets past it.
+  lacks the project's commit, where it could not be determined whom the project names as its
+  judges, and where a name or an address is not set. Each refusal says what gets past it,
+  where something does.
 - **A state that no commit can be made of**, since it is broken, lost a file or is not what
   its record says, is passed over only beneath a later landing, whose commit names it.
 - It pushes nothing and merges nothing, moves no other branch, signs no commit, and runs no
@@ -945,8 +947,10 @@ any account or with none. All of it goes to stdout, and it writes nothing. In th
   accepted a later one: with its reason, whether it counts, and whether the maker has edited
   the change since (CHANGE-SETS-1238);
 - what skep has not looked at: that it ran nothing itself, what the seal does not speak of, and that
-  no signature was checked and no size worked out, and of what this build does not tell
-  (CHANGE-SETS-1108), with what is left to the reader, the line of `export --seal` that
+  no signature of the change was checked and no size worked out, and of what this build does
+  not tell (CHANGE-SETS-1108). Where a landing has changed the project's list of its judges,
+  signatures were looked at to tell whom that names (CHANGE-SETS-1435), and for nothing else,
+  and it says so. With it stands what is left to the reader, the line of `export --seal` that
   writes the change into a folder to be built and tested, and the form of the line of `judge`;
 - the digest of all that was read (CHANGE-SETS-1481): of the seal, and of each file as it was
   and as it would be. Two who read the same get the same, and `export --seal` gives it too;

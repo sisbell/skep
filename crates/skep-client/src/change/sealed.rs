@@ -37,6 +37,7 @@ use crate::publication::StoredIspan;
 use crate::tree::read::{home_of, too_large, Asked, FileRead, Found, Reader, Refusal};
 use crate::tree::state::order;
 use crate::unsealed::one_document;
+use crate::verify::word::{Place as Filled, Publication};
 
 mod digest;
 pub mod says;
@@ -194,23 +195,76 @@ pub fn read(reader: &Reader<'_>, address: &str) -> Result<Result<Sealed, NoSeal>
         (Value::String(base), Some(extent)) => Some((base.clone(), extent)),
         _ => return Ok(Err(NoSeal::unknown("a base that does not read", &says))),
     };
-    let mut all = values(reader, address, placed)?.into_iter();
-    let statement = all.next().unwrap_or_default();
-    if first.first() != Some(&statement) {
+    let all = values(reader, address, placed)?;
+    if first.first() != all.first() {
         return Ok(Err(NoSeal::unknown("a statement that the board gave otherwise when it was asked again", &says)));
     }
+    if all.len() as u64 != placed {
+        return Ok(Err(NoSeal::unknown("a place that is none of its own words", &says)));
+    }
+    Ok(composed(address, edition, says, base, all).map(|sealed| Sealed { at: entry["at"].as_u64(), time: testimony(&entry).map(|testimony| testimony.time), ..sealed }))
+}
+
+/// Puts a seal together of what stands at each place that its publication filled, the
+/// statement first, which gives `says`.
+fn composed(address: &str, edition: String, says: Says, base: Option<(String, u64)>, all: Vec<Vec<u8>>) -> Result<Sealed, NoSeal> {
+    let placed = all.len() as u64;
+    let mut all = all.into_iter();
+    let statement = all.next().unwrap_or_default();
     let mut page = Vec::with_capacity(all.len());
     for value in all {
-        let [byte] = value[..] else { return Ok(Err(NoSeal::unknown("a value among its words that is no word", &says))) };
+        let [byte] = value[..] else { return Err(NoSeal::unknown("a value among its words that is no word", &says)) };
         page.push(byte);
     }
     let own = |place: &Place| place.is_within(STATEMENT + 1, placed);
     let news = says.files.iter().flat_map(|file| &file.parts).filter_map(|part| if let Part::New(place) = part { Some(place) } else { None });
-    if page.len() as u64 != placed - STATEMENT || ![&says.title, &says.summary].into_iter().chain(news).all(own) {
-        return Ok(Err(NoSeal::unknown("a place that is none of its own words", &says)));
+    if ![&says.title, &says.summary].into_iter().chain(news).all(own) {
+        return Err(NoSeal::unknown("a place that is none of its own words", &says));
     }
     let (title, summary) = (on(&page, says.title).to_vec(), on(&page, says.summary).to_vec());
-    Ok(Ok(Sealed { version: address.to_string(), edition, says, title, summary, at: entry["at"].as_u64(), time: testimony(&entry).map(|testimony| testimony.time), base, statement, page }))
+    Ok(Sealed { version: address.to_string(), edition, says, title, summary, at: None, time: None, base, statement, page })
+}
+
+/// Reads the seal at `address` out of what its signature covers, with the address at each
+/// place, and asks the board for nothing: `quoted` gives the words that the page quotes, by
+/// their addresses, or `None` where they were not read.
+///
+/// # Errors
+///
+/// As [`read`]'s inner one.
+pub(super) fn of_signed(address: &str, covers: &Publication, quoted: &mut dyn FnMut(&StoredIspan) -> Option<Vec<Vec<u8>>>) -> Result<(Sealed, Image), NoSeal> {
+    let edition = document_of(address).filter(|edition| number_of(edition, address).is_some()).ok_or(NoSeal::NoVersion)?;
+    // One that names what it replaces is made by no build that seals.
+    let first = match covers.places.first() {
+        Some(Filled::Words { at: STATEMENT, values, .. }) if covers.replaced.is_none() => values.first(),
+        _ => None,
+    };
+    let says = match first.map(|value| Says::of(value)) {
+        Some(Ok(says)) => says,
+        Some(Err(Fault::NoSeal)) | None => return Err(NoSeal::NoSeal),
+        Some(Err(fault)) => return Err(NoSeal::Unknown(fault)),
+    };
+    if account_of(address).as_deref() != Some(says.maker.as_str()) {
+        return Err(NoSeal::unknown("it names another maker than the account that it stands under", &says));
+    }
+    let (mut all, mut pieces) = (Vec::new(), Vec::new());
+    for place in &covers.places {
+        match place {
+            Filled::Words { chain, first, values, .. } => {
+                pieces.push((chain.clone(), *first, values.len() as u64));
+                all.extend(values.iter().cloned());
+            }
+            Filled::Quoted { from, width, .. } => {
+                let span = from.rsplit_once('.').and_then(|(chain, first)| Some(StoredIspan { chain: chain.to_string(), first: first.parse().ok()?, width: *width }));
+                let read = span.and_then(|span| Some((quoted(&span).filter(|words| words.len() as u64 == *width)?, span)));
+                let Some((words, span)) = read else { return Err(NoSeal::unknown("words that it quotes and that were not read", &says)) };
+                pieces.push((span.chain, span.first, span.width));
+                all.extend(words);
+            }
+        }
+    }
+    let places = Image::tiled(pieces).filter(|places| places.extent() == all.len() as u64).ok_or_else(|| NoSeal::unknown("a place of its own that has no address", &says))?;
+    Ok((composed(address, edition, says, covers.base.clone(), all)?, places))
 }
 
 /// What stands at an address that somebody gave for a seal or for a change.
@@ -375,12 +429,29 @@ pub fn files(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<Vec<Laid
 ///
 /// As [`files`]'.
 pub fn look(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<(Found, Look), NoSeal>, Refusal> {
-    let unread = |met: &str| Ok(Err(NoSeal::unknown(met, &sealed.says)));
-    let Some(places) = places_of(reader, &sealed.version, sealed.page.len() as u64 + STATEMENT)? else { return unread("a place of its own that has no address") };
+    let places = match places(reader, sealed)? {
+        Ok(places) => places,
+        Err(no) => return Ok(Err(no)),
+    };
     let (found, files) = match both(reader, sealed)? {
         Ok(both) => both,
         Err(no) => return Ok(Err(no)),
     };
+    Ok(digested(sealed, &found, places, files).map(|look| (found, look)))
+}
+
+/// Reads the address at each place of `sealed`.
+pub(super) fn places(reader: &Reader<'_>, sealed: &Sealed) -> Result<Result<Image, NoSeal>, Refusal> {
+    Ok(places_of(reader, &sealed.version, sealed.page.len() as u64 + STATEMENT)?.ok_or_else(|| NoSeal::unknown("a place of its own that has no address", &sealed.says)))
+}
+
+/// Makes the digest of what was read of `sealed`: the address at each of its places, and its
+/// `files`, each as it was in `found` and as it would be.
+///
+/// # Errors
+///
+/// [`NoSeal::Unknown`] where a file that it calls new would take the place of another.
+pub(super) fn digested(sealed: &Sealed, found: &Found, places: Image, files: Vec<Both>) -> Result<Look, NoSeal> {
     // A seal of this form names no file that it brings in or takes out.
     fn side(side: &Side) -> Option<digest::Side<'_>> {
         Some(digest::Side { bytes: &side.bytes, executable: side.executable })
@@ -392,9 +463,10 @@ pub fn look(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<(Found, L
         statement: &sealed.statement,
         page: &sealed.page,
         files: files.iter().map(|file| digest::File { path: &file.path, before: side(&file.before), after: side(&file.after) }).collect(),
+        stands: found.state.names().iter().map(|entry| entry.path()).collect(),
     };
-    let digest = digest::of(&read);
-    Ok(Ok((found, Look { files, digest, places })))
+    let digest = digest::of(&read).map_err(|digest::Taken(path)| NoSeal::unknown(format!("a new file at `{path}`, where the state beneath has another"), &sealed.says))?;
+    Ok(Look { files, digest, places })
 }
 
 /// Reads the address at each of the first `count` positions of the version `version`; `None`
@@ -415,8 +487,21 @@ pub(super) fn places_of(reader: &Reader<'_>, version: &str, count: u64) -> Resul
 /// Reads the state beneath `sealed`, and each file that it changes, as it was and as it
 /// would be.
 fn both(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<(Found, Vec<Both>), NoSeal>, Refusal> {
+    let found = reader.at_address(&sealed.says.state)?;
+    let files = laid(reader, sealed, &found, &mut |reader, spans| {
+        let slots: Vec<&[StoredIspan]> = spans.iter().map(std::slice::from_ref).collect();
+        reader.words(&sealed.version, 0, &slots)
+    })?;
+    Ok(files.map(|files| (found, files)))
+}
+
+/// Gives the words at each of some spans, whatever document published them.
+pub(super) type Words<'w> = dyn FnMut(&Reader<'_>, &[StoredIspan]) -> Result<Vec<Vec<u8>>, Refusal> + 'w;
+
+/// Lays `sealed` over the state `found`, which is the one that it names: each file as it was
+/// and as it would be. `public` gives the words that another document published.
+pub(super) fn laid(reader: &Reader<'_>, sealed: &Sealed, found: &Found, public: &mut Words<'_>) -> Result<Result<Vec<Both>, NoSeal>, Refusal> {
     let says = &sealed.says;
-    let found = reader.at_address(&says.state)?;
     let names = found.state.names();
     let mut files = Vec::with_capacity(says.files.len());
     for file in &says.files {
@@ -430,16 +515,15 @@ fn both(reader: &mut Reader<'_>, sealed: &Sealed) -> Result<Result<(Found, Vec<B
         if file.parts.iter().fold(0u64, |sum, part| sum.saturating_add(part.width())) > MAX_FILE_BYTES {
             return Ok(Err(NoSeal::unknown("a file that would be longer than any may be", says)));
         }
-        let public: Vec<StoredIspan> = file.parts.iter().filter_map(published).collect();
-        let slots: Vec<&[StoredIspan]> = public.iter().map(std::slice::from_ref).collect();
-        let public = if slots.is_empty() { Vec::new() } else { reader.words(&sealed.version, 0, &slots)? };
+        let spans: Vec<StoredIspan> = file.parts.iter().filter_map(published).collect();
+        let public = if spans.is_empty() { Vec::new() } else { public(reader, &spans)? };
         let Some(bytes) = put_together(&file.parts, &beneath, &sealed.page, &public) else {
             return Ok(Err(NoSeal::unknown("a part of a file that is not there", says)));
         };
         let before = Side { bytes: beneath, executable: named.executable.is_some() };
         files.push(Both { path: file.path.clone(), file: file.file.clone(), before, after: Side { bytes, executable: file.executable } });
     }
-    Ok(Ok((found, files)))
+    Ok(Ok(files))
 }
 
 /// Finds the changes of the project `tree` that were handed in: the edition of each, in

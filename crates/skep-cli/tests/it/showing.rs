@@ -85,7 +85,7 @@ fn rows<'t>(text: &'t str, path: &str) -> Vec<&'t str> {
 /// link in the place of a judgment among it.
 pub struct Hand {
     pub board: Board,
-    token: Token,
+    pub token: Token,
     signer: Box<dyn Signer>,
     pub account: String,
     /// A published document of its own.
@@ -134,7 +134,7 @@ impl Hand {
         hand
     }
 
-    fn writes(&self, mut frame: Value, doc: &str, body: &EntryBody) -> Value {
+    pub fn writes(&self, mut frame: Value, doc: &str, body: &EntryBody) -> Value {
         let of = |address: &str| parse_address(address).unwrap();
         let alg = self.signer.public_key().alg();
         let bytes = entry_frame(alg, self.board.board_term().unwrap().unwrap(), &of(&self.account), DocTerm::One(&of(doc)), body);

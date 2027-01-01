@@ -83,6 +83,8 @@ use crate::halt::HALTED;
 use crate::halt::{Halt, Refused, UNNAMED};
 use crate::origin::Origin;
 
+#[cfg(feature = "acting")]
+pub(crate) mod answered;
 pub(crate) mod answers;
 pub mod frames;
 #[cfg(feature = "acting")]

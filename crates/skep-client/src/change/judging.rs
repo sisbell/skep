@@ -610,7 +610,7 @@ mod tests {
         let of_words = [Cause::Declined { by: by(), of: String::new() }, Cause::Asked { by: by() }, Cause::NotKnown { by: by(), why: String::new() }, Cause::NoYes(vec![by()]), Cause::NoYesOfThePerson { by: by(), files: vec![] }];
         let of_versions = [Cause::Newer("1.0.1.0.70.2".to_string()), Cause::NewerUnread("1.0.1.0.70.2".to_string(), NoSeal::NoSeal)];
         let of_the_project = [Cause::Recorded(String::new()), Cause::Moved { state: String::new(), is_later: true }, Cause::Follows(vec![]), Cause::Versions(vec![]), Cause::NoJudge(Nobody::NoRecord), Cause::NoneCounts(vec![]), Cause::RecordUnread(String::new()), Cause::NothingLands];
-        let whose = Whose { tree: String::new(), state: String::new(), owner: String::new(), person: "1.0.1".to_string(), record: None };
+        let whose = Whose { tree: String::new(), state: String::new(), owner: String::new(), person: "1.0.1".to_string(), record: None, none: crate::change::whose::NoRecord::AsServed };
         let unknown = |no_counts| NotKnown { seal: String::new(), by: by(), no_counts, why: String::new() };
         let standing = Standing {
             current: String::new(),

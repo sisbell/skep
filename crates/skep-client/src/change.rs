@@ -78,6 +78,9 @@
 //! **Whose yes would let it in** is a module's of its own, [`whose`]: it reads the
 //! project's record of its judges ([`judges`]), and [`judged`] which judgment of one
 //! account holds. [`standing`] asks them.
+//!
+//! **Whether what a landing would rest on was really signed** is [`rests`]'s: the change, the
+//! state beneath it, each yes and no, and the record of the judges, by one reading.
 
 use std::collections::BTreeSet;
 
@@ -115,6 +118,7 @@ pub mod judges;
 pub mod judging;
 pub mod mend;
 pub mod paths;
+pub mod rests;
 pub mod sealed;
 #[cfg(feature = "merge")]
 pub mod sealing;

@@ -292,6 +292,10 @@ pub enum AtThisAddress {
 pub enum FirstWentOut {
     /// Nobody looked.
     NotLookedAt,
+    /// Each act that did reads signed, for the account under which its words stand.
+    Signed,
+    /// One of them does not.
+    NotAllSigned,
 }
 
 /// What was made of the versions of the document that stood before.
@@ -303,6 +307,10 @@ pub enum Before {
     BaseAlone,
     /// Each was read, and the word of none was asked.
     ReadNotJudged,
+    /// Each was read, and each reads signed.
+    EachSigned,
+    /// Each was asked about, and one of them does not read signed.
+    NotAllSigned,
 }
 
 /// Where the words begin that a publication first brought in, against the highest

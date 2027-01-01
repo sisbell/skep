@@ -16,7 +16,7 @@ use skep_client::change::sealed::says::Moved;
 use skep_client::change::sealed::{Look, Sealed};
 use skep_client::change::shown::{File, Rank};
 use skep_client::change::standing::{Cause, Judged, OnIt, Others, Reason, Said, Standing, Stands, Turn};
-use skep_client::change::whose::{Is, Nobody, WhyNot, Word, Yes};
+use skep_client::change::whose::{Is, Nobody, Whose, WhyNot, Word, Yes};
 use skep_client::tree::typed::Settings;
 
 use super::super::diff::noted;
@@ -274,12 +274,24 @@ impl Told<'_> {
             NOT_SKEPS.to_string(),
             format!("  - {NOT_RUN}"),
             format!("  - The seal does not say {}. That is no word that there is none.", SILENT.join("; nor ")),
-            format!("  - No signature was checked by this build: not that {maker} signed the seal, nor that anybody signed what was said of it. For who wrote each of them you have the board's word alone."),
+            format!("  - {}", self.of_the_signatures(maker)),
         ];
-        said.extend((!self.standing.said.is_empty()).then(|| "  - Whether a judgment was given to what you are shown here, and not to something else at this address, was not looked at either.".to_string()));
+        said.extend((!self.standing.said.is_empty() && !self.standing.whose.has_looked_at(&self.sealed.version)).then(|| "  - Whether a judgment was given to what you are shown here, and not to something else at this address, was not looked at either.".to_string()));
         said.extend(NOT_LOOKED.iter().map(|one| format!("  - {one}")));
         said.push(format!("What is left to you: read each line below; build it and run its tests yourself, in a new folder that `skep export --seal {} <a new folder>{}` writes, and only where that can read no key of yours, for what runs there is what its maker wrote; and make up your own mind. Your word on it, public for good, is given by `skep judge {} --accept -m <why> --read=<digest>`, with the board and the key as on this line, or with --decline or --ask in the place of --accept: <digest> is the one that stands beneath, and nothing is said before you have been shown it and said yes.", self.sealed.version, self.reading.settings.words(), self.sealed.version));
         said
+    }
+
+    /// Returns which signatures were looked at, and of what the board's word is all there is.
+    fn of_the_signatures(&self, maker: &str) -> String {
+        let whose = &self.standing.whose;
+        if whose.has_looked_at(&self.sealed.version) {
+            format!("Signatures were looked at for one thing alone: how the project's list of its judges, `{PATH}`, came there. This seal was part of that, with what the person whose project it is said of it. That anybody else signed what was said of it was not looked at: for that you have the board's word alone.")
+        } else if whose.has_looked() {
+            format!("Signatures were looked at for one thing alone: how the project's list of its judges, `{PATH}`, came there. Of this change none was: not that {maker} signed the seal, nor that anybody signed what was said of it. For who wrote each of them you have the board's word alone.")
+        } else {
+            format!("No signature was checked by this build: not that {maker} signed the seal, nor that anybody signed what was said of it. For who wrote each of them you have the board's word alone.")
+        }
     }
 
     fn digest(&self) -> Vec<String> {
@@ -345,7 +357,7 @@ impl Told<'_> {
                 Is::AJudges => "judge",
                 Is::Another => "another",
             };
-            let own = json!({"account": word.account, "is": is, "yes_counts": matches!(word.yes, Yes::Counts { .. }), "no_counts": word.no_counts, "signed": "not_looked_at"});
+            let own = json!({"account": word.account, "is": is, "yes_counts": matches!(word.yes, Yes::Counts { .. }), "no_counts": word.no_counts, "signed": if word.is == Is::ThePersons { signed_in(&standing.whose, &sealed.version) } else { "not_looked_at" }});
             joined(own, match all {
                 Ok(all) => json!({"judgments": all.iter().map(as_a_fact).collect::<Vec<_>>()}),
                 Err(why) => json!({"judgments": null, "not_known": why}),
@@ -389,7 +401,7 @@ impl Told<'_> {
             "was_run": false,
             "seal_does_not_say": SILENT,
             "not_looked_at": NOT_LOOKED,
-            "signed": "not_looked_at",
+            "signed": signed_in(&standing.whose, &sealed.version),
             "files": files,
         });
         let label = standing.label.as_ref().map_or_else(|| json!({"label": null}), |label| member("label", label));
@@ -434,6 +446,13 @@ pub(in crate::commands) fn verdict(verdict: Verdict) -> &'static str {
         Verdict::Declined => "says no",
         Verdict::Asked => "asks for another seal, with something altered",
     }
+}
+
+/// Returns what a program is told of whether the seal at `seal`, and what the person whose
+/// project it is said of it, was looked at: it was where the project's list of its judges
+/// landed from it, and then for that list alone.
+pub(in crate::commands) fn signed_in(whose: &Whose, seal: &str) -> &'static str {
+    if whose.has_looked_at(seal) { "looked_at_for_the_list_of_judges" } else { "not_looked_at" }
 }
 
 /// Returns why a yes of `word` does not count, as a clause.

@@ -154,7 +154,11 @@ pub(super) fn given(run: &Run<'_>, stated: &Weighed, weighed: &Weighed, given: &
     }
     let (came, met) = between(run, stated, link.as_deref());
     said.extend(came);
-    said.push("This build did not look whether anything of this is signed, nor whether the change is too large to land.".to_string());
+    said.push(if weighed.standing.whose.has_looked_at(&weighed.sealed.version) {
+        "This build did not look whether your word is signed, nor whether the change is too large to land. Whether the seal is, it looked at for the project's list of its judges alone.".to_string()
+    } else {
+        "This build did not look whether anything of this is signed, nor whether the change is too large to land.".to_string()
+    });
     gives(run, weighed, first, name, &said, json!({"outcome": "done", "ending": "judged", "link": link, "page": page, "at": at, "document_of_links": links, "document_of_links_made": links_made, "was_found": was_found, "came_meanwhile": met}))
 }
 

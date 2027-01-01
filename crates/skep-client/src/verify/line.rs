@@ -400,6 +400,10 @@ impl<'b> Reader<'b> {
     pub fn project(&self, tree: &str) -> Result<Project<'_, 'b>, Refusal> {
         let go = self.one_go();
         let mut trees = Trees::new(self.door().board, self.door().token);
+        // Within one reading nothing is asked for a second time by this either.
+        if let Some(answered) = self.door().answered() {
+            trees = trees.in_one_reading(answered);
+        }
         let (tree, honored) = trees.honored(tree)?;
         let mut project = Project {
             reader: self,

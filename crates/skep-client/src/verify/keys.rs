@@ -147,7 +147,7 @@ impl KeyReader {
         if let Some(claim) = self.claim.borrow().as_ref() {
             return Ok(claim.clone());
         }
-        let health = door.board.health()?;
+        let health = door.health()?;
         let Some(claimant) = health.claimant().map(str::to_string) else { return Err(Met::NoClaim { claimant: None }.into()) };
         let homes = [doc_1_of(&claimant)];
         let mut found = door.found(&frames::find_links_four(Slot::Spans(&unit(&homes[0])), Slot::Spans(&unit(&claimant)), Slot::Any, Slot::Spans(&unit(T_CLAIM))), &claimant)?;
@@ -178,7 +178,13 @@ impl KeyReader {
             return Err(Met::TooMuch(account.to_string()).into());
         }
         let claim = self.claim(door)?;
-        let head = door.board.health()?.log_position();
+        // What a reading was answered may be older than an act that it meets later: then the
+        // keys are asked for anew.
+        let door = match door.health()?.log_position() {
+            head if head >= position => door.clone(),
+            _ => door.anew(),
+        };
+        let (door, head) = (&door, door.health()?.log_position());
         let mut records = Vec::new();
         for subject in accounts_read(&claim.claimant, account) {
             records.extend(records_of(door, &subject, &claim.claimant)?);

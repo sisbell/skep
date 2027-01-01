@@ -5,8 +5,10 @@
 //! is asked, from public records alone, so everybody is told the same.
 //!
 //! **Every cause that holds, and not the first alone** ([`Cause`], CHANGE-SETS-1404).
-//! Whoever mends one learns at once of the next. That a judgment, the seal and its words
-//! read signed is looked at by nothing here, and its caller says so.
+//! Whoever mends one learns at once of the next. That a judgment of the change, its seal and
+//! its words read signed is looked at by nothing here, and its caller says so. Whom the
+//! project's record of the judges names is held to signatures where anything has landed
+//! ([`whose`](super::whose)).
 //!
 //! **Whose act comes next** ([`Turn`], CHANGE-SETS-1048). A no that counts ends the
 //! maker's work until its own writer takes it back. Else, where an act of the maker's
@@ -1021,7 +1023,7 @@ mod tests {
 
     fn whose() -> Whose {
         let owner = "1.0.1.1.2".to_string();
-        Whose { tree: format!("{owner}.0.9"), state: format!("{owner}.0.9.0.2.5"), person: person_of(&owner).unwrap(), owner, record: None }
+        Whose { tree: format!("{owner}.0.9"), state: format!("{owner}.0.9.0.2.5"), person: person_of(&owner).unwrap(), owner, record: None, none: crate::change::whose::NoRecord::AsServed }
     }
 
     /// Of several causes the one whose mend comes first says whose turn it is, in whatever

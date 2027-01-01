@@ -1,20 +1,23 @@
 //! Whose word counts on a change, by `skep_client::change::whose`, and which judgment
 //! of an account holds, by `skep_client::change::judged`: over judgments, a record of
 //! the judges and landings that are written by hand on the running board, since no
-//! build lands a change yet; and what a further seal goes by
+//! build lands a change yet, each by a seal that holds what it puts in and a yes that says
+//! what was read (`by_hand`); and what a further seal goes by
 //! (`skep_client::change::standing::before`).
 
 use skep_client::board::frames::{T_ACCEPTED, T_ASKED, T_DECLINED, T_JUDGMENT, T_SEALED_FOR};
 use skep_client::change::judged::{holding, Holding, Met, NotTold, Of, Signed, Verdict};
 use skep_client::change::judges::{self, Judges, PATH};
-use skep_client::change::whose::{AsSealed, Brought, Change, Is, Nobody, MAX_BYTES, Unread, Whose, WhyNot, Word, Yes};
+use skep_client::change::whose::{Brought, Change, Is, Nobody, Otherwise, MAX_BYTES, Unread, Whose, WhyNot, Word, Yes};
 use skep_client::board::Scope;
 use skep_client::ceremony::handshake::{handshake, Site};
 use skep_client::derive::principal_of;
 use skep_client::sign::signer_from_seed;
 use skep_client::tree::read::Reader;
+use skep_client::verify::word::Retired;
 use skep_identity::Enrollment;
 
+use super::by_hand::{Changes, Part};
 use super::*;
 use crate::common::{bare, keyed_sub_account, wire_delegate, wire_enroll, wire_home, wire_link, wire_session};
 
@@ -201,6 +204,17 @@ impl Judged {
         version
     }
 
+    /// Hands in, by `maker`, a change over the last state that has the project's file hold
+    /// `text`: its seal.
+    fn sealed(&self, maker: &Rig, text: &str) -> String {
+        let state = self.last.as_ref().expect("a state");
+        let mut reader = Reader::new(self.rig.board, None);
+        let found = reader.at_address(state).expect("the state");
+        let Some(skep_client::tree::names::Entry::File(held)) = found.state.names().at(PATH) else { panic!("no record stands there") };
+        let change = Changes { path: PATH, file: held.document.clone(), version: held.version.clone().unwrap(), executable: false, parts: vec![Part::New(text)], moves: Vec::new() };
+        maker.seals(None, state, &[change])
+    }
+
     /// Makes the state that names `entries`, by the act `act`, which was sealed as `seals`.
     fn state(&mut self, act: Option<&str>, entries: &[&str], seals: &[&str]) -> String {
         let record = self.rig.record(&json!({statement::TYPE: statement::TYPE_SNAPSHOT, statement::ACT: act}), "");
@@ -258,17 +272,19 @@ fn an_agents_project_goes_by_the_yes_of_its_person() {
     let person = Rig::new();
     let mut project = Judged::new(an_agent_of(&person));
     let (says_of_agent, says_of_person) = (project.rig.document(), person.document());
+    let (first, first_path) = (project.holds(&naming(&[])), project.path.clone());
+    project.state(Some(statement::ACT_FIRST_IMPORT), &[&first, &first_path], &[]);
     let record = project.holds(&naming(&[JUDGE]));
     let path = project.path.clone();
-    let (_, seal) = person.file("a change of the record\n");
-    project.rig.names(&says_of_agent, &[why(&project.rig, "Mine.\n")], &[&seal], T_ACCEPTED, None);
+    let seal = project.sealed(&person, &naming(&[JUDGE]));
+    project.rig.judges(&says_of_agent, &seal, Verdict::Accepted, &[]);
     let without = project.state(Some(statement::ACT_LANDING), &[&record, &path], &[&seal]);
     let whose = project.whose();
     assert_eq!((whose.owner.as_str(), whose.person.as_str()), ("1.0.1.1.1", ACCOUNT));
     assert_eq!(whose.judges(), Err(Nobody::NotBrought(Brought::NotLanded { without_yes: Some(without) })), "on the agent's own yes");
     let (other, other_path) = (project.holds("nothing\n"), project.path.clone());
     project.state(Some(statement::ACT_COMMIT), &[&other, &other_path], &[]);
-    person.names(&says_of_person, &[why(&person, "Yes.\n")], &[&seal], T_ACCEPTED, None);
+    person.judges(&says_of_person, &seal, Verdict::Accepted, &[]);
     project.state(Some(statement::ACT_LANDING), &[&record, &path], &[&seal]);
     let whose = project.whose();
     assert_eq!(whose.judges().map(|says| says.judges.clone()), Ok(vec![JUDGE.to_string()]));
@@ -284,7 +300,7 @@ fn an_agents_project_goes_by_the_yes_of_its_person() {
 fn a_record_counts_by_the_landing_that_brought_it() {
     let mut project = Judged::new(Rig::new());
     let links_home = project.rig.document();
-    let says = |rig: &Rig, seal: &[&str], ty: &str| rig.names(&links_home, &[why(rig, "Because.\n")], seal, ty, None);
+    let says_yes = |rig: &Rig, seal: &str| rig.judges(&links_home, seal, Verdict::Accepted, &[]);
 
     // An import names nobody, by a good record too, and what it says is told.
     let one = project.holds(&naming(&[JUDGE]));
@@ -295,7 +311,7 @@ fn a_record_counts_by_the_landing_that_brought_it() {
 
     // A landing that changes something else brings no record.
     let (_, seal_0) = project.rig.file("a change of another file\n");
-    says(&project.rig, &[&seal_0], T_ACCEPTED);
+    project.rig.names(&links_home, &[why(&project.rig, "Because.\n")], &[&seal_0], T_ACCEPTED, None);
     project.state(Some(statement::ACT_LANDING), &[&one, &path_one], &[&seal_0]);
     assert_eq!(nobody(&project), Brought::NotLanded { without_yes: None });
 
@@ -303,26 +319,71 @@ fn a_record_counts_by_the_landing_that_brought_it() {
     // not accept, and with a yes that they gave after it.
     let two = project.holds(&naming(&[JUDGE, "1.0.1.1.4"]));
     let path_two = project.path.clone();
-    let (_, seal_1) = project.rig.file("a change of the record\n");
+    let seal_1 = project.sealed(&project.rig, &naming(&[JUDGE, "1.0.1.1.4"]));
     let no_seal = project.state(Some(statement::ACT_LANDING), &[&two, &path_two], &[]);
     assert_eq!(nobody(&project), Brought::NotLanded { without_yes: Some(no_seal) });
     project.state(Some(statement::ACT_UNDO), &[&one, &path_one], &[]);
     let no_yes = project.state(Some(statement::ACT_LANDING), &[&two, &path_two], &[&seal_1]);
     assert_eq!(nobody(&project), Brought::NotLanded { without_yes: Some(no_yes.clone()) });
-    let yes = says(&project.rig, &[&seal_1], T_ACCEPTED);
+    let yes = says_yes(&project.rig, &seal_1);
     assert_eq!(nobody(&project), Brought::NotLanded { without_yes: Some(no_yes) });
 
     // On the yes it counts, and in the state before nobody does.
     project.state(Some(statement::ACT_UNDO), &[&one, &path_one], &[]);
     let landed = project.state(Some(statement::ACT_LANDING), &[&two, &path_two], &[&seal_1]);
     let whose = project.whose();
-    let Some(Brought::Landed { snapshot, seal, yes: by, as_sealed: AsSealed::NotLookedAt }) = whose.record.as_ref().map(|record| &record.brought) else { panic!("{whose:?}") };
-    assert_eq!((snapshot, seal, &by.judgment.link, by.signed), (&landed, &seal_1, &yes, Signed::NotLookedAt));
+    let Some(Brought::Landed { snapshot, seal, yes: by }) = whose.record.as_ref().map(|record| &record.brought) else { panic!("{whose:?}") };
+    assert_eq!((snapshot, seal, &by.judgment.link, by.signed), (&landed, &seal_1, &yes, Signed::Signed { retired: Retired::No }));
+    assert!(whose.has_looked() && whose.has_looked_at(&seal_1) && whose.record.as_ref().unwrap().looked.iter().all(|thing| thing.holds()));
     assert_eq!((whose.person.as_str(), whose.owner.as_str(), whose.judges().unwrap().judges.len()), (ACCOUNT, ACCOUNT, 2));
     let change = Change { maker: "1.0.1.1.4".to_string(), ..Change::default() };
     let word = whose.word_of(project.rig.board, JUDGE, &change).unwrap();
     assert_eq!(word, Word { account: JUDGE.to_string(), is: Is::AJudges, yes: Yes::Counts { signed: Signed::NotLookedAt }, no_counts: true });
     assert_eq!(whose.word_of(project.rig.board, "1.0.1.1.4", &change).unwrap().yes, Yes::DoesNot(vec![WhyNot::Maker]));
+    assert!(project.whose_at(&imported).judges().is_err());
+}
+
+/// A landing under a seal that the person accepted for something else names nobody, and no
+/// more does one that put in other words than its seal holds, or one whose yes says nothing
+/// of what was read.
+#[test]
+fn a_landing_puts_in_what_its_seal_held_or_names_nobody() {
+    let mut project = Judged::new(Rig::new());
+    let links_home = project.rig.document();
+    let (one, path_one) = (project.holds(&naming(&[])), project.path.clone());
+    let (good, text) = (naming(&[JUDGE]), naming(&[JUDGE, "1.0.1.1.4"]));
+    let imported = project.state(Some(statement::ACT_FIRST_IMPORT), &[&one, &path_one], &[]);
+    let (two, path_two) = (project.holds(&text), project.path.clone());
+    let (more, path_more) = (project.holds(&format!("{text}\n")), project.path.clone());
+    let back = |project: &mut Judged| project.state(Some(statement::ACT_UNDO), &[&one, &path_one], &[]);
+
+    // Plain words, which are no seal at all.
+    let (_, plain) = project.rig.file("a change of another file\n");
+    project.rig.names(&links_home, &[why(&project.rig, "Yes.\n")], &[&plain], T_ACCEPTED, None);
+    project.state(Some(statement::ACT_LANDING), &[&two, &path_two], &[&plain]);
+    assert!(matches!(nobody(&project), Brought::Otherwise { what: Otherwise::NoSeal { seal, .. }, .. } if seal == plain));
+    back(&mut project);
+
+    // A seal that changes the record otherwise, and the right one with one byte more.
+    for (held, version, path) in [(&good, &two, &path_two), (&text, &more, &path_more)] {
+        let seal = project.sealed(&project.rig, held);
+        project.rig.judges(&links_home, &seal, Verdict::Accepted, &[]);
+        let state = project.state(Some(statement::ACT_LANDING), &[version, path], &[&seal]);
+        assert_eq!(nobody(&project), Brought::Otherwise { snapshot: state, what: Otherwise::OtherWords { seal } });
+        back(&mut project);
+    }
+
+    // A yes that does not say what was read.
+    let seal = project.sealed(&project.rig, &text);
+    let bare = project.rig.names(&links_home, &[why(&project.rig, "Yes.\n")], &[&seal], T_ACCEPTED, None);
+    project.state(Some(statement::ACT_LANDING), &[&two, &path_two], &[&seal]);
+    assert!(matches!(nobody(&project), Brought::Otherwise { what: Otherwise::NoYes { why, .. }, .. } if why.contains("does not say what was read")));
+    back(&mut project);
+
+    // The honest one, beside them, and what each says of itself.
+    project.rig.judges(&links_home, &seal, Verdict::Accepted, &[&bare]);
+    project.state(Some(statement::ACT_LANDING), &[&two, &path_two], &[&seal]);
+    assert_eq!(project.whose().judges().map(|says| says.judges.len()), Ok(2));
     assert!(project.whose_at(&imported).judges().is_err());
 }
 
@@ -333,12 +394,12 @@ fn a_record_counts_by_the_landing_that_brought_it() {
 fn a_record_that_landed_counts_while_it_stands_and_the_yes_does() {
     let mut project = Judged::new(Rig::new());
     let links_home = project.rig.document();
-    let says = |rig: &Rig, seal: &[&str], ty: &str| rig.names(&links_home, &[why(rig, "Because.\n")], seal, ty, None);
     let (one, path_one) = (project.holds(&naming(&[JUDGE])), project.path.clone());
     let (two, path_two) = (project.holds(&naming(&[JUDGE, "1.0.1.1.4"])), project.path.clone());
-    let [(_, seal_0), (_, seal_1)] = ["a change of another file\n", "a change of the record\n"].map(|text| project.rig.file(text));
-    let yes = says(&project.rig, &[&seal_1], T_ACCEPTED);
+    let (_, seal_0) = project.rig.file("a change of another file\n");
     project.state(Some(statement::ACT_FIRST_IMPORT), &[&one, &path_one], &[]);
+    let seal_1 = project.sealed(&project.rig, &naming(&[JUDGE, "1.0.1.1.4"]));
+    let yes = project.rig.judges(&links_home, &seal_1, Verdict::Accepted, &[]);
     let landed = project.state(Some(statement::ACT_LANDING), &[&two, &path_two], &[&seal_1]);
     assert!(project.whose().judges().is_ok());
 
@@ -366,7 +427,7 @@ fn a_record_that_landed_counts_while_it_stands_and_the_yes_does() {
 
     // A yes that the person has taken back since is none, but for a state that was
     // followed by another before that.
-    says(&project.rig, &[&seal_1, &yes], T_DECLINED);
+    project.rig.judges(&links_home, &seal_1, Verdict::Declined, &[&yes]);
     assert!(project.whose().judges().is_err() && project.whose_at(&stands).judges().is_ok());
 
     // Two that were sealed for one landing: which was accepted is not known.
@@ -374,7 +435,7 @@ fn a_record_that_landed_counts_while_it_stands_and_the_yes_does() {
     assert!(matches!(nobody(&project), Brought::Unknown { snapshot, .. } if snapshot == doubted));
 
     // A link to an accepted seal that was written behind the landing is no part of it.
-    says(&project.rig, &[&seal_0], T_ACCEPTED);
+    project.rig.names(&links_home, &[why(&project.rig, "Because.\n")], &[&seal_0], T_ACCEPTED, None);
     let late = project.state(Some(statement::ACT_LANDING), &[&two, &path_two], &[]);
     let record = project.rig.link(&late).from[0].start.rsplit_once(".0.1.").expect("a word").0.to_string();
     project.rig.names(&project.tree, &[words(&record, 1, 1)], &[&seal_0], T_SEALED_FOR, None);
@@ -433,11 +494,13 @@ fn what_a_further_seal_goes_by_where_the_project_names_judges() {
     let person = Rig::new();
     let judge = an_agent_of(&person);
     let mut project = Judged::new(person);
+    let (first, first_path) = (project.holds(&naming(&[])), project.path.clone());
+    project.state(Some(statement::ACT_FIRST_IMPORT), &[&first, &first_path], &[]);
     let record = project.holds(&naming(&[&judge.account, JUDGE]));
     let path = project.path.clone();
     let links_home = project.rig.document();
-    let (_, seal) = project.rig.file("a change of the record\n");
-    project.rig.names(&links_home, &[why(&project.rig, "Yes.\n")], &[&seal], T_ACCEPTED, None);
+    let seal = project.sealed(&project.rig, &naming(&[&judge.account, JUDGE]));
+    project.rig.judges(&links_home, &seal, Verdict::Accepted, &[]);
     let state = project.state(Some(statement::ACT_LANDING), &[&record, &path], &[&seal]);
     let read = || {
         let mut reader = Reader::new(project.rig.board, None);

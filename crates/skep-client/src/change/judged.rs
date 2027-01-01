@@ -34,7 +34,10 @@
 //! this build does not know, or an end that names something else. It may correct
 //! another, or say what this build cannot, so nothing is answered in its place.
 //!
-//! **Whether it reads signed is not looked at** ([`Signed`], CHANGE-SETS-1250).
+//! **Whether it reads signed is not looked at** by [`holding`] and [`history`]
+//! ([`Signed::NotLookedAt`]), which serve whoever is shown what was said. Whoever lets a
+//! change in by a yes asks the module [`rests`](super::rests), which looks
+//! (CHANGE-SETS-1250): there what does not read signed corrects nothing.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -48,6 +51,7 @@ use crate::publication::StoredIspan;
 use crate::sheet::shown;
 use crate::tree::read::{home_of, Asked, Reader, Refusal};
 use crate::tree::state::order;
+use crate::verify::word::Retired;
 
 pub mod says;
 
@@ -64,15 +68,19 @@ pub enum Verdict {
     Accepted,
 }
 
-/// Whether a judgment, or what an answer goes by, reads *signed*.
+/// Whether a judgment reads *signed*, with what it says was read.
 ///
-/// An accept lets nothing in before that is known (CHANGE-SETS-1250). This build does
-/// not look, and says so here, in the place where the answer is to stand.
+/// An accept lets nothing in before that is known (CHANGE-SETS-1250).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Signed {
     /// It was not looked at.
     NotLookedAt,
+    /// It does, and so does what it says was read.
+    Signed {
+        /// Whether the key that signed it was retired since.
+        retired: Retired,
+    },
 }
 
 /// A judgment that stands in public.
@@ -159,6 +167,8 @@ pub enum Met {
     NoPosition,
     /// It and the others correct one another in a ring, so none of them holds.
     Ring,
+    /// The board names it among the account's and does not serve it.
+    NotServed,
 }
 
 impl From<Refusal> for NotTold {
@@ -178,6 +188,7 @@ impl fmt::Display for NotTold {
             Met::NoWhy => write!(f, "the judgment {link} names no words that say why"),
             Met::Beside(address) => write!(f, "the judgment {link} names {} beside the seal, which is no judgment of that account's", shown(address.as_bytes())),
             Met::NoPosition => write!(f, "the board does not say when the judgment {link} was given"),
+            Met::NotServed => write!(f, "the board names the judgment {link} and does not serve it"),
             Met::Ring => write!(f, "the judgment {link} and others correct one another, so none of them holds"),
         }
     }
@@ -246,13 +257,13 @@ pub fn statement(reader: &Reader<'_>, judgment: &Judgment) -> Result<Option<Resu
 }
 
 /// Returns whether the slot `to` of `value` names `address` by its own unit span.
-fn names(value: &LinkValue, address: &str) -> bool {
+pub(super) fn names(value: &LinkValue, address: &str) -> bool {
     value.to.iter().any(|span| span.start == address && span.is_unit())
 }
 
 /// Returns whether `other` is a version of the document that `seal` is one of, and a
 /// later one.
-fn is_a_later_seal(other: &str, seal: &str) -> bool {
+pub(super) fn is_a_later_seal(other: &str, seal: &str) -> bool {
     let document = document_of(seal);
     document.is_some() && document_of(other) == document && own_document(other).is_none() && !is_a_link(other) && order(seal, other).is_lt()
 }
@@ -264,15 +275,15 @@ pub(super) fn is_a_link(address: &str) -> bool {
 }
 
 /// A judgment with its ends, by which two are known for one.
-#[derive(Debug, Clone)]
-struct Given {
-    says: Judgment,
-    ends: [Vec<LinkSpan>; 2],
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Given {
+    pub(super) says: Judgment,
+    pub(super) ends: [Vec<LinkSpan>; 2],
 }
 
 /// Reads the link `link` as a judgment of `seal`: `None` where it is none, or decides
 /// nothing.
-fn judgment(reader: &Reader<'_>, published: &mut BTreeMap<String, bool>, of: &Of<'_>, link: &str, value: &LinkValue, seal: &str) -> Result<Option<Given>, NotTold> {
+pub(super) fn judgment(reader: &Reader<'_>, published: &mut BTreeMap<String, bool>, of: &Of<'_>, link: &str, value: &LinkValue, seal: &str) -> Result<Option<Given>, NotTold> {
     let home = home_of(link).unwrap_or_default();
     let is_published = match published.get(home) {
         Some(known) => *known,

@@ -34,7 +34,8 @@ use crate::change::{asked, begun, publishes};
 use crate::common::{s, skep, skep_in, Run};
 use crate::handing_in::sealed_at;
 use crate::import::{committed, document_of, git, Stand, NO_GIT_SETTINGS};
-use crate::judging::{agent, Agent};
+use crate::judging::{agent, digest_in, look, Agent};
+use crate::landed::says_yes;
 use crate::showing::{words_of, Hand};
 
 // ── A LANDING, COMPOSED HERE ──────────────────────────────────────────────
@@ -269,13 +270,22 @@ impl Both {
     /// Seals a change of `a.txt` that `by` makes, the claimant where that is `None`.
     #[track_caller]
     fn sealed(&self, by: Option<&Agent>, title: &str, summary: &str, old: &str, new: &str) -> String {
+        self.sealed_of(by, title, summary, &[("a.txt", old, new)])
+    }
+
+    /// The same of a change that alters several files, each given with the words that go and
+    /// those that come.
+    #[track_caller]
+    fn sealed_of(&self, by: Option<&Agent>, title: &str, summary: &str, edits: &[(&str, &str, &str)]) -> String {
         let run = |args: &[&str]| match by {
             Some(agent) => agent.runs(&self.stand, args),
             None => skep(&[args, &["--board", &self.stand.at, "--dir", s(&self.stand.store)]].concat(), &[], None),
         };
         let change = begun(&run(&["change", "new", "--hidden", "-m", title, "--tree", &self.project]));
-        let edited = run(&["edit-text", "a.txt", "--old", old, "--new", new, "--change", &change]);
-        assert_eq!(edited.code, 0, "{edited:?}");
+        for (path, old, new) in edits {
+            let edited = run(&["edit-text", path, "--old", old, "--new", new, "--change", &change]);
+            assert_eq!(edited.code, 0, "{edited:?}");
+        }
         let told = document_of(&run(&["seal", "-m", summary, "--change", &change, "--dry-run", "--json"]));
         sealed_at(&run(&["seal", "-m", summary, "--change", &change, &format!("--yes={}", told["digest"].as_str().unwrap_or_else(|| panic!("{told}")))]))
     }
@@ -344,10 +354,16 @@ impl Both {
         crate::common::tree(&self.repo)
     }
 
-    /// The claimant's yes to `seal`, as a link of theirs.
-    fn person_accepts(&self, seal: &str) {
-        let hand = Hand::of(&self.stand, &self.stand.store, 1, "1.0.1");
-        hand.says(&words_of(&self.stand, &self.project, "a.txt", 1, 3), &[seal], T_ACCEPTED);
+    /// A project whose list of judges names nobody that there is, and the landing that puts
+    /// `judge` there, with a line of `a.txt`, on the claimant's yes: it, and the new state.
+    fn with_a_judge(named: &str) -> (Both, Agent, String) {
+        let list = |judge: &str| Judges { judges: vec![judge.to_string()], ..Judges::default() }.text();
+        let both = Both::with(&[(PATH, list("1.0.1.1.9").as_bytes())], |_| {});
+        let judge = agent(&both.stand, named);
+        let seal = both.sealed_of(None, "Say who judges", "One judge.", &[("a.txt", "red", "blue"), (PATH, "1.0.1.1.9", &judge.account)]);
+        says_yes(&both.stand, &seal, &digest_in(&look(&both.stand, &seal)));
+        let state = lands(&both.stand, &both.project, &seal, &[("a.txt", Some(&door("blue"))), (PATH, Some(&list(&judge.account)))]);
+        (both, judge, state)
     }
 
     fn agent_accepts(&self, agent: &Agent, seal: &str) {
@@ -376,13 +392,8 @@ impl Both {
 /// and the one before both that names the judge: three commits by one line, in their order.
 #[test]
 fn each_landing_is_one_commit_with_its_files_its_author_and_its_words() {
-    let both = Both::new();
-    let (maker, judge) = (agent(&both.stand, "fix agent 2"), agent(&both.stand, "judge 1"));
-    let record = Judges { judges: vec![judge.account.clone()], ..Judges::default() }.text();
-
-    let seal = both.sealed(None, "Say who judges", "One judge.", "red", "blue");
-    both.person_accepts(&seal);
-    let named = lands(&both.stand, &both.project, &seal, &[("a.txt", Some("one blue door\ntwo grey walls\n")), (PATH, Some(&record))]);
+    let (both, judge, named) = Both::with_a_judge("judge 1");
+    let maker = agent(&both.stand, "fix agent 2");
 
     let seal = both.sealed(Some(&maker), "Mend the door for a.b@example.org", "It stuck (DOOR-7).\n\nAsk x@example.org.", "blue", "green");
     both.agent_accepts(&judge, &seal);
@@ -927,6 +938,20 @@ fn a_bare_repository_takes_files_of_any_name() {
     let before = both.all();
     let away = skep_in(&both.repo, &["to-git", &both.project, "--branch", "landings", "--board", "http://127.0.0.1:1", "--dir", s(&both.stand.store)], &NO_GIT_SETTINGS, None);
     assert_eq!((away.code, both.all()), (4, before), "{away:?}");
+}
+
+/// Where it could not be determined who judges, no commit says that no judge's yes was found:
+/// nothing is written, and the landings before go in.
+#[test]
+fn a_judge_who_could_not_be_told_is_not_said_to_be_lacking() {
+    let (both, judge, named) = Both::with_a_judge("judge 1");
+    let seal = both.sealed(None, "Mend the door", "So.", "blue", "green");
+    both.agent_accepts(&judge, &seal);
+    // Its record gives another one before it than stands there.
+    let state = lands_saying(&both.stand, &both.project, &seal, &[("a.txt", Some(&door("green")))], |landed| landed.base_statement = Some([7; 32]));
+    both.refuses("landings", &[&format!("whose accept the change that made the state {state} needed is not known"), "could not be determined"]);
+    let run = both.typed(&named, &["--branch", "landings"]);
+    assert!(run.code == 0 && run.out.starts_with("done: 1 commit went"), "{run:?}");
 }
 
 /// A state that an undo made, one of an act that this build does not know, and a landing of a

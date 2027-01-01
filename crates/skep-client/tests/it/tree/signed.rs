@@ -25,6 +25,7 @@ mod landed;
 mod lies;
 mod looks;
 mod lost;
+mod rests;
 mod shapes;
 pub(crate) mod sweep;
 

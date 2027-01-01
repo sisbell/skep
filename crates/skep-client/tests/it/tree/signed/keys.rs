@@ -17,7 +17,7 @@ use crate::common::{bare, claimed_dir, insert_text, wire_delegate, wire_enroll, 
 const T_NOTE: &str = "1.1.0.1.0.1.0.3.13";
 const T_DISAVOWAL: &str = "1.1.0.1.0.1.0.3.58.2";
 
-fn enrols(signer: &HybridSigner, label: &str) -> [Enrollment; 1] {
+pub(super) fn enrols(signer: &HybridSigner, label: &str) -> [Enrollment; 1] {
     [Enrollment::new(HybridSigner::public_key(signer).clone(), false, Some(label.into())).expect("a label")]
 }
 
@@ -31,8 +31,13 @@ pub(super) fn hand(rig: &Rig, account: &str, principal: u64, signer: HybridSigne
 /// An agent of the account of `above`, whose principal is `principal`: its keys come from
 /// the hand of `above`, by a record in the space where that account's agents stand.
 pub(super) fn agent_of(above: &Rig, principal: u64, new: u64, seed: u8) -> Rig {
+    nth_agent_of(above, principal, 1, new, seed)
+}
+
+/// The `n`th agent of the same account, those before it made.
+pub(super) fn nth_agent_of(above: &Rig, principal: u64, n: u64, new: u64, seed: u8) -> Rig {
     let (board, space) = (above.board, format!("{}.1", above.account));
-    let account = format!("{space}.1");
+    let account = format!("{space}.{n}");
     let of_the_space = match principal_of(board, &space).expect("the read") {
         Some(of_the_space) => of_the_space,
         None => {

@@ -33,6 +33,12 @@
 //! is looked for at each question. Keys that were read before a question can have been
 //! retired since: of a landing it is said as of when they were read. Whoever asks about many
 //! things in one go ([`Reader::words_of`]) has each link, each row and each look made once.
+//!
+//! **One reading of many acts** ([`Reader::in_one_reading`]) is a go that lasts as long as
+//! the reader, and keeps all that it was answered and each act that it judged: what rests on
+//! several acts asks for each thing once, a publication is judged once however many of its
+//! links are asked about, and no second answer of the board's stands beside the first. It is
+//! for one answer, and a later one is made by a reader of its own.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -45,22 +51,27 @@ use skep_identity::{entry_body_make_link, entry_body_make_link_replacing, entry_
 use skep_registry::{t_allow_line, t_binding, t_disavowal, t_endpoint, RegistrationKind};
 
 use super::door::{Door, Stop};
+use super::places::Stretch;
 use super::keys::{home_of, KeyReader};
 use super::landing::{self, Spelled};
 use super::publication::{base_fits, link_read, spans, written_at, Lineage, Rides, Shot};
-use super::word::{Act, AtThisAddress, Before, Begins, Beside, Covers, FirstWentOut, Judged, Landing, LandingUnfit, LinkRead, Met, Other, Publication, Signed, WhatWasThere, WhyUnfit, Word, RESTS_ON};
+use super::word::{Act, AtThisAddress, Before, Begins, Beside, Covers, FirstWentOut, Judged, Landing, LandingUnfit, LinkRead, Met, NotDeterminable, Other, Publication, Signed, WhatWasThere, WhyUnfit, Word, RESTS_ON};
 use super::{verdict, Bounds, Entry, Verdict};
 use crate::address::{account_of, doc_1_of, document_of, parse_address};
+use crate::board::answered::Answered;
 use crate::board::answers::{row_docs, versions_made};
 use crate::board::frames::{self, T_REPLACES};
 use crate::board::{Board, LinkValue, Token, T_ENROLL, T_RETIRE};
 use crate::halt::Halt;
+use crate::publication::StoredIspan;
 
 /// A reader of acts over one board.
 pub struct Reader<'b> {
     door: Door<'b>,
     keys: KeyReader,
     every: bool,
+    /// The publications judged in this reading, by their versions.
+    acts: RefCell<HashMap<String, Once>>,
     /// Whether a word was given, and whether what they rest on was said.
     given: Cell<bool>,
     said: Cell<bool>,
@@ -103,6 +114,30 @@ impl Drop for Go<'_, '_> {
         }
     }
 }
+
+/// The word of a publication, and the links that were taken for signed with it, where it
+/// carries a signature.
+type Publicly = (Rc<Word>, Option<Rc<Vec<String>>>);
+
+/// What a publication came to, and whether every version before it was read for that.
+type Once = (bool, Result<Publicly, Met>);
+
+/// The versions of a document, each with its position, where the board gives one.
+pub(crate) type Versions = Vec<(String, Option<u64>)>;
+
+/// What a reader says of one act, its word shared with whoever else asked about the act.
+#[derive(Debug, Clone)]
+pub(crate) struct Heard {
+    /// The account under which the address stands.
+    pub(crate) account: Option<String>,
+    /// The act that was judged, where one was found.
+    pub(crate) act: Option<Act>,
+    /// The word.
+    pub(crate) word: Rc<Word>,
+}
+
+/// What a board answered, or the limit that kept it from being told.
+pub(crate) type Told<T> = Result<T, NotDeterminable>;
 
 /// The signature that a row shows.
 enum Shown {
@@ -166,7 +201,7 @@ fn shown(row: &Value, at: u64) -> Result<Shown, Met> {
 impl<'b> Reader<'b> {
     /// Returns a reader over `board`, which asks under `token` where there is one.
     pub fn new(board: &'b Board, token: Option<&'b Token>) -> Reader<'b> {
-        Reader { door: Door::new(board, token), keys: KeyReader::default(), every: false, given: Cell::new(false), said: Cell::new(false), landings: RefCell::default(), disavowals: RefCell::default(), goes: Cell::new(0) }
+        Reader { door: Door::new(board, token), keys: KeyReader::default(), every: false, acts: RefCell::default(), given: Cell::new(false), said: Cell::new(false), landings: RefCell::default(), disavowals: RefCell::default(), goes: Cell::new(0) }
     }
 
     /// Returns the board that it reads, and the session that it asks under.
@@ -200,6 +235,16 @@ impl<'b> Reader<'b> {
         self
     }
 
+    /// Has the reader make one reading of all that it is asked from here on: it asks the
+    /// board for nothing twice, nor for what `answered` holds.
+    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
+    pub(crate) fn in_one_reading(mut self, answered: Rc<Answered>) -> Reader<'b> {
+        self.door = self.door.in_one_reading(answered);
+        // A go that nobody ends: what was judged in it is not let go of either.
+        self.goes.set(self.goes.get() + 1);
+        self
+    }
+
     /// Returns what has to be said once a run beside the words given, once one was given,
     /// and `None` ever after ([`RESTS_ON`]).
     pub fn rests_on(&self) -> Option<&'static str> {
@@ -222,18 +267,8 @@ impl<'b> Reader<'b> {
     /// A request that failed, a session that ended, and an answer that is none of the
     /// wire's: no word on the act.
     pub fn word_of(&self, address: &str) -> Result<Judged, Halt> {
-        if self.goes.get() == 0 {
-            self.forget();
-        }
-        let parsed = parse_address(address);
-        let mut judged = Judged { asked: address.to_string(), account: account_of(address), act: None, word: Word::BeforeAttestation };
-        judged.word = match self.judge(parsed.as_ref(), &mut judged.act) {
-            Ok(word) => word,
-            Err(Stop::Met(met)) => Word::NotDeterminable(met.told(self.door.token.is_some())),
-            Err(Stop::Halt(halt)) => return Err(halt),
-        };
-        self.given.set(true);
-        Ok(judged)
+        let Heard { account, act, word } = self.hears(address, self.every)?;
+        Ok(Judged { asked: address.to_string(), account, act, word: Rc::unwrap_or_clone(word) })
     }
 
     /// Returns the word of each of `addresses`, in their order, asked about in one go.
@@ -249,7 +284,112 @@ impl<'b> Reader<'b> {
         addresses.iter().map(|address| self.word_of(address.as_ref())).collect()
     }
 
-    fn judge(&self, address: Option<&Address>, act: &mut Option<Act>) -> Result<Word, Stop> {
+    /// Returns what [`Reader::word_of`] does, its word shared, with every version before read
+    /// where `every` asks for it ([`Reader::with_every_version`]). Of a landing that is
+    /// answered as the reader was made: it brings no new word into a file, so whoever looks
+    /// for where words first went out is not told more by it.
+    ///
+    /// # Errors
+    ///
+    /// [`Reader::word_of`]'s.
+    pub(crate) fn hears(&self, address: &str, every: bool) -> Result<Heard, Halt> {
+        if self.goes.get() == 0 {
+            self.forget();
+        }
+        let parsed = parse_address(address);
+        let mut act = None;
+        let word = match self.told(self.judge(parsed.as_ref(), &mut act, every))? {
+            Ok(word) => word,
+            Err(limit) => Rc::new(Word::NotDeterminable(limit)),
+        };
+        self.given.set(true);
+        Ok(Heard { account: account_of(address), act, word })
+    }
+
+    /// Tells a limit that was met from a request that failed.
+    fn told<T>(&self, read: Result<T, Stop>) -> Result<Told<T>, Halt> {
+        match read {
+            Ok(read) => Ok(Ok(read)),
+            Err(Stop::Met(met)) => Ok(Err(met.told(self.door.token.is_some()))),
+            Err(Stop::Halt(halt)) => Err(halt),
+        }
+    }
+
+    /// Takes in links that this reading was answered already, by another reader, and returns
+    /// the first that leads otherwise than the board gave it here.
+    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
+    pub(crate) fn holds<'l>(&self, links: impl IntoIterator<Item = (&'l String, &'l LinkValue)>) -> Option<String> {
+        self.door.holds(links)
+    }
+
+    /// Returns the limit that the board serves nothing at `address`.
+    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
+    pub(crate) fn nothing_at(&self, address: &str) -> NotDeterminable {
+        Met::NothingThere(address.to_string()).told(self.door.token.is_some())
+    }
+
+    /// Returns the links at `addresses` as the board serves them, whatever signs them:
+    /// `None` where none stands for this reader.
+    ///
+    /// # Errors
+    ///
+    /// A request that failed.
+    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
+    pub(crate) fn links_at(&self, addresses: &[String]) -> Result<Told<Vec<Option<LinkValue>>>, Halt> {
+        self.told(self.door.links(addresses))
+    }
+
+    /// Returns every version of `document`, each with its position, where the board gives
+    /// one: those of no known position first, and then in their time.
+    ///
+    /// # Errors
+    ///
+    /// A request that failed.
+    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
+    pub(crate) fn versions_of(&self, document: &str) -> Result<Told<Versions>, Halt> {
+        let read = super::state::versions(&self.door, document).map(|versions| {
+            let mut versions: Versions = versions.into_iter().map(|(version, meta)| (version, meta.at)).collect();
+            versions.sort_by_key(|(_, at)| *at);
+            versions
+        });
+        self.told(read)
+    }
+
+    /// Returns the addresses at the first `count` places of `version`, or at all of them,
+    /// one after another.
+    ///
+    /// # Errors
+    ///
+    /// A request that failed.
+    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
+    pub(crate) fn addresses_of(&self, version: &str, count: Option<u64>) -> Result<Told<Vec<StoredIspan>>, Halt> {
+        let read = || {
+            let count = match count {
+                Some(count) => count,
+                None => self.door.metadata(version)?.own_count.ok_or_else(|| Met::NoTerms(version.to_string()))?,
+            };
+            let runs = self.door.image(version, count, false)?;
+            Ok(runs.into_iter().map(|run| StoredIspan { chain: run.prefix, first: run.first, width: run.width }).collect())
+        };
+        self.told(read())
+    }
+
+    /// Returns the words that the board serves at `spans`, whatever signs them: `None` for
+    /// one that it does not give.
+    ///
+    /// # Errors
+    ///
+    /// A request that failed.
+    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
+    pub(crate) fn served_at(&self, spans: &[StoredIspan]) -> Result<Told<Vec<Option<Vec<u8>>>>, Halt> {
+        let runs: Vec<Stretch> = spans.iter().map(|span| Stretch { prefix: span.chain.clone(), first: span.first, width: span.width, place: 0 }).collect();
+        if runs.is_empty() {
+            return Ok(Ok(Vec::new()));
+        }
+        self.told(self.door.by_address(&runs))
+    }
+
+    fn judge(&self, address: Option<&Address>, act: &mut Option<Act>, every: bool) -> Result<Rc<Word>, Stop> {
         let Some(address) = address else { return Err(Met::NoAddress.into()) };
         let name = address.to_string();
         // What a landing wrote that was read whole is not asked about again.
@@ -259,8 +399,8 @@ impl<'b> Reader<'b> {
         }
         match (address.level(), address.document_field(), address.element_field()) {
             (Level::Document, Some([_]), _) => self.document(&name, act),
-            (Level::Document, ..) => self.version(&address.to_string(), act),
-            (Level::Element, _, Some([kind, _])) if kind.to_string() == "2" => self.link(&address.to_string(), act),
+            (Level::Document, ..) => self.version(&name, act, every),
+            (Level::Element, _, Some([kind, _])) if kind.to_string() == "2" => self.link(&name, act, every),
             (Level::Element, _, Some([kind, _])) if kind.to_string() == "1" => Err(Met::NotPutTogether(Other::Word).into()),
             _ => Err(Met::NoAddress.into()),
         }
@@ -277,10 +417,10 @@ impl<'b> Reader<'b> {
         Ok(Some((row, bare)))
     }
 
-    fn version(&self, version: &str, act: &mut Option<Act>) -> Result<Word, Stop> {
+    fn version(&self, version: &str, act: &mut Option<Act>, every: bool) -> Result<Rc<Word>, Stop> {
         let at = self.door.metadata(version)?.at.ok_or_else(|| Met::NoPosition(version.to_string()))?;
         *act = Some(Act { address: version.to_string(), position: at });
-        let Some((row, bare)) = self.above_the_claim(at)? else { return Ok(Word::BeforeAttestation) };
+        let Some((row, bare)) = self.above_the_claim(at)? else { return Ok(Rc::new(Word::BeforeAttestation)) };
         match row["op"].as_str() {
             Some("publish") => {}
             Some("land") => return self.landing(version, at, &row, bare, act),
@@ -291,12 +431,12 @@ impl<'b> Reader<'b> {
         if !bare && versions_made(&row) != [version] {
             return Err(Met::RowOfAnother(at).into());
         }
-        Ok(self.publication(version, at, &row, bare)?.0)
+        Ok(self.publicly(version, at, &row, bare, every)?.0)
     }
 
     /// Returns the word of a document by its own address: a landing's, where one made it.
     /// Any other is no act by itself, and each of its versions is one.
-    fn document(&self, document: &str, act: &mut Option<Act>) -> Result<Word, Stop> {
+    fn document(&self, document: &str, act: &mut Option<Act>) -> Result<Rc<Word>, Stop> {
         let no_act = || Stop::Met(Met::NotPutTogether(Other::Document));
         let meta = match self.door.metadata(document) {
             Err(Stop::Met(_)) => return Err(no_act()),
@@ -320,7 +460,7 @@ impl<'b> Reader<'b> {
 
     /// Returns the word of the landing at `at`, whose row is `row`, for `asked`, which
     /// stands at its position.
-    fn landing(&self, asked: &str, at: u64, row: &Value, bare: bool, act: &mut Option<Act>) -> Result<Word, Stop> {
+    fn landing(&self, asked: &str, at: u64, row: &Value, bare: bool, act: &mut Option<Act>) -> Result<Rc<Word>, Stop> {
         let kept = self.landings.borrow().get(&at).cloned();
         let landed = match kept {
             Some(landed) => landed,
@@ -333,7 +473,7 @@ impl<'b> Reader<'b> {
         self.of_the_landing(asked, at, &landed, act)
     }
 
-    fn of_the_landing(&self, asked: &str, at: u64, landed: &Landed, act: &mut Option<Act>) -> Result<Word, Stop> {
+    fn of_the_landing(&self, asked: &str, at: u64, landed: &Landed, act: &mut Option<Act>) -> Result<Rc<Word>, Stop> {
         if account_of(asked).as_deref() != Some(&landed.account) {
             return Err(Met::RowOfAnother(at).into());
         }
@@ -343,10 +483,10 @@ impl<'b> Reader<'b> {
             return Err(Met::NotOfTheLanding { state: landed.state.clone() }.into());
         }
         match came {
-            Came::Not(was_there) => Ok(Word::Unsigned(was_there.clone())),
+            Came::Not(was_there) => Ok(Rc::new(Word::Unsigned(was_there.clone()))),
             Came::Signed { key, landing, beside } => {
                 let keys_as_of = self.keys.of(&self.door, &landed.account, at, self.door.term()?)?.head;
-                self.signed(&landed.account, at, *key, Covers::Landing { landing: landing.clone(), keys_as_of }, beside.clone())
+                self.signed(&landed.account, at, *key, Covers::Landing { landing: landing.clone(), keys_as_of }, beside.clone()).map(Rc::new)
             }
         }
     }
@@ -400,16 +540,16 @@ impl<'b> Reader<'b> {
         Ok(landed)
     }
 
-    fn link(&self, address: &str, act: &mut Option<Act>) -> Result<Word, Stop> {
+    fn link(&self, address: &str, act: &mut Option<Act>, every: bool) -> Result<Rc<Word>, Stop> {
         let link = self.door.links(&[address.to_string()])?.pop().flatten().ok_or_else(|| Met::NothingThere(address.to_string()))?;
         let at = link.at.ok_or_else(|| Met::NoPosition(address.to_string()))?;
         *act = Some(Act { address: address.to_string(), position: at });
-        let Some((row, bare)) = self.above_the_claim(at)? else { return Ok(Word::BeforeAttestation) };
+        let Some((row, bare)) = self.above_the_claim(at)? else { return Ok(Rc::new(Word::BeforeAttestation)) };
         let named = row["link"].as_str();
         match row["op"].as_str() {
             Some("make_link") => {}
             None if bare && named.is_some() => {}
-            Some("publish") => return self.link_of_a_publication(address, at, &row, bare, act),
+            Some("publish") => return self.link_of_a_publication(address, at, &row, bare, act, every),
             Some("land") => return self.landing(address, at, &row, bare, act),
             // No other write of a link loses both its operation and its link.
             None if bare => return Err(shown(&row, at).map_or_else(|met| met, |_| Met::OperationLost(at)).into()),
@@ -417,7 +557,7 @@ impl<'b> Reader<'b> {
             None => return Err(Met::RowOfAnother(at).into()),
         }
         if named == Some(address) {
-            return self.lone(address, &link, at, &row, bare);
+            return self.lone(address, &link, at, &row, bare).map(Rc::new);
         }
         // The link that says what another replaces is part of that one's act, and stands
         // directly behind it.
@@ -426,7 +566,7 @@ impl<'b> Reader<'b> {
             Some(before) => {
                 let record = self.door.links(std::slice::from_ref(&before))?.pop().flatten().ok_or_else(|| Met::NothingThere(before.clone()))?;
                 *act = Some(Act { address: before.clone(), position: at });
-                self.lone(&before, &record, at, &row, bare)
+                self.lone(&before, &record, at, &row, bare).map(Rc::new)
             }
             None => Err(Met::RowOfAnother(at).into()),
         }
@@ -465,7 +605,7 @@ impl<'b> Reader<'b> {
 
     /// Returns the word of a link that stands at the position of a publication: that
     /// one's, judged whole, where the link is among those signed with it.
-    fn link_of_a_publication(&self, address: &str, at: u64, row: &Value, bare: bool, act: &mut Option<Act>) -> Result<Word, Stop> {
+    fn link_of_a_publication(&self, address: &str, at: u64, row: &Value, bare: bool, act: &mut Option<Act>, every: bool) -> Result<Rc<Word>, Stop> {
         let home = home_of(address).map(|(home, _)| home.to_string()).ok_or(Met::NoAddress)?;
         let version = match versions_made(row).first() {
             Some(version) => version.to_string(),
@@ -482,16 +622,37 @@ impl<'b> Reader<'b> {
         if self.door.metadata(&version)?.at != Some(at) {
             return Err(Met::RowOfAnother(at).into());
         }
-        let (word, links) = self.publication(&version, at, row, bare)?;
+        let (word, links) = self.publicly(&version, at, row, bare, every)?;
         match links {
             Some(links) if !links.iter().any(|link| link == address) => Err(Met::NotAmongTheSigned { publication: version }.into()),
             _ => Ok(word),
         }
     }
 
+    /// Returns what [`Reader::publication`] does, and in one reading judges each once.
+    fn publicly(&self, version: &str, at: u64, row: &Value, bare: bool, every: bool) -> Result<Publicly, Stop> {
+        let shared = |(word, links): (Word, Option<Vec<String>>)| (Rc::new(word), links.map(Rc::new));
+        if !self.door.is_of_one_reading() {
+            return self.publication(version, at, row, bare, every).map(shared);
+        }
+        // One that read every version before says all that one which did not would.
+        if let Some((read_every, known)) = self.acts.borrow().get(version) {
+            if *read_every || !every {
+                return known.clone().map_err(Stop::Met);
+            }
+        }
+        let judged = match self.publication(version, at, row, bare, every) {
+            Ok(judged) => Ok(shared(judged)),
+            Err(Stop::Met(met)) => Err(met),
+            Err(halt) => return Err(halt),
+        };
+        self.acts.borrow_mut().insert(version.to_string(), (every, judged.clone()));
+        judged.map_err(Stop::Met)
+    }
+
     /// Returns the word of the publication that made `version`, and the links that were
     /// taken for signed with it, where it carries a signature.
-    fn publication(&self, version: &str, at: u64, row: &Value, bare: bool) -> Result<(Word, Option<Vec<String>>), Stop> {
+    fn publication(&self, version: &str, at: u64, row: &Value, bare: bool, every: bool) -> Result<(Word, Option<Vec<String>>), Stop> {
         let signature = match shown(row, at)? {
             Shown::Nothing => return Ok((Word::Unsigned(WhatWasThere::Nothing), None)),
             signature => signature,
@@ -527,7 +688,7 @@ impl<'b> Reader<'b> {
         if !base_fits(&document, version, shot.base.as_ref().map(|(base, _)| base.as_str())) {
             return Err(Met::BaseAgainstAddress { base: shot.base.map(|(base, _)| base) }.into());
         }
-        let settled = lineage.settle(&self.door, &shot, &of_document, self.every)?;
+        let settled = lineage.settle(&self.door, &shot, &of_document, every)?;
         let (quotes, keeps) = shot.quotes_and_keeps(&lineage.new);
         let beside = Beside {
             at_this_address: AtThisAddress::NotSigned,

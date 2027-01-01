@@ -1,12 +1,24 @@
 //! What of a change has landed since the state that it is over, so that a move lets go of it
 //! (CODE-ORGANIZATION-1397).
 //!
-//! **Which landing** ([`of`]). A state that a landing made names in its record the seal that
-//! it landed. Where that is one of this change, and the landing stands, the move lays what
-//! the change has over the state that it made, and no more over the older one: so what the
-//! seal had is the project's, and what was edited since is the change's.
+//! **Which landings** ([`of`]). A landing says by a link from its record which seal it landed,
+//! and only one that its signature covers counts ([`Seals`], CHANGE-SETS-1395). Where that is a
+//! seal of this change, and the landing stands, the move lays what the change has over the
+//! state that it made, and no more over the older one: so what the seal had is the project's,
+//! and what was edited since is the change's. A landing that names a seal of this change, and
+//! of which it cannot be told whether it brought that in, stops the move by name.
 //!
-//! **Whether it stands.** A later act can have put the project back to a state ahead of the
+//! **Of several landings** the newest is gone by whose seal was made from the draft that the
+//! change has here: over the very state that it is over, and no earlier than the draft
+//! ([`Landings::altered`]). The change can also stand as it stood before it was edited, moved
+//! or handed in again, since its maker can take it back to that. A seal was made from another
+//! draft then: laid over what that one put there, the draft that it has here would take the
+//! landed edits back. So each file is held to what such a landing did in it
+//! ([`Landings::later`]). Where the draft has all of that, it is laid over it; where that has
+//! all that the draft did, the file is let go; and else what the later seal brought is the
+//! project's, as any other act's is.
+//!
+//! **Whether one stands.** A later act can have put the project back to a state ahead of the
 //! landing, and then again to one behind it. So each later state is held to all before it:
 //! one that is just what an earlier one was stands for that one. An undo that is none of
 //! them is not known, and stops the move: what was taken back would else be let go.
@@ -24,13 +36,15 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
+use std::rc::Rc;
 
 use super::lines::puts;
 use super::Cause;
-use crate::address::{account_of, document_of};
+use crate::address::account_of;
 use crate::board::frames::T_SEALED_FOR;
 use crate::change::foreseen::{edition_of, records};
 use crate::change::sealed::{self, Laid, NoSeal};
+use crate::change::sealed_for::{is_of, SealedFor, Seals};
 use crate::change::Kept;
 use crate::publication::StoredIspan;
 use crate::tree::names::{Entry, File as Named};
@@ -46,11 +60,66 @@ pub(super) struct Landing {
     pub(super) made: Found,
     /// Each file as the seal gives it.
     sealed: Vec<Laid>,
+    /// The position at which the seal was published, where the board says it.
+    sealed_at: Option<u64>,
+    /// Whether the seal is over the state that the change is over: else the change was moved
+    /// before it was handed in, and stands here as it stood before that.
+    is_of_this_state: bool,
     /// The words that the change's seals published.
-    pub(super) words: Words,
+    pub(super) words: Rc<Words>,
+}
+
+/// The landings of seals of the change that stand in the project: the oldest first, one at
+/// least.
+pub(super) struct Landings(Vec<Landing>);
+
+impl Landings {
+    pub(super) fn each(&self) -> impl Iterator<Item = &Landing> {
+        self.0.iter()
+    }
+
+    /// Returns the newest landing that altered the file `document` by a seal which was made
+    /// from the change as it stands here, with the version that it gave the file. `begun` is the
+    /// position at which the change's draft of the file was made, where there is one. A landing
+    /// whose seal does not say that it edits the file is given too.
+    pub(super) fn altered(&self, document: &str, begun: Option<u64>) -> Option<(&Landing, &str)> {
+        self.0.iter().rev().filter(|landing| landing.is_gone_by(document, begun)).find_map(|landing| Some((landing, landing.altered(document)?)))
+    }
+
+    /// Returns each landing behind that one which altered the file `document` too, by a seal
+    /// that was made from another draft: the newest first.
+    pub(super) fn later(&self, document: &str, begun: Option<u64>) -> Vec<(&Landing, &str)> {
+        let altered = self.0.iter().rev().filter_map(|landing| Some((landing, landing.altered(document)?)));
+        altered.take_while(|(landing, _)| !landing.is_gone_by(document, begun)).collect()
+    }
+
+    /// Returns the newest landing that brought a file in at `path`, with that file.
+    pub(super) fn brought_in(&self, path: &str) -> Option<(&Landing, &Named)> {
+        self.0.iter().rev().find_map(|landing| Some((landing, landing.brought_in(path)?)))
+    }
+
+    /// Returns whether one took the file `document` out.
+    pub(super) fn took_out(&self, document: &str) -> bool {
+        self.0.iter().any(|landing| landing.took_out(document))
+    }
+
+    /// Returns the documents of the files that they did anything to.
+    pub(super) fn touched(&self) -> BTreeSet<String> {
+        self.0.iter().flat_map(Landing::touched).map(|(document, _)| document).collect()
+    }
 }
 
 impl Landing {
+    fn is_gone_by(&self, document: &str, begun: Option<u64>) -> bool {
+        let is_older = begun.zip(self.sealed_at).is_none_or(|(begun, sealed)| begun <= sealed);
+        (self.is_of_this_state && is_older) || !self.sealed.iter().any(|file| file.file == document)
+    }
+
+    /// Returns whether its seal was made from the change as it stands here.
+    pub(super) fn is_of_this_state(&self) -> bool {
+        self.is_of_this_state
+    }
+
     /// Returns the version that it gave the file `document`, where it altered that.
     pub(super) fn altered(&self, document: &str) -> Option<&str> {
         let version = |found: &Found| found.state.names().of(document).and_then(|file| file.version.clone());
@@ -91,19 +160,20 @@ impl Landing {
     }
 }
 
-/// Finds the landing of a seal of `kept` among `passed`, the states of the project behind
+/// Finds the landings of seals of `kept` among `passed`, the states of the project behind
 /// `old`, the one that the change is over; `None` where no seal of it has landed, or none
 /// whose landing stands.
 ///
 /// **Cost.** Nothing where the change was never handed in; else a query for each landing, and
-/// where one is the change's the reads of each of those states and of the seal.
+/// where one is the change's the look of [`Seals::of`] at it, and the reads of each of those
+/// states and of the seal.
 ///
 /// # Errors
 ///
 /// What fails of a read. The causes for which a move stops are the inner list.
-pub(super) fn of(reader: &mut Reader<'_>, kept: &Kept, old: &Found, passed: &[Passed]) -> Result<Result<Option<Landing>, Vec<Cause>>, Refusal> {
+pub(super) fn of(reader: &mut Reader<'_>, seals: &mut Seals<'_>, kept: &Kept, old: &Found, passed: &[Passed]) -> Result<Result<Option<Landings>, Vec<Cause>>, Refusal> {
     let Some(edition) = edition_of(reader, kept)? else { return Ok(Ok(None)) };
-    let (mut causes, mut own, mut records, passed_count) = (Vec::new(), Vec::new(), BTreeSet::new(), passed.len());
+    let (mut causes, mut own, passed_count) = (Vec::new(), Vec::new(), passed.len());
     for (k, passed) in passed.iter().enumerate() {
         match &passed.said {
             Some(Ok(statement)) if matches!(statement.act, Some(Act::FirstImport | Act::Commit | Act::Reimport | Act::Undo | Act::ForwardWrite | Act::Import)) => continue,
@@ -116,8 +186,11 @@ pub(super) fn of(reader: &mut Reader<'_>, kept: &Kept, old: &Found, passed: &[Pa
             None => continue,
             Some(Ok(_)) => {}
         }
-        // A later state can name the record of an earlier one: that one alone it made.
-        own.extend(seal_of(reader, &edition, passed)?.filter(|(record, _)| records.insert(record.clone())).map(|(_, seal)| (k + 1, seal)));
+        match seal_of(reader, seals, &edition, passed)? {
+            Some(Ok(seal)) => own.push((k + 1, seal)),
+            Some(Err(why)) => causes.push(Cause::NotTold { state: passed.snapshot.clone(), why }),
+            None => {}
+        }
     }
     if !causes.is_empty() {
         return Ok(Err(causes));
@@ -133,37 +206,58 @@ pub(super) fn of(reader: &mut Reader<'_>, kept: &Kept, old: &Found, passed: &[Pa
         Ok(stands) => stands,
         Err(k) => return Ok(Err(vec![Cause::NotTold { state: passed[k - 1].snapshot.clone(), why: "it took back what stood before it, and is none of the project's earlier states".to_string() }])),
     };
-    let Some((k, seal)) = stands.last().cloned() else { return Ok(Ok(None)) };
-    let not_told = |why: String| Ok(Err(vec![Cause::NotTold { state: states[k].acted.snapshot.clone(), why }]));
-    if let Some((_, earlier)) = stands.iter().rev().nth(1) {
-        return not_told(format!("an earlier seal of the change, {earlier}, has landed as well, and this build tells one landing at a time from what was edited since"));
+    let words = Rc::new(Words::of(&edition));
+    let mut landings = Vec::with_capacity(stands.len());
+    for (k, seal) in stands {
+        let read = match sealed::read(reader, &seal)? {
+            Ok(read) => sealed::files(reader, &read)?.map(|files| (read, files)),
+            Err(no) => Err(no),
+        };
+        match read {
+            Ok((read, sealed)) => landings.push(Landing {
+                before: states[k - 1].clone(),
+                made: states[k].clone(),
+                sealed,
+                sealed_at: read.at,
+                is_of_this_state: read.says.state == old.acted.snapshot,
+                words: Rc::clone(&words),
+                seal,
+            }),
+            Err(no) => {
+                let why = match no {
+                    NoSeal::Unknown(fault) => format!("the seal that it landed, {seal}, does not read: {fault}"),
+                    NoSeal::NoVersion | NoSeal::NoSeal => format!("what it landed, {seal}, does not read as a seal"),
+                };
+                causes.push(Cause::NotTold { state: states[k].acted.snapshot.clone(), why });
+            }
+        }
     }
-    let unread = |no: &NoSeal| match no {
-        NoSeal::Unknown(fault) => format!("the seal that it landed, {seal}, does not read: {fault}"),
-        NoSeal::NoVersion | NoSeal::NoSeal => format!("what it landed, {seal}, does not read as a seal"),
-    };
-    let files = match sealed::read(reader, &seal)? {
-        Ok(read) => sealed::files(reader, &read)?,
-        Err(no) => Err(no),
-    };
-    let sealed = match files {
-        Ok(files) => files,
-        Err(no) => return not_told(unread(&no)),
-    };
-    Ok(Ok(Some(Landing { before: states[k - 1].clone(), made: states[k].clone(), sealed, words: Words::of(&edition), seal })))
+    if !causes.is_empty() {
+        return Ok(Err(causes));
+    }
+    Ok(Ok(Some(landings).filter(|landings| !landings.is_empty()).map(Landings)))
 }
 
-/// Reads which seal of the page `edition` the state `passed` landed, where it did one: the
-/// record that says so, and the seal.
-fn seal_of(reader: &mut Reader<'_>, edition: &str, passed: &Passed) -> Result<Option<(String, String)>, Refusal> {
+/// Reads which seal of the page `edition` the state `passed` landed, where it did one; the
+/// inner error is why it is not known whether it did, where a link that was made with the
+/// state says so.
+#[allow(clippy::type_complexity)]
+fn seal_of(reader: &mut Reader<'_>, seals: &mut Seals<'_>, edition: &str, passed: &Passed) -> Result<Option<Result<String, String>>, Refusal> {
     let Some(record) = reader.made(&passed.snapshot)?.record else { return Ok(None) };
     let owner = crate::tree::read::home_of(&passed.snapshot).and_then(account_of).unwrap_or_default();
     let first = format!("{record}.0.1.1");
-    let links = reader.every_of(&owner, Asked { from: Some(&first), ty: &[T_SEALED_FOR], ..Asked::default() }, |_, value| {
-        // One that was written later was no part of the landing.
-        value.typed_exactly(T_SEALED_FOR) && value.at.is_some_and(|at| at <= passed.at)
+    let named = reader.every_of(&owner, Asked { from: Some(&first), ty: &[T_SEALED_FOR], ..Asked::default() }, |_, value| {
+        // One that was written at another position was no part of the landing.
+        value.typed_exactly(T_SEALED_FOR) && value.at == Some(passed.at) && value.to.iter().any(|span| is_of(&span.start, edition))
     })?;
-    Ok(links.iter().flat_map(|(_, value)| &value.to).find(|span| document_of(&span.start).as_deref() == Some(edition)).map(|seal| (record, seal.start.clone())))
+    if named.is_empty() {
+        return Ok(None);
+    }
+    Ok(match seals.of(&passed.snapshot)? {
+        SealedFor::One(seal) if is_of(&seal, edition) => Some(Ok(seal)),
+        SealedFor::One(_) | SealedFor::Nothing => None,
+        SealedFor::Unknown(why) => Some(Err(why)),
+    })
 }
 
 /// Returns those of the landings `own`, each by its place in `states`, that the last of these
@@ -193,16 +287,14 @@ fn standing(states: &[Found], passed: &[Passed], own: &[(usize, String)]) -> Res
     Ok(own.iter().filter(|(k, _)| line.contains(k)).cloned().collect())
 }
 
-/// Finds the words of the seal that the state at `state` landed, where that is one of the
-/// change `kept`: by them a place that was left out of what was edited since is found again.
+/// Finds the words that the seals of the change `kept` published: by them a place that was left
+/// out of what was edited since a landing is found again. `None` where it was never handed in.
 ///
 /// # Errors
 ///
 /// What fails of a read.
-pub(super) fn words_at(reader: &mut Reader<'_>, kept: &Kept, state: &Found) -> Result<Option<Words>, Refusal> {
-    let Some(edition) = edition_of(reader, kept)? else { return Ok(None) };
-    let (snapshot, Some(at)) = (state.acted.snapshot.clone(), state.state.at()) else { return Ok(None) };
-    Ok(seal_of(reader, &edition, &Passed { snapshot, at, said: None })?.map(|_| Words::of(&edition)))
+pub(super) fn words_of(reader: &Reader<'_>, kept: &Kept) -> Result<Option<Words>, Refusal> {
+    Ok(edition_of(reader, kept)?.map(|edition| Words::of(&edition)))
 }
 
 /// The words that the seals of a change published, by where they were typed.

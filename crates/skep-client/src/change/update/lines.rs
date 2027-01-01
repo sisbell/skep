@@ -192,6 +192,16 @@ pub(super) fn hunks(before: &[u32], now: &[u32]) -> Result<Vec<Replaced>, TooAli
     Ok(runs(&common(before, now)?, before.len(), now.len()).into_iter().map(|run| (run.before, run.change)).collect())
 }
 
+/// Returns whether `other` has all that makes `before` into `now`: each stretch of new lines
+/// side by side, and none of the lines that they took the place of.
+pub(super) fn has_all_of(before: &[u32], now: &[u32], other: &[u32]) -> Result<bool, TooAlike> {
+    let is_in = |(from, to): &Replaced| {
+        let (old, new) = (&before[from.clone()], &now[to.clone()]);
+        old.iter().all(|line| !other.contains(line)) && (new.is_empty() || other.windows(new.len()).any(|lines| lines == new))
+    };
+    Ok(hunks(before, now)?.iter().all(is_in))
+}
+
 /// A text by its lines, with the places of each.
 pub(super) struct Known<'t> {
     lines: &'t [u32],
@@ -588,6 +598,17 @@ mod tests {
         let laid = laid(&of("axyzxyzd"), &of("aXzxYd"), &of("axyzd")).unwrap();
         assert_eq!((laid.along, laid.lines.len(), laid.out.iter().map(|out| out.runs).sum::<usize>()), (0, 5, 2));
         assert!(laid.lines.iter().all(|line| matches!(line, From::Project(_))));
+    }
+
+    /// Another text has all of a change only with each of its stretches whole, and with none
+    /// of the lines that it took out, or took elsewhere.
+    #[test]
+    fn a_text_has_all_of_a_change_or_it_does_not() {
+        let has = |before: &str, now: &str, other: &str| has_all_of(&of(before), &of(now), &of(other)).unwrap();
+        assert!(has("abcde", "aXYcde", "ZaXYcdZ") && has("abcde", "acde", "acdZ") && has("abc", "abc", "xyz") && has("", "X", "aX"));
+        assert!(!has("abcde", "aXYcde", "aXcde") && !has("abcde", "aXYcde", "aXZYcde") && !has("abcde", "aXcde", "aXbcde") && !has("abcde", "acde", "abcde"));
+        assert!(!has("abcde", "acdbe", "abcde"), "a line that was moved");
+        assert!(!has("abcde", "aXcdYe", "aXcde"), "one stretch of two");
     }
 
     /// Of lines that the project took elsewhere it is told where the first stands now; and

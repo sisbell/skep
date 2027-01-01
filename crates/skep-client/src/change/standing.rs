@@ -63,8 +63,9 @@
 //! come between them ([`Spoken::since`]).
 //!
 //! **What is not known is said** (CHANGE-SETS-1370). Where the newest version of the page
-//! is none that this build reads, or the project's owner has recorded something of this
-//! seal, no state is named by guess: [`Cause::NewerUnread`], [`Cause::Recorded`].
+//! is none that this build reads, or a landing of the project's owner says that it brought this
+//! seal in, no state is named by guess: [`Cause::NewerUnread`], [`Cause::Recorded`].
+//! A link that the owner wrote by hand says nothing of that (CHANGE-SETS-1395).
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -74,10 +75,11 @@ use super::judges::{Judges, PATH};
 use super::rests::thing::{Side, Thing};
 use super::rests::{Against, Asks, Landed, Rests, Voice};
 use super::sealed::{self, Look, NoSeal, Sealed};
+use super::sealed_for;
 use super::whose::{Change, Nobody, Whose, Word, Yes, MAX_BYTES};
 use crate::address::{account_of, parent_account};
 use crate::board::answers::testimony;
-use crate::board::frames::{T_COMMENT, T_JUDGMENT, T_SEALED_FOR};
+use crate::board::frames::{T_COMMENT, T_JUDGMENT};
 use crate::board::Board;
 use crate::publication::StoredIspan;
 use crate::tree::read::{Asked, Found, Reader, Refusal};
@@ -103,8 +105,9 @@ pub enum Cause {
     /// The page of the change has a newer version, which this build does not read: that
     /// version, and what was met.
     NewerUnread(String, NoSeal),
-    /// The account that owns the project has recorded something of this very seal, by this
-    /// link, which this build does not read.
+    /// A landing of the account that owns the project says that it brought this very seal in,
+    /// by this link; or whether the link is a landing's could not be determined. This build
+    /// does not read what became of it since.
     Recorded(String),
     /// An account whose word counts said no: of this seal, or, the person whose project it
     /// is, of an earlier one.
@@ -724,10 +727,10 @@ fn newer(reader: &Reader<'_>, sealed: &Sealed) -> Result<Option<Cause>, Refusal>
     }))
 }
 
-/// Finds a link by which the project's owner has recorded what they did with this seal.
+/// Finds a link by which a landing of the project's owner has recorded that it brought this
+/// seal in: one that its signature covers (CHANGE-SETS-1395).
 fn recorded(reader: &Reader<'_>, sealed: &Sealed, owner: &str) -> Result<Option<Cause>, Refusal> {
-    let links = reader.every_of(owner, Asked { to: Some(&sealed.version), ty: &[T_SEALED_FOR], ..Asked::default() }, |_, value| value.to_exactly(&sealed.version))?;
-    Ok(links.into_iter().next().map(|(link, _)| Cause::Recorded(link)))
+    Ok(sealed_for::recorded(reader, &sealed.version, owner)?.map(Cause::Recorded))
 }
 
 /// Finds the files that have a version which no state names (CHANGE-SETS-1335).

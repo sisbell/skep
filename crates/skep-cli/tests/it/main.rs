@@ -108,7 +108,9 @@
 //! state of its project, written out there and handed in; a place where both sides met, as it
 //! is shown and as each command then speaks of it; the way back by its printed line, at once
 //! and after an edit that the change counts or does not; and a move that is stopped at each
-//! of its writes, or that a second program edits into; `ending` breaks the connection at
+//! of its writes, or that a second program edits into; `brought` tells which change a landing
+//! brought in — by its maker where an edit met it, by no link that the landing's signature does
+//! not cover, and past two of one change at once; `ending` breaks the connection at
 //! every request of each command that writes, one after the other, and halts the board at
 //! every write: how the run then ends is held to what the board has; `signed` reads what the
 //! commands wrote by the library's reader of signatures; `landing` asks what a landing would
@@ -120,6 +122,7 @@
 mod agreeing;
 mod allow;
 mod bringing;
+mod brought;
 mod ceremonies;
 mod change;
 mod changing;

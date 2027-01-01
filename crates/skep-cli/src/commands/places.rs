@@ -4,7 +4,8 @@
 //!
 //! **What stands of each:** why it was left out; the lines as they were before, as the change
 //! has them and as the project has them, each side by whose it is; and the project's lines
-//! around (CHANGE-SETS-1062, CHANGE-SETS-1063). Behind them, where it is told again, what
+//! around (CHANGE-SETS-1062, CHANGE-SETS-1063). A landing is named by the change that it brought
+//! in and by who made that; who landed it stands behind. Behind them, where it is told again, what
 //! became of it since ([`Since`]).
 //!
 //! **How much.** Of a text with more lines than [`MOST_LINES`], and of a line of more bytes
@@ -14,7 +15,7 @@
 use serde_json::{json, Value};
 use skep_client::change::document::{Kind, Place};
 use skep_client::change::update::again::{Again, Since};
-use skep_client::change::update::{title_of, ActOn, Row, Shown};
+use skep_client::change::update::{title_of, ActOn, Brought, Row, Shown};
 use skep_client::change::Kept;
 use skep_client::publication::StoredIspan;
 use skep_client::tree::plan::said::clock;
@@ -41,12 +42,17 @@ pub(super) fn act_said(act: &ActOn) -> String {
         (Some(Act::Import), _) => "an import of files into the project".to_string(),
         (Some(Act::Undo), _) => "an undo (the why that its record may give is not read by this build)".to_string(),
         (Some(Act::ForwardWrite), _) => "an earlier state written once more".to_string(),
-        (Some(Act::Landing), _) => "the landing of a change (whose change it was, and so who wrote the lines, is not read by this build)".to_string(),
+        (Some(Act::Landing), _) => "the landing of a change".to_string(),
         (Some(Act::Other(name)), _) => format!("an act that this build does not know, {}", named(name.as_bytes())),
         (None, None) => "an act that its record does not name".to_string(),
     };
     let when = act.time.map(|time| format!(", on {}", clock(time))).unwrap_or_default();
-    format!("{what}, made by the account {}{when}, which gave the state {}{}", act.account, act.state, if act.only_took_out { "; it only took lines out here" } else { "" })
+    let only = if act.only_took_out { "; it only took lines out here" } else { "" };
+    match &act.brought {
+        Some(Ok(Brought { seal, title, maker, .. })) => format!("the change \"{}\", made by the account {maker} and sealed as {seal}; the account {} landed it{when}, which gave the state {}{only}", inert(title).0, act.account, act.state),
+        Some(Err(why)) => format!("{what} (whose change it was, and so who wrote the lines, is not known, for {why}), by the account {}{when}, which gave the state {}{only}", act.account, act.state),
+        None => format!("{what}, made by the account {}{when}, which gave the state {}{only}", act.account, act.state),
+    }
 }
 
 pub(super) fn act_word(act: &ActOn) -> Value {
@@ -62,6 +68,11 @@ pub(super) fn act_word(act: &ActOn) -> Value {
         Some(Act::Other(name)) => json!(name),
     };
     let mut fact = json!({"act": word, "account": act.account, "state": act.state, "position": act.at, "time": act.time, "unread": act.unread, "only_took_out": act.only_took_out});
+    match &act.brought {
+        Some(Ok(Brought { seal, edition, title, maker })) => fact["change"] = json!({"seal": seal, "page": edition, "title": text_or_hex("title", title).1, "account": maker}),
+        Some(Err(why)) => (fact["change"], fact["change_not_known"]) = (Value::Null, json!(why)),
+        None => {}
+    }
     // What this build does not tell is no silence of the record's.
     if act.act == Some(Act::Undo) {
         fact["why"] = json!("not_read");

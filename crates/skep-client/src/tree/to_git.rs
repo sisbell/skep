@@ -36,7 +36,7 @@ use crate::address::account_of;
 use crate::board::answers::TimeFrom;
 use crate::board::Board;
 use crate::change::sealed;
-use crate::change::whose::{sealed_for, SealedFor};
+use crate::change::sealed_for::{at_its_position, SealedFor};
 use crate::halt::Halt;
 use crate::hex;
 use crate::tree::landed::{FileNow, Landed};
@@ -562,10 +562,10 @@ impl Makes<'_, '_, '_, '_> {
         let Some(under) = k.checked_sub(1) else { return Err(No::new("no_commit", "the project was brought in from no commit of git's").into()) };
         let not_known = |why: String| Stop::from(No::new("not_known", format!("what was sealed for the landing {snapshot} is not known, so its commit would lack the change's own words: {why}")));
         let made = self.states.reader.made(&snapshot)?;
-        let seal = match made.record.as_deref().map(|record| sealed_for(self.states.reader, record, self.project_owner, at)).transpose()? {
+        let seal = match made.record.as_deref().map(|record| at_its_position(self.states.reader, self.signatures, &snapshot, at, record, self.project_owner)).transpose()? {
             Some(SealedFor::One(seal)) => seal,
             Some(SealedFor::Unknown(why)) => return Err(not_known(why)),
-            Some(SealedFor::Nothing) | None => return Err(not_known("no link leads from its record to a seal".to_string())),
+            Some(SealedFor::Nothing) | None => return Err(not_known("no link that was made with it leads from its record to a seal".to_string())),
         };
         let sealed = sealed::read(self.states.reader, &seal)?.map_err(|no| not_known(refused::no_seal(&no)))?;
         // The words that the judge had before them, and no others.

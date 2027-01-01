@@ -94,7 +94,7 @@ fn files_that_others_brought_in_and_took_out_are_counted_and_stop_nothing() {
     let moved = bench.moves();
     let some = |paths: [&str; 2]| paths.map(str::to_string).to_vec();
     assert_eq!(moved.others, Others { came: some(["comes/one", "new/two"]), went: some(["goes/one", "goes/two"]) });
-    assert!(moved.places.is_empty() && moved.apart.is_empty() && moved.landed.is_none() && !moved.kept.has_left_out());
+    assert!(moved.places.is_empty() && moved.apart.is_empty() && moved.landed.is_empty() && !moved.kept.has_left_out());
     assert_eq!(became(&moved), [("empty", What::Added, Became::Along), ("new/own", What::Added, Became::Along), ("out", What::Removed, Became::Along)]);
     let now = bench.kept().document().clone();
     assert_eq!((&now.added, &now.removed, bench.text(&bench.draft("a")).as_str()), (&was.added, &was.removed, "one\n2\nthree\nfour\nfive\nSIX\nseven\n"));

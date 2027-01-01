@@ -49,6 +49,8 @@ struct Bench {
     more: Vec<String>,
     last: Option<String>,
     change: String,
+    /// Each word that a seal of the change published, by where it was typed.
+    published: std::cell::RefCell<BTreeMap<String, String>>,
 }
 
 impl Bench {
@@ -56,7 +58,7 @@ impl Bench {
         let rig = Rig::new();
         let tree = rig.document();
         rig.designate(&tree);
-        let mut bench = Bench { rig, tree, files: Vec::new(), more: Vec::new(), last: None, change: String::new() };
+        let mut bench = Bench { rig, tree, files: Vec::new(), more: Vec::new(), last: None, change: String::new(), published: Default::default() };
         for (path, text) in files {
             let (document, version) = bench.rig.file(text);
             let link = bench.name(path, &document);

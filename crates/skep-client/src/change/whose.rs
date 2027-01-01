@@ -67,15 +67,15 @@
 
 use std::fmt;
 
-use super::judged::{is_a_link, Holding, Signed};
+use super::judged::{Holding, Signed};
 use super::judges::{Judges, Met, PATH};
 use super::rests::{self, thing::Thing};
 use crate::address::{account_of, parent_account, parse_address};
-use crate::board::frames::{self, T_SEALED_FOR};
+use crate::board::frames;
 use crate::board::{AtAnswer, Board, KeySetAnswer};
 use crate::halt::Halt;
 use crate::share;
-use crate::tree::read::{Act, Asked, Found, Passed, Reader, Refusal};
+use crate::tree::read::{Act, Found, Passed, Reader, Refusal};
 
 /// The most bytes that the record of the judges may have: 128 KiB, some thousands of
 /// accounts and files.
@@ -592,42 +592,6 @@ pub(super) fn line_of(reader: &mut Reader<'_>, found: &Found) -> Result<Result<(
         return Ok(Err(Brought::Look));
     }
     Ok(reader.line_to(&found.acted.snapshot)?.ok_or(Brought::NeverCurrent))
-}
-
-/// What the record of a landing says was sealed for it.
-pub(crate) enum SealedFor {
-    /// This version.
-    One(String),
-    /// Nothing.
-    Nothing,
-    /// It is not known: why.
-    Unknown(String),
-}
-
-/// Reads what was sealed for the landing whose record is `record`, in a project of
-/// `owner`'s, and which made its state at the position `at`: by the links that the board
-/// serves, whatever signs them. Whom a record of the judges names is told by what was signed
-/// ([`rests`]), and never by this.
-pub(crate) fn sealed_for(reader: &Reader<'_>, record: &str, owner: &str, at: u64) -> Result<SealedFor, Refusal> {
-    let first = format!("{record}.0.1.1");
-    let mut sealed = Vec::new();
-    let links = reader.every_of(owner, Asked { from: Some(&first), ty: &[T_SEALED_FOR], ..Asked::default() }, |_, value| {
-        // One that was written later was no part of the landing.
-        value.typed_exactly(T_SEALED_FOR) && value.from.iter().any(|span| span.start == first) && value.at.is_some_and(|own| own <= at)
-    })?;
-    for (link, value) in links {
-        match value.to.as_slice() {
-            [seal] if seal.is_unit() && !is_a_link(&seal.start) => sealed.push(seal.start.clone()),
-            _ => return Ok(SealedFor::Unknown(format!("the link {link} does not name one version that was sealed"))),
-        }
-    }
-    sealed.sort();
-    sealed.dedup();
-    Ok(match sealed.len() {
-        0 => SealedFor::Nothing,
-        1 => SealedFor::One(sealed.remove(0)),
-        several => SealedFor::Unknown(format!("its record names {several} versions as what was sealed for it")),
-    })
 }
 
 /// Returns whether the record of a state says that an act made it which asks nobody

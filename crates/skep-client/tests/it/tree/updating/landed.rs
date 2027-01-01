@@ -2,15 +2,19 @@
 //! let go, word by word at its public address, a new file and one taken out among it; WHAT
 //! WAS EDITED SINCE is all that the change still holds, and is left out, shown again and
 //! handed in like any other edit; WHAT WAS UNDONE SINCE is named; and A LANDING THAT WAS
-//! TAKEN BACK takes nothing from the change.
+//! TAKEN BACK takes nothing from the change. SEVERAL LANDINGS are let go of one behind the
+//! other, also by a change that stands as it stood before the first; and ONLY A LINK THAT THE
+//! LANDING'S SIGNATURE COVERS says that a seal landed (CHANGE-SETS-1395).
 //!
 //! No command hands such a change in yet, nor lands one: its seal is written here from the
 //! change's own drafts, and it is landed by the board's one commit.
 
 use skep_client::board::frames::T_PATH;
 use skep_client::change::document::What;
-use skep_client::change::sealed::says;
-use skep_client::change::update::Became;
+use skep_client::change::sealed::{self, says};
+use skep_client::change::update::{Became, Brought};
+use skep_client::tree::known::sha256;
+use skep_client::tree::landed::{BaseHeld, Beneath, FileLanded, FileNow, Landed};
 use skep_identity::{entry_body_land, LandedEnd, LandedLink, Landing, LinkHome, MadeDocument, NextVersion};
 
 use super::*;
@@ -49,6 +53,9 @@ impl Bench {
         let found = self.reader().at_address(&document.state).unwrap();
         let staging = document.title.document().unwrap();
         let is_new = |word: &String| word.starts_with(&format!("{staging}.0."));
+        // A word that an earlier seal published has its place on that page.
+        let of_the_page = prior.map(|prior| format!("{}.0.", skep_client::address::document_of(prior).unwrap()));
+        let public = |word: String| self.published.borrow().get(&word).cloned().unwrap_or(word);
         let title: Vec<String> = (document.title.first..document.title.reach()).map(|n| format!("{}.{n}", document.title.chain)).collect();
         // The page: each place with the address of its word in the draft, or on an older page.
         let mut page: Vec<String> = match prior { None => title.clone(), Some(prior) => self.addresses(prior)[1..=title.len()].to_vec() };
@@ -57,10 +64,11 @@ impl Bench {
         for own in &document.files {
             let file = found.state.names().of(&own.file).unwrap();
             let version = file.version.clone().unwrap();
-            let (words, beneath) = (self.addresses(&own.draft), self.addresses(&version));
+            let (words, beneath) = (self.addresses(&own.draft).into_iter().map(public).collect::<Vec<_>>(), self.addresses(&version));
             let mut parts: Vec<says::Part> = Vec::new();
             for word in &words {
-                let (at, kept) = if is_new(word) {
+                let is_quoted = of_the_page.as_ref().is_some_and(|page| word.starts_with(page)) && !beneath.contains(word);
+                let (at, kept) = if is_new(word) || is_quoted {
                     page.push(word.clone());
                     (page.len() as u64 + 2, false)
                 } else {
@@ -110,6 +118,7 @@ impl Bench {
         let frame = frames::publication(&frames::PublishFrame { judged: &judged, members, attest: None, id: None });
         let version = address_of(&rig.signed(frame, edition.as_deref().unwrap_or(ACCOUNT), &body));
         let public = self.addresses(&version);
+        self.published.borrow_mut().extend(page.iter().cloned().zip(public.iter().cloned()).filter(|(word, _)| is_new(word)));
         let of = |words: Vec<String>| words.into_iter().map(|word| page.iter().position(|own| *own == word).map_or(word, |at| public[at].clone())).collect::<Vec<_>>();
         Seal { version, edited: edited.into_iter().map(|(path, words)| (path, of(words))).collect(), added: added.into_iter().map(|(path, words)| (path, of(words))).collect(), removed: document.removed.iter().map(|removed| removed.path.clone()).collect() }
     }
@@ -126,8 +135,41 @@ impl Bench {
     /// that it edits, each new file with its name, the state without what it takes out, and
     /// the link to the seal. Returns the state.
     fn lands_at_once(&mut self, seal: &Seal) -> String {
+        self.lands_saying(seal, |statement| statement)
+    }
+
+    /// The statement of the record of the state at `state`, as the board stores it.
+    fn statement_at(&self, state: &str) -> String {
+        let first = self.rig.link(state).from[0].start.clone();
+        let told = read(self.rig.board, Some(&self.rig.token), &frames::retrieve_i(&[(&first, 1)]));
+        told["items"][0]["value"]["atom"].as_str().unwrap_or_else(|| panic!("{told}")).to_string()
+    }
+
+    /// The same, `restates` giving the statement in the place of the one that its record has.
+    fn lands_saying(&mut self, seal: &Seal, restates: impl FnOnce(String) -> String) -> String {
         let tree = self.tree.clone();
-        let says = json!({statement::TYPE: statement::TYPE_SNAPSHOT, statement::ACT: statement::ACT_LANDING}).to_string();
+        let base = self.last.clone().unwrap();
+        let mut reader = self.reader();
+        // Of a page that is no seal there is no digest.
+        let read = sealed::read(&reader, &seal.version).unwrap().ok().and_then(|read| sealed::look(&mut reader, &read).unwrap().ok()).map_or_else(|| "0".repeat(64), |(_, look)| look.digest);
+        let now = |words: &[String]| Some(FileNow { executable: false, sha256: sha256(&self.at_words(words)) });
+        let mut files: Vec<FileLanded> = seal.edited.iter().map(|(path, words)| FileLanded { path: path.clone(), now: now(words), beneath: Some(Beneath::Signed) }).collect();
+        files.extend(seal.added.iter().map(|(path, words)| FileLanded { path: path.clone(), now: now(words), beneath: Some(Beneath::None) }));
+        files.extend(seal.removed.iter().map(|path| FileLanded { path: path.clone(), now: None, beneath: Some(Beneath::Signed) }));
+        files.sort_by(|one, other| one.path.cmp(&other.path));
+        let record = Landed {
+            base: base.clone(),
+            base_statement: Some(sha256(self.statement_at(&base).as_bytes())),
+            base_held: BaseHeld::Kept,
+            read: std::array::from_fn(|k| u8::from_str_radix(&read[2 * k..2 * k + 2], 16).unwrap()),
+            read_at: 1,
+            files,
+            exclude: Vec::new(),
+            per_byte: Vec::new(),
+            per_file_cap: Some(1 << 20),
+            by: "a test".to_string(),
+        };
+        let says = restates(String::from_utf8(record.bytes()).unwrap());
         let draft = mint(self.rig.board, &self.rig.bare, ACCOUNT, false);
         self.rig.type_in(&draft, Some(&says), "");
         let names = (!seal.added.is_empty()).then(|| {
@@ -258,7 +300,7 @@ fn what_has_landed_is_let_go_and_what_was_edited_since_is_all_that_is_left() {
 
     let moved = bench.moves();
     assert!(moved.places.is_empty() && moved.apart.is_empty(), "{moved:?}");
-    let of = moved.landed.as_ref().expect("a landing");
+    let [of] = &moved.landed[..] else { panic!("{:?}", moved.landed) };
     assert_eq!((of.state.as_str(), of.seal.as_str(), of.undone.as_slice(), moved.others.came.as_slice()), (landed.as_str(), seal.version.as_str(), &[][..], &["another".to_string()][..]));
     let now = bench.kept();
     assert_eq!((now.document().state.as_str(), now.document().added.len(), now.document().removed.len(), now.document().files.len()), (state.as_str(), 0, 0, 3));
@@ -339,7 +381,7 @@ fn what_was_undone_since_the_seal_stays_as_the_project_has_it() {
     assert!(past > 0);
     bench.takes_out(&["b"]);
     let moved = bench.moves();
-    let of = moved.landed.as_ref().expect("a landing");
+    let [of] = &moved.landed[..] else { panic!("{:?}", moved.landed) };
     assert_eq!(of.undone, ["gone", "new"]);
     let now = bench.kept();
     assert_eq!((now.document().files.len(), now.document().removed.iter().map(|removed| removed.path.as_str()).collect::<Vec<_>>(), now.document().added.len(), now.has_left_out()), (0, vec!["b"], 0, false));
@@ -360,13 +402,13 @@ fn a_landing_that_was_taken_back_lets_nothing_go() {
     bench.state(statement::ACT_COMMIT, &[]);
     let moved = bench.moves();
     let now = bench.kept();
-    assert!(moved.landed.is_none() && moved.places.is_empty() && now.document().added == was.added && now.document().removed == was.removed && now.document().files == was.files, "{moved:?}");
+    assert!(moved.landed.is_empty() && moved.places.is_empty() && now.document().added == was.added && now.document().removed == was.removed && now.document().files == was.files, "{moved:?}");
     bench.takes_back(&was);
 
     bench.files = after;
     bench.state(statement::ACT_FORWARD_WRITE, &[]);
     let moved = bench.moves();
-    assert_eq!(moved.landed.as_ref().map(|of| of.state.as_str()), Some(landed.as_str()));
+    assert_eq!(moved.landed.iter().map(|of| of.state.as_str()).collect::<Vec<_>>(), [landed.as_str()]);
     assert!(bench.kept().document().files.is_empty() && !bench.kept().document().has_paths());
     bench.takes_back(&was);
 
@@ -397,11 +439,224 @@ fn a_landing_that_is_not_known_stops_the_move() {
     let head = bench.kept().document().values()[0].replace(r#""schema":1"#, r#""schema":2"#).replacen("}}", &format!(r#"}},"edition":"{edition}"}}"#), 1);
     bench.rig.plain(&frames::edit(&bench.change, &[frames::minted_atoms(1, 1, &[head])], bench.head(), None));
     let (_, others) = bench.rig.file("another change's\n");
-    bench.writes("a", &[Lines(1, 5), New("SIX\n"), Lines(7, 7)]);
-    bench.state(statement::ACT_LANDING, &[&others]);
-    assert!(bench.moves().landed.is_none());
-    bench.writes("a", &[Lines(1, 5), New("VI\n"), Lines(7, 7)]);
-    let landed = bench.state(statement::ACT_LANDING, &[&seal]);
-    bench.lands("a", &[Lines(1, 5), New("6\n"), Lines(7, 7)]);
-    assert!(matches!(&bench.stops()[..], [Cause::NotTold { state, why }] if *state == landed && why.contains("does not read as a seal")));
+    let quotes = |bench: &Bench, to: &str| vec![("a".to_string(), bench.addresses(to))];
+    let landing = |bench: &Bench, page: &str| Seal { version: page.to_string(), edited: quotes(bench, &others), added: Vec::new(), removed: Vec::new() };
+    let of_another = landing(&bench, &others);
+    bench.lands_at_once(&of_another);
+    assert!(bench.moves().landed.is_empty());
+    bench.takes_back_to_the_last();
+    let of_this = landing(&bench, &seal);
+    let landed = bench.lands_at_once(&of_this);
+    bench.lands("a", &[New("6\n"), Lines(1, 1)]);
+    assert!(matches!(&bench.stops()[..], [Cause::NotTold { state, why }] if *state == landed && why.contains("it does not read as a seal")), "{:?}", bench.stops());
+}
+
+impl Bench {
+    /// Gives the change back what it held at the position `at`, when its document was `was`.
+    #[track_caller]
+    fn stands_as_at(&self, at: u64, was: &skep_client::change::document::Document) {
+        let past = skep_client::history::past(self.rig.board, &self.rig.token, &addr(&self.change), at).expect("it is kept");
+        skep_client::history::restore(self.rig.board, &self.rig.token, &past).expect("restored");
+        assert_eq!(self.kept().document(), was);
+    }
+
+    fn takes_back_to_the_last(&self) {
+        let back = way_back(&self.reader(), &self.kept()).unwrap().expect("a way back");
+        let past = skep_client::history::past(self.rig.board, &self.rig.token, &addr(&self.change), back.at).expect("it is kept");
+        skep_client::history::restore(self.rig.board, &self.rig.token, &past).expect("restored");
+    }
+
+    /// Each landing that `moved` let go of, by its seal and its state.
+    fn let_go(moved: &Moved) -> Vec<(&str, &str)> {
+        moved.landed.iter().map(|of| (of.seal.as_str(), of.state.as_str())).collect()
+    }
+}
+
+/// A change that stands as it stood before it was moved, edited, handed in and landed once
+/// more goes past both landings: nothing of it is left, and the later edits stay in the
+/// project. What is edited in it there is all that it then holds, beside those.
+#[test]
+fn a_change_at_its_first_state_goes_past_both_of_its_landings() {
+    let mut bench = Bench::new(&[("a", TEXT), ("b", TEXT), ("c", TEXT)]);
+    bench.edits("a", "two", "2");
+    let first = bench.seals(None);
+    let one = bench.lands_at_once(&first);
+    // In no seal yet: it goes along in the draft that it was typed in.
+    bench.edits("b", "two", "2");
+    let (at, was) = (bench.kept().as_of(), bench.kept().document().clone());
+    bench.moves();
+    bench.edits("a", "five", "5");
+    bench.edits("c", "two", "2");
+    let second = bench.seals(Some(&first.version));
+    let two = bench.lands_at_once(&second);
+
+    bench.stands_as_at(at, &was);
+    let moved = bench.moves();
+    assert_eq!(Bench::let_go(&moved), [(first.version.as_str(), one.as_str()), (second.version.as_str(), two.as_str())]);
+    assert!(moved.landed.iter().all(|of| of.undone.is_empty()) && moved.places.is_empty() && moved.others.came.is_empty(), "{moved:?}");
+    let now = bench.kept();
+    assert!(now.document().files.is_empty() && !now.document().has_paths() && !now.has_left_out(), "{moved:?}");
+    assert_eq!(moved.files.iter().map(|file| (file.path.as_str(), file.has_landed, file.is_let_go)).collect::<Vec<_>>(), [("a", true, true), ("b", true, true)]);
+
+    // The same with an edit more, and another's beside it.
+    bench.stands_as_at(at, &was);
+    bench.edits("a", "seven", "7");
+    bench.edits("c", "six", "6");
+    bench.edits("b", "six", "6");
+    bench.writes("a", &[New("ONE\n"), Lines(2, 7)]);
+    bench.state(statement::ACT_COMMIT, &[]);
+    let moved = bench.moves();
+    assert!(moved.places.is_empty() && moved.landed.len() == 2, "{:?}", moved.places);
+    for (path, text, own) in [("a", "ONE\n2\nthree\nfour\n5\nsix\n7\n", "7"), ("b", "one\n2\nthree\nfour\nfive\n6\nseven\n", "6"), ("c", "one\n2\nthree\nfour\nfive\n6\nseven\n", "6")] {
+        assert_eq!((bench.text(&bench.draft(path)).as_str(), bench.private(path).as_str()), (text, own), "{path}");
+    }
+    assert_eq!(bench.kept().document().files.len(), 3);
+}
+
+/// A file that was in no seal as the change was moved on, and that another altered ahead of
+/// that, went into the later seal from a new draft: the older one is let go where the landing
+/// has all of it, and where it was edited since nothing of the project's is taken back.
+#[test]
+fn a_draft_that_the_later_seal_was_not_made_from_takes_nothing_back() {
+    let mut bench = Bench::new(&[("a", TEXT), ("b", TEXT)]);
+    bench.edits("b", "two", "2");
+    let (at, was) = (bench.kept().as_of(), bench.kept().document().clone());
+    bench.lands("b", &[Lines(1, 5), New("SIX\n"), Lines(7, 7)]);
+    bench.moves();
+    bench.edits("b", "four", "4");
+    let seal = bench.seals(None);
+    let state = bench.lands_at_once(&seal);
+    let text = "one\n2\nthree\n4\nfive\nSIX\nseven\n";
+    bench.stands_as_at(at, &was);
+    let moved = bench.moves();
+    assert_eq!(Bench::let_go(&moved), [(seal.version.as_str(), state.as_str())]);
+    assert!(bench.kept().document().files.is_empty() && moved.places.is_empty(), "{moved:?}");
+
+    bench.stands_as_at(at, &was);
+    bench.edits("b", "one", "1");
+    let moved = bench.moves();
+    // The edit stands beside one that has landed, so the two are one run, and it is shown.
+    let [place] = &moved.places[..] else { panic!("{:?}", moved.places) };
+    assert_eq!((bench.text(&bench.draft("b")).as_str(), says(&place.change).as_str(), says(&place.project).as_str()), (text, "1\n2\n", "one\n2\n"));
+}
+
+/// A change that was taken back to how it stood before an edit, and in which the same file is
+/// then edited anew, takes nothing of that edit back once it has landed: both stand.
+#[test]
+fn a_file_that_is_edited_anew_takes_back_nothing_that_landed() {
+    let mut bench = Bench::new(&[("a", TEXT), ("b", TEXT)]);
+    bench.edits("b", "one", "1");
+    let (at, was) = (bench.kept().as_of(), bench.kept().document().clone());
+    bench.edits("a", "two", "2");
+    let seal = bench.seals(None);
+    bench.lands_at_once(&seal);
+    bench.stands_as_at(at, &was);
+    bench.edits("a", "five", "5");
+    let moved = bench.moves();
+    assert!(moved.places.is_empty() && moved.landed.len() == 1, "{moved:?}");
+    assert_eq!((bench.text(&bench.draft("a")).as_str(), bench.private("a").as_str(), bench.kept().document().files.len()), ("one\n2\nthree\nfour\n5\nsix\nseven\n", "5", 1));
+}
+
+/// Of two seals that were both made over the state that the change is over the newest tells
+/// what was edited since; and one of them that was taken back takes nothing from it.
+#[test]
+fn of_two_seals_over_one_state_the_newest_that_stands_is_let_go() {
+    let mut bench = Bench::new(&[("a", TEXT), ("b", TEXT)]);
+    bench.edits("a", "two", "2");
+    let first = bench.seals(None);
+    let one = bench.lands_at_once(&first);
+    let after_one = bench.files.clone();
+    bench.edits("a", "five", "5");
+    bench.edits("b", "one", "1");
+    let second = bench.seals(Some(&first.version));
+    let two = bench.lands_at_once(&second);
+    bench.edits("a", "seven", "7");
+    let was = bench.kept().document().clone();
+    let moved = bench.moves();
+    assert_eq!(Bench::let_go(&moved), [(first.version.as_str(), one.as_str()), (second.version.as_str(), two.as_str())]);
+    assert!(moved.places.is_empty() && bench.kept().document().files.len() == 1, "{moved:?}");
+    assert_eq!((bench.text(&bench.draft("a")).as_str(), bench.private("a").as_str()), ("one\n2\nthree\nfour\n5\nsix\n7\n", "7"));
+    bench.takes_back(&was);
+
+    bench.files = after_one;
+    bench.state(statement::ACT_UNDO, &[]);
+    let moved = bench.moves();
+    assert_eq!(Bench::let_go(&moved), [(first.version.as_str(), one.as_str())]);
+    assert_eq!((bench.private("a").as_str(), bench.private("b").as_str(), moved.places.len()), ("57", "1", 0));
+}
+
+/// A link that was written by hand, before the landing's state or after it, says of no seal
+/// that it landed: the change keeps all that it has.
+#[test]
+fn a_link_by_hand_lets_nothing_go() {
+    let mut bench = Bench::new(&[("a", TEXT), ("b", TEXT)]);
+    bench.edits("a", "two", "2");
+    let seal = bench.seals(None);
+    let was = bench.kept().document().clone();
+    bench.writes("b", &[New("ONE\n"), Lines(2, 7)]);
+    // Its record says that it is a landing, by several acts.
+    bench.state(statement::ACT_LANDING, &[&seal.version]);
+    let moved = bench.moves();
+    assert!(moved.landed.is_empty() && bench.kept().document().files == was.files, "{moved:?}");
+    bench.takes_back(&was);
+
+    let (_, others) = bench.rig.file("another change's\n");
+    let landing = Seal { version: others.clone(), edited: vec![("b".to_string(), bench.addresses(&others))], added: Vec::new(), removed: Vec::new() };
+    let state = bench.lands_at_once(&landing);
+    let record = skep_client::address::document_of(&bench.rig.link(&state).from[0].start).unwrap();
+    bench.rig.names(&bench.tree, &[words(&record, 1, 1)], &[&seal.version], T_SEALED_FOR, None);
+    let moved = bench.moves();
+    assert!(moved.landed.is_empty() && bench.kept().document().files == was.files, "{moved:?}");
+}
+
+/// A landing of this change whose record is of a later form stops the move by its name, and
+/// so does one behind which its own is the newer of two. One of another change does not, and
+/// where an edit met it, it is said that whose change it was is not known.
+#[test]
+fn a_landing_with_a_record_of_a_later_form_is_named() {
+    let later = |statement: String| statement.replacen(r#""schema":1"#, r#""schema":2"#, 1);
+    let mut bench = Bench::new(&[("a", TEXT)]);
+    bench.edits("a", "two", "2");
+    let seal = bench.seals(None);
+    let state = bench.lands_saying(&seal, later);
+    assert!(matches!(&bench.stops()[..], [Cause::NotTold { state: at, why }] if *at == state && why.contains("of a later form, 2")), "{:?}", bench.stops());
+
+    // Beneath one of a later form an own landing is told by its own signature.
+    let mut bench = Bench::new(&[("a", TEXT), ("b", TEXT)]);
+    bench.edits("a", "two", "2");
+    let seal = bench.seals(None);
+    let own = bench.lands_at_once(&seal);
+    bench.edits("b", "two", "2");
+    let (_, others) = bench.rig.file("another change's\n");
+    let landing = Seal { version: others.clone(), edited: vec![("b".to_string(), bench.addresses(&others))], added: Vec::new(), removed: Vec::new() };
+    bench.lands_saying(&landing, later);
+    let moved = bench.moves();
+    assert_eq!(Bench::let_go(&moved), [(seal.version.as_str(), own.as_str())]);
+    let [place] = &moved.places[..] else { panic!("{:?}", moved.places) };
+    assert!(matches!(&place.acts[..], [act] if matches!(&act.brought, Some(Err(why)) if why.contains("of a later form, 2"))), "{:?}", place.acts);
+    bench.shows_again(&moved.places);
+}
+
+/// The project's side is named by the change that brought it in, read from the landing, and
+/// by who made that; also where it is shown again.
+#[test]
+fn the_projects_side_is_named_by_the_change_that_landed() {
+    let mut bench = Bench::new(&[("a", TEXT)]);
+    bench.edits("a", "two", "2");
+    let seal = bench.seals(None);
+    let edition = skep_client::address::document_of(&seal.version).unwrap();
+    // A second change of the same account's, over the first state.
+    let mine = std::mem::take(&mut bench.change);
+    let mut reader = bench.reader();
+    let found = reader.at_address(bench.last.as_ref().unwrap()).unwrap();
+    let begins = plan(bench.rig.board, &bench.rig.token, &mut reader, ACCOUNT, &found, "Another").unwrap();
+    bench.change = begin(bench.rig.board, &bench.rig.token, &reader, &begins).unwrap().address;
+    bench.edits("a", "two", "TWO");
+    bench.lands_at_once(&seal);
+    let moved = bench.moves();
+    assert!(moved.landed.is_empty() && mine != bench.change);
+    let [place] = &moved.places[..] else { panic!("{:?}", moved.places) };
+    let [act] = &place.acts[..] else { panic!("{:?}", place.acts) };
+    assert_eq!(act.brought, Some(Ok(Brought { seal: seal.version, edition, title: b"Mend the door".to_vec(), maker: ACCOUNT.to_string() })));
+    bench.shows_again(&moved.places);
 }

@@ -83,6 +83,9 @@
 //! project's record of its judges ([`judges`]), and [`judged`] which judgment of one
 //! account holds. [`standing`] asks them.
 //!
+//! **Which seal a landing brought in** the module `sealed_for` tells, by the link that the
+//! landing's signature covers and by no other.
+//!
 //! **Whether what a landing would rest on was really signed** is [`rests`]'s: the change, the
 //! state beneath it, each yes and no, and the record of the judges, by one reading.
 
@@ -124,6 +127,7 @@ pub mod mend;
 pub mod paths;
 pub mod rests;
 pub mod sealed;
+pub(crate) mod sealed_for;
 #[cfg(feature = "merge")]
 pub mod sealing;
 #[cfg(feature = "merge")]

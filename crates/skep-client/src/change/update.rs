@@ -16,12 +16,14 @@
 //! go whole; a file that the change had brought in and edited since is one that it edits
 //! from then on. So is let go what another did alike to a whole file
 //! (CODE-ORGANIZATION-1415): took the same one out, or brought the same words in at the same
-//! path. Each is named ([`Moved::paths`]).
+//! path. Each is named ([`Moved::paths`]). Several landings of this change since are each let go
+//! of, the one behind the other.
 //!
 //! **What does not** is left out run by run, and the change's document names each place
 //! ([`Place`], CODE-ORGANIZATION-1139, CHANGE-SETS-1067). It is shown with what stood there
 //! before, with both sides, and with each act of the project that altered it ([`Shown`],
-//! CHANGE-SETS-1062, CHANGE-SETS-1063); and so it is again, from that document, for as long
+//! CHANGE-SETS-1062, CHANGE-SETS-1063), a landing among them by the change that it brought in
+//! and the maker of that, and not by whoever landed it ([`Brought`]); and so it is again, from that document, for as long
 //! as its maker has not settled it (the module [`again`]). Where what met shows in no line, as
 //! with a file that is gone, the file is left out whole, and is shown by the module [`apart`].
 //!
@@ -63,6 +65,7 @@ use super::edit::Asks;
 use super::foreseen::composed::spelled;
 use super::foreseen::{cause_of, edition_of};
 use super::paths as of_the_change;
+use super::sealed_for::Seals;
 use super::whole::{whole, NotWhole};
 use super::{acked_addr, acked_at, id, read, sealed, write, Kept, NoTitle, NotEntered, Unread, Unwritten, TRIES};
 use crate::address::account_of;
@@ -78,14 +81,16 @@ use crate::tree::names::{Entry, File as Named};
 use crate::tree::read::{Act, FileRead, Found, Passed, Reader, Refusal};
 use crate::tree::source::class::is_text;
 
+pub use super::sealed_for::Brought;
+
 pub mod again;
 pub mod apart;
 mod landed;
 mod lines;
 
 use apart::{is_the_same, stands, Apart, Stands};
-use landed::{Landing, Words};
-use lines::{altered, cut, laid, spans_of, From as Comes, Known, Line, Numbers, Out, TooAlike};
+use landed::{Landing, Landings, Words};
+use lines::{altered, cut, has_all_of, laid, spans_of, From as Comes, Known, Line, Numbers, Out, TooAlike};
 
 /// How long is waited before a change that another run is editing is read again, and how
 /// often.
@@ -126,8 +131,8 @@ pub struct Moved {
     /// What became of each file that it brings in, takes out or edits in the project no more,
     /// by path.
     pub paths: Vec<PathMoved>,
-    /// The landing of a seal of this change, of which the change lets go.
-    pub landed: Option<LandedOf>,
+    /// Each landing of a seal of this change, of which the change lets go, the oldest first.
+    pub landed: Vec<LandedOf>,
     /// The files that others brought in and took out, and that the change does nothing to.
     pub others: Others,
     /// The older drafts that were written in behind the last look: what was put there is not
@@ -266,6 +271,9 @@ pub struct ActOn {
     pub account: String,
     /// What the act was, by its record; `None` where that does not say.
     pub act: Option<Act>,
+    /// The change that it brought in, where it was a landing; or why that is not known, as a
+    /// clause. `None` of any other act.
+    pub brought: Option<Result<Brought, String>>,
     /// What is wrong with the record, where it does not read.
     pub unread: Option<String>,
     /// Whether it took lines out there and put none in.
@@ -510,8 +518,9 @@ impl Run<'_> {
             return Ok(Some(Came::There(Box::new(kept))));
         }
         let old = reader.at_address(&state)?;
-        let (landing, causes) = self.of_the_project(&mut reader, &kept, &old, &current)?;
-        let mut sorted = Sorted { old: &old, current: &current, landing: landing.as_ref(), causes, files: Vec::new(), over: Vec::new(), paths: Vec::new(), left: Vec::new(), removed: Vec::new(), added: Vec::new(), replaced: Vec::new() };
+        let mut seals = Seals::new(&reader, &tree);
+        let (landings, causes) = self.of_the_project(&mut reader, &mut seals, &kept, &old, &current)?;
+        let mut sorted = Sorted { old: &old, current: &current, landings: landings.as_ref(), causes, files: Vec::new(), over: Vec::new(), paths: Vec::new(), left: Vec::new(), removed: Vec::new(), added: Vec::new(), replaced: Vec::new() };
         for own in &kept.document().files {
             if self.edited(&reader, &mut sorted, own)?.is_none() {
                 return Ok(None);
@@ -530,14 +539,14 @@ impl Run<'_> {
         over.sort_by(|one, other| one.new.path.cmp(&other.new.path));
         left.sort_by(|one, other| one.path.cmp(&other.path).then(one.what.cmp(&other.what)));
         paths.sort_by(|one, other| one.path.cmp(&other.path).then(one.what.cmp(&other.what)));
-        let mut acts = acts_on(self, &mut reader, &old, &current, &over)?.into_iter();
+        let mut acts = acts_on(self, &mut reader, &mut seals, &old, &current, &over)?.into_iter();
         let places: Vec<Shown> = over.iter().flat_map(|file| file.out.iter().map(move |out| (file, out))).map(|(file, out)| file.shown(out, acts.next().unwrap_or_default())).collect();
         let mut apart = Vec::with_capacity(left.len());
         for left in &left {
-            apart.push(apart::shown(&mut reader, left, &current)?);
+            apart.push(apart::shown(&mut reader, &mut seals, left, &current)?);
         }
-        let landed = landing.as_ref().map(|landing| landed_of(landing, kept.document(), &files));
-        let others = others(&old, &current, landing.as_ref(), kept.document(), &left);
+        let landed = landings.as_ref().map(|landings| landed_of(landings, kept.document(), &files)).unwrap_or_default();
+        let others = others(&old, &current, landings.as_ref(), kept.document(), &left);
 
         let mut next = Document { state: current.acted.snapshot.clone(), places: places.iter().map(|shown| shown.place.clone()).collect(), left, removed, added, files: files.iter().filter(|file| file.stays).map(|file| file.own.clone()).collect(), ..kept.document().clone() };
         if let Err(clashes) = of_the_change::laid(&next, &current) {
@@ -600,10 +609,10 @@ impl Run<'_> {
         Ok(Some(Came::Moved(Box::new(Moved { before: kept.as_of, kept: now, from: state, at, files: told, places, apart, paths, landed, others, strays, not_looked }))))
     }
 
-    /// Returns the landing of a seal of this change since `old`, where there is one that
+    /// Returns the landings of seals of this change since `old`, where there is one that
     /// stands, and what of the project itself stops the move: that it follows a git branch by
     /// now, and each state of which it is not known what it did with the change.
-    fn of_the_project(&self, reader: &mut Reader<'_>, kept: &Kept, old: &Found, current: &Found) -> Result<(Option<Landing>, Vec<Cause>), Refusal> {
+    fn of_the_project(&self, reader: &mut Reader<'_>, seals: &mut Seals<'_>, kept: &Kept, old: &Found, current: &Found) -> Result<(Option<Landings>, Vec<Cause>), Refusal> {
         let mut causes = Vec::new();
         match reader.made(&current.acted.snapshot) {
             Ok(made) => causes.extend(made.statement.and_then(|statement| statement.reference).map(|branch| Cause::Follows { branch })),
@@ -614,8 +623,8 @@ impl Run<'_> {
             return Ok((None, causes));
         }
         let passed = since(reader, old, current)?;
-        Ok(match landed::of(reader, kept, old, &passed)? {
-            Ok(landing) => (landing, causes),
+        Ok(match landed::of(reader, seals, kept, old, &passed)? {
+            Ok(landings) => (landings, causes),
             Err(more) => (None, causes.into_iter().chain(more).collect()),
         })
     }
@@ -626,13 +635,60 @@ impl Run<'_> {
             sorted.causes.push(Cause::NotLaid { file: own.file.clone(), path: own.file.clone(), why: "the state that the change is over has no such file".to_string() });
             return Ok(Some(()));
         };
-        let landed = sorted.landing.and_then(|landing| Some((landing, landing.altered(&own.file)?)));
+        let begun = match sorted.landings {
+            Some(_) => reader.metadata(&own.draft)?.and_then(|entry| entry["at"].as_u64()),
+            None => None,
+        };
+        let mut landed = sorted.landings.and_then(|landings| landings.altered(&own.file, begun));
+        let base = landed.map(|(_, version)| version).or(was.version.as_deref());
+        for (landing, version) in sorted.landings.into_iter().flat_map(|landings| landings.later(&own.file, begun)) {
+            let Some(base) = base else { break };
+            match self.held_to(reader, own, [base, version], landing)? {
+                None => return Ok(None),
+                Some(HeldTo::Neither) => {}
+                Some(HeldTo::HasAllOfIt) => {
+                    landed = Some((landing, version));
+                    break;
+                }
+                Some(HeldTo::IsAllInIt) => {
+                    sorted.replaced.push((was.path.clone(), own.draft.clone(), own.position));
+                    match sorted.current.state.names().of(&own.file) {
+                        Some(_) => sorted.files.push(Goes { own: own.clone(), path: was.path.clone(), has_landed: true, stays: false, is_undone: false }),
+                        None => sorted.paths.push(PathMoved { path: was.path.clone(), what: What::Edited, document: own.file.clone(), became: Became::Landed }),
+                    }
+                    return Ok(Some(()));
+                }
+            }
+        }
         self.held(reader, sorted, own, &was.path, was.version.as_deref(), landed)
+    }
+
+    /// Holds what the change did in the file `own` over the first of `versions` to what
+    /// `landing` did, which gave it the second; `None` where its draft moved meanwhile. Where
+    /// that cannot be told it is neither.
+    fn held_to(&self, reader: &Reader<'_>, own: &File, versions: [&str; 2], landing: &Landing) -> Result<Option<HeldTo>, Refusal> {
+        if reader.metadata(&own.draft)?.is_none_or(|entry| entry["merge"].is_object()) {
+            return Ok(Some(HeldTo::Neither));
+        }
+        let (Ok(Some(before)), Ok(Some(landed))) = (self.side(reader, versions[0], None)?, self.side(reader, versions[1], None)?) else { return Ok(Some(HeldTo::Neither)) };
+        let has = spans_of(&landed.lines);
+        let change = match self.side(reader, &own.draft, Some((landing.words.as_ref(), has.as_slice())))? {
+            Ok(Some(change)) => change,
+            Ok(None) => return Ok(None),
+            Err(_) => return Ok(Some(HeldTo::Neither)),
+        };
+        let mut numbers = Numbers::default();
+        let [before, change, landed] = [&before, &change, &landed].map(|side| numbers.of(&side.lines));
+        Ok(Some(match (has_all_of(&before, &change, &landed), has_all_of(&before, &landed, &change)) {
+            (Ok(true), _) => HeldTo::IsAllInIt,
+            (_, Ok(true)) => HeldTo::HasAllOfIt,
+            _ => HeldTo::Neither,
+        }))
     }
 
     /// Sorts a file that the change brings in; `None` where its draft moved meanwhile.
     fn brought_in(&self, reader: &Reader<'_>, sorted: &mut Sorted<'_>, added: &Added) -> Result<Option<()>, Why> {
-        if let Some((landing, file)) = sorted.landing.and_then(|landing| Some((landing, landing.brought_in(&added.path)?))) {
+        if let Some((landing, file)) = sorted.landings.and_then(|landings| landings.brought_in(&added.path)) {
             let own = File { file: file.document.clone(), draft: added.draft.clone(), position: added.position };
             sorted.paths.push(PathMoved { path: added.path.clone(), what: What::Added, document: added.draft.clone(), became: Became::Landed });
             return self.held(reader, sorted, &own, &added.path, None, file.version.as_deref().map(|version| (landing, version)));
@@ -772,7 +828,7 @@ impl Run<'_> {
             return Ok(Err(why));
         }
         let has = spans_of(&before.lines);
-        Ok(match self.side(reader, &own.draft, landed.map(|(landing, _)| (&landing.words, has.as_slice())))? {
+        Ok(match self.side(reader, &own.draft, landed.map(|(landing, _)| (landing.words.as_ref(), has.as_slice())))? {
             Ok(Some(change)) => Ok(Some([before, change])),
             Ok(None) => Ok(None),
             Err(why) => Err(format!("as the change has it, {why}")),
@@ -867,6 +923,16 @@ impl Run<'_> {
     }
 }
 
+/// What a change did in a file, against what a landing of it did there by a seal that was made
+/// from another draft.
+enum HeldTo {
+    /// The landing did all of it.
+    IsAllInIt,
+    /// It is all that the landing did, and more.
+    HasAllOfIt,
+    Neither,
+}
+
 /// What laying the edits of a file came to.
 enum Laying<'f> {
     Over(Box<Over<'f>>),
@@ -904,7 +970,7 @@ struct Goes {
 struct Sorted<'f> {
     old: &'f Found,
     current: &'f Found,
-    landing: Option<&'f Landing>,
+    landings: Option<&'f Landings>,
     causes: Vec<Cause>,
     files: Vec<Goes>,
     over: Vec<Over<'f>>,
@@ -920,9 +986,11 @@ impl Sorted<'_> {
     /// Sorts a file that the change takes out.
     fn taken_out(&mut self, removed: &Removed) {
         let Removed { file, path, draft } = removed;
-        let base = self.landing.and_then(|landing| landing.altered(file)).or_else(|| self.old.state.names().of(file)?.version.as_deref());
+        let older = self.old.state.names().of(file).and_then(|file| file.version.as_deref());
+        let landed = self.landings.and_then(|landings| landings.altered(file, None));
+        let base = landed.map(|(_, version)| version).or(older);
         let became = match self.current.state.names().of(file) {
-            None if self.landing.is_some_and(|landing| landing.took_out(file)) => Became::Landed,
+            None if self.landings.is_some_and(|landings| landings.took_out(file)) => Became::Landed,
             None => Became::Alike,
             Some(is) if is.path != *path => return self.causes.push(Cause::Renamed { file: file.clone(), path: path.clone(), now: is.path.clone() }),
             Some(is) if is.version.as_deref() == base => Became::Along,
@@ -931,7 +999,7 @@ impl Sorted<'_> {
         match became {
             Became::Along => self.removed.push(removed.clone()),
             Became::LeftOut => {
-                let over = self.landing.filter(|landing| landing.altered(file).is_some()).map_or(self.old, |landing| &landing.made);
+                let over = landed.map_or(self.old, |(landing, _)| &landing.made);
                 self.left.push(Left { what: What::Removed, path: path.clone(), file: Some(file.clone()), state: over.acted.snapshot.clone(), draft: draft.clone(), change: Vec::new() });
             }
             Became::Landed | Became::Alike | Became::Nothing => {}
@@ -940,25 +1008,36 @@ impl Sorted<'_> {
     }
 }
 
-/// Tells the landing of a seal of the change `document`, with the files that it did something
-/// to and of which the change says nothing more: `files` are those that it edits.
-fn landed_of(landing: &Landing, document: &Document, files: &[Goes]) -> LandedOf {
-    // One that it edits and that is let go as it was before the seal was undone too.
-    let says = |(file, path): &(String, String)| {
-        let brings = || landing.brought_in(path).is_some() && document.added.iter().any(|added| added.path == *path);
-        document.files.iter().any(|own| own.file == *file) || document.removed.iter().any(|removed| removed.file == *file) || brings()
+/// Tells each landing of a seal of the change `document`, with the files that it did something
+/// to and of which the change says nothing more: `files` are those that it edits. Of a seal that
+/// was made once the change had been moved on nothing is said to be undone: the change stands
+/// here as it stood before.
+fn landed_of(landings: &Landings, document: &Document, files: &[Goes]) -> Vec<LandedOf> {
+    let last = landings.each().last().map(|landing| &landing.seal);
+    let one = |landing: &Landing| {
+        // One that it edits and that is let go as it was before the seal was undone too.
+        let says = |(file, path): &(String, String)| {
+            let brings = || landing.brought_in(path).is_some() && document.added.iter().any(|added| added.path == *path);
+            document.files.iter().any(|own| own.file == *file) || document.removed.iter().any(|removed| removed.file == *file) || brings()
+        };
+        let mut undone: Vec<String> = Vec::new();
+        if landing.is_of_this_state() {
+            undone.extend(landing.touched().into_iter().filter(|one| !says(one)).map(|(_, path)| path));
+        }
+        if last == Some(&landing.seal) {
+            undone.extend(files.iter().filter(|file| file.is_undone).map(|file| file.path.clone()));
+        }
+        undone.sort();
+        LandedOf { state: landing.made.acted.snapshot.clone(), seal: landing.seal.clone(), undone }
     };
-    let mut undone: Vec<String> = landing.touched().into_iter().filter(|one| !says(one)).map(|(_, path)| path).collect();
-    undone.extend(files.iter().filter(|file| file.is_undone).map(|file| file.path.clone()));
-    undone.sort();
-    LandedOf { state: landing.made.acted.snapshot.clone(), seal: landing.seal.clone(), undone }
+    landings.each().map(one).collect()
 }
 
 /// Counts the files that others brought into the project and took out of it between `old` and
 /// `current`, and that the change `document` does nothing to, nor met anywhere in `left`.
-fn others(old: &Found, current: &Found, landing: Option<&Landing>, document: &Document, left: &[Left]) -> Others {
+fn others(old: &Found, current: &Found, landings: Option<&Landings>, document: &Document, left: &[Left]) -> Others {
     let difference = old.state.difference(&current.state);
-    let touched: BTreeSet<String> = landing.map(Landing::touched).unwrap_or_default().into_iter().map(|(document, _)| document).collect();
+    let touched: BTreeSet<String> = landings.map(Landings::touched).unwrap_or_default();
     let of_the_change = |entry: &Entry| match entry {
         Entry::File(file) => document.files.iter().any(|own| own.file == file.document) || document.removed.iter().any(|removed| removed.file == file.document) || touched.contains(&file.document),
         Entry::Symlink(_) => false,
@@ -981,7 +1060,7 @@ fn since(reader: &mut Reader<'_>, old: &Found, current: &Found) -> Result<Vec<Pa
 
 /// Returns for each place of `over`, in their order, the acts that altered it since the
 /// state `old` (CHANGE-SETS-1063).
-fn acts_on(run: &Run<'_>, reader: &mut Reader<'_>, old: &Found, current: &Found, over: &[Over<'_>]) -> Result<Vec<Vec<ActOn>>, Refusal> {
+fn acts_on(run: &Run<'_>, reader: &mut Reader<'_>, seals: &mut Seals<'_>, old: &Found, current: &Found, over: &[Over<'_>]) -> Result<Vec<Vec<ActOn>>, Refusal> {
     if over.iter().all(|file| file.out.is_empty()) {
         return Ok(Vec::new());
     }
@@ -1036,7 +1115,7 @@ fn acts_on(run: &Run<'_>, reader: &mut Reader<'_>, old: &Found, current: &Found,
                     },
                 };
                 if !made.contains_key(state) {
-                    made.insert(*state, act_of(reader, &passed[*state])?);
+                    made.insert(*state, act_of(reader, seals, &passed[*state])?);
                 }
                 on.push(ActOn { only_took_out, ..made[state].clone() });
             }
@@ -1046,12 +1125,17 @@ fn acts_on(run: &Run<'_>, reader: &mut Reader<'_>, old: &Found, current: &Found,
     Ok(acts)
 }
 
-/// Reads by what act a state was made, and by which account.
-fn act_of(reader: &mut Reader<'_>, passed: &Passed) -> Result<ActOn, Refusal> {
+/// Reads by what act a state was made, and by which account; and of a landing which change it
+/// brought in (CHANGE-SETS-1063).
+fn act_of(reader: &mut Reader<'_>, seals: &mut Seals<'_>, passed: &Passed) -> Result<ActOn, Refusal> {
     let owner = || crate::tree::read::home_of(&passed.snapshot).and_then(account_of).unwrap_or_default();
-    let act = ActOn { state: passed.snapshot.clone(), at: Some(passed.at), time: None, account: String::new(), act: None, unread: None, only_took_out: false };
+    let act = ActOn { state: passed.snapshot.clone(), at: Some(passed.at), time: None, account: String::new(), act: None, brought: None, unread: None, only_took_out: false };
     Ok(match reader.made(&passed.snapshot) {
-        Ok(made) => ActOn { time: made.time.map(|testimony| testimony.time), account: made.account, act: made.statement.and_then(|statement| statement.act), ..act },
+        Ok(made) => {
+            let said = made.statement.and_then(|statement| statement.act);
+            let brought = if said == Some(Act::Landing) { Some(seals.change_of(&passed.snapshot)?) } else { None };
+            ActOn { time: made.time.map(|testimony| testimony.time), account: made.account, act: said, brought, ..act }
+        }
         Err(Refusal::Statement { fault, .. }) => ActOn { account: owner(), unread: Some(fault.to_string()), ..act },
         Err(refusal) => return Err(refusal),
     })

@@ -14,6 +14,7 @@
 use super::lines::{cut, hunks, spans_of, Numbers, Replaced, TooAlike};
 use super::{act_of, since, ActOn, Row, Side};
 use crate::change::document::{Left, What};
+use crate::change::sealed_for::Seals;
 use crate::change::Kept;
 use crate::media::MAX_FILE_BYTES;
 use crate::tree::names::{Entry, File as Named, Names};
@@ -96,15 +97,16 @@ pub fn all(reader: &mut Reader<'_>, kept: &Kept, only: Option<&str>) -> Result<V
         return Ok(Vec::new());
     }
     let current = reader.at_address(&kept.document().state)?;
-    lefts.into_iter().map(|left| shown(reader, left, &current)).collect()
+    let mut seals = Seals::new(reader, kept.tree().unwrap_or_default());
+    lefts.into_iter().map(|left| shown(reader, &mut seals, left, &current)).collect()
 }
 
 /// Shows `left`, over `current`, the state that the change was moved to.
-pub(super) fn shown(reader: &mut Reader<'_>, left: &Left, current: &Found) -> Result<Apart, Refusal> {
+pub(super) fn shown(reader: &mut Reader<'_>, seals: &mut Seals<'_>, left: &Left, current: &Found) -> Result<Apart, Refusal> {
     let old = reader.at_address(&left.state)?;
     let stands = stands(current.state.names(), &left.path);
     let version = |found: &Found| left.file.as_ref().and_then(|file| found.state.names().of(file)).and_then(|file| file.version.clone());
-    let mut apart = Apart { left: left.clone(), edits: Vec::new(), change: None, project: None, not_shown: None, acts: acts(reader, left, &old, current)?, stands };
+    let mut apart = Apart { left: left.clone(), edits: Vec::new(), change: None, project: None, not_shown: None, acts: acts(reader, seals, left, &old, current)?, stands };
     let change = || reader.words("a file of the change", 0, &[&left.change]).map(|mut texts| texts.pop().unwrap_or_default());
     match left.what {
         What::Added => {
@@ -190,7 +192,7 @@ fn rows(bytes: &[u8]) -> Vec<Row> {
 
 /// Returns each act since the state `old` that gave the file of `left`, or its path, another
 /// thing than it had.
-fn acts(reader: &mut Reader<'_>, left: &Left, old: &Found, current: &Found) -> Result<Vec<ActOn>, Refusal> {
+fn acts(reader: &mut Reader<'_>, seals: &mut Seals<'_>, left: &Left, old: &Found, current: &Found) -> Result<Vec<ActOn>, Refusal> {
     let of = |found: &Found| {
         let names = found.state.names();
         match &left.file {
@@ -202,7 +204,7 @@ fn acts(reader: &mut Reader<'_>, left: &Left, old: &Found, current: &Found) -> R
     for passed in since(reader, old, current)? {
         let now = if passed.snapshot == current.acted.snapshot { of(current) } else { of(&reader.at_address(&passed.snapshot)?) };
         if now != last {
-            acts.push(ActOn { only_took_out: now == Stands::Nothing, ..act_of(reader, &passed)? });
+            acts.push(ActOn { only_took_out: now == Stands::Nothing, ..act_of(reader, seals, &passed)? });
         }
         last = now;
     }

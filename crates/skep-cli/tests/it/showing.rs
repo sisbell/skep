@@ -322,10 +322,10 @@ fn a_file_of_any_bytes_is_shown_and_an_answer_cut_short_says_so() {
 }
 
 /// A version of a file that no state names, as a stopped act leaves one, is told by the
-/// file's name; and where the project's owner has recorded something of the very seal, which
-/// this build does not read, no state of it is guessed.
+/// file's name; and a link that the project's owner wrote to the seal by hand changes nothing
+/// of what is told of it (CHANGE-SETS-1395).
 #[test]
-fn what_the_projects_owner_left_is_told_and_no_state_is_guessed() {
+fn what_the_projects_owner_left_is_told_and_a_link_by_hand_is_no_landing() {
     let made = Made::new();
     let (stand, change) = (&made.stand, &made.change);
     made.edit("a.txt", "red", "blue");
@@ -343,9 +343,23 @@ fn what_the_projects_owner_left_is_told_and_no_state_is_guessed() {
     let left = told_now();
     assert_eq!((causes(&left), &left["causes"][0]["files"], &left["turn"]), (vec!["version_of_no_state", "no_judge", "build_lands_nothing"], &json!([{"path": "a.txt", "version": version}]), &json!({"is": "owner", "accounts": ["1.0.1"]})), "{left}");
     let link = hand.says(&why, &[&seal], T_SEALED_FOR);
-    let recorded = told_now();
-    assert_eq!((causes(&recorded)[0], &recorded["causes"][0]["link"], &recorded["turn"]["is"]), ("recorded_by_the_owner", &json!(link), &json!("not_known")));
-    assert!(shown(&as_a_guest(stand, &[&seal])).contains("Where it stands: it is handed in, and whether it has landed is not known here."));
+    // A link that no landing wrote says of no seal that it landed.
+    let linked = told_now();
+    assert_eq!((causes(&linked), &linked["turn"]), (causes(&left), &left["turn"]), "{link}: {linked}");
+}
+
+/// Where a landing of the project's owner says that it brought the very seal in, no state of it
+/// is guessed, since this build does not read what became of it.
+#[test]
+fn of_a_seal_that_a_landing_brought_in_no_state_is_guessed() {
+    let made = Made::new();
+    made.edit("a.txt", "red", "blue");
+    let seal = sealed_at(&made.yes(&made.change, SAYS));
+    let state = crate::landed::lands(&made.stand, &made.project, &seal);
+    let told = told(&as_a_guest(&made.stand, &[&seal, "--json"]));
+    let link = told["causes"][0]["link"].as_str().unwrap_or_else(|| panic!("{told}"));
+    assert_eq!((causes(&told)[0], &told["turn"]["is"], link.starts_with(&format!("{}.0.2.", made.project))), ("recorded_by_the_owner", &json!("not_known"), true), "{state}: {told}");
+    assert!(shown(&as_a_guest(&made.stand, &[&seal])).contains("Where it stands: it is handed in, and whether it has landed is not known here."));
 }
 
 fn lines_of_show(text: &str) -> Vec<String> {

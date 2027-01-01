@@ -1029,7 +1029,10 @@ Where they do not, both sides met, and that edit alone is left out
 answer opens with why; then it has each place, with the lines as they were, as the change
 has them and as the project has them, up to the nearest line on either side that both
 kept, the change's title and account, and each act of the project that altered the place
-(CHANGE-SETS-1062, CHANGE-SETS-1063, CHANGE-SETS-1431); and then the rest. In the file
+(CHANGE-SETS-1062, CHANGE-SETS-1063, CHANGE-SETS-1431); and then the rest. A landing is
+named by the change that it brought in, its title, its maker and its seal, and who landed it
+stands behind that. Where it cannot be told which change that was, the answer says so and why,
+and names neither. In the file
 stand the project's lines, and no mark (CHANGE-SETS-1428). It ends 3, `stopped`.
 
 **Files that came and went.** What others brought into the project and took out of it, and
@@ -1045,7 +1048,11 @@ same words brought in at one path, is let go (CODE-ORGANIZATION-1415).
 landed and nobody has taken that back, the change keeps what was edited since, and nothing
 else. A file that it had brought in is then one of the project's that it edits, and its words
 stand at their public addresses. What was undone since that seal stays as the project has it,
-and is named.
+and is named. So it goes past several landings at once, each named, also where the change
+was taken back to how it stood before the first. That a seal has landed is said by a link that
+was made with the landing and that the landing's signature covers, and by no other
+(CHANGE-SETS-1395). Where such a landing does not read signed, or its record is of a form that
+this build does not know, the move stops and names the state.
 
 The change is then not whole: `export`, `seal` and `change update` refuse it, edits still
 go into it, and every answer about it names the files. `skep change mend` shows each place
@@ -1070,9 +1077,10 @@ then is named by its address; they are no part of the change (CLIENT-2960). An e
 that another program makes meanwhile goes along, or one of the two says that it is not in
 the change, and which draft holds it. With `--json` it is one document, whose `outcome` is
 `moved`, `there`, `stopped`, `refused`, or `unknown`; `places` has for each its `before`,
-`change`, `project`, `above` and `below`, line by line, its `acts` and its `addresses`; `left_whole` has each file that was left out whole, as above; `paths` what became of each
-that the change brings in, takes out or has lost; `landed` the seal that it let go of, with
-`undone_since`; `others` what others brought in and took out; and `files`, `back`,
+`change`, `project`, `above` and `below`, line by line, its `acts`, of which a landing has `change`, or null with
+`change_not_known`, and its `addresses`; `left_whole` has each file that was left out whole, as above; `paths` what became of each
+that the change brings in, takes out or has lost; `landed` the newest seal that it let go of, with
+`undone_since`, and `landings` each of them, the oldest first; `others` what others brought in and took out; and `files`, `back`,
 `older_seal` and `next` stand beside them.
 
 `change new` begins a change of a project, in private (SOURCE-CLIENT-1139). `skep

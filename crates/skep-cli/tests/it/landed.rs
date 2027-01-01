@@ -1,5 +1,5 @@
 //! A PROJECT WHOSE LIST OF JUDGES HAS LANDED: no command lands a change yet, so the landing
-//! is written by hand, as several signed acts, over an import, a change and
+//! is written by hand, as the one signed act that the board takes, over an import, a change and
 //! a yes that skep's own commands made. Whom the list names is then told by signatures
 //! (CHANGE-SETS-1435), and no command says that it looked at none; and what a landing of the
 //! next change would rest on reads signed, with the judge's yes by `skep judge`
@@ -13,11 +13,12 @@ use skep_client::change::judges::{Judges, PATH};
 use skep_client::change::rests::{Asks, Stretch};
 use skep_client::dial::PlainHttp;
 use skep_client::publication::StoredIspan;
+use skep_client::tree::known::sha256;
+use skep_client::tree::landed::{BaseHeld, Beneath, FileLanded, FileNow, Landed};
 use skep_client::tree::names::Entry;
 use skep_client::tree::read::Reader;
-use skep_client::tree::statement;
 use skep_client::Origin;
-use skep_identity::{entry_body_make_link_replacing, entry_body_publish, unit_span, EntrySlot, LinkSlots, ShotBase, ShotSegmentPiece};
+use skep_identity::{entry_body_land, unit_span, LandedEnd, LandedLink, Landing, LinkHome, MadeDocument, NextVersion, ShotBase, ShotSegmentPiece};
 
 use crate::change::{asked, begun, new, publishes};
 use crate::common::{s, skep, Run};
@@ -31,10 +32,38 @@ fn address(text: &str) -> skep_address::Address {
 }
 
 /// Lands the change that was sealed as `seal`, which puts other words into one file, by the
-/// owner's hand: the file's next version, which quotes the words where they are public, the
-/// record, its link to the seal, and the new state.
+/// owner's hand, in one commit: the file's next version, which quotes the words where they are
+/// public, the record, its link to the seal, and the new state.
 pub(crate) fn lands(stand: &Stand, project: &str, seal: &str) -> String {
-    lands_with(stand, project, seal, &json!({statement::TYPE: statement::TYPE_SNAPSHOT, statement::ACT: statement::ACT_LANDING}).to_string())
+    let (board, token) = stand.past_the_door();
+    let mut reader = Reader::new(&board, Some(&token));
+    let found = reader.current(project).unwrap();
+    let base = found.acted.snapshot;
+    let rests = Asks::new(&board, None).about(seal, &base).unwrap();
+    let read = rests.digest.clone().unwrap();
+    let before = first_word_of(&board, &base);
+    let options: Value = serde_json::from_str(&before).unwrap();
+    let record = Landed {
+        base,
+        base_statement: Some(sha256(before.as_bytes())),
+        base_held: BaseHeld::Kept,
+        read: std::array::from_fn(|k| u8::from_str_radix(&read[2 * k..2 * k + 2], 16).unwrap()),
+        read_at: 1,
+        files: rests.files.iter().map(|file| FileLanded { path: file.path.clone(), now: Some(FileNow { executable: file.after.executable, sha256: sha256(&file.after.bytes) }), beneath: Some(Beneath::Signed) }).collect(),
+        exclude: Vec::new(),
+        per_byte: Vec::new(),
+        per_file_cap: options["per_file_cap"].as_u64().or(Some(1 << 20)),
+        by: "a test".to_string(),
+    };
+    lands_with(stand, project, seal, &String::from_utf8(record.bytes()).unwrap())
+}
+
+/// The first word of the record of the state at `state`.
+pub(crate) fn first_word_of(board: &Board, state: &str) -> String {
+    let link = asked(board, None, &frames::read_link(&[state]))["links"][0]["link"]["slots"].clone();
+    let first = link[0][0]["start"].as_str().unwrap().to_string();
+    let told = asked(board, None, &frames::retrieve_i(&[(&first, 1)]));
+    told["items"][0]["value"]["atom"].as_str().unwrap_or_else(|| panic!("{told}")).to_string()
 }
 
 /// The same, `says` the statement in the record of the landing.
@@ -42,12 +71,11 @@ pub(crate) fn lands_with(stand: &Stand, project: &str, seal: &str, says: &str) -
     let hand = Hand::of(stand, &stand.store, 1, "1.0.1");
     let mut reader = Reader::new(&hand.board, None);
     let found = reader.current(project).unwrap();
-    let rests = Asks::new(&hand.board, None).about(seal, &found.acted.snapshot).unwrap();
+    let base_state = found.acted.snapshot.clone();
+    let rests = Asks::new(&hand.board, None).about(seal, &base_state).unwrap();
     let [file] = &rests.files[..] else { panic!("{:?}", rests.files) };
-    let (_, mut names) = {
-        let link = asked(&hand.board, None, &frames::read_link(&[&found.acted.snapshot]))["links"][0]["link"]["slots"].clone();
-        (link[0].clone(), link[1].as_array().unwrap().iter().map(|span| span["start"].as_str().unwrap().to_string()).collect::<Vec<_>>())
-    };
+    let slots = asked(&hand.board, None, &frames::read_link(&[&base_state]))["links"][0]["link"]["slots"].clone();
+    let names: Vec<String> = slots[1].as_array().unwrap().iter().map(|span| span["start"].as_str().unwrap().to_string()).collect();
 
     // The version: each stretch by its public address, and none of it typed anew.
     let mut spans: Vec<StoredIspan> = Vec::new();
@@ -73,33 +101,54 @@ pub(crate) fn lands_with(stand: &Stand, project: &str, seal: &str, says: &str) -
     }
     let start = |span: &StoredIspan| format!("{}.{}", span.chain, span.first);
     let starts: Vec<skep_address::Address> = joined.iter().map(|span| address(&start(span))).collect();
-    let base = address(&file.version);
+    let (base, document) = (address(&file.version), address(&file.file));
     let extent = file.before.bytes.len() as u64;
-    let windows = starts.iter().zip(&joined).map(|(start, span)| ShotSegmentPiece::Window { start, width: std::num::NonZeroU64::new(span.width).unwrap() });
-    let body = entry_body_publish(windows, Some(ShotBase { member: &base, extent }));
     let ispans: Vec<Value> = joined.iter().map(|span| frames::shot_ispan(&page_of(&start(span)).unwrap(), &start(span), span.width)).collect();
-    let publish = json!({"op": "publish", "doc": file.file, "base": file.version, "base_extent": extent.to_string(), "ispans": ispans});
-    let answer = hand.writes(publish, &file.file, &body);
-    let version = acked_addr(&answer).unwrap_or_else(|| panic!("{answer}")).to_string();
+    // A file's own words are signed by their values, and any other by where they stand.
+    let (mut pieces, mut at) = (Vec::new(), 0);
+    for (start, span) in starts.iter().zip(&joined) {
+        let words = &file.after.bytes[at..at + span.width as usize];
+        at += words.len();
+        if page_of(&start.to_string()).as_deref() == Some(file.file.as_str()) {
+            pieces.extend(words.chunks(1).map(ShotSegmentPiece::Value));
+        } else {
+            pieces.push(ShotSegmentPiece::Window { start, width: std::num::NonZeroU64::new(span.width).unwrap() });
+        }
+    }
+    pieces.push(ShotSegmentPiece::Stretch { start: 1, width: extent });
 
     // The record, whose one word is the statement.
     let draft = acked_addr(&asked(&hand.board, Some(&hand.token), &json!({"op": "create_new_document", "account": "1.0.1", "published": false}))).unwrap().to_string();
     let now = hand.board.health().unwrap().log_position();
     asked(&hand.board, Some(&hand.token), &frames::insert_plain_atom(&draft, 1, says, now, None));
-    let publish = json!({"op": "publish", "account": "1.0.1", "mint": true, "draft": draft, "ispans": [frames::shot_ispan(&draft, &format!("{draft}.0.1.1"), 1)]});
-    let answer = hand.writes(publish, "1.0.1", &entry_body_publish([ShotSegmentPiece::Value(says.as_bytes())], None));
-    let record = page_of(acked_addr(&answer).unwrap_or_else(|| panic!("{answer}"))).unwrap();
-    let first = (format!("{record}.0.1.1"), 1);
-    hand.says(&first, &[seal], T_SEALED_FOR);
 
     // The state: as it was, but for that version.
-    names.iter_mut().filter(|name| **name == file.version).for_each(|name| name.clone_from(&version));
-    let to: Vec<&str> = names.iter().map(String::as_str).collect();
-    let (from, ends, kind) = ([unit_span(&address(&first.0))], to.iter().map(|to| unit_span(&address(to))).collect::<Vec<_>>(), [unit_span(&address(T_SNAPSHOT))]);
-    let body = entry_body_make_link_replacing(LinkSlots { from: EntrySlot(&from), to: EntrySlot(&ends), ty: EntrySlot(&kind) }, &address(&found.acted.snapshot));
-    let mut frame = frames::make_link_ends(project, frames::spans_end(&[frames::end_span(&first.0, 1)]), frames::addrs_end(&to), T_SNAPSHOT, None);
-    frame["replaces"] = json!(found.acted.snapshot);
-    let answer = hand.writes(frame, project, &body);
+    let of_record = json!({"words": {"part": 0, "spans": [{"ordinal": "1", "width": "1"}]}});
+    let to: Vec<Value> = names.iter().map(|name| if *name == file.version { json!({"part": 1}) } else { json!(name) }).collect();
+    let parts = json!([
+        {"make": "record", "draft": draft, "ispans": [frames::shot_ispan(&draft, &format!("{draft}.0.1.1"), 1)]},
+        {"make": "version", "doc": file.file, "base": file.version, "base_extent": extent.to_string(), "stretches": [{"start": "1", "width": extent.to_string(), "count": ispans.len().to_string()}], "ispans": ispans},
+        {"make": "link", "home": project, "from": of_record, "to": {"addrs": to}, "ty": {"addrs": [T_SNAPSHOT]}, "replaces": base_state},
+        {"make": "link", "home": project, "from": of_record, "to": {"addrs": [seal]}, "ty": {"addrs": [T_SEALED_FOR]}},
+    ]);
+    let tree = address(project);
+    let home = LinkHome::Standing(tree.clone());
+    let spans: Vec<_> = names.iter().map(|name| unit_span(&address(name))).collect();
+    let [snapshot, sealed_for, of_seal] = [T_SNAPSHOT, T_SEALED_FOR, seal].map(|one| unit_span(&address(one)));
+    let own = || vec![LandedEnd::Words { document: 1, ordinal: 1, width: 1 }];
+    let ends = names.iter().zip(&spans).map(|(name, span)| if *name == file.version { LandedEnd::NextVersion(document.clone()) } else { LandedEnd::Span(span) }).collect();
+    let landing = Landing {
+        tree: &tree,
+        account: address("1.0.1"),
+        documents: vec![MadeDocument { first_version: Some(vec![ShotSegmentPiece::Value(says.as_bytes())]) }],
+        versions: vec![NextVersion { file: document.clone(), base: ShotBase { member: &base, extent }, pieces }],
+        links: vec![
+            LandedLink { home: home.clone(), ty: vec![LandedEnd::Span(&snapshot)], from: own(), to: ends, replaces: Some(address(&base_state)) },
+            LandedLink { home, ty: vec![LandedEnd::Span(&sealed_for)], from: own(), to: vec![LandedEnd::Span(&of_seal)], replaces: None },
+        ],
+    };
+    let body = entry_body_land(&landing, usize::MAX).expect("the signed body");
+    let answer = hand.writes(json!({"op": "land", "tree": project, "parts": parts}), project, &body);
     acked_addr(&answer).unwrap_or_else(|| panic!("{answer}")).to_string()
 }
 

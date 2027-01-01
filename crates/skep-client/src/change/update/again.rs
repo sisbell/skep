@@ -21,11 +21,12 @@
 use std::ops::Range;
 
 use super::lines::{became, cut, found_again, laid, spans_of, stood, Became, From as Comes, Line, Numbers, Out, TooAlike, Twofold};
-use super::landed::{words_at, Words};
+use super::landed::{words_of, Words};
 use super::{acts_on, Over, Row, Run, Shown, Side};
 use crate::board::{Board, Token};
 use crate::change::document::{File, Place};
 use crate::change::doubt::{image, writes, MOST};
+use crate::change::sealed_for::Seals;
 use crate::change::Kept;
 use crate::publication::StoredIspan;
 use crate::tree::names::File as Named;
@@ -83,9 +84,10 @@ pub fn again(board: &Board, token: &Token, reader: &mut Reader<'_>, kept: &Kept,
     let mut states: Vec<&str> = places.iter().map(|place| place.state.as_str()).collect();
     states.sort_unstable();
     states.dedup();
+    let mut seals = Seals::new(reader, kept.tree().unwrap_or_default());
     for state in states {
         let old = reader.at_address(state)?;
-        of_a_state(&run, reader, kept, [&old, &current], &places, &mut came)?;
+        of_a_state(&run, reader, &mut seals, kept, [&old, &current], &places, &mut came)?;
     }
     Ok(came.into_iter().flatten().collect())
 }
@@ -102,7 +104,7 @@ struct Of {
 
 /// Puts what is to be shown of each of `places` that was made over the first of the two
 /// `states` where it belongs in `came`.
-fn of_a_state(run: &Run<'_>, reader: &mut Reader<'_>, kept: &Kept, states: [&Found; 2], places: &[&Place], came: &mut [Option<Again>]) -> Result<(), Refusal> {
+fn of_a_state(run: &Run<'_>, reader: &mut Reader<'_>, seals: &mut Seals<'_>, kept: &Kept, states: [&Found; 2], places: &[&Place], came: &mut [Option<Again>]) -> Result<(), Refusal> {
     let [old, current] = states;
     let mut files: Vec<Of> = Vec::new();
     for (k, place) in places.iter().enumerate().filter(|(_, place)| place.state == old.acted.snapshot) {
@@ -117,7 +119,7 @@ fn of_a_state(run: &Run<'_>, reader: &mut Reader<'_>, kept: &Kept, states: [&Fou
         };
         files.push(Of { at: vec![k], own: File { file: place.file.clone(), draft: place.draft.clone(), position: 0 }, named: named.clone(), versions: [versions.0, versions.1] });
     }
-    let landed = words_at(reader, kept, old)?;
+    let landed = words_of(reader, kept)?;
     let mut over = Vec::new();
     for of in &files {
         let its: Vec<&Place> = of.at.iter().map(|k| places[*k]).collect();
@@ -127,7 +129,7 @@ fn of_a_state(run: &Run<'_>, reader: &mut Reader<'_>, kept: &Kept, states: [&Fou
         }
     }
     let (of, over): (Vec<&Of>, Vec<Over<'_>>) = over.into_iter().unzip();
-    let mut acts = acts_on(run, reader, old, current, &over)?.into_iter();
+    let mut acts = acts_on(run, reader, seals, old, current, &over)?.into_iter();
     for (of, file) in of.into_iter().zip(&over) {
         let now = match kept.document().files.iter().find(|own| own.file == of.own.file) {
             Some(own) if reader.metadata(&own.draft)?.is_some() => match run.side(reader, &own.draft, None)? {
@@ -163,7 +165,8 @@ fn not_shown(place: &Place, path: &str, why: &str) -> Again {
 
 /// Lays the change's text of a file over the project's once more, with `places` for what is
 /// left out, in their order; the inner error is why that cannot be done. `landed` has the
-/// words of the seal that made the older state, where one of this change did.
+/// words that the change's seals published, where it was handed in: what the older state has of
+/// them has landed.
 fn lays_again<'o>(run: &Run<'_>, reader: &Reader<'_>, old: &'o Found, of: &'o Of, places: &[&Place], landed: Option<&Words>) -> Result<Result<Over<'o>, String>, Refusal> {
     let mut sides = Vec::with_capacity(2);
     for (version, whose) in of.versions.iter().zip(["the older state", "the state that it was moved to"]) {

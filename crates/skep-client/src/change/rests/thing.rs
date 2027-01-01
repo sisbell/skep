@@ -143,7 +143,7 @@ impl Reads {
     /// Returns how the thing at `address` reads, whose act has the word `word`. Of a version
     /// that a landing made it is told what the signature does not show of that version, and
     /// not of all that the landing made.
-    pub(super) fn of(word: &Word, address: &str) -> Reads {
+    pub(in crate::change) fn of(word: &Word, address: &str) -> Reads {
         let beside = |signed: &Signed| match &signed.covers {
             Covers::Landing { landing, .. } => landing.versions.iter().find(|one| one.version == address).map_or(&signed.beside, |one| &one.beside).clone(),
             _ => signed.beside.clone(),

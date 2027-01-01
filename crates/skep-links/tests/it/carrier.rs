@@ -411,6 +411,12 @@ fn single_denoted_is_stricter_than_the_first_denoted_address() {
     // denotes one, which is the reading `editlink`'s DC guard admits.
     assert_eq!(enc(&[ca(1)]).single_denoted(), Some(ca(1).tumbler()));
     assert_eq!(enc(&[ca(1), ca(1)]).single_denoted(), Some(ca(1).tumbler()));
+    // `sole_address` is the same test less the repeat, for a reader to whom a
+    // slot that says a thing twice says nothing.
+    assert_eq!(enc(&[ca(1)]).sole_address(), Some(ca(1).tumbler()));
+    for none in [enc(&[ca(1), ca(1)]), enc(&[ca(1), ca(2)]), Endset::empty(), Endset::from_spans([iext(1, 3)])] {
+        assert_eq!(none.sole_address(), None, "{none:?}");
+    }
 
     // ⟨⟩ denotes nothing, and a non-unit-depth span is refused OUTRIGHT
     // rather than skipped — the endset below denotes ca(9) to `addrs`, and

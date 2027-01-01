@@ -371,7 +371,9 @@ fn the_pair_is_the_replaces_link_at_the_record_s_next_address_and_no_other() {
             skep_links::enc([t_replaces()]),
         )
     };
-    let refused: [(&str, Address, Link); 4] = [
+    let twice = |a: &Address| skep_links::enc([a, a]);
+    let one = |a: &Address| skep_links::enc([a]);
+    let refused: [(&str, Address, Link); 7] = [
         ("homed in another document", element(&draft, 2, 1), pair(&bare, &[&revocation])),
         (
             "at another address of the home",
@@ -380,10 +382,18 @@ fn the_pair_is_the_replaces_link_at_the_record_s_next_address_and_no_other() {
         ),
         ("naming another record", next.clone(), pair(&grant, &[&revocation])),
         ("naming two states", next.clone(), pair(&bare, &[&revocation, &grant])),
+        // One address given twice is two (PUB-3046), in each of its slots.
+        ("naming one state twice", next.clone(), pair(&bare, &[&revocation, &revocation])),
+        ("naming the record twice", next.clone(), Link::triple(twice(&bare), one(&revocation), one(t_replaces()))),
+        ("of its type twice", next.clone(), Link::triple(one(&bare), one(&revocation), twice(t_replaces()))),
     ];
     for (what, addr, link) in refused {
         let mut grants = live.clone();
-        grants.take_pair(&addr, LinkView::from(&link));
+        let value = LinkView::from(&link);
+        // The type is asked ahead of the pair's step, by both halves of the fold.
+        if is_typed(value, t_replaces()) {
+            grants.take_pair(&addr, value);
+        }
         assert!(!grants.is_operative(&bare), "a replaces link {what} honored the record");
         assert_eq!(grants.populations, live.populations, "{what}: the key's population moved");
     }

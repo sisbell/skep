@@ -621,6 +621,12 @@ impl<'a> EndView<'a> {
         Some(first.start())
     }
 
+    /// Returns the one address the end names, where it names that address
+    /// alone and once, as [`Endset::sole_address`] answers — owned.
+    pub fn sole_address(&self) -> Option<Tumbler> {
+        (self.len() == 1).then(|| self.single_denoted()).flatten()
+    }
+
     /// Returns the end as an owned [`Endset`]: the same spans in the same
     /// order.
     ///

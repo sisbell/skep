@@ -226,6 +226,11 @@ A revocation is a later grant whose `from` names the earlier grant's own
 address. A re-share is a grant whose `replaces` names the revocation it
 follows (§Links (writes), `make_link`).
 
+Each of these slots names its one address alone and once. A link whose
+`ty`, `from` or `to` gives one address twice is no grant and no
+revocation: it opens nothing and takes nothing back. The `to` of a
+revocation is never read, whatever it holds.
+
 How a masked read answers:
 
 - **A document argument you may not read is refused `withheld`**

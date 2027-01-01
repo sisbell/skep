@@ -17,24 +17,30 @@
 //!
 //! A grant is an ordinary link (deposited through MAKELINK's open surface),
 //! recognized by the fold — never by M7's `TypeRegistry` — as a value. Each
-//! slot is read for exactly one denoted address, or for none where the form
-//! admits none:
+//! slot is read for the one address it holds, alone and once, or for none
+//! where the form admits none:
 //!
-//! * the type slot denotes one address, and that address is [`t_grant`] —
+//! * the type slot holds one address, and that address is [`t_grant`] —
 //!   the grants class (commons decision 5) — by equality, never by prefix;
-//! * the `from` slot denotes one address, which M1 admits and which stands on
+//! * the `from` slot holds one address, which M1 admits and which stands on
 //!   the ladder (PUB-5.10): the content-prefix shared, a document or an
 //!   account — read off the address, never assumed of it ([`on_the_ladder`]);
-//! * the `to` slot is empty for the any-principal form (PUB-5.8), or denotes
+//! * the `to` slot is empty for the any-principal form (PUB-5.8), or holds
 //!   one address M1 admits: the grantee, a principal's account.
 //!
-//! A `from`, or a fresh grant's `to`, denoting several addresses, or none
+//! A `from`, or a fresh grant's `to`, holding several addresses, or none
 //! where one is required, makes the record malformed, and a malformed record
 //! grants to nobody ([`classify`]); a type slot doing the same makes its link
-//! no record of the class at all. That is the fail-closed direction and it is
-//! the whole of what the word "one" carries above: a fold reaching for a
-//! slot's first denoted address would grant on the strength of records this
-//! one refuses.
+//! no record of the class at all. **One address given twice is two**
+//! (PUB-3046): a slot is asked how many entries it holds and never how many
+//! addresses it denotes ([`skep_links::EndView::sole_address`]), so whoever
+//! reads a record, by its addresses or by its entries, makes the same of it. A
+//! grant that says its reader twice opens nothing, and a revocation that says
+//! its grant or its type twice withdraws nothing. The same test reads the
+//! `replaces` link beside a grant. It is the fail-closed direction: a fold
+//! reaching for a slot's first address would grant on the strength of records
+//! this one refuses. Since the fold is made anew at every open, a record
+//! written before the rule is read by it too.
 //!
 //! ## Which of the two kinds a record is (PUB-5.15)
 //!
@@ -44,14 +50,15 @@
 //! (RES-226), and at the fourth on the state the record's `replaces` names
 //! (RES-308), and total over every field it reads (RES-258):
 //!
-//! 1. a `from` that does not denote exactly one address is of neither kind;
+//! 1. a `from` that does not hold exactly one address, once, is of neither
+//!    kind;
 //! 2. a `from` naming an earlier admitted record of the class from this same
 //!    home is that record's revocation where it names a grant, and of neither
 //!    kind where what it names is a revocation or is itself of neither kind.
 //!    A grant already withdrawn is named to no effect: the revocation is the
 //!    first one, and a second is honored for nothing;
 //! 3. every other record is a grant where its `from` stands on the ladder
-//!    (RES-252) and its `to` denotes one address or is empty (RES-238), and
+//!    (RES-252) and its `to` holds one address or is empty (RES-238), and
 //!    of neither kind otherwise;
 //! 4. a record the third outcome calls a grant is honored only where the
 //!    state its `replaces` names — the revocation it follows, or the empty
@@ -735,7 +742,7 @@ impl Grants {
     ///
     /// Its value is `value` (typed [`t_replaces`]): where it sits at its
     /// home's unpaired would-be grant's next link address and its `from`
-    /// denotes exactly that record, it is that record's pair (PUB-5.15: "the
+    /// holds that record alone and once, it is that record's pair (PUB-5.15: "the
     /// `to` of the `replaces` link homed with that grant whose `from` is that
     /// grant, deposited in the grant's own transaction"), and the record is
     /// decided again on the state the pair names: its first verdict, taken
@@ -751,8 +758,8 @@ impl Grants {
     /// where PUB-5.15 asks the question.
     ///
     /// The state named is the pair's `to`: the empty state where the slot is
-    /// empty, the one address it denotes otherwise — and none the fold can
-    /// read where it denotes none or several, or one M1 refuses, which leaves
+    /// empty, the one address it holds otherwise — and none the fold can
+    /// read where it holds several, one twice, or one M1 refuses, which leaves
     /// the record of neither kind (RES-258's totality over every field the
     /// test reads). The one writer of the class deposits neither, and a
     /// record's first verdict never outlives a pair that names nothing it can
@@ -768,25 +775,18 @@ impl Grants {
         let Some(unpaired) = self.unpaired.get(&home) else {
             return;
         };
-        let names_the_record =
-            value.from_slot().single_denoted().as_ref() == Some(unpaired.record.tumbler());
         let at_its_next_address = checked_inc(&unpaired.record, 0).is_ok_and(|next| next == *addr);
-        if !(names_the_record && at_its_next_address) {
+        let Some(named) = state_named(&unpaired.record, value).filter(|_| at_its_next_address) else {
             return;
-        }
+        };
         let Unpaired { record, mut grant } =
             self.unpaired.remove(&home).expect("the entry was read a line above");
         self.unadmit(&record);
-        let named = if value.to_slot().is_empty() {
-            None
-        } else {
-            let Some(named) = value.to_slot().single_denoted().and_then(|t| validate(t).ok())
-            else {
-                return; // a `to` naming no one state: the record is of neither kind
-            };
-            Some(named)
+        grant.replaces = match named {
+            NamedState::Empty => None,
+            NamedState::Record(named) => Some(named),
+            NamedState::NoneOfThem => return, // the record is of neither kind
         };
-        grant.replaces = named;
         self.decide(record, grant);
     }
 
@@ -996,12 +996,37 @@ enum Kind {
     Neither,
 }
 
-/// Returns whether a link value is typed `class`, by denotation equality.
+/// Returns whether a link value is typed `class`: its type slot holds that
+/// address, alone and once.
 ///
-/// The equality is on the type slot. The fold keys on its two commons types,
-/// [`t_grant`] and [`t_replaces`], as values, never through M7's registry.
+/// The fold keys on its two commons types, [`t_grant`] and [`t_replaces`], as
+/// values, never through M7's registry.
 fn is_typed(value: LinkView<'_>, class: &Address) -> bool {
-    value.type_slot().single_denoted() == Some(class.tumbler())
+    value.type_slot().sole_address() == Some(class.tumbler())
+}
+
+/// The state a `replaces` link names, as its `to` slot says it.
+enum NamedState {
+    /// The slot is empty: no record stood before.
+    Empty,
+    /// The one record the slot holds.
+    Record(Address),
+    /// The slot holds several addresses, one of them twice, or what M1
+    /// refuses: it names no state that a key could be in.
+    NoneOfThem,
+}
+
+/// Returns the state that `value`, a [`t_replaces`] link, names for the
+/// grant at `record`; `None` where the link is not that grant's: its `from`
+/// does not hold the grant's address alone and once.
+fn state_named(record: &Address, value: LinkView<'_>) -> Option<NamedState> {
+    if value.from_slot().sole_address().as_ref() != Some(record.tumbler()) {
+        return None;
+    }
+    if value.to_slot().is_empty() {
+        return Some(NamedState::Empty);
+    }
+    Some(value.to_slot().sole_address().and_then(|t| validate(t).ok()).map_or(NamedState::NoneOfThem, NamedState::Record))
 }
 
 /// Returns the issuer admission (I4) finds for a record's home, else `None`.
@@ -1108,19 +1133,17 @@ fn on_the_ladder(from: &Address) -> bool {
 /// lifted by nothing is held by the set it is stated over, and stays held
 /// under a ladder that one day gains a rung.
 ///
-/// Every slot this does read is read for exactly one denoted address: the
+/// Every slot this does read is read for one address, alone and once: the
 /// type slot at [`is_typed`] before this is called, `from` always, and `to`
-/// on the fresh-grant arm alone. A `from` denoting none, several or one M1
-/// refuses, or a non-empty `to` doing the same on the fresh-grant arm, is
-/// malformed and so of [`Kind::Neither`] — the fail-closed direction, since a
-/// record naming two grantees grants to neither; a type slot denoting several
-/// fails [`is_typed`], so its link is no record of the class at all.
+/// on the fresh-grant arm alone ([`would_be_grant`]). A `from` holding none,
+/// several, one twice or one M1 refuses, or a non-empty `to` doing the same on
+/// the fresh-grant arm, is malformed and so of [`Kind::Neither`] — the
+/// fail-closed direction, since a record naming two grantees grants to
+/// neither; a type slot holding several fails [`is_typed`], so its link is no
+/// record of the class at all.
 fn classify(prev: &Grants, home: &Address, value: LinkView<'_>) -> Kind {
-    let Some(from) = value.from_slot().single_denoted() else {
-        return Kind::Neither; // `from` must denote exactly one address
-    };
-    let Ok(from) = validate(from) else {
-        return Kind::Neither;
+    let Some(from) = value.from_slot().sole_address().and_then(|from| validate(from).ok()) else {
+        return Kind::Neither; // `from` must hold exactly one address, once
     };
     // A `from` naming an earlier admitted record of this home is decided here
     // and by nothing below — ahead of the ladder and of the `to` slot, which
@@ -1137,23 +1160,29 @@ fn classify(prev: &Grants, home: &Address, value: LinkView<'_>) -> Kind {
         return Kind::Neither;
     }
     // Otherwise a fresh grant, and only over a prefix a grant can cover.
-    if !on_the_ladder(&from) {
-        return Kind::Neither; // neither a document nor an account
+    match would_be_grant(from, value) {
+        Some((content_prefix, grantee)) => Kind::Grant { content_prefix, grantee },
+        None => Kind::Neither,
     }
-    // `to` empty ⟹ any-principal, exactly one address ⟹ the grantee, anything
-    // else ⟹ malformed.
-    let grantee = if value.to_slot().is_empty() {
-        None
-    } else {
-        let Some(grantee) = value.to_slot().single_denoted() else {
-            return Kind::Neither; // a multi-address `to` is malformed
-        };
-        let Ok(grantee) = validate(grantee) else {
-            return Kind::Neither;
-        };
-        Some(grantee)
-    };
-    Kind::Grant { content_prefix: from, grantee }
+}
+
+/// Returns the prefix and the grantee of a record whose `from` is `from`, where
+/// its form is a grant's: the prefix is on the ladder, and the `to` is empty,
+/// which is any principal, or holds one address, once.
+///
+/// It is the whole of PUB-5.15's third outcome, asked of the record alone.
+/// A `from` on the ladder is no link's address, so a record this answers names
+/// no earlier record, and its form says by itself that it is a would-be grant.
+fn would_be_grant(from: Address, value: LinkView<'_>) -> Option<(Address, Option<Address>)> {
+    if !on_the_ladder(&from) {
+        return None; // neither a document nor an account
+    }
+    let to = value.to_slot();
+    if to.is_empty() {
+        return Some((from, None));
+    }
+    let grantee = validate(to.sole_address()?).ok()?;
+    Some((from, Some(grantee)))
 }
 
 /// Returns the grant fold after the link `(addr, value)` joins the store.

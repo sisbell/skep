@@ -255,6 +255,19 @@ impl Endset {
         Some(first)
     }
 
+    /// Returns the one address the endset names, where it names that address
+    /// alone and once.
+    ///
+    /// It is [`Endset::single_denoted`] less the repeat: an endset that gives
+    /// one address twice denotes one address and is still two entries. It is
+    /// the test of a reader for whom a slot that says a thing twice says
+    /// nothing (PUB-3046), so that whoever counts a slot's addresses and
+    /// whoever counts its entries agree. It looks at no more than one span,
+    /// however many the endset holds.
+    pub fn sole_address(&self) -> Option<&Tumbler> {
+        (self.len() == 1).then(|| self.single_denoted()).flatten()
+    }
+
     /// Returns whether `self` and `other` hold one block: the same spans in
     /// the same storage, never merely equal ones.
     ///

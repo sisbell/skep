@@ -778,6 +778,22 @@ fn each_ending_has_its_word_its_exit_and_its_next_line() {
     ended(&run, "refused", 1, &["Nothing was written."]);
 }
 
+/// A BOARD THAT IS GONE BEHIND A WRITE takes no connection any more. The run has sent
+/// something all the same, and says nowhere that it did not: at a look, and at a project
+/// of which words are public by then.
+#[test]
+fn a_board_that_is_gone_behind_a_write_was_sent_something() {
+    for (kind, last) in [("--private", "create_new_document"), ("--published", "publish")] {
+        let stand = Stand::new();
+        let folder = stand.folder("gone", &[("a.txt", b"one\n")]);
+        let yes = (kind == "--published").then(|| format!("--yes={}", crate::publish::digest_of(&stand.import(&[s(&folder), kind]))));
+        stand.under(move |_, body| if op_of(body) == last { Passing::Last } else { Passing::On });
+        let run = stand.import(&[s(&folder), kind].into_iter().chain(yes.as_deref()).collect::<Vec<&str>>());
+        ended(&run, "stopped", 3, &["connect: ", "\n  act: part of this act was sent to the board before it was lost", "\n  next: "]);
+        assert!(!run.err.contains("othing was sent"), "{kind}: {}", run.err);
+    }
+}
+
 /// Returns the line a run ends by, that makes the import again, and what is
 /// said beside it.
 fn repeated(run: &Run) -> (String, String) {

@@ -122,6 +122,20 @@ impl Unread {
         self
     }
 
+    /// Returns the same with what the run wrote, or may have, said beneath it, each thing
+    /// once. An ending of skep's own says that itself, for [`end_of`] leaves it to it; and
+    /// it is said of an answer that is printed too.
+    pub(super) fn with_what_stands(mut self) -> Unread {
+        if let Stop::Ended { said, code: 3 } | Stop::NotKnown(said) = &mut *self.stop {
+            for line in sent().lines() {
+                if !said.contains(&line) {
+                    said.push_str(&format!("\n  {line}"));
+                }
+            }
+        }
+        self
+    }
+
     /// Returns the same with `ahead` said before it, where nothing is printed yet that says
     /// it.
     pub(super) fn behind(mut self, ahead: &[String]) -> Unread {
@@ -571,7 +585,10 @@ impl Reading {
         let undone = self.undone;
         match refusal {
             Refusal::Halt(halt) => self.no_answer(halt),
-            Refusal::SessionEnded => Unread::refused(format!("{undone}: the board ended the session meanwhile. Nothing was changed: the same line can be typed again.")),
+            Refusal::SessionEnded => {
+                let again = if sent().is_nothing() { "Nothing was changed: the same line can be typed again." } else { "The same line can be typed again." };
+                Unread::refused(format!("{undone}: the board ended the session meanwhile. {again}")).also(&sent().lines())
+            }
             Refusal::Withheld { address } => Unread::by_the_board(match &self.guest {
                 Some(why) => format!("the board does not let a guest read {address}, and says nothing of what is in it. It was asked as a guest: {why}. An account that may read it is named by its key, with `--dir` or `--key`."),
                 None => format!("the board does not let you read {address}, and says nothing of what is in it."),

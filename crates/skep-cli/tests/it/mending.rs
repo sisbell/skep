@@ -10,12 +10,14 @@ use std::fs;
 
 use serde_json::{json, Value};
 use skep_client::board::{frames, Board, Token};
+use skep_client::change::mend::{settle, How};
+use skep_client::tree::read::Reader;
 
 use crate::change::{asked, head, lines_of};
 use crate::changing::{cut, Made, A};
 use crate::common::{s, skep, skep_in, Passing, Run};
 use crate::editing::text;
-use crate::import::{document_of, typed};
+use crate::import::{document_of, op_of, typed};
 
 const B: &str = "alpha\nbeta\nand more\ngamma\n";
 const C: &str = "first\nthird\n";
@@ -67,10 +69,12 @@ fn stops_in(made: &Made, change: &str, path: &str, old: &str, new: &str) {
 
 /// Writes `words` at the head of `draft` by another program.
 fn by_another(made: &Made, draft: &str, words: &str) -> u64 {
-    made.stand.asked(|board: &Board, token: &Token| {
-        let frame = json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": [words], "as_of": board.health().unwrap().log_position()});
-        asked(board, Some(token), &frame)["at"].as_u64().expect("written")
-    })
+    made.stand.asked(|board, token| inserted(board, token, draft, words))
+}
+
+fn inserted(board: &Board, token: &Token, draft: &str, words: &str) -> u64 {
+    let frame = json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": [words], "as_of": board.health().unwrap().log_position()});
+    asked(board, Some(token), &frame)["at"].as_u64().expect("written")
 }
 
 /// A whole change is told to be whole, in its folder and outside, and the board stands
@@ -233,6 +237,77 @@ pub fn dropped_before(floor: u64, line: &str, body: &[u8]) -> Option<Passing> {
 /// Lets the board answer for no state older than `floor`.
 fn keeps_from(made: &Made, floor: u64) {
     made.stand.under(move |line, body| dropped_before(floor, line, body).unwrap_or(Passing::On));
+}
+
+/// A file is made again by a draft first. Where the board refuses what comes behind it,
+/// that draft stands, and it is not said that nothing was written.
+#[test]
+fn a_file_that_is_not_made_again_is_told_with_the_draft_that_stands() {
+    let made = Made::new();
+    let change = with_edits(&made, true);
+    stops(&made, &change, "grey", "pink");
+    let stood = head(&made.stand);
+    made.stand.under(move |line, body| match op_of(body).as_str() {
+        "edit" => Passing::Answered(200, json!({"resp": "rejected", "op": "edit", "code": "not_owner", "disposition": "permanent"}).to_string()),
+        _ => dropped_before(stood, line, body).unwrap_or(Passing::On),
+    });
+    let run = made.on(&change, &["change", "mend", "--anew", "a.txt", "--as-of", &stood.to_string()]);
+    assert!(run.code == 3 && run.err.contains("the board refused the write (not_owner") && run.err.contains("standing: a private draft, "), "{run:?}");
+    assert!(head(&made.stand) > stood && !run.err.contains("othing was written"), "{run:?}");
+}
+
+/// The draft by which a file is to be made again stands at every ending behind it. Each
+/// one names it by its address, once, and says nowhere that nothing was written.
+#[test]
+fn a_draft_that_settles_nothing_is_named_at_every_ending() {
+    let made = Made::new();
+    let file = made.file("a.txt").document;
+    for (what, code, words) in [
+        ("moving", 3, "other runs wrote in the change first, as often as it was tried"),
+        ("changed", 3, "a.txt has changed since position "),
+        ("counted", 0, "written by this run"),
+        ("closed", 3, "the board ended the session meanwhile"),
+        ("lost", 3, "whether a.txt is settled is not known"),
+        ("busy", 3, "nothing was settled: the board is busy"),
+    ] {
+        for as_json in [false, true] {
+            let change = with_edits(&made, true);
+            stops(&made, &change, "grey", "pink");
+            let stood = head(&made.stand);
+            let ((board, token), draft, file, theirs) = (made.stand.past_the_door(), made.draft(&change, "a.txt"), file.clone(), change.clone());
+            let mut met = 0;
+            made.stand.under(move |line, body| {
+                let is_entry = op_of(body) == "edit";
+                met += usize::from(is_entry);
+                match what {
+                    "busy" if met > 0 && !is_entry && line.starts_with("POST /op ") => return Passing::Answered(503, r#"{"error":"busy"}"#.to_string()),
+                    _ if !is_entry => return dropped_before(stood, line, body).unwrap_or(Passing::On),
+                    "closed" => return Passing::SessionEnded,
+                    "lost" => return Passing::Lost,
+                    "changed" if met == 1 => {
+                        inserted(&board, &token, &draft, "nought\n");
+                    }
+                    // Another run keeps the file first, and the board itself says that.
+                    "counted" => {
+                        settle(&board, &token, &Reader::new(&board, Some(&token)), &theirs, &file, stood, How::Keep).expect("kept");
+                        return Passing::On;
+                    }
+                    _ => {}
+                }
+                Passing::Answered(200, json!({"resp": "rejected", "op": "edit", "code": "arrangement_moved", "disposition": "permanent"}).to_string())
+            });
+            let as_of = stood.to_string();
+            let args = ["change", "mend", "--anew", "a.txt", "--as-of", &as_of, "--json"];
+            let run = made.on(&change, &args[..if as_json { 7 } else { 6 }]);
+            made.stand.under(|_, _| Passing::On);
+            assert!(run.code == code && run.err.contains(words), "{what}: {run:?}");
+            let names_it = |said: &str| (said.matches("standing: a private draft, 1.").count(), said.contains("othing was written"));
+            assert_eq!(names_it(&run.err), (1, false), "{what}: {run:?}");
+            if as_json {
+                assert_eq!(names_it(&document_of(&run)["said"].to_string()), (1, false), "{what}: {run:?}");
+            }
+        }
+    }
 }
 
 /// Where the board no longer keeps the older text it says so, and gives the two ways that

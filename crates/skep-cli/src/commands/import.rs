@@ -95,7 +95,7 @@ use skep_client::tree::typed::Settings;
 
 use super::settled::Settled;
 use super::share::confirm_by;
-use super::{data, data_verbatim, dialer, has_terminal, principal_or_bound, select_key, store_of, talk, Stop};
+use super::{act_of, data, data_verbatim, dialer, has_terminal, principal_or_bound, select_key, sent, store_of, talk, Stop};
 use crate::args::{built_from, CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -340,7 +340,7 @@ fn stopped(answer: &Answer) -> Stop {
     // Only of a board that nothing reached is there something to mend: what
     // else came of a request is told by the answer itself.
     let nothing_reached = answer.halt.as_ref().filter(|halt| matches!(halt, Halt::Dial(fault) if !fault.reached()));
-    said.extend(nothing_reached.and_then(super::act_beside).map(|act| format!("act: {act}")));
+    said.extend(nothing_reached.and_then(|halt| act_of(halt, sent())).map(|act| format!("act: {act}")));
     said.extend(answer.next_line().map(|next| format!("next: {next}")));
     Stop::Ended { said: said.join("\n  "), code: answer.exit_code() }
 }

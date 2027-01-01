@@ -17,7 +17,8 @@
 //! state, its cause, the one act (AUTH-5.66; AUTH-5.67's key-file cell
 //! naming the path and the state) — a transport halt's act, a retry-class
 //! refusal's, and a write refused `poisoned` or `durability`, named here
-//! where the library's rendering names none (`act_beside`). The operator's
+//! where the library's rendering names none (`act_beside`), and another where
+//! the board was lost behind a write (`act_of`). The operator's
 //! lines of both programs name a key one way (`key_named`) and echo a third
 //! party's text to one bound (`clipped`). What the thirty-six commands share
 //! among themselves alone — the person doors, the payload's read, the
@@ -108,10 +109,7 @@ pub fn end_of(stop: Stop, sent: &Sent) -> End {
         Stop::NotKnown(said) => (said, 3, true, true),
         Stop::Ended { said, code } => (said, code, code == 3, false),
         Stop::Halt(halt) => {
-            let act = match &halt {
-                Halt::Dial(_) if after_a_write => Some(AFTER_A_WRITE.to_string()),
-                halt => act_beside(halt),
-            };
+            let act = act_of(&halt, sent);
             let (code, halted) = (halt.exit_code(), matches!(&halt, Halt::Refused(refused) if refused.is_halted()));
             let mut said = act.map_or_else(|| halt.to_string(), |act| format!("{halt}\n  act: {act}"));
             if after_a_write {
@@ -173,6 +171,18 @@ pub fn finish(name: &str, beneath: Option<&str>, outcome: Result<(), Stop>, sent
     code
 }
 
+/// Returns the act beneath `halt`, which stopped a run that has sent what `sent` keeps.
+///
+/// It is the halt's own ([`act_beside`]) until the run has written: of a board that is
+/// lost after that, "nothing was sent" is true of the last request alone (CLIENT-2960).
+/// An ending that a command makes by hand takes its act here too.
+pub fn act_of(halt: &Halt, sent: &Sent) -> Option<String> {
+    match halt {
+        Halt::Dial(_) if !sent.is_nothing() => Some(AFTER_A_WRITE.to_string()),
+        halt => act_beside(halt),
+    }
+}
+
 /// Returns the act a halt's block carries where its rendering names none.
 ///
 /// The rendering is the library's: every halt one block, its state, its
@@ -228,7 +238,7 @@ const DURABILITY_ACT: &str = "the write did nothing: at a full volume no write l
      deleting, moving or truncating a file of its data directory; on another's, tell its operator; then run this again";
 
 /// The act beneath a board that was lost once the run had sent a write to it.
-const AFTER_A_WRITE: &str = "part of this act was sent to the board before it was lost, as is said below: check that a daemon serves that \
+const AFTER_A_WRITE: &str = "part of this act was sent to the board before it was lost, as is said here: check that a daemon serves that \
      origin, and read what stands before the same line is typed again";
 
 /// The board a transport halt's origin came from, named for the act.

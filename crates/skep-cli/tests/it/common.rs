@@ -16,6 +16,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -168,6 +169,11 @@ pub enum Passing {
     AnswerLost,
     /// It goes on whole, and the door gives this answer in the place of its own.
     AnsweredAfter(u16, String),
+    /// It goes on whole, its answer comes back whole, and nobody is at the door from then
+    /// on: each connection after it is refused.
+    Last,
+    /// The door answers it as a board does by which the session has ended.
+    SessionEnded,
     /// It goes nowhere: the connection ends.
     Lost,
     /// It goes on with this body, of the same length, in the place of its own.
@@ -182,14 +188,19 @@ pub enum Passing {
 /// is piped both ways where it goes on.
 pub fn spawn_behind_a_door(dir: &Path, judge: impl Fn(&str, &[u8]) -> Passing + Send + Sync + 'static) -> (Skepd, String) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("the door's port");
-    let door = origin(listener.local_addr().expect("the door's address").port());
+    let at = listener.local_addr().expect("the door's address");
+    let door = origin(at.port());
     let sd = spawn_also_at(dir, false, std::slice::from_ref(&door));
     let upstream = sd.port();
     let judge = Arc::new(judge);
+    let shut = Arc::new(AtomicBool::new(false));
     std::thread::spawn(move || {
         for client in listener.incoming() {
+            if shut.load(Ordering::SeqCst) {
+                break;
+            }
             let Ok(mut client) = client else { continue };
-            let judge = Arc::clone(&judge);
+            let (judge, shut) = (Arc::clone(&judge), Arc::clone(&shut));
             std::thread::spawn(move || {
                 let (mut request, mut buf, mut waits) = (Vec::new(), [0u8; 8192], false);
                 let body_at = loop {
@@ -214,12 +225,20 @@ pub fn spawn_behind_a_door(dir: &Path, judge: impl Fn(&str, &[u8]) -> Passing + 
                     assert_eq!(body.len(), request.len() - body_at, "the head still measures it");
                     request.splice(body_at.., body.iter().copied());
                 }
+                if matches!(passing, Passing::Last) {
+                    // Each knock wakes the door, until it is gone.
+                    shut.store(true, Ordering::SeqCst);
+                    while TcpStream::connect(at).is_ok() {}
+                }
                 match passing {
                     Passing::Lost => {}
+                    Passing::SessionEnded => {
+                        let _ = write!(client, "HTTP/1.1 200 answered\r\nSkepd-Session: closed\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+                    }
                     Passing::Answered(status, body) => {
                         let _ = write!(client, "HTTP/1.1 {status} answered\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                     }
-                    Passing::On | Passing::With(_) | Passing::AnswerLost | Passing::AnsweredAfter(..) => {
+                    Passing::On | Passing::Last | Passing::With(_) | Passing::AnswerLost | Passing::AnsweredAfter(..) => {
                         if let Ok(mut server) = TcpStream::connect(("127.0.0.1", upstream)) {
                             let mut answer = Vec::new();
                             if let (true, Ok(mut from), Ok(mut to)) = (waits, client.try_clone(), server.try_clone()) {

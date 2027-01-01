@@ -30,7 +30,8 @@
 //! ways are left: to keep it, or `--anew`, by which the file is made again from the state
 //! beneath the change, with none of its edits. The draft that held them stays, private,
 //! and the answer names it. `--anew` is taken there alone, and settles no place that a move
-//! left out.
+//! left out. The new draft is written ahead of the change's entry of it, so it can stand
+//! with nothing settled: each ending names it then.
 //!
 //! **A word holds for what its giver saw** (SOURCE-CLIENT-1225). `--keep` and `--anew` each
 //! settle one file, and need `--as-of`. Where the draft has changed since that position
@@ -79,9 +80,10 @@ const UNDONE: &str = "nothing was settled";
 const NOTHING: &str = "Nothing was written.";
 
 /// Returns the same, or, once the run has written ahead of the change's document, what that
-/// was: at `--anew` a new draft is made first.
+/// was: at `--anew` a new draft is made first. Its address is said beneath the ending
+/// ([`Unread::with_what_stands`]).
 fn nothing_or_a_draft() -> &'static str {
-    if sent().is_nothing() { NOTHING } else { "What was written before is a private draft that nothing names, and no part of the change." }
+    if sent().is_nothing() { NOTHING } else { "What was written before, or may have been, is a private draft that nothing names, and no part of the change. It is said here too." }
 }
 
 /// How often the change is read again where it went on changing while it was shown.
@@ -124,7 +126,7 @@ pub(super) fn mends(c: &CommandLine) -> Result<(), Unread> {
         Some(word) => settles(c, &reading, &under, &change, word),
     };
     under.close();
-    made.map_err(|unread| unread.knowing(json!({"change": change})).after(&reading.said))
+    made.map_err(|unread| unread.with_what_stands().knowing(json!({"change": change})).after(&reading.said))
 }
 
 /// Returns what the line says of a file; `None` where it asks to be shown.
@@ -239,14 +241,16 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, on
         said.extend(left_out_of(reading, &within, &name, &its, keep.as_deref()));
         settles.push(json!({"path": its[0].path, "document": file, "places": its.len(), "keep": keep}));
     }
+    // Behind a write it is shown for the word that it overtook, and the ending says the rest.
+    let stands = sent().lines();
     if !within.looks.is_empty() {
-        said.push(format!("Nothing was written by this. While a file is in doubt the change is neither written out nor sealed: `{}` writes it out once it is whole.", exports(reading, within.change())));
-    } else if !is_whole {
+        said.push(format!("{}While a file is in doubt the change is neither written out nor sealed: `{}` writes it out once it is whole.", if stands.is_empty() { "Nothing was written by this. " } else { "" }, exports(reading, within.change())));
+    } else if !is_whole && stands.is_empty() {
         said.push("Nothing was written by this.".to_string());
     }
     said.extend(within.beside(reading, &[]));
     if c.switch("--json") {
-        let all: Vec<&String> = reading.said.iter().chain(&said).collect();
+        let all: Vec<&String> = reading.said.iter().chain(&said).chain(&stands).collect();
         let outcome = if only.is_some() { "changed_since" } else if is_whole { "whole" } else if within.looks.is_empty() { "left_out" } else { "in_doubt" };
         let files_shown: Vec<&Value> = each.iter().map(|shown| &shown.facts).collect();
         prints(&document_text(&joined(within.facts(reading, come), json!({"files": files_shown, "places": places.iter().map(again_fact).collect::<Vec<_>>(), "change_side": whose.fact(within.change()), "places_to_settle": settles, "edits": files, "outcome": outcome, "said": all, "ending": if only.is_some() { "refused" } else { "done" }}))))?;
@@ -502,6 +506,10 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, wo
     let mut said = Vec::new();
     // The document as it stood is one write away while nothing else was entered in it.
     let back = made.as_ref().map(|made| format!("skep restore {change} --at {} --as-of {}{}", made.before, made.at, reading.settings.words()));
+    if made.is_none() {
+        // Another run settled the file first, and a draft that was made for it stands.
+        said.extend(sent().lines());
+    }
     if let Some(made) = made.as_ref().filter(|_| word.anew) {
         let was = &made.was.draft;
         said.push(format!("Every edit that the change had of {name} is out of it. They still stand in the private draft {was}, which is no part of the change any more: `skep read-lines {was}{}` shows it.", reading.settings.words()));

@@ -159,7 +159,7 @@ use skep_identity::{Fingerprint, LabelError, PublicKey, MAX_RECORD_BYTES};
 
 use crate::args::{self, Command, CommandLine};
 use crate::shared::{
-    self, act_beside, board_of, clipped, data, data_verbatim, dialer, end_of, key_named, principal_or_bound,
+    self, act_beside, act_of, board_of, clipped, data, data_verbatim, dialer, end_of, key_named, principal_or_bound,
     require_no_key_file, select_key, sent, store_of, End, Stop,
 };
 use crate::terminal::{has_terminal, talk};

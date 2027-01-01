@@ -392,6 +392,24 @@ fn cut_off_at_each_write(old: &str, new: &str, count: usize) {
     }
 }
 
+/// A session that the board ends is told with what the line wrote by then: nothing where
+/// nothing was, and behind a write the draft that stands.
+#[test]
+fn a_session_that_ends_behind_a_write_is_told_with_what_stands() {
+    let made = Made::new();
+    for behind_a_write in [false, true] {
+        let mut ends = false;
+        made.stand.under(move |line, body| {
+            let ended = ends && !is_a_write(body);
+            ends |= if behind_a_write { op_of(body) == "stage" } else { line.starts_with("POST /session ") };
+            if ended { Passing::SessionEnded } else { Passing::On }
+        });
+        let run = made.edit(&made.change, "a.txt", "red", "blue");
+        assert!(run.code == 3 && run.err.contains("the board ended the session meanwhile"), "{run:?}");
+        assert_eq!((run.err.contains("Nothing was changed"), run.err.contains("standing: a private draft, ")), (!behind_a_write, behind_a_write), "{run:?}");
+    }
+}
+
 /// A word that is replaced, by one that holds the old.
 #[test]
 fn a_replaced_word_cut_off_at_any_write_is_said_and_finished() {

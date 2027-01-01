@@ -1036,7 +1036,7 @@ pub(super) const AFTERNOON: u64 = 1_798_133_460_000;
 pub(super) fn listed(document: u64, published: bool, label: Option<&str>, came: Came) -> Listed {
     let tree = Tree { address: format!("1.1.0.7.0.{document}"), owner: "1.1.0.7".to_string(), published };
     let label = label.map(|label| label.as_bytes().to_vec());
-    Listed { tree, label, title: Vec::new(), came, from: Vec::new(), record: None, started: Some(Moment { at: 40, time: Some(AFTERNOON) }), newest: None }
+    Listed { tree, label, title: Vec::new(), came, from: Vec::new(), record: None, first: None, started: Some(Moment { at: 40, time: Some(AFTERNOON) }), newest: None }
 }
 
 #[test]

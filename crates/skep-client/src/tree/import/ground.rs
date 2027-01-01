@@ -131,9 +131,9 @@ impl Run<'_> {
             (Some((tree, statement)), true) => return self.resumed_plan(health, &tree, &statement, at.as_deref()),
             (None, _) => self.none_stands(&stated),
         }
-        // The newest is the one whose state landed last.
+        // The newest is the one that was imported last, whatever has landed in which since.
         let mut finished: Vec<(Listed, Statement)> = of_it.iter().filter(|(listed, _)| listed.tree.published && listed.came.snapshot().is_some()).cloned().collect();
-        finished.sort_by_key(|(listed, _)| std::cmp::Reverse(listed.came.snapshot().and_then(|(_, at)| at)));
+        finished.sort_by_key(|(listed, _)| std::cmp::Reverse(listed.first_snapshot().and_then(|(_, at)| at)));
         if let (Some((at, standing)), Some((listed, statement))) = (&folder, finished.first()) {
             // Its record was never written, or was lost: with a continue as with the line
             // that began it, this run writes it.
@@ -439,6 +439,9 @@ impl Run<'_> {
                 None => "It follows no branch.".to_string(),
             },
         ];
+        if let Some(first) = &listed.first {
+            self.answer.said.push(format!("That commit is its first state, {}. What has landed in it since came by no commit.", first.snapshot));
+        }
         self.tells_a_reader(address, listed.label.as_deref());
         // Which branch the revision went through is no option of the line's; whoever
         // typed it may take it for one.

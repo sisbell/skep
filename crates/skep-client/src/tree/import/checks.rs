@@ -1541,7 +1541,7 @@ pub(super) fn commit_id(source: &Source) -> Option<&str> {
 }
 
 /// Returns the trees a plan names: each with no title, and each published one
-/// whose state is of `commit`.
+/// that was made of `commit`.
 fn of_trees(stated: &Stated, commit: Option<&str>) -> Vec<Listed> {
     let bears = |(listed, stated): &&(Listed, Option<Result<Statement, Unstated>>)| match listed.came {
         Came::Short(Reached::Tree) => true,

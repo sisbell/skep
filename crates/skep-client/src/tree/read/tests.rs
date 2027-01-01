@@ -1962,6 +1962,35 @@ fn an_accounts_trees_are_listed_with_how_far_each_came() {
     assert_eq!(stated[2].as_ref().unwrap().as_ref().unwrap().key, Some(OutsideKey::Commit { id: commit("bbbb") }));
 }
 
+/// A tree is known by what its first record was made of, whatever has landed in it since
+/// (TREE-RECORD-1837), and that costs no request more.
+#[test]
+fn a_tree_is_known_by_its_first_record_behind_each_landing() {
+    let mut world = World::new();
+    world.designate(TREE);
+    let record = world.record("1.0.1.0.20", json!({"type": "snapshot", "act": "first_import", "source": "git", "commit": commit("aaaa"), "published": true}));
+    world.doc(&doc(1), true);
+    let path = world.path(TREE, &record, "a", &doc(1));
+    let first = world.snapshot(TREE, Some(&record), &[&format!("{}.1", doc(1)), &path], None);
+    let key = Some(OutsideKey::Commit { id: commit("aaaa") });
+    let (scripted, mut last) = (Scripted::over(world), first.clone());
+    for landed in 0..3 {
+        if landed > 0 {
+            last = scripted.land(|world| {
+                let record = world.record(&format!("1.0.1.0.{}", 30 + landed), json!({"type": "snapshot", "act": "landing"}));
+                world.snapshot(TREE, Some(&record), &[&format!("{}.1", doc(1)), &path], Some(&last))
+            });
+        }
+        scripted.asked();
+        let listed = home::trees(&scripted.reader(), OWNER).unwrap();
+        let stated = home::stated(&scripted.reader(), &listed).unwrap();
+        assert_eq!(scripted.asked(), counts(&[("window_ftt", 2), ("doc_metadata", 1), ("retrieve_i", 1)]), "behind {landed}");
+        assert_eq!(stated[0].as_ref().unwrap().as_ref().unwrap().key, key, "behind {landed}");
+        assert_eq!((listed[0].came.snapshot().unwrap().0, listed[0].first_snapshot().unwrap().0), (last.as_str(), first.as_str()));
+        assert_eq!((listed[0].first.is_some(), listed[0].first_record().map(String::as_str)), (landed > 0, Some("1.0.1.0.20")));
+    }
+}
+
 // ── what is kept ──────────────────────────────────────────────────────────
 
 #[test]

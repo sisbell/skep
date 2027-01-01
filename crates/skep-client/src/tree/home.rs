@@ -173,11 +173,27 @@ pub struct Listed {
     /// The document its record's words stand in: the one its current snapshot
     /// names, or, where it has none, the one its title's words stand in.
     pub record: Option<String>,
+    /// Its first state, where a later one stands: what the tree was made of, the record
+    /// of that one says and no later one (TREE-RECORD-1837).
+    pub first: Option<FirstState>,
     /// When the tree was made, its first write.
     pub started: Option<Moment>,
     /// The newest write of it that the board's feed tells; `None` until
     /// [`newest_writes`] is asked, and where the feed tells none.
     pub newest: Option<Moment>,
+}
+
+/// The first state of a tree that has come to a later one since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstState {
+    /// Its snapshot, the first honored one.
+    pub snapshot: String,
+    /// That snapshot's position, where the board gives one.
+    pub at: Option<u64>,
+    /// The words it leads from, by address.
+    pub(in crate::tree) from: Vec<StoredIspan>,
+    /// The document its record's words stand in.
+    pub record: Option<String>,
 }
 
 /// Lists the trees of `account` that `reader` may read, in address order.
@@ -273,7 +289,8 @@ fn described(reader: &Reader<'_>, owner: &str, named: Vec<String>) -> Result<Vec
             None => (Came::Short(reader.stopped_at(&tree)?), Vec::new(), None),
         };
         let record = named_by.or_else(|| title.first().and_then(StoredIspan::document));
-        listed.push(Listed { tree, label: None, title, came, from, record, started, newest: None });
+        let first = snapshots.first().filter(|_| snapshots.honored.len() > 1).map(|(snapshot, value)| FirstState { snapshot: snapshot.clone(), at: value.at, from: content(&value.from).unwrap_or_default(), record: record_of(value) });
+        listed.push(Listed { tree, label: None, title, came, from, record, first, started, newest: None });
     }
 
     let titled: Vec<usize> = (0..listed.len()).filter(|k| !listed[*k].title.is_empty()).collect();
@@ -285,12 +302,24 @@ fn described(reader: &Reader<'_>, owner: &str, named: Vec<String>) -> Result<Vec
 }
 
 impl Listed {
-    /// Returns the address of the tree's statement, one position: the first
-    /// that its current snapshot leads from, or, while it has none, the one
-    /// ahead of its label (TREE-RECORD-1718). `None` where nothing leads to
-    /// one.
+    /// Returns the tree's first snapshot and its position: the one that its import made,
+    /// whatever has landed since. `None` where it has no state.
+    pub fn first_snapshot(&self) -> Option<(&str, Option<u64>)> {
+        self.first.as_ref().map_or_else(|| self.came.snapshot(), |first| Some((&first.snapshot, first.at)))
+    }
+
+    /// Returns the document that the tree's first record stands in, the one that its
+    /// import wrote.
+    pub fn first_record(&self) -> Option<&String> {
+        self.first.as_ref().map_or(&self.record, |first| &first.record).as_ref()
+    }
+
+    /// Returns the address of the statement of the tree's first record
+    /// (TREE-RECORD-1837), one position: the first that its first snapshot leads from, or,
+    /// while it has none, the one ahead of its label (TREE-RECORD-1718). `None` where
+    /// nothing leads to one.
     fn statement(&self) -> Option<StoredIspan> {
-        match self.from.first() {
+        match self.first.as_ref().map_or(&self.from, |first| &first.from).first() {
             Some(first) => Some(StoredIspan { width: 1, ..first.clone() }),
             None => {
                 let label = self.title.first().filter(|_| self.came.is_stopped())?;
@@ -355,12 +384,17 @@ impl From<StatementFault> for Unstated {
     }
 }
 
-/// Returns what the record of each of `listed` states, in their order: `None`
+/// Returns what the first record of each of `listed` states, in their order: `None`
 /// where nothing leads to a statement.
 ///
-/// **Cost.** One `retrieve_i` for all of them, and no request where none has
-/// one. A list that meets one the reader may not read, or that is not there,
-/// is asked again a tree at a time, so that one fault hides no other tree's.
+/// **The first**, whatever has landed in a tree since (TREE-RECORD-1837): it says what the
+/// tree was made of and by which options, and a landing's says neither
+/// (TREE-RECORD-1729).
+///
+/// **Cost.** One `retrieve_i` for all of them, and no request where none has one: where a first
+/// record stands the list of the trees has told. A list that meets one the reader may not read,
+/// or that is not there, is asked again a tree at a time, so that one fault hides no other
+/// tree's.
 ///
 /// # Errors
 ///
@@ -426,7 +460,7 @@ pub(in crate::tree) fn staging_draft(reader: &Reader<'_>, account: &str, record:
 pub fn with_their_folders(reader: &Reader<'_>, account: &str, listed: &[Listed], stated: &mut [Option<Result<Statement, Unstated>>]) -> Result<(), Refusal> {
     for (tree, stated) in listed.iter().zip(stated) {
         let Some(Ok(statement)) = stated else { continue };
-        let (true, true, None, Some(record)) = (tree.tree.published, statement.from_a_folder, &statement.key, &tree.record) else { continue };
+        let (true, true, None, Some(record)) = (tree.tree.published, statement.from_a_folder, &statement.key, tree.first_record()) else { continue };
         let draft = staging_draft(reader, account, record)?;
         let first = match &draft {
             Some(draft) => match reader.words("a project's private draft", 0, &[&[StoredIspan { chain: format!("{draft}.0.1"), first: 1, width: 1 }]]) {

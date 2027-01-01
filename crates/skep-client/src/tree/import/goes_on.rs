@@ -136,6 +136,15 @@ pub(super) fn ends_of_the_words(label: &[u8], took: &Took) -> Vec<u64> {
     laid_out(label, &entries).entries.into_iter().map(|words| words.content.end).collect()
 }
 
+/// Returns what leaves `path` out of `source`, which was read from the folder at `at`, where
+/// something stands there all the same. One that is another kind of thing by now, or past
+/// the cap, is left out by no rule: it changed.
+pub(super) fn left_out_there(source: &Source, at: &std::path::Path, path: &str) -> Option<String> {
+    std::fs::symlink_metadata(at.join(path)).ok()?;
+    let left = source.left_out_at(path.as_bytes())?;
+    matches!(left.why, Why::Ignored(_) | Why::Excluded { .. } | Why::Git | Why::Exported | Why::RecordUnread | Why::Nested | Why::GitDirectory | Why::Skeps | Why::KeyStore | Why::Finders).then(|| left.why.to_string())
+}
+
 /// Holds the folder that `source` was read from to `took`, of which `stands`
 /// positions of the record are in.
 pub(super) fn held_to(took: &Took, source: &Source, label: &[u8], stands: u64, at: &std::path::Path) -> (Since, Held) {
@@ -152,16 +161,11 @@ pub(super) fn held_to(took: &Took, source: &Source, label: &[u8], stands: u64, a
             }
             Some(_) => {}
             None => {
-                // One that stands there and that a rule takes is no gone file;
-                // one that is another kind of thing by now, or past the cap,
-                // changed.
-                let stands_there = std::fs::symlink_metadata(at.join(path)).is_ok();
-                if let Some(left) = source.left_out_at(path.as_bytes()).filter(|_| stands_there) {
-                    if matches!(left.why, Why::Ignored(_) | Why::Excluded { .. } | Why::Git | Why::Exported | Why::RecordUnread | Why::Nested | Why::GitDirectory | Why::Skeps | Why::KeyStore | Why::Finders) {
-                        since.left_out.push((path.clone(), left.why.to_string()));
-                        only_there.push(k);
-                        continue;
-                    }
+                // One that stands there and that a rule takes is no gone file.
+                if let Some(why) = left_out_there(source, at, path) {
+                    since.left_out.push((path.clone(), why));
+                    only_there.push(k);
+                    continue;
                 }
             }
         }

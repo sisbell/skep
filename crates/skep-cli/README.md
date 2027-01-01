@@ -465,7 +465,13 @@ refused. It is the person's alone again once `.skep-folder` is taken out. Every
 later `import` there names the project and makes neither a second one nor a look.
 Where a run was killed before it wrote that record, or it is gone, the same line
 writes it again, with nothing written on the board, unless so many files differ that
-it is most likely another folder. With no kind and no board named, such a line says
+it is most likely another folder. Once changes have landed in the project the same line
+finds it still, and writes the record as the import left it. A file that landed since and
+that nobody edited here is told as behind the project, with the `skep export` that brings
+the newer one, and the line ends 0; under `--json` it stands in `behind_files`, as `path`
+and `is` (`newer`, `new` or `taken_out`), a member that is there where the folder is behind.
+A file that is neither as skep knew it nor as the project has it now is named, and refuses
+the line as any edit does. With no kind and no board named, such a line says
 that no board was asked, and nothing of what stands on one. A line that is given for
 a folder with no such record, or for a copy without one, names the board and the
 person of the run that gave it (SOURCE-CLIENT-1787): it can be typed long after, in

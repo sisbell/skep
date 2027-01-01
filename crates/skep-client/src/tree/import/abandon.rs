@@ -442,11 +442,14 @@ impl Run<'_> {
     /// trees name, as far as they read.
     pub(super) fn placed_elsewhere(&self, but: &str) -> BTreeSet<Stored> {
         let others = self.trees().unwrap_or_default().into_iter().map(|(listed, _)| listed).filter(|listed| listed.tree.address != but);
+        // A landing's record names the files that it brought, and the first one those of the
+        // import.
         let of = |listed: Listed| {
-            let record = listed.record.as_ref()?;
-            if listed.tree.published { self.placed_in_public(record) } else { self.placed_in(record, listed.label.as_deref().unwrap_or_default()) }.ok()
+            let records: BTreeSet<&String> = listed.record.iter().chain(listed.first_record()).collect();
+            let placed = |record: &String| if listed.tree.published { self.placed_in_public(record) } else { self.placed_in(record, listed.label.as_deref().unwrap_or_default()) };
+            records.into_iter().filter_map(|record| placed(record).ok()).flatten().collect::<BTreeSet<Stored>>()
         };
-        others.filter_map(of).flatten().collect()
+        others.flat_map(of).collect()
     }
 
     /// Says what stays of the uploaded files, and what the board lets go

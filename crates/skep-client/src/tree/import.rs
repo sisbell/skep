@@ -80,8 +80,8 @@
 //! `knows`, what this machine keeps of the project,
 //! `doing`, what a person is told that it is at, `publish`, its yes and its act, `parts`, how its record goes out, `signed`,
 //! its writes, `proof`, the folder that it is proven in, `stands`, what an earlier
-//! run left of it, `working`, the folder that a project was made of, and `public`, what
-//! is public of it by when.
+//! run left of it, `working`, the folder that a project was made of, `later`, what that is
+//! beside what has landed in the project since, and `public`, what is public of it by when.
 
 mod abandon;
 mod ask;
@@ -92,6 +92,7 @@ mod goes_on;
 mod ground;
 mod keys;
 mod knows;
+mod later;
 mod look;
 pub mod named;
 mod parts;
@@ -144,6 +145,7 @@ use uploads::Again;
 pub use abandon::abandon;
 pub use checks::{turned_away, without_a_kind};
 pub use doing::Doing;
+pub use later::{Behind, Past};
 pub use public::Public;
 
 /// The most unfinished uploads a board keeps of one principal (wire.md
@@ -649,6 +651,9 @@ pub struct Answer {
     pub public: Public,
     /// The files that are not as they were.
     pub differing_files: Vec<String>,
+    /// The paths at which a folder is as skep knows it, and the project that was made of it
+    /// has come to another thing since.
+    pub behind_files: Vec<Behind>,
     /// The options that are not the first start's.
     pub differing_options: Vec<String>,
     /// What the folder is beside what a stopped import took.
@@ -742,6 +747,7 @@ impl Answer {
             kept_files: Vec::new(),
             public: Public::default(),
             differing_files: Vec::new(),
+            behind_files: Vec::new(),
             differing_options: Vec::new(),
             since: None,
             stays: None,
@@ -892,7 +898,7 @@ impl Answer {
         self.said.extend(self.says_how_to_repeat());
         self.said.extend(self.closes.iter().cloned());
         let lines = [self.next.as_ref().and_then(|next| self.line_of(next)), self.line_of(&Next::Begin), self.repeats()];
-        let paths = self.sent.iter().map(|sent| &sent.path).chain(&self.differing_files).chain(self.since.iter().flat_map(Since::paths));
+        let paths = self.sent.iter().map(|sent| &sent.path).chain(&self.differing_files).chain(self.behind_files.iter().map(|behind| &behind.path)).chain(self.since.iter().flat_map(Since::paths));
         let rows = self.kept_files.iter().map(Row::line);
         let texts: Vec<String> = lines.into_iter().flatten().chain(self.said.iter().chain(&self.before).chain(paths).cloned()).chain(rows).collect();
         self.struck = std::mem::take(&mut self.struck).and(&Struck::scan(own, texts.iter().map(String::as_bytes)));
@@ -904,6 +910,9 @@ impl Answer {
             self.said.push("A line above is not whole: a secret stood in it, and is not spelled here. Put it in where `(a secret)` stands.".to_string());
         }
         self.differing_files = self.struck.over_all(std::mem::take(&mut self.differing_files));
+        for behind in &mut self.behind_files {
+            behind.path = self.struck.over(&behind.path);
+        }
         for sent in &mut self.sent {
             sent.path = self.struck.over(&sent.path);
         }
@@ -1023,6 +1032,9 @@ impl Answer {
             put("digest", json!(digest));
         }
         put("differing_files", json!(self.differing_files));
+        if !self.behind_files.is_empty() {
+            put("behind_files", json!(self.behind_files.iter().map(Behind::value).collect::<Vec<Value>>()));
+        }
         put("differing_options", json!(self.differing_options));
         put("since", json!(self.since.as_ref().map(Since::value)));
         if let Some(stays) = &self.stays {

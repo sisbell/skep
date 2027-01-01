@@ -144,11 +144,13 @@ What to know:
   `skep help git` sets git's words beside skep's.
 
 The same line again:
-  A published import makes a second project once the first is whole. A private
-  one writes nothing on the board where nothing has changed, and where something
-  has it makes another look beside the first. One that stopped: as above. New
-  files that are in the change already are found there, and nothing is written:
-  so a line that was stopped is finished by itself, and no file comes in twice.
+  A published import finds the project that it made, also once changes have
+  landed in it, and makes no second one: it writes nothing on the board, and
+  says which files here are not as the project has them. A private one writes
+  nothing on the board where nothing has changed, and where something has it
+  makes another look beside the first. One that stopped: as above. New files
+  that are in the change already are found there, and nothing is written: so a
+  line that was stopped is finished by itself, and no file comes in twice.
   A stop can leave private drafts that no change names.
 
 @busy

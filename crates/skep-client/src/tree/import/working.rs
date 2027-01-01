@@ -21,6 +21,13 @@
 //! same path on another machine, and so that is said (TREE-RECORD-1840); and where so
 //! much differs that no record would be believed, none is written.
 //!
+//! **A change may have landed in the project since.** The project is found all the same,
+//! by what its first record was made of (TREE-RECORD-1837), and the folder is then held to
+//! the newest state too ([`Run::beside_the_later`]): a file that is as that has it is as the
+//! project has it, and one that only the project changed is behind it and no edit. The record
+//! that is written again begins at the import's own state (TREE-RECORD-1626), so an export
+//! tells an edit made here from what landed there.
+//!
 //! **A second line there makes no second project, and no look** (TREE-RECORD-1904,
 //! SOURCE-CLIENT-1109): each kind of line names the project and what goes on with it.
 //! Where the folder is as the project has it, there was nothing to do; where it is not,
@@ -34,6 +41,7 @@ use std::path::Path;
 use super::checks::{chain_of, key_of_source, listed_with, rule_of, Stated};
 use super::ended::{shown_all, Stop, Then};
 use super::goes_on::held_to;
+use super::later::Later;
 use super::publish::Way;
 use super::staging::{Row, Took};
 use super::{checks, Act, Ending, Run, SourceAt};
@@ -43,7 +51,7 @@ use crate::tree::export::is_suspect;
 use crate::tree::home::{taken_back, Came, Listed};
 use crate::tree::names::Entry as Name;
 use crate::tree::plan::folder::{a_commit, becomes, is_dirty};
-use crate::tree::plan::since::Since;
+use crate::tree::plan::since::{How, Since};
 use crate::tree::plan::Plan;
 use crate::tree::read::{OutsideKey, Statement};
 use crate::tree::record::{self, Base, Config, File, Hash, Held, Kind, MadeBy, Standing};
@@ -62,6 +70,8 @@ pub(super) struct Working {
     /// The folder as it is now, by the project's own rule.
     source: Source,
     since: Since,
+    /// What it is beside the project's newest state, where that is not the import's own.
+    later: Option<Later>,
     /// The options that the line gives and the project does not have.
     options: Vec<(&'static str, String)>,
     /// Whether the folder lacks the project's record.
@@ -70,7 +80,7 @@ pub(super) struct Working {
 
 /// Returns what stands on the disk of the folder at `at` for `entry`, which git's index
 /// may have told otherwise (SOURCE-CLIENT-1108).
-fn kind_there(at: &Path, entry: &Entry) -> Kind {
+pub(super) fn kind_there(at: &Path, entry: &Entry) -> Kind {
     let by_index = entry.seen.is_some_and(|seen| seen.by_index);
     match &entry.content {
         // Where the repository writes no symlink, a small file stands for one.
@@ -138,7 +148,7 @@ impl Run<'_> {
                 }
             }
         }
-        listed_with(stated, key).filter(|(listed, _)| is_whole(listed)).max_by_key(|(listed, _)| listed.came.snapshot().and_then(|(_, at)| at))
+        listed_with(stated, key).filter(|(listed, _)| is_whole(listed)).max_by_key(|(listed, _)| listed.first_snapshot().and_then(|(_, at)| at))
     }
 
     /// Finds what the published project that the folder's record names is, on this
@@ -183,7 +193,7 @@ impl Run<'_> {
         self.begun_by_its_record(statement, listed);
         self.answer.trees = vec![listed.clone()];
         let owes = !matches!(standing, Standing::Record(record) if record.config.tree == *address);
-        let draft = listed.record.as_ref().map(|record| self.draft_of(record)).transpose()?.flatten();
+        let draft = listed.first_record().map(|record| self.draft_of(record)).transpose()?.flatten();
         let took = draft.map(|draft| self.begun_with(&draft)).transpose()?.and_then(|opening| opening.took);
         let Some(took) = took else {
             self.answer.public.told = true;
@@ -200,7 +210,8 @@ impl Run<'_> {
             begun.allow_dirty = is_dirty(&source);
         }
         let label = listed.label.clone().unwrap_or_default();
-        let (since, _) = held_to(&took, &source, &label, u64::MAX, at);
+        let (mut since, _) = held_to(&took, &source, &label, u64::MAX, at);
+        let later = self.beside_the_later(listed, standing, &took, &source, at, &mut since)?;
         // With no kind on the line it names no option of the project's.
         let mut options = if self.wanted.published && self.answer.line.is_some() { self.differing(statement, listed.label.as_deref(), &source, false) } else { Vec::new() };
         // What the folder is called by now is no name that the line gives.
@@ -216,7 +227,7 @@ impl Run<'_> {
                 self.takes_its_files(address)
             )));
         }
-        Ok(Way::Stands(Box::new(Working { listed: listed.clone(), statement: statement.clone(), took, source, since, options, owes })))
+        Ok(Way::Stands(Box::new(Working { listed: listed.clone(), statement: statement.clone(), took, source, since, later, options, owes })))
     }
 
     fn its_name(&self, listed: &Listed) -> String {
@@ -238,7 +249,7 @@ impl Run<'_> {
     /// read or of the record's writing.
     pub(super) fn ends_over(&mut self, working: Working, held: Option<&Held>) -> Result<(), Stop> {
         let Some((at, standing)) = self.folder.clone() else { return Err(Stop::Failed("no folder is named".to_string())) };
-        let Working { listed, statement, took, source, since, options, owes } = working;
+        let Working { listed, statement, took, source, since, later, options, owes } = working;
         let address = listed.tree.address.clone();
         let (snapshot, position) = listed.came.snapshot().map(|(snapshot, position)| (snapshot.to_string(), position)).unwrap_or_default();
         let hand = self.witnessed(position);
@@ -247,7 +258,7 @@ impl Run<'_> {
         if owes {
             if let Some(held) = held {
                 let follows = statement.reference.is_some();
-                let holds = if follows { None } else { Some((Base { snapshot, position, change: None }, self.files_of(&address, &took, &source, &at)?)) };
+                let holds = if follows { None } else { Some(self.begun_at(&listed, &took, &source, later.as_ref(), &at)?) };
                 self.writes_the_record(&address, &standing, held, holds)?;
             }
             said.push(format!(
@@ -262,6 +273,10 @@ impl Run<'_> {
             said.push(format!("The folder was called otherwise, or stood elsewhere, when the project was made of it. Its `{}` says that it is the same one, or a copy of it.", record::FOLDER));
         }
         said.extend(becomes(&self.answer.typed, &at, statement.reference.as_deref(), Some(&address), moved.then(|| (&rule, is_dirty(&source)))));
+        if let Some(later) = &later {
+            said.extend(self.says_what_is_behind(&later.behind, &address, &at, statement.reference.is_some(), owes && held.is_none()));
+            self.answer.behind_files.clone_from(&later.behind);
+        }
         let differs = !(since.changed.is_empty() && since.new.is_empty() && since.left_out.is_empty());
         if differs || !options.is_empty() {
             let mut refused = Vec::new();
@@ -270,7 +285,7 @@ impl Run<'_> {
                 self.answer.differing_options = options.iter().map(|(option, _)| (*option).to_string()).collect();
             }
             if differs {
-                refused.extend(not_in_it(&since));
+                refused.extend(not_in_it(&since, later.as_ref()));
                 refused.push(self.what_brings_it_in(&statement, &source));
             }
             self.answer.differing_files = since.changed.iter().map(|(path, _)| path).chain(&since.new).chain(since.left_out.iter().map(|(path, _)| path)).cloned().collect();
@@ -285,21 +300,30 @@ impl Run<'_> {
             Some(reference) => format!("It follows {}.", shown(reference)),
             None => "It follows no branch.".to_string(),
         });
-        said.push("Every file here is as the project has it.".to_string());
+        said.push(if self.answer.behind_files.is_empty() { "Every file here is as the project has it." } else { "Every other file here is as the project has it." }.to_string());
         self.answer.said = said;
         self.answer.ending = Ending::Unchanged;
         self.tells_a_reader(&address, listed.label.as_deref());
         Ok(())
     }
 
-    /// Returns the entries of the record of the folder at `at` for the project `tree`, as
-    /// its import would have left them: by the list of what it took, and by the versions
-    /// that its state names.
-    fn files_of(&self, tree: &str, took: &Took, source: &Source, at: &Path) -> Result<Vec<File>, Stop> {
-        let found = self.reader().with_budget(self.bounds.addresses).current(tree)?;
+    /// Returns the base and the entries of the record of the folder at `at` for the project
+    /// `listed`, as its import would have left them: the state that it made, the list of
+    /// what it took, and the versions that that state names. Only a file that is here as a
+    /// `later` state has it is entered at that one's version (TREE-RECORD-1626).
+    fn begun_at(&self, listed: &Listed, took: &Took, source: &Source, later: Option<&Later>, at: &Path) -> Result<(Base, Vec<File>), Stop> {
+        let (snapshot, position) = listed.first_snapshot().map(|(snapshot, position)| (snapshot.to_string(), position)).unwrap_or_default();
+        let found = match later {
+            Some(later) => later.before.clone(),
+            None => self.reader().with_budget(self.bounds.addresses).at_address(&snapshot)?,
+        };
         let now: BTreeMap<&str, &Entry> = source.entries.iter().map(|entry| (entry.path.as_str(), entry)).collect();
         let mut files = Vec::with_capacity(took.len());
         for (path, row) in took {
+            if let Some(entry) = later.and_then(|later| later.entry_as_now(path, &now, at)) {
+                files.push(entry);
+                continue;
+            }
             let named = found.state.names().at(path).ok_or_else(|| Stop::Failed(format!("the project's state does not name {}, which its import took", shown(path.as_bytes()))))?;
             let (version, kind) = match named {
                 Name::File(file) => (file.version.clone(), Kind::File { executable: row.mode == 0o100_755 }),
@@ -310,7 +334,9 @@ impl Run<'_> {
             let kind = now.get(path.as_str()).filter(|entry| Row::of(entry).same(row)).map_or(kind, |entry| kind_there(at, entry));
             files.push(entered(path, kind, Hash::blake3(&row.cell.hash), version));
         }
-        Ok(files)
+        files.extend(later.iter().flat_map(|later| later.came_as_now(took).filter_map(|path| later.entry_as_now(path, &now, at))));
+        files.sort_by(|one, other| one.path.cmp(&other.path));
+        Ok((Base { snapshot, position, change: None }, files))
     }
 
     /// Says what would bring into the project what this folder holds otherwise, and what
@@ -410,17 +436,23 @@ pub(super) enum Look {
 /// Returns the entry of a folder's record for a file that an import read: with no size and
 /// no times, since a later run cannot tell by them whether the file is as it was read
 /// (SOURCE-CLIENT-1108).
-fn entered(path: &str, kind: Kind, hash: Hash, version: Option<String>) -> File {
+pub(super) fn entered(path: &str, kind: Kind, hash: Hash, version: Option<String>) -> File {
     let document = version.as_deref().and_then(document_of);
     File { path: path.to_string(), document, version, at: None, change: None, sealed: None, kind, stat: None, hash, somebodys: false, unknown: false }
 }
 
 /// Names what a folder holds otherwise than its project, each kind of difference by
-/// itself.
-fn not_in_it(since: &Since) -> Vec<String> {
+/// itself. Of a file that the project has otherwise than its import put there, by a `later`
+/// state, nobody here can say more than that it is neither.
+fn not_in_it(since: &Since, later: Option<&Later>) -> Vec<String> {
     let mut said = Vec::new();
-    if !since.changed.is_empty() {
-        said.push(format!("Edited here, or gone, since the import read them: {}. The project has them as they were.", since.changed.iter().map(|(path, how)| format!("{} ({})", shown(path.as_bytes()), how.word())).collect::<Vec<_>>().join(", ")));
+    let named = |files: &[&(String, How)]| files.iter().map(|(path, how)| format!("{} ({})", shown(path.as_bytes()), how.word())).collect::<Vec<_>>().join(", ");
+    let (moved, as_they_were): (Vec<_>, Vec<_>) = since.changed.iter().partition(|(path, _)| later.is_some_and(|later| later.has_moved(path)));
+    if !as_they_were.is_empty() {
+        said.push(format!("Edited here, or gone, since the import read them: {}. The project has them as they were.", named(&as_they_were)));
+    }
+    if !moved.is_empty() {
+        said.push(format!("Changed in the project by what has landed in it since, and here neither as skep knew them nor as the project has them now: {}.", named(&moved)));
     }
     if !since.new.is_empty() {
         said.push(format!("Here, and not in the project: {}.", shown_all(&since.new)));

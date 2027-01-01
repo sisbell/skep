@@ -20,7 +20,7 @@ fn sum(bytes: &[u8]) -> [u8; 32] {
 }
 
 /// The owner's hand on a board, for what no command writes.
-fn hand_on(board: Board, bench: &Bench) -> Rig {
+pub(super) fn hand_on(board: Board, bench: &Bench) -> Rig {
     let board: &'static Board = Box::leak(Box::new(board));
     let device: &'static HybridSigner = Box::leak(Box::new(bench.device_again()));
     let session: Session<'static> = handshake(board, Scope::Content, device, 1, Site::Session).expect("a session");
@@ -69,7 +69,7 @@ fn lands(rig: &Rig, tree: &str, before: &str, more: &[&str], also: Value) -> Str
 }
 
 /// Makes a file of the project, and returns the two addresses that a state names it by.
-fn brings_in(rig: &Rig, tree: &str, path: &str) -> [String; 2] {
+pub(super) fn brings_in(rig: &Rig, tree: &str, path: &str) -> [String; 2] {
     let (document, version) = rig.file("new\n");
     let said = Said { record: rig.record(&json!({statement::TYPE: "words"}), path), text: path.to_string() };
     [version, rig.name(meta::path(tree, &[said.at(path)], &document, None))]

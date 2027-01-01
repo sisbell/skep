@@ -632,8 +632,16 @@ impl Folded {
 
     /// Returns the current one, with its value.
     pub(in crate::tree) fn current(&self) -> Option<&(String, LinkValue)> {
-        let last = self.honored.last()?;
-        self.links.iter().find(|(address, _)| address == last)
+        self.valued(self.honored.last()?)
+    }
+
+    /// Returns the first one, with its value.
+    pub(in crate::tree) fn first(&self) -> Option<&(String, LinkValue)> {
+        self.valued(self.honored.first()?)
+    }
+
+    fn valued(&self, link: &str) -> Option<&(String, LinkValue)> {
+        self.links.iter().find(|(address, _)| address == link)
     }
 }
 

@@ -742,3 +742,130 @@ fn a_folder_of_another_tree_is_told_with_what_is_public_of_it() {
     }
     assert_eq!((head(&bench), head(&other)), heads);
 }
+
+// ── a project that has come to a later state ──────────────────────────────
+
+/// Lands the state of the project `tree` behind `before` that names `holds`; its record says
+/// that it is a landing's, and nothing of a source.
+fn lands(rig: &Rig, tree: &str, before: &str, holds: &[&str]) -> String {
+    let says = json!({statement::TYPE: statement::TYPE_SNAPSHOT, statement::ACT: statement::ACT_LANDING, statement::BASE: before});
+    rig.names(tree, &[words(&rig.record(&says, ""), 1, 1)], holds, T_SNAPSHOT, Some(before))
+}
+
+/// A little folder that was published, and then a landing that put other words into
+/// `a.txt`, took `gone.txt` out, brought `come.txt` in and let `run.sh` be run no more.
+fn moved_on(bench: &Bench) -> (PathBuf, String, String) {
+    let folder = bench.folder("made", &[("a.txt", b"old\n"), ("gone.txt", b"gone\n"), ("run.sh", b"#!/bin/sh\n"), ("same.txt", b"same\n")]);
+    may_run(&folder.join("run.sh"));
+    let (landed, _) = published(bench, &publishes_folder(&folder));
+    let (tree, first) = (landed.tree.expect("a tree"), landed.snapshot.expect("a state").snapshot);
+    let rig = super::knows::hand_on(bench.board(), bench);
+    let mut reader = Reader::new(rig.board, None);
+    let found = reader.at_address(&first).expect("its state");
+    let file = |path: &str| if let Some(Entry::File(file)) = found.state.names().at(path) { file.clone() } else { panic!("{path}") };
+    let (a, run, same) = (file("a.txt"), file("run.sh"), file("same.txt"));
+    let version = rig.version(&a.document, a.version.as_deref().map(|version| (version, 4)), None, &[Run::New { atom: None, text: "newer\n" }]);
+    let come = super::knows::brings_in(&rig, &tree, "come.txt");
+    let of = |file: &skep_client::tree::names::File| file.version.clone().expect("a version");
+    let state = lands(&rig, &tree, &first, &[&version, &of(&run), &of(&same), &come[0], &a.link, &run.link, &same.link, &come[1]]);
+    (folder, tree, state)
+}
+
+fn lost(folder: &Path) {
+    let _ = fs::remove_dir_all(folder.join(".skep-folder"));
+}
+
+fn behind(answer: &Ended) -> Vec<(&str, &str)> {
+    answer.behind_files.iter().map(|behind| (behind.path.as_str(), behind.is.word())).collect()
+}
+
+/// WHATEVER LANDED IN THE PROJECT SINCE, a folder whose record is gone is its folder still
+/// (TREE-RECORD-1837), and is behind it at each file that was changed there, brought in or
+/// taken out, and at one whose mode is another. The record begins at the import's own state,
+/// and a file that is as it landed stands in it at that state's version (TREE-RECORD-1626).
+#[test]
+fn a_folder_whose_record_is_lost_is_behind_what_landed_in_its_project() {
+    let bench = Bench::new();
+    let (folder, tree, state) = moved_on(&bench);
+    let (wanted, first, at) = (publishes_folder(&folder), recorded(&folder), head(&bench));
+    let runs = || bench.made_as(&wanted, passes(), &mut owner(&bench)).0;
+    let all = [("a.txt", "newer"), ("come.txt", "new"), ("gone.txt", "taken_out"), ("run.sh", "newer")];
+    for with_its_record in [true, false] {
+        if !with_its_record {
+            lost(&folder);
+        }
+        let answer = runs();
+        assert_eq!((answer.ending, answer.tree.as_ref(), answer.snapshot.as_ref().map(|base| &base.snapshot)), (Ending::Unchanged, Some(&tree), Some(&state)), "{:?}", answer.said);
+        assert_eq!((behind(&answer), &answer.differing_files[..], &answer.since), (all.to_vec(), &[][..], &None), "{:?}", answer.said);
+        assert_eq!(recorded(&folder), first, "the record is as the import left it");
+    }
+
+    // As it landed, file by file: nothing is behind, and each is entered as it is there.
+    lost(&folder);
+    put(&folder.join("a.txt"), b"newer\n");
+    put(&folder.join("come.txt"), b"new\n");
+    fs::remove_file(folder.join("gone.txt")).expect("the test's own");
+    fs::set_permissions(folder.join("run.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o644)).expect("a mode");
+    let answer = runs();
+    assert_eq!((answer.ending, behind(&answer)), (Ending::Unchanged, Vec::new()), "{:?}", answer.said);
+    assert!(answer.said.contains(&"Every file here is as the project has it.".to_string()), "{:?}", answer.said);
+    let kept = recorded(&folder);
+    assert_eq!(kept.config, first.config, "its base is the import's state");
+    let versions = |path: &str| {
+        let of = |files: &Option<Vec<record::File>>| files.iter().flatten().find(|file| file.path == path).and_then(|file| file.version.clone());
+        (of(&first.files), of(&kept.files))
+    };
+    let (was, is) = versions("a.txt");
+    assert!(was != is && is.is_some() && versions("come.txt").1.is_some(), "{kept:?}");
+    let (was, is) = versions("same.txt");
+    assert!(was == is && is.is_some(), "{kept:?}");
+
+    // One that is neither, at a path that somebody brought in, and one that is gone there and
+    // edited here, are told as what differs.
+    lost(&folder);
+    put(&folder.join("come.txt"), b"mine\n");
+    put(&folder.join("gone.txt"), b"edited\n");
+    let answer = runs();
+    assert_eq!((answer.ending, &answer.differing_files[..]), (Ending::Refused, &["come.txt".to_string(), "gone.txt".to_string()][..]), "{:?}", answer.said);
+    assert!(answer.said.iter().any(|line| line.ends_with("as the project has them now: come.txt (changed), gone.txt (changed).")), "{:?}", answer.said);
+    assert_eq!(head(&bench), at, "nothing of all this is written on the board");
+}
+
+/// WHICHEVER READ GETS NO ANSWER, the line that imported the folder plans no second project,
+/// writes no record and calls no file as the project has it (SP-14).
+#[test]
+fn no_read_that_fails_behind_a_landing_plans_a_second_project() {
+    let bench = Bench::new();
+    let (folder, ..) = moved_on(&bench);
+    lost(&folder);
+    let (wanted, at) = (publishes_folder(&folder), head(&bench));
+    let (mut asked, mut answered) = (0, 0);
+    for n in 1.. {
+        let (mut count, met) = (0, Arc::new(Mutex::new(None)));
+        let kept = met.clone();
+        let judge: Judge = Box::new(move |line, frame| {
+            if !super::super::beside::is_of_the_act(line) {
+                return Fate::Passes;
+            }
+            count += 1;
+            if count == n {
+                *kept.lock().unwrap() = Some(format!("{line} {frame}"));
+                return Fate::NotSent;
+            }
+            Fate::Passes
+        });
+        let (answer, _) = bench.made_as(&wanted, judge, &mut owner(&bench));
+        let Some(which) = met.lock().unwrap().clone() else {
+            assert_eq!((answer.ending, behind(&answer).len()), (Ending::Unchanged, 4), "with every answer: {:?}", answer.said);
+            break;
+        };
+        asked = n;
+        assert!(answer.plan.is_none() && (answer.ending != Ending::Unchanged || behind(&answer).len() == 4), "request {n}, {which}: {:?}", answer.said);
+        // Who wrote the state is a read that the answer goes without.
+        answered += usize::from(answer.ending == Ending::Unchanged);
+        assert!(answer.ending != Ending::Landed && (!folder.join(".skep-folder/config").exists() || answer.ending == Ending::Unchanged), "request {n}, {which}: {:?}", answer.said);
+        lost(&folder);
+    }
+    assert!(asked > 12 && answered <= 1, "{asked}, {answered}");
+    assert_eq!(head(&bench), at);
+}

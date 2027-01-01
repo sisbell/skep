@@ -117,7 +117,8 @@
 //! every request of each command that writes, one after the other, and halts the board at
 //! every write: how the run then ends is held to what the board has; `signed` reads what the
 //! commands wrote by the library's reader of signatures; `landing` asks what a landing would
-//! do, as the owner and as others, where it would land and where it waits; `to_git` puts landings into a git repository
+//! do, as the owner and as others, where it would land and where it waits; `behind` types an import again in the folder
+//! of a project in which changes have landed since; `to_git` puts landings into a git repository
 //! and holds each commit to what git lists and to an export; `secure` dials servers of `https`
 //! that cannot be reached safely, and holds each refusal apart from the others; `after_a_theft`
 //! has a stolen key share, ends it at a pseudo-terminal by `skep retire` and by `skep recover`, and
@@ -127,6 +128,7 @@
 mod after_a_theft;
 mod agreeing;
 mod allow;
+mod behind;
 mod bringing;
 mod brought;
 mod ceremonies;

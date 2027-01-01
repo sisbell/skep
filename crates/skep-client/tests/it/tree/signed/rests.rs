@@ -26,6 +26,7 @@ mod behind;
 mod cut;
 mod judges;
 mod lies;
+mod planned;
 mod words;
 
 const MAIN: &str = "src/main.rs";

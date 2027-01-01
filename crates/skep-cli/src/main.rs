@@ -6,7 +6,7 @@
 //! library walk with the terminal as its `Person`; `bind` and `keygen`
 //! sequence the library's compositions themselves.
 //!
-//! **The thirty-eight commands.** `keygen`, `claim`, `session`, `fingerprint`,
+//! **The thirty-nine commands.** `keygen`, `claim`, `session`, `fingerprint`,
 //! `verify`, `health`, `bind` — the ceremonies over the library's seams:
 //! `enroll`, `recover`, `retire`, `rotate`, `handoff`, `accept` — `merge`,
 //! the editor's act on a daughter over `skep_client::merge` (the merge
@@ -53,8 +53,9 @@
 //! (SOURCE-CLIENT-1139), `seal`, a change handed in, for good
 //! (SOURCE-CLIENT-1144), `judge`, a word on one, for all to read
 //! (SOURCE-CLIENT-1145), `to-git`, the landings of a project put into a git
-//! repository, each as one commit (TREE-RECORD-2045), and `rm`, files taken out of a
-//! project in a change (SOURCE-CLIENT-1137).
+//! repository, each as one commit (TREE-RECORD-2045), `rm`, files taken out of a
+//! project in a change (SOURCE-CLIENT-1137), and `land`, what the landing of a change
+//! would do (SOURCE-CLIENT-1146).
 //!
 //! The modules are declared in dependency order, each naming only those
 //! above it (`tests/it/tidy.rs`). The crate's second binary, `skep-dev`
@@ -63,7 +64,7 @@
 
 #![forbid(unsafe_code)]
 
-// The thirty-eight `Command`s and the grammar — each command's flags and
+// The thirty-nine `Command`s and the grammar — each command's flags and
 // switches and the rules its forms hold them to, one row per command —
 // each documented by its page of the help, and the settings, each flag beating its environment
 // variable; and, in its `dev` module, the dev binary's grammar over the
@@ -78,7 +79,7 @@ mod terminal;
 // `finish`), data's two writers, and the plumbing from the flags to a
 // board, a store, a principal and a key.
 mod shared;
-// The thirty-eight commands, one file each beneath it, and what they share
+// The thirty-nine commands, one file each beneath it, and what they share
 // among themselves alone: the person doors' check, the payload's read, the
 // anchor boxes' default, the three facts' spelling, the whole-set compare,
 // the registrar's principal.
@@ -141,6 +142,7 @@ fn main() {
         Command::ChangeUpdate => commands::change_update(&line),
         Command::Seal => commands::seal(&line),
         Command::Judge => commands::judge(&line),
+        Command::Land => commands::land(&line),
         Command::Export => commands::export(&line),
         Command::Allow => commands::allow(&line),
     };

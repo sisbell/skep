@@ -48,7 +48,7 @@ use crate::media::MAX_FILE_BYTES;
 use crate::meta::{content, Link};
 use crate::publication::StoredIspan;
 use crate::tree::known::sha256;
-use crate::tree::landed::{says_landing, BaseHeld, Beneath, FileLanded, Landed, Misread, Other};
+use crate::tree::landed::{says_landing, BaseHeld, Beneath, FileLanded, FileNow, Landed, Misread, Other};
 use crate::tree::names::{Entry, File};
 use crate::tree::read::{FileRead, Found, Reader as Trees, Refusal};
 use crate::tree::state::{order, State, Tree};
@@ -953,6 +953,28 @@ impl Project<'_, '_> {
             }
             return Ok(under);
         }
+    }
+
+    /// Returns the file that the newest record which names `path` gives there, as far back as
+    /// the state beneath the project's first landing. The inner `None` says that the record has
+    /// the path taken out; the outer one that no record names it, or that nothing has landed.
+    ///
+    /// **Cost.** Two requests for each state on the way.
+    ///
+    /// # Errors
+    ///
+    /// The inner one is why it cannot be told; the outer one a read that failed.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn recorded(&mut self, path: &str) -> Result<Result<Option<Option<FileNow>>, Met>, Refusal> {
+        if !self.landed {
+            return Ok(Ok(None));
+        }
+        let current = self.current().to_string();
+        let named = self.reach(&current).and_then(|reached| match reached {
+            Reached::On(at) => self.names(path, at),
+            Reached::Beneath => Ok(None),
+        });
+        Ok(met(named)?.map(|named| named.map(|(_, says)| says.now)))
     }
 
     // ── a whole state ─────────────────────────────────────────────────

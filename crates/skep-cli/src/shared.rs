@@ -1,6 +1,6 @@
 //! What both binaries share: the two streams, the stops and the plumbing.
 //!
-//! The binaries are `skep`'s thirty-eight commands and `skep-dev`'s two verbs,
+//! The binaries are `skep`'s thirty-nine commands and `skep-dev`'s two verbs,
 //! each root declaring this file as its `shared`. The two streams are
 //! stdout data (`data`, `data_verbatim`, `--help`'s text among what they
 //! carry) and stderr talk (the terminal's `talk`, which the prompts share)
@@ -20,7 +20,7 @@
 //! where the library's rendering names none (`act_beside`), and another where
 //! the board was lost behind a write (`act_of`). The operator's
 //! lines of both programs name a key one way (`key_named`) and echo a third
-//! party's text to one bound (`clipped`). What the thirty-eight commands share
+//! party's text to one bound (`clipped`). What the thirty-nine commands share
 //! among themselves alone — the person doors, the payload's read, the
 //! anchor boxes' default, the three facts, the whole-set compare — stays in
 //! `commands.rs`.

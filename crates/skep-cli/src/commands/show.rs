@@ -104,7 +104,7 @@ enum Instead {
 }
 
 fn goes(c: &CommandLine, reading: &Reading, address: &str) -> Result<(), Unread> {
-    let instead = reading.asks_as(|reader, account| {
+    let instead = reading.asks_as(|reader, account| reader.in_one_go(|reader| {
         let sealed = match sealed::at(reader, address).map_err(|refusal| reading.refused(reader, refusal))? {
             At::Seal(sealed) => sealed,
             At::Private if account.is_some() && skep_client::address::account_of(address).as_deref() == account => {
@@ -118,7 +118,7 @@ fn goes(c: &CommandLine, reading: &Reading, address: &str) -> Result<(), Unread>
         };
         gives(c, reading, reader, account, &sealed)?;
         Ok(Instead::Shown)
-    })?;
+    }))?;
     match instead {
         Instead::Shown => Ok(()),
         // It is read as a draft is, under a session of its own.
@@ -173,7 +173,7 @@ fn gives(c: &CommandLine, reading: &Reading, reader: &mut Reader<'_>, account: O
         Err(NoSeal::Unknown(met)) => return Err(not_known(&sealed.version, &sealed.version, &met.to_string())),
         Err(_) => return Err(not_known(&sealed.version, &sealed.version, "it reads otherwise than it did a moment ago")),
     };
-    let standing = standing::read(reading.board(), reader, sealed, &look.files).map_err(|refusal| reading.refused(reader, refusal))?;
+    let standing = standing::read(reading.board(), reader, sealed, &look).map_err(|refusal| reading.refused(reader, refusal))?;
     let files = shown::files(sealed, &look, |path, document| standing.waits_for_the_person(path, document));
     let before = before::Before::of(reader, sealed, &look, &standing, account).map_err(|refusal| reading.refused(reader, refusal))?;
     let all = told::Told { before: &before, reading, sealed, look: &look, standing: &standing, files: &files, at: reader.oldest() };

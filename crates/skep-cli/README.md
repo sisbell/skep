@@ -1,6 +1,6 @@
 # skep-cli — the `skep` command, and the dev binary `skep-dev`
 
-The command over `skep-client` (`client.md` §1.2, §2), thirty-eight commands:
+The command over `skep-client` (`client.md` §1.2, §2), thirty-nine commands:
 `keygen`, `claim`, `session`, `fingerprint`, `verify`, `health`, `bind`,
 the ceremonies `enroll`, `recover`, `retire`, `rotate`, `handoff`,
 `accept`, `merge` — the editor's act on a daughter over the library's
@@ -977,12 +977,16 @@ any account or with none. All of it goes to stdout, and it writes nothing. In th
   and each no of the same accounts on an earlier seal, unless its writer took it back or
   accepted a later one: with its reason, whether it counts, and whether the maker has edited
   the change since (CHANGE-SETS-1238);
-- what skep has not looked at: that it ran nothing itself, what the seal does not speak of, and that
-  no signature of the change was checked and no size worked out, and of what this build does
-  not tell (CHANGE-SETS-1108). Where a landing has changed the project's list of its judges,
-  signatures were looked at to tell whom that names (CHANGE-SETS-1435), and for nothing else,
-  and it says so. With it stands what is left to the reader, the line of `export --seal` that
-  writes the change into a folder to be built and tested, and the form of the line of `judge`;
+- what skep has not looked at: that it ran nothing itself, what the seal does not speak of,
+  that nobody looks whether the text beneath each changed file reads signed, and when a false
+  one shows (CHANGE-SETS-1490), that no size was worked out, and of what this build does
+  not tell (CHANGE-SETS-1108). With it stands what is left to the reader, the line of
+  `export --seal` that writes the change into a folder to be built and tested, and the form of
+  the line of `judge`;
+- whether the seal reads signed, with each earlier version of its page and the words that it
+  takes in or moves (CHANGE-SETS-1289). Something of the change, or of the state beneath it,
+  that does not is a cause, and so is a yes of somebody who counts that does not, or that was
+  given to something else (CHANGE-SETS-1250);
 - the digest of all that was read (CHANGE-SETS-1481): of the seal, and of each file as it was
   and as it would be. Two who read the same get the same, and `export --seal` gives it too;
 - the list of its files, which says how it is ordered (CHANGE-SETS-1106, CHANGE-SETS-1107):
@@ -1005,7 +1009,8 @@ With no address it is the change that the folder is in; in a folder that `export
 wrote the line that shows its seal is given. A change of one's own that is not
 handed in is shown to its maker alone; to anybody else the answer is the one for an address
 where nothing stands. With `--json` it is one document, whose `outcome` is `shown`,
-`unsealed` or `refused`; `causes` has for each `is` and `said`, `turn` says whose act comes
+`unsealed` or `refused`; `signed` is `signed`, `unsigned`, `before_attestation` or
+`not_determinable_here`; `causes` has for each `is` and `said`, `turn` says whose act comes
 next, `judged` has the judgments by account, `judged_before` those of earlier seals, each with
 `seal`, `no_counts` and `edited_since`, `altered_since` the line that shows what differs,
 `strangers` the number, and `files` the members of a comparison for each file.
@@ -1204,7 +1209,8 @@ will stand, with the account and what named it, and the board; which earlier wor
 account it corrects, which is looked up (CHANGE-SETS-1090); where the change was handed in
 before, each asking and each no on an earlier seal that was not taken back, as `change show`
 has it, and the line that shows what is altered since (CHANGE-SETS-1238); whether the word counts and, if
-not, why, and what it stops and leaves (CHANGE-SETS-1125); and what skep has not looked at. Of a
+not, why, and what it stops and leaves (CHANGE-SETS-1125); whether the seal reads signed; and what
+skep has not looked at. Of a
 change of the file that names the judges it says who becomes one and who is one no more, which
 files come to wait for the person's own yes, and what a judge's yes can then let in
 (CHANGE-SETS-1243, CHANGE-SETS-1287). No yes lets a change in: no build lands one yet.
@@ -1235,9 +1241,8 @@ has halted. Where anything else stops it once a write stands it ends 3, and says
 public.
 
 It is refused with exit 3 for an issue, which no build judges yet; on a project whose record
-of its judges lists files or folders for the person's own yes, whether or not that record
-counts, since this build does not tell which files of a change those are (CHANGE-SETS-1230);
-for a yes to a record of the judges that cannot be read whole; for a secret in the reason, told
+of its judges counts and lists files or folders for the person's own yes, but for a change of
+that record alone, since no build lands any other there yet (CHANGE-SETS-1230); for a yes to a record of the judges that cannot be read whole; for a secret in the reason, told
 by its kind and place; and on a board that does not answer that it keeps such a word for good
 (CHANGE-SETS-1417).
 
@@ -1248,6 +1253,42 @@ that goes on. A statement has `causes`, each with `said` and `mends`; `counts` a
 `does_not_count`; `corrects`; `judges`, what a change of their record does; and `digest`. An
 answer has `link`, `page`, `document_of_links`, `document_of_links_made`, `account_named_by`
 and `came_meanwhile`, with the new `causes` and the `words` of others.
+
+`land` says what the landing of a change would do, or why it cannot land (SOURCE-CLIENT-1146):
+`skep land <seal> --dry-run`, by the account that owns the project. This build lands nothing, so
+a line without `--dry-run` is refused. It writes nothing, and asks for no yes
+(CHANGE-SETS-1322).
+
+**Where the change would land** it ends 0. The first line names it by its title and its maker,
+as it was sealed (CHANGE-SETS-1321). Then come each file that would get a next version, with
+how many bytes go and come; each link, with what it stands in the place of; the record of the
+landing, word for word (CHANGE-SETS-1499); how the text beneath each file was held, to the
+SHA-256 of an earlier record, to the one that this machine has, or to nothing
+(CHANGE-SETS-1490); what this machine last knew of the project (CHANGE-SETS-1497); and what was
+not looked for: what the board would say, which is not asked (CHANGE-SETS-1387), any test, and
+what the board could have kept back (CHANGE-SETS-1498).
+
+**Where it would not** it ends 3, with every cause, each with whose act mends it, and whose
+turn it is: the maker's where their act mends one and nobody's no holds (CHANGE-SETS-1048,
+CHANGE-SETS-1510), and never a judge's while the list of judges names files that wait for the
+person, since no word is taken on the change then. The causes of `change show` and `judge` are
+the same, by the same read (CHANGE-SETS-1404). Three are looked for here alone: that the board shows the project otherwise
+than this machine last knew it; a secret in the words that the change brings in, told by its
+kind and place (CHANGE-SETS-1288); and a landing that is too large, with the limit and by how
+much (CHANGE-SETS-1221). It opens with "not yet" where the change can land as it is sealed once
+something else has happened (CHANGE-SETS-1166), and with "refused" where it has to be handed in
+again. Over another state of the project it names both, and `skep change update`, which is the
+maker's line (CHANGE-SETS-1349).
+
+**A change of the file that names the judges,** and of nothing else, waits for the yes of the
+person whose project it is, and for nobody else's (CHANGE-SETS-1204). Once it has that, and for
+as long as it could land as it was sealed, every other change waits for it.
+
+Anybody but the owner is told which account lands, and a maker that their part ended at the
+seal (CHANGE-SETS-1145). With `--json` it is one document: `ending` is `would_land`, `not_yet`,
+`refused`, or why nothing is told; `files`, `links` and `record` say what would be written,
+`causes` what keeps it out, each with `said`, `mends` and `is_not_yet`, `not_looked_for` what
+was not looked for, and `next` the line that mends it all, with `whose` it is to type.
 
 `allow` lets one exact value past the check for secrets, where it is no secret
 or is a dead one (SOURCE-CLIENT-1687). `skep allow <draft>`, by the draft's
@@ -1505,7 +1546,7 @@ each kind is met, with the route it was met at, since a browser shows the
 page an origin refusal only as a CORS failure, and every one is counted
 to the stop.
 
-The thirty-eight commands stand: the dev binary is no command of `skep`, and
+The thirty-nine commands stand: the dev binary is no command of `skep`, and
 the sidecar image, built `--no-default-features --bin skep`, holds none of
 it and no `skepd` (the default build neither: `dev-hooks` alone links the
 daemon, which `scripts/gate-full.sh`'s isolation line and
@@ -1526,11 +1567,11 @@ variable the source reads to a row here.
 
 | setting | variable | default | checked | read at | what it sets |
 |---|---|---|---|---|---|
-| `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `judge`, `merge`, `share`, `restore`, `allow` and `export` typed in one, it is the one that the folder's `.skep-folder/` names, ahead of the variable | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
+| `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `judge`, `land`, `merge`, `share`, `restore`, `allow` and `export` typed in one, it is the one that the folder's `.skep-folder/` names, ahead of the variable | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
 | `--dir` | `SKEP_KEYSTORE` | `~/.skep`, under `HOME`, else `USERPROFILE` | the home an absolute path, else refused | every command but `health`, `hint`, `review`, `claim --hosted` and `session --close`; at a plan of `import` beside a board alone | the key store: `keys/` (each file 0600, the directory 0700), `bindings` and `lock`; `resolve`'s registry mirror in `registry/<genesis>/` under it (the directories 0700, `feed.jsonl`, `fetched.jsonl` and `lock` 0600), which no reader of the store's keys or bindings opens; what a published `import` keeps of each project's state in `states/<chain>/<project>` under it (the directories 0700, the files and `lock` 0600); `skep-dev seed`'s manifest in `<store>-seed/` beside it |
 | `--key` | `SKEP_KEY` | none | the file, as the command reads it; an anchor's file refused where the key signs | `session`, `verify`, `bind`, `fingerprint`, `merge`, `share`, `restore`, `deposit`, `register`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `export`, `allow`, `accept --reprint`; refused at `enroll`, `retire` and `hire` | one key file, bypassing the store's lookup; at `fingerprint`, the one key listed; at `register`, the device key the request is signed by, where the store holds several; at `approve --auto`, the registrar's labeled device key the unattended hand signs with |
-| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `judge`, `merge`, `share`, `restore`, `allow` and `export` typed in one, the one that the folder's `.skep-folder/` names, ahead of the variable; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
-| `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `export`; at `merge`, `share`, `restore` and `allow` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
+| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `import` of a folder, and at `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `judge`, `land`, `merge`, `share`, `restore`, `allow` and `export` typed in one, the one that the folder's `.skep-folder/` names, ahead of the variable; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `list-tree`, `read-lines`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
+| `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `rm`, `diff`, `change`, `seal`, `judge`, `land`, `export`; at `merge`, `share`, `restore` and `allow` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
 | `--root-hint` | `SKEP_ROOT_HINT` | none: required at `resolve` (the hint a build ships with is decided at launch, REG-3.72) | one root-hint line as the resolver reads it — one or more canonical origins, `realm:<64 hex>`, and on a forked lineage `fork:<address>` — before any socket opens and before the mirror's directory is made | `resolve` | the registry an address is resolved through: its roots in the order they are tried, and its realm (REG-3.2); the line `skep hint` prints |
 | `--kind` | `SKEP_MERGE_KIND` | none: required at `merge` | an address, as the command reads it, before any socket opens | `merge` | the merge record kind's type address — the kind's commons row is interim and unpinned (the merge record's decision 9), so the caller names it |
 | — | `SKEP_TREE` | none | a tree's address | `export`, `list-tree`, `change`, `seal`, and `read-lines`, `edit-text`, `rm` and `diff` at a path, where neither the line nor a working folder names a tree | the tree that is written out, read, or changed |

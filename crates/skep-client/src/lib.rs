@@ -290,6 +290,10 @@
 //!   its yes counts, and why not; and `change::judged`, which of an account's
 //!   judgments of a seal holds. `change show`, `seal` and `judge` run them, and with
 //!   `merge` on `change::judging` gives such a word.
+//! * `landing` — what the landing of a sealed change would write, worked out whole and sent
+//!   nowhere, or why it cannot land: `landing::plan`, by the one reading of `change::rests`
+//!   and the causes of `change::standing`, which `change show` and `judge` give too. The
+//!   `skep` command's `land --dry-run` prints it.
 //!
 //! No async runtime, no HTTP crate, no argument-parsing crate (§1.1's
 //! dependency paragraph). The fence (§1.1): this crate reads no content save
@@ -300,7 +304,7 @@
 //! statement about the default build: the `search` module, off by default,
 //! is §4e's consumer and makes its reads only where an embedder turns the
 //! feature on, as the frontend's shell does; and the `media`, `meta`,
-//! `tree` and `change` modules, off by default too, read a project's names and files, on a
+//! `tree`, `change` and `landing` modules, off by default too, read a project's names and files, on a
 //! board or on the disk, only where an embedder turns theirs on.
 
 #![forbid(unsafe_code)]
@@ -353,6 +357,8 @@ pub mod merge;
 
 #[cfg(feature = "tree")]
 pub mod change;
+#[cfg(feature = "tree")]
+pub mod landing;
 #[cfg(feature = "tree")]
 pub mod media;
 #[cfg(feature = "tree")]

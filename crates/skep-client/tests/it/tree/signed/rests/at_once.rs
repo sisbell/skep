@@ -18,7 +18,7 @@ fn sum(bytes: &[u8]) -> String {
 
 /// A landing in one commit that puts `text` in at `path`: words of the page of `seal`, from
 /// the place `from` of it on.
-struct AtOnce<'a> {
+pub(super) struct AtOnce<'a> {
     seal: &'a str,
     path: &'a str,
     text: &'a str,
@@ -31,7 +31,7 @@ struct AtOnce<'a> {
 }
 
 impl<'a> AtOnce<'a> {
-    fn of(seal: &'a str, path: &'a str, text: &'a str) -> AtOnce<'a> {
+    pub(super) fn of(seal: &'a str, path: &'a str, text: &'a str) -> AtOnce<'a> {
         // Behind the statement and eleven words of the title and the summary.
         AtOnce { seal, path, text, from: 13, says: |says| says, second: None }
     }
@@ -41,7 +41,7 @@ impl Case {
     /// Lands `what` in the owner's name, over the state as it stands: the record, the next
     /// version, which quotes the seal's own words, the new state and the link to the seal.
     /// Returns the new state.
-    fn lands_at_once(&mut self, what: &AtOnce<'_>) -> String {
+    pub(super) fn lands_at_once(&mut self, what: &AtOnce<'_>) -> String {
         self.lands_and_signs(what).0
     }
 
@@ -108,13 +108,13 @@ impl Case {
     }
 
     /// Seals a change of `path` to `text` as `by` would, over the state as it stands.
-    fn whole_file(&self, by: &Rig, path: &str, text: &str) -> String {
+    pub(super) fn whole_file(&self, by: &Rig, path: &str, text: &str) -> String {
         by.seals(None, self.files.now(), &[self.files.changes(path, vec![Part::New(text)])])
     }
 
     /// Lands another list of the judges in one commit, which names the other judge alone, on
     /// the person's yes; and hands the change in again. Returns the seal, the yes and the state.
-    fn names_one_at_once(&mut self, says: fn(String) -> String) -> (String, String, String) {
+    pub(super) fn names_one_at_once(&mut self, says: fn(String) -> String) -> (String, String, String) {
         let only = naming(&[&self.other.account]);
         let seal = self.whole_file(&self.files.rig, PATH, &only);
         let yes = self.files.rig.judges(&self.homes[0], &seal, Verdict::Accepted, &[]);

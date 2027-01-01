@@ -70,6 +70,9 @@ pub struct Changed {
     pub after: Bytes,
     /// What that is made of.
     pub parts: Vec<Stretch>,
+    /// The address of each word of that version, run by run in their order, as the board
+    /// serves them; `None` where it does not.
+    pub stood: Option<Vec<StoredIspan>>,
 }
 
 /// What was read of a seal.
@@ -253,23 +256,29 @@ impl Reading<'_> {
                 Part::New(place) => Stretch::New { words: clipped(&page.runs, *place) },
                 Part::Public { .. } => Stretch::Quoted { words: published(part).unwrap_or(StoredIspan { chain: String::new(), first: 0, width: 0 }) },
             });
-            Changed { path: both.path, file: both.file, version: file.version.clone(), before: both.before, after: both.after, parts: parts.collect() }
+            Changed { path: both.path, file: both.file, version: file.version.clone(), before: both.before, after: both.after, parts: parts.collect(), stood: None }
         });
         Ok(Ok((changed.collect(), look.digest)))
     }
 
-    /// Finds the address of each word that a changed file moves, and holds the publication in
-    /// which it first went out to the word that the version beneath has there.
+    /// Finds the address of each word of the version beneath a changed file; and of each that
+    /// the change moves, holds the publication in which it first went out to the word that the
+    /// version has there.
     ///
     /// # Errors
     ///
     /// A read that failed.
     pub(super) fn moved_words(&mut self, file: &mut Changed, things: &mut Vec<Thing>) -> Result<(), Refusal> {
+        let of = crate::address::account_of(&file.version).unwrap_or_default();
+        let page = match file.before.bytes.len() as u64 {
+            0 => Ok(Vec::new()),
+            count => self.acts.addresses_of(&file.version, Some(count)).map_err(Refusal::Halt)?,
+        };
+        file.stood = page.as_ref().ok().cloned();
         if !file.parts.iter().any(|part| matches!(part, Stretch::Moved { .. })) {
             return Ok(());
         }
-        let of = crate::address::account_of(&file.version).unwrap_or_default();
-        let page = match self.acts.addresses_of(&file.version, Some(file.before.bytes.len() as u64)).map_err(Refusal::Halt)? {
+        let page = match page {
             Ok(page) => placed(page),
             Err(limit) => {
                 things.push(Self::limited(Side::Change, What::WordsMoved, &file.version, &of, limit));

@@ -653,6 +653,23 @@ impl<'a> Reader<'a> {
         Reader { board, token, budget: BUDGET, most: MAX_WORD_BYTES, folder: None, trees: BTreeMap::new(), newest: Cell::new(None), oldest: Cell::new(None), answered: None }
     }
 
+    /// Has `act` read, each request of which is sent once: what is asked for again gets the
+    /// answer that it got. So all that `act` tells is of one reading, and two things that it
+    /// tells of one address were read there once. Ahead of it and behind it each read is asked
+    /// for anew.
+    pub fn in_one_go<T>(&mut self, act: impl FnOnce(&mut Reader<'a>) -> T) -> T {
+        let held = self.answered.clone();
+        self.answered.get_or_insert_with(Rc::default);
+        let told = act(self);
+        self.answered = held;
+        told
+    }
+
+    /// Returns what this reading keeps the answers in, where it is one.
+    pub(crate) fn answers(&self) -> Option<Rc<Answered>> {
+        self.answered.clone()
+    }
+
     /// Returns the reader making one reading, in which it asks the board for nothing twice, nor
     /// for what `answered` holds: what can change is then told as it stood when it was first
     /// asked for.
@@ -699,7 +716,11 @@ impl<'a> Reader<'a> {
     /// Sends one frame and answers its document.
     pub(crate) fn op(&self, frame: &Value) -> Result<Value, Refusal> {
         match &self.answered {
-            Some(answered) => answered.document(frame, || self.sends(frame)),
+            Some(answered) => {
+                let answer = answered.document(frame, || self.sends(frame))?;
+                self.answered_at(&answer);
+                Ok(answer)
+            }
             None => self.sends(frame),
         }
     }
@@ -731,7 +752,11 @@ impl<'a> Reader<'a> {
     /// Sends one frame and answers it as a list, its entries left as bytes.
     pub(crate) fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
         match &self.answered {
-            Some(answered) => answered.list(frame, || self.sends_for_a_list(frame)),
+            Some(answered) => {
+                let answer = answered.list(frame, || self.sends_for_a_list(frame))?;
+                self.answered_at(answer.document());
+                Ok(answer)
+            }
             None => self.sends_for_a_list(frame),
         }
     }
@@ -756,7 +781,8 @@ impl<'a> Reader<'a> {
 
     /// Returns the oldest position that the board gave this reader an answer
     /// at: what was read stood so by then, and no answer is of before it
-    /// (SOURCE-CLIENT-1326). `None` where no answer said one.
+    /// (SOURCE-CLIENT-1326). `None` where no answer said one. Over one reading that it shares
+    /// with others, each answer that it goes by counts, whichever of them asked.
     pub fn oldest(&self) -> Option<u64> {
         self.oldest.get()
     }
@@ -902,6 +928,40 @@ impl<'a> Reader<'a> {
             }
         }
         Ok(found)
+    }
+
+    /// Reads every link of `account`'s, or of an account beneath it, that is typed at or under
+    /// `ty` and one end of which, the one that `end` names, meets any of `spans`; `about` is
+    /// what those lie in, for a refusal.
+    ///
+    /// The read begins at the account's own address and ends with the first link of somebody
+    /// else, so however many a stranger wrote, and however heavy, none of theirs is read
+    /// (SP-17). The board tells that they meet and no more: how much of an end lies there is the
+    /// caller's to look at. `None` stands for a link that the board names and does not serve.
+    pub(crate) fn links_over(&self, account: &str, end: Ends, spans: &[Value], ty: &str, about: &str) -> Result<Vec<(String, Option<LinkValue>)>, Refusal> {
+        let (ty, beneath) = (unit_spans(ty), format!("{account}."));
+        let (from, to) = match end {
+            Ends::From => (Slot::Spans(spans), Slot::Any),
+            Ends::To => (Slot::Any, Slot::Spans(spans)),
+        };
+        let (mut found, mut cur) = (Vec::new(), account.to_string());
+        loop {
+            let answer = self.op(&frames::window_four(Slot::Any, from, to, Slot::Spans(&ty), Some(&cur), MAX_WIRE_LIST as u64))?;
+            if let Some(rejection) = Rejection::of(&answer) {
+                return Err(Refusal::of(&rejection, about, &answer));
+            }
+            let page = link_page(&answer).ok_or_else(|| Refusal::shape("window_ftt"))?;
+            found.extend(page.batch.into_iter().take_while(|link| link.starts_with(&beneath)));
+            if page.exhausted || found.is_empty() {
+                break;
+            }
+            match page.next {
+                Some(next) if next.starts_with(&beneath) && order(&cur, &next).is_lt() => cur = next,
+                _ => break,
+            }
+        }
+        let values = link_values(&found, |frame| self.list(frame), too_large)?;
+        Ok(found.into_iter().zip(values).collect())
     }
 
     /// Returns those of `documents` that a link leads to, of whatever type and
@@ -1301,6 +1361,15 @@ fn unit_spans(address: &str) -> Vec<Value> {
         Value::Array(spans) => spans,
         span => vec![span],
     }
+}
+
+/// An end of a link, by which a query finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ends {
+    /// What it leads from.
+    From,
+    /// What it leads to.
+    To,
 }
 
 /// Returns the slot over `spans`, open where they are none.

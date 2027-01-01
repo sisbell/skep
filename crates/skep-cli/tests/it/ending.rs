@@ -158,14 +158,21 @@ fn holds(what: &str, run: &Run, seen: &Seen, n: usize, met: Met, before: u64, af
 /// run, and answers the run itself.
 #[allow(clippy::too_many_arguments)]
 fn sweeps<B>(what: &str, mets: &[Met], writes: bool, ready: impl Fn() -> B + Sync, under: impl Fn(&B, Judge) + Sync, port: impl Fn(&B) -> u16 + Sync, line: impl Fn(&B, usize) -> Box<dyn FnOnce() -> Run> + Sync, afresh: bool) {
+    sweeps_on(1, what, mets, writes, ready, under, port, line, afresh);
+}
+
+/// The same on `boards` boards side by side, for a command that reads much: each takes every
+/// so many'th request, and together they stop it at every one.
+#[allow(clippy::too_many_arguments)]
+fn sweeps_on<B>(boards: usize, what: &str, mets: &[Met], writes: bool, ready: impl Fn() -> B + Sync, under: impl Fn(&B, Judge) + Sync, port: impl Fn(&B) -> u16 + Sync, line: impl Fn(&B, usize) -> Box<dyn FnOnce() -> Run> + Sync, afresh: bool) {
     std::thread::scope(|scope| {
-        for met in mets.iter().copied() {
+        for (met, first) in mets.iter().copied().flat_map(|met| (0..boards).map(move |first| (met, first))) {
             let (ready, under, port, line) = (&ready, &under, &port, &line);
             scope.spawn(move || {
                 let mut board = ready();
-                for n in 0.. {
+                for n in (first..).step_by(boards) {
                     assert!(n < 400, "{what}: it never ends");
-                    if afresh && n > 0 {
+                    if afresh && n > first {
                         board = ready();
                     }
                     let run = line(&board, n);
@@ -359,27 +366,35 @@ fn judges(stand: &Stand, project: &str, reader: &Agent) -> Box<dyn FnOnce() -> R
     Box::new(move || skep(&args.iter().map(String::as_str).collect::<Vec<_>>(), &[], None))
 }
 
-fn over_a_change_handed_in(what: &str, mets: &[Met], writes: bool, afresh: bool) {
+fn over_a_change_handed_in(boards: usize, what: &str, mets: &[Met], writes: bool, afresh: bool) {
     let ready = || {
         let (stand, _, project) = project();
         let reader = agent(&stand, "reader");
         (stand, project, reader)
     };
-    sweeps(what, mets, writes, ready, |(stand, ..), judge| stand.under(judge), |(stand, ..)| stand._daemon.port(), |(stand, project, reader), _| judges(stand, project, reader), afresh);
+    sweeps_on(boards, what, mets, writes, ready, |(stand, ..), judge| stand.under(judge), |(stand, ..)| stand._daemon.port(), |(stand, project, reader), _| judges(stand, project, reader), afresh);
 }
 
 /// A word on a change is public for good, so one whose answer was lost is never told as not
-/// given.
+/// given. The line reads much, each signature that it tells of among it, so its connection is
+/// broken at each request in one way, on several boards side by side.
 #[test]
 fn a_word_on_a_change() {
-    over_a_change_handed_in("judge", &[Met::Lost, Met::AnswerLost, Met::Halted], false, false);
+    over_a_change_handed_in(8, "judge", &[Met::Lost], false, false);
+}
+
+/// In the other ways it ends at each write: to a read that got no answer it is one whether the
+/// board was asked.
+#[test]
+fn a_word_on_a_change_at_its_writes() {
+    over_a_change_handed_in(1, "judge, at its writes", &[Met::AnswerLost, Met::Halted], true, false);
 }
 
 /// The first one of an account in a project makes two documents ahead of it: it is stopped at
 /// each of its writes, on a board of its own.
 #[test]
 fn a_first_word_on_a_change() {
-    over_a_change_handed_in("a first judge", &EACH, true, true);
+    over_a_change_handed_in(1, "a first judge", &EACH, true, true);
 }
 
 /// The line of `shown`, an answer of `change mend`, that settles a.txt by `word`, to be run.

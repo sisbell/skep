@@ -32,17 +32,18 @@ What to know:
   yours can correct it, and takes nothing away.
   The seal is read once more here, whole, and where that gives another digest
   than --read, nothing is written.
-  It says first which change it is, by title, maker and time; all that keeps it
-  out now, and who can mend that; the word as it will stand, under which account
-  and on which board; whether it counts and, if not, why; what it stops and what
-  it leaves; which earlier word of yours it corrects; where the change was handed
-  in before, what was said of that and not taken back, and the line that shows
-  what was altered since; and what skep has not looked at. Then it waits for your
-  yes to exactly that: the word accept, decline or ask, typed at a terminal, or
-  --yes=<digest>. Where the seal, what keeps it out or your own earlier word is
-  another by then, nothing is written and it is said anew, at a terminal with
-  what has changed. A yes to the change is void too where somebody whose word
-  counts has said, or taken back, a no or an asking on an earlier seal.
+  It says first which change it is, by title, maker and time; all that keeps
+  it out now, and who can mend that; the word as it will stand, under which
+  account and on which board; whether it counts and, if not, why; what it
+  stops and what it leaves; which earlier word of yours it corrects; where the
+  change was handed in before, what was said of that and not taken back, and
+  the line that shows what was altered since; whether the seal reads signed,
+  and what skep has not looked at. Then it waits for your yes to exactly that:
+  the word accept, decline or ask, typed at a terminal, or --yes=<digest>.
+  Where the seal, what keeps it out or your own earlier word is another by
+  then, nothing is written and it is said anew, at a terminal with what has
+  changed. A yes to the change is void too where somebody whose word counts
+  has said, or taken back, a no or an asking on an earlier seal.
   A no and an asking wait on nobody's word: whatever others say meanwhile, yours
   is written, and the answer tells what they said. The no of the person whose
   project it is waits on no newer seal either, and holds over that one too.
@@ -57,10 +58,10 @@ What to know:
   something altered say --ask, and not --decline. An asking stops nobody: the
   maker's next seal can go out, for good, before they have read it. Only a no
   that counts stops that.
-  It takes no issue yet, and no change of a project whose record of its judges
-  lists files that wait for that person's own yes. It is refused too for a secret
-  in the reason, and on a board that does not say that it keeps such words for
-  good.
+  It takes no issue yet. Where the file that names the judges counts, and
+  lists files that wait for that person's own yes, it takes no change but one
+  of that file alone. It is refused too for a secret in the reason, and on a
+  board that does not say that it keeps such words for good.
   It prints judged and the address of the word, or stands and that address where
   it stood already.
 
@@ -70,8 +71,9 @@ The same line again:
   one.
 
 What it reads:
-  Six requests to open and close a session, some forty of the change and the
-  project, twice, and three for each file; it writes twice, the first time in a
+  Six requests to open and close a session; some sixty of the change and the
+  project, three or more for each file, and some seven for each name that stands
+  beside a changed file, all of it twice; it writes twice, the first time in a
   project six times.
 
 @busy

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
-description = "skep — the command over skep-client: thirty-eight commands, client.md §2.1's thirteen, merge, share, restore, hint, resolve, deposit, hire, register, the registrar's review, approve, deny and set-policy, import, trees, export, allow, list-tree, read-lines, edit-text, diff, change, seal, judge, to-git and rm, flag parsing by hand, one file per command, a Person over the terminal, stdout DATA and stderr TALK (client.md §1.2, §2); and beside it skep-dev, the dev binary whose two verbs seed a running claimed board with a prose corpus and serve the shell's core (skep-shell) to a page over loopback"
+description = "skep — the command over skep-client: thirty-nine commands, client.md §2.1's thirteen, merge, share, restore, hint, resolve, deposit, hire, register, the registrar's review, approve, deny and set-policy, import, trees, export, allow, list-tree, read-lines, edit-text, diff, change, seal, judge, to-git, rm and land, flag parsing by hand, one file per command, a Person over the terminal, stdout DATA and stderr TALK (client.md §1.2, §2); and beside it skep-dev, the dev binary whose two verbs seed a running claimed board with a prose corpus and serve the shell's core (skep-shell) to a page over loopback"
 readme = "README.md"
 
 [[bin]]
@@ -15,7 +15,7 @@ path = "src/main.rs"
 # The dev binary beside `skep`: `skep-dev seed` fills a running, claimed
 # board with a prose corpus — editions, citation links, second versions,
 # drafts, a second account — and `skep-dev serve` serves the shell's core
-# (`skep-shell`) to a page in a browser over loopback. The thirty-eight
+# (`skep-shell`) to a page in a browser over loopback. The thirty-nine
 # commands stand, and this binary adds none to them: its verbs are its
 # own. A plain second target, built by
 # every `--bins` and by the package's default build; the sidecar image
@@ -96,7 +96,8 @@ dev-hooks = ["dep:skepd"]
 # thirty-fourth, `skep change new`, is over the library's `change` module, behind
 # `tree`: it begins a change of a project, in private. The thirty-fifth, `skep
 # seal`, hands one in, and the thirty-sixth, `skep judge`, says yes or no to one;
-# both are over the parts of that module behind `merge`.
+# both are over the parts of that module behind `merge`. The thirty-ninth, `skep
+# land`, says what the landing of one would write, over the library's `landing`.
 skep-client = { path = "../skep-client", features = ["merge", "tree"] }
 skep-identity = { path = "../skep-identity" }
 # The registry's values as the registrar's commands read them off the

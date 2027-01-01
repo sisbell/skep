@@ -26,7 +26,7 @@ use crate::merge::Rig;
 
 /// The pages of each test.
 const PROJECTS: &[&str] = &[
-    "health", "import", "trees", "list-tree", "export", "to-git", "change", "change new", "change show", "change mend", "change update", "seal", "judge", "read-lines", "edit-text", "rm", "diff", "restore", "merge", "share", "allow",
+    "health", "import", "trees", "list-tree", "export", "to-git", "change", "change new", "change show", "change mend", "change update", "seal", "judge", "land", "read-lines", "edit-text", "rm", "diff", "restore", "merge", "share", "allow",
 ];
 const KEYS: &[&str] = &["keygen", "fingerprint", "claim", "verify", "session", "enroll", "bind", "rotate", "retire", "recover", "hire", "handoff", "accept"];
 const REGISTRIES: &[&str] = &["hint", "resolve", "deposit", "register", "review", "approve", "deny", "set-policy"];
@@ -269,6 +269,9 @@ fn every_line_on_a_project_does_what_the_help_says() {
     lines.fill("seal", address(&out));
     let looked = lines.ends(0, "skep change show <seal> --board <origin>", &home, &root).out;
     assert!(looked.contains("Mend the door"), "{looked}");
+    // Nobody judges in that project, so it would not land, which is said.
+    let waits = lines.typed("skep land <seal> --dry-run --board <origin>", &home, &root);
+    assert!(waits.code == 3 && waits.err.contains("not yet: 'Mend the door', made by 1.0.1"), "{waits:?}");
     let altered = lines.ends(0, "skep diff <seal> --since <older seal> --board <origin>", &home, &root).out;
     assert!(altered.contains("no file reads otherwise") && altered.contains("The summary is another one"), "{altered}");
     let judged = root.join("judged");

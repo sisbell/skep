@@ -29,7 +29,7 @@ use super::super::review::utc_time;
 use super::super::seal::statement::counted;
 use super::super::show::before::Before;
 use super::super::show::theirs;
-use super::super::show::told::{cause_of, signed_in, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS};
+use super::super::show::told::{cause_of, seal_reads, seal_signed, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS, TEXT_BENEATH};
 use super::{Run, NOTHING};
 
 /// What is owed for what was shown.
@@ -52,26 +52,18 @@ pub(super) fn shows(run: &Run<'_>, seal: &str) -> String {
     format!("skep change show {seal}{}", run.reading.settings.words())
 }
 
-/// Returns whose act mends a cause that keeps the change out, as a sentence.
+/// Returns whose act mends a cause that keeps the change out, as a sentence: as whoever shows
+/// the change is told, but for what the word that is about to be given does to it.
 fn mends(run: &Run<'_>, weighed: &Weighed, cause: &Cause) -> String {
-    let owner = &weighed.standing.whose.owner;
-    let their_own = |by: &String| {
+    let takes_back = |by: &String| {
         let is_corrected = weighed.corrects.iter().any(|one| weighed.standing.said.iter().filter(|said| said.word.account == *by).any(|said| said.holds().is_some_and(|holds| holds.link == one.judgment.link)) || weighed.standing.earlier.iter().any(|earlier| earlier.by == *by && earlier.judged.judgment.link == one.judgment.link));
-        if by == run.account && is_corrected { "The word that you are about to give takes that back.".to_string() } else { format!("{by} mends that, by another word of their own.") }
+        by == run.account && is_corrected
     };
     match cause {
-        Cause::Newer(_) => "Nobody mends that: the change goes on with the newer seal.".to_string(),
-        Cause::NewerUnread(..) | Cause::Recorded(_) | Cause::NotKnown { .. } => "A build of skep that knows it can tell what is so.".to_string(),
-        Cause::Declined { by, .. } => their_own(by),
-        Cause::Asked { by } => format!("The maker mends that, by handing the change in again; or: {}", their_own(by)),
-        Cause::Moved { .. } | Cause::RecordUnread(_) => format!("The maker, {}, mends that.", weighed.sealed.says.maker),
-        Cause::Follows(_) | Cause::Versions(_) => format!("{owner}, the account that owns the project, mends that."),
-        Cause::NoJudge(_) => format!("{}, the person whose project it is, mends that, once a build lands a change of that file.", weighed.standing.whose.person),
-        Cause::NoneCounts(_) => "Another maker mends that, or the person whose project it is, by naming another judge.".to_string(),
-        Cause::NoYes(_) => "One of those judges mends that.".to_string(),
-        Cause::NoYesOfThePerson { by, .. } if by == run.account && run.line.verdict == Verdict::Accepted => "The word that you are about to give is that yes.".to_string(),
-        Cause::NoYesOfThePerson { by, .. } => format!("{by} mends that."),
-        Cause::NothingLands => "Nobody here mends that: it takes a later build.".to_string(),
+        Cause::Declined { by, .. } if takes_back(by) => "The word that you are about to give takes that back.".to_string(),
+        Cause::Asked { by } if takes_back(by) => "The maker mends that, by handing the change in again; or: The word that you are about to give takes that back.".to_string(),
+        Cause::NoYesOfThePerson { by, .. } | Cause::YesLacks { by, .. } if by == run.account && run.line.verdict == Verdict::Accepted => "The word that you are about to give is that yes.".to_string(),
+        cause => place(run, weighed).mends(cause),
     }
 }
 
@@ -99,6 +91,7 @@ fn of_the_change(run: &Run<'_>, weighed: &Weighed, is_an_answer: bool) -> Vec<St
     said.push(format!("  project:  {}{}", standing.label.as_ref().map_or_else(String::new, |label| format!("{}, ", named(label))), sealed.project().unwrap_or_default()));
     said.push(format!("  it changes {}, and all of it is shown by `{}`", counted(weighed.look.files.len() as u64, "file", "files"), shows(run, &sealed.version)));
     said.push(format!("  looked at: the digest of what stands there is {}, which is what you gave by --read", weighed.look.digest));
+    said.push(format!("  signed:   {}", seal_reads(&standing.rests)));
     said.push(match &standing.others {
         Ok(Others { comments, is_all, .. }) => format!("  strangers: {}{} on it. What they say is not given here.", if *is_all { "" } else { "at least " }, stand(*comments, "comment", "comments")),
         Err(refusal) => format!("  strangers: how many comments of theirs stand on it could not be counted: {refusal}."),
@@ -187,7 +180,7 @@ pub(super) fn what_it_does(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
                 (None, true) if of_the_record && weighed.look.files.len() == 1 => format!("This yes counts, also where the change is your own: a change of the file that says who judges, `{PATH}`, waits for the yes of the person whose project it is, and for nobody else's."),
                 (None, true) if of_the_record => format!("This yes counts for the file that says who judges, `{PATH}`, also where the change is your own. For the other files of the change it stands for no judge's yes, and they wait for one."),
                 (None, true) => "This is your own yes, as the person whose project it is. It stands for no judge's yes, and by itself it lets nothing in.".to_string(),
-                (None, false) => "This yes counts as a judge's, once it is found to be signed, which this build does not look at.".to_string(),
+                (None, false) => "This yes counts as a judge's, for as long as it reads signed and is of what was read here. Whoever would land the change looks at both.".to_string(),
             });
             if weighed.sealed.says.maker == run.account && !is_the_person {
                 said.push("A maker's yes on their own change is never a judge's yes, whoever the project names.".to_string());
@@ -293,25 +286,10 @@ fn of_the_judges(run: &Run<'_>, weighed: &Weighed, hands: &Hands) -> Vec<String>
     said
 }
 
-fn of_what_skep_did_not_look_at(weighed: &Weighed) -> Vec<String> {
-    let signatures = of_the_signatures(weighed);
-    let mut said = vec![
-        NOT_SKEPS.to_string(),
-        format!("  - {NOT_RUN}"),
-        format!("  - {signatures}"),
-    ];
+fn of_what_skep_did_not_look_at() -> Vec<String> {
+    let mut said = vec![NOT_SKEPS.to_string(), format!("  - {NOT_RUN}"), format!("  - {TEXT_BENEATH}")];
     said.extend(NOT_LOOKED.iter().map(|one| format!("  - {one}")));
     said
-}
-
-/// Returns of what the signatures were not looked at. The seal that the project's list of its
-/// judges landed from was looked at, for that list.
-pub(super) fn of_the_signatures(weighed: &Weighed) -> &'static str {
-    if weighed.standing.whose.has_looked_at(&weighed.sealed.version) {
-        "This build looked whether the seal is signed, and what the person whose project it is said of it, for one thing alone: how the project's list of its judges came there. It did not look whether anything else is signed that was said of the seal."
-    } else {
-        "This build did not look whether the seal is signed, nor whether anything is that was said of it."
-    }
 }
 
 /// Returns the statement, a line each; `owed` where it is an answer by itself.
@@ -321,7 +299,7 @@ pub(super) fn lines(run: &Run<'_>, weighed: &Weighed, before: &Before, owed: Opt
     parts.push(of_the_word(run, weighed));
     parts.push([vec!["What it does, and what it leaves:".to_string()], what_it_does(run, weighed).into_iter().map(|one| format!("  - {one}")).collect()].concat());
     parts.extend(weighed.hands.as_ref().map(|hands| of_the_judges(run, weighed, hands)));
-    parts.push(of_what_skep_did_not_look_at(weighed));
+    parts.push(of_what_skep_did_not_look_at());
     let mut check = vec!["Looked through for secrets were the reason and what stands ahead of it:".to_string()];
     check.extend(weighed.checked.told().into_iter().map(|line| format!("  {line}")));
     let is_the_person = run.account == weighed.standing.whose.person;
@@ -375,7 +353,7 @@ pub(super) fn facts(run: &Run<'_>, weighed: &Weighed) -> Value {
         "judges": weighed.hands.as_ref().map(|hands| json!({"before": named_in(&hands.before), "after": named_in(&hands.after)})),
         "document_of_links": weighed.links,
         "checked": checked_json(&weighed.checked),
-        "signed": signed_in(&standing.whose, &sealed.version),
+        "signed": seal_signed(&standing.rests),
         "was_run": false,
         "not_looked_at": NOT_LOOKED,
     });

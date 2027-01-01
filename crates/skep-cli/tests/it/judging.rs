@@ -733,10 +733,12 @@ fn whom_a_change_lets_judge_is_said_before_the_yes() {
     assert!(!project.is_empty());
 }
 
-/// A project whose record lists a file for the person's own yes gets no word yet, whether or
-/// not that record counts, for a change of the record itself too.
+/// A project that came in with a list that names files for the person's own yes gets its words
+/// all the same, on any change and on one of that list, by an agent and by the person: no
+/// landing brought that list, so it does not count. (Where one does, `skep-client`'s tests have
+/// the refusal.)
 #[test]
-fn a_project_that_lists_files_for_the_person_gets_no_word_yet() {
+fn a_list_that_no_landing_brought_keeps_no_word_from_a_change() {
     let record = Judges { person_folders: vec!["src".to_string()], ..Judges::default() }.text();
     for path in ["a.txt", PATH] {
         let (stand, _, change, _) = with_a_record(&record);
@@ -747,14 +749,15 @@ fn a_project_that_lists_files_for_the_person_gets_no_word_yet() {
         let seal = sealed_at(&on(&["seal", "-m", SAYS, "--change", &change, &format!("--yes={digest}")]));
         let read = digest_in(&look(&stand, &seal));
         let reader = agent(&stand, "reader");
-        let stood = head(&stand);
-        for word in ["--accept", "--decline", "--ask"] {
+        for (word, says) in [("--accept", "accepted"), ("--decline", "declined"), ("--ask", "asked")] {
             let line = ["judge", &seal, word, "-m", "x", "--read", &read];
-            for run in [reader.runs(&stand, &line), on(&line)] {
-                assert!(run.code == 3 && run.out.is_empty() && run.err.contains("lists files that wait for the yes of the person whose project it is: src/") && run.err.contains("Nothing was written."), "{run:?}");
-            }
+            let owed = document_of(&reader.runs(&stand, &[&line[..], &["--json"]].concat()));
+            assert_eq!(owed["ending"], "waits_for_a_yes", "{owed}");
+            judged(&reader.runs(&stand, &[&line[..], &[&format!("--yes={}", digest_in(&owed))]].concat()));
+            assert_eq!(said_by(&look(&stand, &seal), &reader.account)[0], is(says, "holds", "x"));
+            let owed = document_of(&on(&[&line[..], &["--json"]].concat()));
+            assert_eq!(owed["ending"], "waits_for_a_person", "{owed}");
         }
-        assert_eq!(head(&stand), stood);
     }
 }
 

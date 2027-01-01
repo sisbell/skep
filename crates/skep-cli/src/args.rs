@@ -18,8 +18,8 @@
 //! (SOURCE-CLIENT-1160), or `diff`, the thirty-third (SOURCE-CLIENT-1154),
 //! or `change`, the thirty-fourth (SOURCE-CLIENT-1139), `seal`, the
 //! thirty-fifth (SOURCE-CLIENT-1144), `judge`, the thirty-sixth
-//! (SOURCE-CLIENT-1145), `to-git`, the thirty-seventh (TREE-RECORD-2045), or `rm`,
-//! the thirty-eighth (SOURCE-CLIENT-1137), and is judged against `GRAMMAR`, one
+//! (SOURCE-CLIENT-1145), `to-git`, the thirty-seventh (TREE-RECORD-2045), `rm`,
+//! the thirty-eighth (SOURCE-CLIENT-1137), or `land`, the thirty-ninth (SOURCE-CLIENT-1146), and is judged against `GRAMMAR`, one
 //! row per command, and one for each verb of two words, as `change new`, which is
 //! judged by its own row and by none of its neighbours' (CLIENT-2210); each is
 //! documented by a page of its own (`args/help.rs`): a flag in no
@@ -157,10 +157,10 @@ fn clipped(text: &str) -> &str {
     text.char_indices().nth(64).map_or(text, |(at, _)| &text[..at])
 }
 
-/// One of the thirty-eight commands, or a verb of two words beneath one: what a
+/// One of the thirty-nine commands, or a verb of two words beneath one: what a
 /// command line opens with.
 ///
-/// The thirty-eight are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The thirty-nine are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -191,8 +191,9 @@ fn clipped(text: &str) -> &str {
 /// thirty-fourth (SOURCE-CLIENT-1139: a change of a project begun), `seal`, the
 /// thirty-fifth (SOURCE-CLIENT-1144: a change handed in, for good), `judge`, the
 /// thirty-sixth (SOURCE-CLIENT-1145: a word on a change that was handed in), `to-git`,
-/// the thirty-seventh (TREE-RECORD-2045: landings put into git, each as one commit), and
-/// `rm`, the thirty-eighth (SOURCE-CLIENT-1137: files taken out of a project in a change).
+/// the thirty-seventh (TREE-RECORD-2045: landings put into git, each as one commit),
+/// `rm`, the thirty-eighth (SOURCE-CLIENT-1137: files taken out of a project in a change), and
+/// `land`, the thirty-ninth (SOURCE-CLIENT-1146: what the landing of a change would do).
 /// Beneath `change` stand four verbs of two words (SOURCE-CLIENT-1123): `change new`,
 /// `change show` (SOURCE-CLIENT-1142), `change mend` (SOURCE-CLIENT-1588) and
 /// `change update` (SOURCE-CLIENT-1601). `Change` itself is the first word with none of
@@ -244,6 +245,7 @@ pub enum Command {
     ChangeUpdate,
     Seal,
     Judge,
+    Land,
 }
 
 impl Command {
@@ -292,6 +294,7 @@ impl Command {
             Command::ChangeUpdate => "change update",
             Command::Seal => "seal",
             Command::Judge => "judge",
+            Command::Land => "land",
         }
     }
 }
@@ -490,13 +493,13 @@ pub const GIVEN_WITH_IT: &str = "it names the statement that it answers, as `--y
 /// What a label is, where nothing takes one.
 const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
 
-/// The grammar: the thirty-eight commands, and the four verbs of two words beneath
+/// The grammar: the thirty-nine commands, and the four verbs of two words beneath
 /// `change`, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
 /// `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `list-tree`,
-/// `read-lines`, `edit-text`, `diff`, `change`, `seal`, `judge`, `to-git` and `rm`, each with the flags
+/// `read-lines`, `edit-text`, `diff`, `change`, `seal`, `judge`, `to-git`, `rm` and `land`, each with the flags
 /// §2.2 gives it and its page of the help documents, and the rules its forms hold them to —
 /// the forms the record's synopses draw: `keygen --anchors` (§2.2), `claim`'s
 /// notebook walk or `--hosted` (§4.5), `enroll`'s walk or `--reply`,
@@ -565,7 +568,8 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// `--change` and `--tree`; and `change`'s, of the first word alone, is what has to stand
 /// behind it, with every option of the four, so that such a line is told that its verb is
 /// lacking, and not that an option of that verb is unknown; and `seal`'s is `-m`, the summary, `--tree`, `--change`, and `--yes`
-/// apart from `--dry-run`, whose short form is `-n`. `-m` is short for `--message` at both. An operand is the one argument
+/// apart from `--dry-run`, whose short form is `-n`; `land`'s is its operand, the seal, with
+/// `--dry-run`. `-m` is short for `--message` at both. An operand is the one argument
 /// a command takes with no flag before it: the thing its verb acts on, read
 /// where a row names one and refused a second. That a side and `--doc` are
 /// required at `merge`, a reader at `share`, the draft and `--at` at `restore`, the board
@@ -575,7 +579,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// file at `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's judgment, as `retire` judges its `--fingerprint`: no form says
 /// "one of".
-const GRAMMAR: [Row<Command>; 42] = [
+const GRAMMAR: [Row<Command>; 43] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -949,6 +953,23 @@ const GRAMMAR: [Row<Command>; 42] = [
         forms: &[
             Form::Same("-m", "--message"),
             Form::Joined("--yes", "it names the statement that it answers, as `--yes=<digest>`, by the digest that is given with that; what you looked at is named by `--read=<digest>`"),
+            Form::Instead("--label", NO_LABEL),
+        ],
+    },
+    // A landing asks for no yes (CHANGE-SETS-1322).
+    Row {
+        command: Command::Land,
+        operands: &["<seal>"],
+        once: &[],
+        repeated: &[],
+        switches: &["--dry-run", "-n"],
+        forms: &[
+            Form::Instead("--yes", "a landing asks for no yes: the words had theirs as the change was handed in, and as it was judged"),
+            Form::Instead("-m", "the seal has its title and its summary, and the record of a landing leads to it"),
+            Form::Instead("--message", "the seal has its title and its summary, and the record of a landing leads to it"),
+            Form::Instead("--change", "a landing is of a seal, which `skep seal` gave its address"),
+            Form::Instead("--tree", "a seal says itself which project it is of"),
+            Form::Instead("--at", "a change lands over the state that it was made over"),
             Form::Instead("--label", NO_LABEL),
         ],
     },

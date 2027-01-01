@@ -194,7 +194,7 @@ fn anybody_is_shown_what_the_maker_sees_and_what_git_shows() {
     let document = told(&as_a_guest(stand, &[&seal, "--json"]));
     assert_eq!((head(stand), &document["outcome"], &document["ending"]), (stood, &json!("shown"), &json!("done")));
     assert_eq!(for_anybody(&shown(&as_its_maker(stand, &[&seal]))), for_anybody(&text), "the maker is told the same");
-    for words in ["title:\n  | Mend the door\nsummary:\n  | It stuck in winter.\nmaker:    1.0.1\nsealed:   2", "  - skep itself ran nothing over the change, no build and no test,", "  - The seal does not say whether anything in it was flagged", "  - No signature was checked by this build", "They are listed so: those that have no new line, or that may now be run or no longer; then the largest change first, by the lines that come and go"] {
+    for words in ["title:\n  | Mend the door\nsummary:\n  | It stuck in winter.\nmaker:    1.0.1\nsealed:   2", "  - skep itself ran nothing over the change, no build and no test,", "  - The seal does not say whether anything in it was flagged", "The seal reads signed, for 1.0.1. So do each earlier version of its page", "  - Nobody looked whether the text beneath each changed file reads signed", "They are listed so: those that have no new line, or that may now be run or no longer; then the largest change first, by the lines that come and go"] {
         assert!(text.contains(words), "`{words}`: {text}");
     }
     let order = document["files"].as_array().unwrap().iter().map(|file| file["path"].as_str().unwrap()).collect::<Vec<_>>();
@@ -441,14 +441,15 @@ fn each_judgment_stands_with_its_reason_and_a_corrected_one_marked_so() {
     let person_is = "  - 1.0.1 (the person whose project it is) says yes, at position ";
     for words in [
         person_is.to_string(),
-        format!(", by the link {second}. That is the person's own yes. By itself it lets in nothing but a change of the file that names the judges"),
+        // Written by a program that says nothing of what was read.
+        format!(", by the link {second}. That word does NOT count: it does not say what was read."),
         "  - CORRECTED since by a later one of the same account, and no longer its word: 1.0.1 (the person whose project it is) asks for another seal".to_string(),
         format!("  - {} (the maker) says yes", maker.account),
         "That word does NOT count: it made the change, and the project names no judge who counts. Its reason:\n  | It works.\n".to_string(),
         format!("  - {} says no", reader.account),
         "That word does NOT count, and keeps nothing out: ".to_string(),
         "Its reason:\n  | It loses a word.\n".to_string(),
-        "Whether a judgment was given to what you are shown here".to_string(),
+        format!("Whether what these accounts said of it reads signed, and was given to what you are shown here, was not looked at, since it lets nothing in: {}, {}.", maker.account, reader.account),
     ] {
         assert!(text.contains(&words), "`{words}`: {text}");
     }

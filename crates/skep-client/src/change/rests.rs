@@ -4,8 +4,9 @@
 //! could show them another change, a yes that nobody gave, a project whose files go by other
 //! names, or a list of judges that was taken back. [`Asks::about`] is asked about one seal
 //! and one state, makes one reading of both, and answers with a [`Rests`]: by which word each
-//! thing reads that a landing would rest on, and what was read there. It writes nothing, and
-//! no command asks for it yet.
+//! thing reads that a landing would rest on, and what was read there. It writes nothing. Where
+//! a change stands ([`standing`](super::standing)), and what its landing would write
+//! ([`landing`](crate::landing)), go by it.
 //!
 //! **A yes to the whole** ([`Rests::is_signed`]) is given only where each of these was looked
 //! at and reads signed, for the account whose it has to be, and where a digest was made of
@@ -47,11 +48,12 @@ use crate::board::frames::{T_REPLACES, T_SEALED_FOR};
 use crate::board::{Board, Token};
 use crate::tree::read::{home_of, Asked, Found, Reader, Refusal, Statement, StatementFault};
 use crate::tree::state::order;
+use crate::verify::reader::Reader as Signatures;
 use crate::verify::word::RESTS_ON;
 
 use super::judged::{Of, Verdict};
 use super::judges::{Judges, PATH};
-use super::sealed;
+use super::sealed::{self, Sealed};
 use super::whose::{person_of, Brought, Change, Is, NoRecord, Record, Unread, Whose, WhyNot, Yes};
 
 mod ground;
@@ -88,6 +90,7 @@ pub struct Asks<'b> {
     token: Option<&'b Token>,
     given: Cell<bool>,
     said: Cell<bool>,
+    judged_at: Cell<Option<u64>>,
 }
 
 /// What the landing of a sealed change would rest on.
@@ -105,6 +108,9 @@ pub struct Rests {
     pub another_state: Option<String>,
     /// The account that the seal stands under, which made the change.
     pub maker: String,
+    /// The seal, put together of what its signature covers; of one that does not read signed,
+    /// as anybody reads it. `None` where it is no seal that this build knows whole.
+    pub sealed: Option<Sealed>,
     /// The digest of what was read of the seal; or why there is none, and then no yes to it
     /// counts.
     pub digest: Result<String, NoDigest>,
@@ -214,6 +220,27 @@ impl Rests {
         self.another_state.is_none() && self.digest.is_ok() && self.amiss().next().is_none()
     }
 
+    /// Returns an answer that holds nothing, for a test of what stands beside one.
+    #[cfg(test)]
+    pub(crate) fn of_nothing() -> Rests {
+        Rests {
+            seal: String::new(),
+            state: String::new(),
+            another_state: None,
+            maker: String::new(),
+            sealed: None,
+            digest: Ok(String::new()),
+            things: Vec::new(),
+            files: Vec::new(),
+            pieces: Vec::new(),
+            record: None,
+            whose: None,
+            takes_from: Vec::new(),
+            voices: Vec::new(),
+            unlooked: UNLOOKED,
+        }
+    }
+
     /// Returns each thing that stands in the way.
     pub fn amiss(&self) -> impl Iterator<Item = &Thing> {
         self.things.iter().filter(|thing| !thing.holds())
@@ -223,7 +250,7 @@ impl Rests {
 impl<'b> Asks<'b> {
     /// Returns what asks `board`, under `token` where there is one, for one run.
     pub fn new(board: &'b Board, token: Option<&'b Token>) -> Asks<'b> {
-        Asks { board, token, given: Cell::new(false), said: Cell::new(false) }
+        Asks { board, token, given: Cell::new(false), said: Cell::new(false), judged_at: Cell::new(None) }
     }
 
     /// Returns what has to be said once a run beside the answers, once one was given, and
@@ -246,9 +273,39 @@ impl<'b> Asks<'b> {
     /// A read that failed: then nothing is said of anything. What the board does not serve,
     /// or serves otherwise, is no error.
     pub fn about(&self, seal: &str, state: &str) -> Result<Rests, Refusal> {
+        Ok(self.read(seal, Some(state), Rc::default())?.0)
+    }
+
+    /// Reads the same over the state that the seal itself says, in the one reading that
+    /// `answered` keeps the answers of, and returns with it the reader that judged each act:
+    /// whoever goes on over those two asks the board for none of it again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Asks::about`]'s.
+    pub(crate) fn over_its_own(&self, seal: &str, answered: Rc<Answered>) -> Result<(Rests, Signatures<'b>), Refusal> {
+        self.read(seal, None, answered)
+    }
+
+    /// Reads what [`Asks::about`] does, in such a reading.
+    ///
+    /// # Errors
+    ///
+    /// As [`Asks::about`]'s.
+    pub(crate) fn over(&self, seal: &str, state: &str, answered: Rc<Answered>) -> Result<(Rests, Signatures<'b>), Refusal> {
+        self.read(seal, Some(state), answered)
+    }
+
+    /// Returns the lowest position of the board at which the last answer read a judgment.
+    pub(crate) fn judged_at(&self) -> Option<u64> {
+        self.judged_at.get()
+    }
+
+    fn read(&self, seal: &str, asked: Option<&str>, answered: Rc<Answered>) -> Result<(Rests, Signatures<'b>), Refusal> {
+        let state = asked.unwrap_or_default();
         // The one finds and the other judges, over the same answers.
-        let answered: Rc<Answered> = Rc::default();
         let mut finds = Reader::new(self.board, self.token).in_one_reading(answered.clone());
+        let hears = Reader::new(self.board, self.token).in_one_reading(answered.clone());
         let mut reading = Reading::new(self.board, self.token, answered);
         let maker = account_of(seal).unwrap_or_default();
 
@@ -294,16 +351,18 @@ impl<'b> Asks<'b> {
         };
         let voices = match &whose {
             // Of what is no version's address nobody can have said anything.
-            Some(whose) if document_of(seal).is_some() => self.voices(&mut reading, &finds, whose, seal, &change, &digest)?,
+            Some(whose) if document_of(seal).is_some() => self.voices(&mut reading, &hears, whose, seal, &change, &digest)?,
             _ => Vec::new(),
         };
         reading.tells_what_was_found(&mut things).map_err(Refusal::Halt)?;
         self.given.set(true);
-        Ok(Rests {
+        self.judged_at.set(hears.oldest());
+        let rests = Rests {
             seal: seal.to_string(),
-            another_state: (over != state).then(|| state.to_string()),
+            another_state: asked.filter(|asked| *asked != over).map(str::to_string),
             state: over,
             maker,
+            sealed: page.sealed.as_ref().ok().cloned(),
             digest,
             things: once(things),
             files,
@@ -313,7 +372,8 @@ impl<'b> Asks<'b> {
             takes_from,
             voices,
             unlooked: UNLOOKED,
-        })
+        };
+        Ok((rests, reading.acts))
     }
 
     /// Tells whom the record of the judges names in the state, and judges what leads to it.

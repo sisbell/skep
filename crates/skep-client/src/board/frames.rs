@@ -91,6 +91,25 @@ pub const T_FIXES: &str = "1.1.0.1.0.1.0.3.63.1";
 /// copy's home would read as an issue.
 pub const T_CONCERNS: &str = "1.1.0.1.0.1.0.3.63.2";
 
+/// The parent of the types of the links on code that is held in a tree (the registry's
+/// vocabulary, `3.63`): no link is typed at it, and each kind stands beneath it.
+pub const T_CODE_LINK: &str = "1.1.0.1.0.1.0.3.63";
+
+/// The type of the link by which a test says which code it checks (`3.63.3`).
+///
+/// The vocabulary's row: `from` the link's own words and the test, `to` the code it checks.
+pub const T_TESTS: &str = "1.1.0.1.0.1.0.3.63.3";
+
+/// The type of the link by which a text says which code it explains (`3.63.4`).
+///
+/// The vocabulary's row: `from` the link's own words and the text, `to` the code it explains.
+pub const T_EXPLAINS: &str = "1.1.0.1.0.1.0.3.63.4";
+
+/// The type of the link by which guidance says what it governs (`3.63.5`).
+///
+/// The vocabulary's row: `from` the link's own words and the guidance, `to` what it governs.
+pub const T_GUIDES: &str = "1.1.0.1.0.1.0.3.63.5";
+
 /// The `found-while` type (the registry's vocabulary, `3.63.6`).
 ///
 /// A kind under the code-link family `3.63`. The vocabulary's row: "An issue

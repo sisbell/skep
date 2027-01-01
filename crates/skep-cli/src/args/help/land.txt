@@ -1,0 +1,46 @@
+Plan a landing.
+
+  To see what landing a change would write, or why it cannot land:
+      skep land <seal> --dry-run --board <origin>
+
+Options:
+  <seal>                the change that was handed in, by its seal's address, as
+                        `skep seal` gave it
+  -n, --dry-run         required in this build, which lands nothing yet
+
+What to know:
+  A landing makes a change that was handed in and judged the next state of its
+  project. The account that owns the project lands; anybody else is told which
+  account that is. This looks for all that a landing looks for.
+  Where the change would land, the first line says so, by its title and its
+  maker. Behind it stand each file and each link that would be written; the
+  record of the landing, word for word; how the text beneath each file was held;
+  what this machine last knew of the project; and what was not looked for. The
+  board is not asked what it would say of the landing, and no test is run.
+  Where it would not land, every cause is told, each with who can mend it, and
+  whose turn it is. It says not yet where the change can land as it was handed
+  in once something else has happened: a judge's yes is missing, one that was
+  given does not read signed, somebody whose word counts said no or asks for
+  something altered, or the project names no judge who counts. It says refused
+  where the change has to be handed in again: the project has another state by
+  now, which the maker's `skep change update` moves it to, a newer seal
+  stands, a file has a version that no state names, what looks like a secret
+  stands in its words, or it is too large. `skep change show` and `skep judge`
+  tell of the same causes, but for a secret, the size and what this machine
+  last knew.
+  A change of the file that names the judges, and of nothing else, waits for the
+  yes of the person whose project it is alone. Once it has that, and for as long
+  as it could land, it goes ahead of every other change.
+  It writes nothing, on the board or on this machine, and asks for no yes.
+
+What it reads:
+  Six requests to open and close a session, some sixty of the change and the
+  project, three or more for each file, and some seven for each name that stands
+  beside a changed file.
+
+@busy
+
+How it ends:
+  0 it would land. 1 the board refuses a read. 2 the line is wrong. 3 it would
+  not land, or the line is not the owner's, or has no --dry-run. 4 no answer
+  came.

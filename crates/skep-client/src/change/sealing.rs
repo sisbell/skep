@@ -53,9 +53,9 @@ use super::foreseen::composed::{spelled, Composed};
 use super::foreseen::lines::others;
 use super::foreseen::{edition_of, made_by, Foreseen, Ready};
 use super::sealed::{self, Sealed};
-use super::standing::{declined, Declined, NotRead};
+use super::standing::{ahead::documents_of_links, declined, Declined, NotRead};
 use super::{acked_addr, acked_at, id, read, types_all, write, Kept, NotEntered, Unread, Unwritten, TRIES};
-use crate::address::{account_of, document_of};
+use crate::address::document_of;
 use crate::allow::Lines as OwnersLines;
 use crate::board::frames::{self, Content, T_FOR_TREE, T_READ_WITH};
 use crate::board::{Board, Token};
@@ -63,10 +63,8 @@ use crate::leak_gate::{Stopped as Secret, Thing};
 use crate::meta::{self, End};
 use crate::sign::Signer;
 use crate::text::draft;
-use crate::tree::read::{home_of, Asked, FileRead, Reader, Refusal};
+use crate::tree::read::{FileRead, Reader, Refusal};
 use crate::tree::signed::{attested, LeadsFrom, NotSigned, Onto, Publication, Rides};
-use crate::tree::state::order;
-use crate::unsealed::one_document;
 
 #[cfg(test)]
 mod tests;
@@ -420,19 +418,7 @@ fn reads_with(tree: &str, links: &str) -> meta::Form {
 ///
 /// What fails of a read.
 pub fn document_of_links(reader: &Reader<'_>, account: &str, tree: &str) -> Result<Option<String>, Refusal> {
-    let links = reader.every(Asked { from: Some(tree), ty: &[T_READ_WITH], ..Asked::default() }, |link, value| {
-        let to = one_document(&value.to);
-        value.typed_exactly(T_READ_WITH) && one_document(&value.from).as_deref() == Some(tree) && to.is_some() && to.as_deref() == home_of(link) && home_of(link).and_then(account_of).as_deref() == Some(account)
-    })?;
-    let mut documents: Vec<String> = links.iter().filter_map(|(link, _)| home_of(link).map(str::to_string)).collect();
-    documents.sort_by(|a, b| order(a, b));
-    documents.dedup();
-    for document in documents {
-        if reader.metadata(&document)?.is_some_and(|entry| entry["published"] == true) {
-            return Ok(Some(document));
-        }
-    }
-    Ok(None)
+    Ok(documents_of_links(reader, account, tree)?.into_iter().next())
 }
 
 /// Writes into the change's document that `edition` is its edition, where it does not say

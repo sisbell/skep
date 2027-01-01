@@ -61,6 +61,7 @@ const GROUPS: [(&str, &[Page]); 7] = [
             page(Command::ChangeUpdate, "", include_str!("help/change-update.txt")),
             page(Command::Seal, PUBLIC, include_str!("help/seal.txt")),
             page(Command::Judge, PUBLIC, include_str!("help/judge.txt")),
+            page(Command::Land, "", include_str!("help/land.txt")),
         ],
     ),
     (
@@ -135,7 +136,7 @@ fn reads_the_principal(command: Command) -> bool {
 
 fn reads_json(command: Command) -> bool {
     use Command::*;
-    matches!(command, Verify | Health | Fingerprint | Resolve | Import | Trees | ListTree | ReadLines | EditText | Rm | Diff | Change | ChangeNew | ChangeShow | ChangeMend | ChangeUpdate | Seal | Judge | Export | ToGit)
+    matches!(command, Verify | Health | Fingerprint | Resolve | Import | Trees | ListTree | ReadLines | EditText | Rm | Diff | Change | ChangeNew | ChangeShow | ChangeMend | ChangeUpdate | Seal | Judge | Land | Export | ToGit)
 }
 
 /// What a page's line that opens with `@` stands for: words that several share.
@@ -165,10 +166,10 @@ const OPTIONS: &str = "\nOptions:\n";
 /// The path that most people go, each step a line to type.
 const PATH: &str = "\
 From bug to mend:
-  skep trees --board <origin>            gives <tree>
-  skep export <tree> --board <origin>    then cd there
+  skep trees --board <origin>  gives <tree>
+  skep export <tree> --board <origin>  then cd
   skep change new --hidden -m \"<title>\"  gives <change>
-  skep edit-text <path> --change <change> --old \"<words>\" --new \"<words>\"
+  skep edit-text <path> --change <change> --old \"<old>\" --new \"<new>\"
   skep export --change <change>
   skep seal -m \"<summary>\"
 ";
@@ -191,7 +192,7 @@ fn sentence(page: &Page) -> &'static str {
 /// Returns what `skep help` prints: the usual path, and every command by one line. A
 /// verb of two words is on the page of its first.
 pub(super) fn list() -> String {
-    let mut list = format!("`skep help <command>` says more. `skep --version`: the build.\n\n{PATH}\n{PUBLIC} public for good, asks first; {UNASKED} public for good; {ASKS} may ask\n");
+    let mut list = format!("`skep help <command>` says more. `skep --version`: build.\n\n{PATH}\n{PUBLIC} public for good, asks first; {UNASKED} public for good; {ASKS} may ask\n");
     for (group, pages) in &GROUPS {
         list += &format!("{group}:\n");
         for page in pages.iter().filter(|page| !page.command.verb().contains(' ')) {

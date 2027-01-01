@@ -5,15 +5,30 @@
 //! is asked, from public records alone, so everybody is told the same.
 //!
 //! **Every cause that holds, and not the first alone** ([`Cause`], CHANGE-SETS-1404).
-//! Whoever mends one learns at once of the next. That a judgment of the change, its seal and
-//! its words read signed is looked at by nothing here, and its caller says so. Whom the
-//! project's record of the judges names is held to signatures where anything has landed
-//! ([`whose`](super::whose)).
+//! Whoever mends one learns at once of the next. Whoever shows a change, judges it or would
+//! land it goes by this one read, so each gives the same causes.
+//!
+//! **Held to signatures** ([`Standing::rests`]). Whether the seal, the words that the change
+//! brings in or moves and the state beneath it read signed is one reading's
+//! ([`rests`](super::rests)), and so is which yes counts and which no: a yes that does not
+//! read signed, or that was given to something else than is read here, lets nothing in
+//! ([`Cause::YesLacks`], CHANGE-SETS-1250), and a no holds until something that reads signed
+//! corrects it. Whether the text beneath each changed file reads signed nobody looks at
+//! (CHANGE-SETS-1490), and whoever tells of a change says so.
+//!
+//! **What else keeps one out:** a stored link that counts on what it alters (the module `links`);
+//! a change of the list of judges that goes first (the module `ahead`); what no landing takes in yet
+//! ([`Cause::NotTakenIn`], CHANGE-SETS-1388); and a list of judges that counts and that lists
+//! files for the person's own yes, since no build yet lands a change there but one of that
+//! list ([`Cause::ListsFiles`]).
 //!
 //! **Whose act comes next** ([`Turn`], CHANGE-SETS-1048). A no that counts ends the
 //! maker's work until its own writer takes it back. Else, where an act of the maker's
 //! mends a cause, that comes first, since every yes given meanwhile would be left behind
-//! with the seal; then the project's owner; then whoever's yes is missing. Where nobody's
+//! with the seal (CHANGE-SETS-1510); then the project's owner; then whoever's yes is
+//! missing. Where a list that counts lists files for the person, that is never a judge, of
+//! whom no word is taken then, but the person, who can let the list be changed. What does
+//! not read signed and can come right by itself is nobody's. Where nobody's
 //! yes counts on the change, an asking that does not count makes it the maker's turn too
 //! ([`Turn::MakerIsAsked`]): it keeps nothing out, and nobody else has a next word.
 //!
@@ -52,10 +67,13 @@
 //! seal, no state is named by guess: [`Cause::NewerUnread`], [`Cause::Recorded`].
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use super::judged::{history, holding, History, Holding, Judgment, NotTold, Of, Verdict};
 use super::judges::{Judges, PATH};
-use super::sealed::{self, Both, NoSeal, Sealed};
+use super::rests::thing::{Side, Thing};
+use super::rests::{Against, Asks, Landed, Rests, Voice};
+use super::sealed::{self, Look, NoSeal, Sealed};
 use super::whose::{Change, Nobody, Whose, Word, Yes, MAX_BYTES};
 use crate::address::{account_of, parent_account};
 use crate::board::answers::testimony;
@@ -64,6 +82,12 @@ use crate::board::Board;
 use crate::publication::StoredIspan;
 use crate::tree::read::{Asked, Found, Reader, Refusal};
 use crate::tree::state::order;
+use crate::verify::word::Again;
+
+pub(crate) mod ahead;
+pub(crate) mod links;
+
+pub use links::{CountsOn, Says as SaysOfCode};
 
 /// The most requests by which the words of others are counted, 4,096 links each.
 pub const PAGES: usize = 16;
@@ -131,8 +155,57 @@ pub enum Cause {
     /// It would put in place a record of the judges that this build does not read whole: what
     /// was met.
     RecordUnread(String),
+    /// It does to these files, each by its path, what no landing takes in yet: this, as a
+    /// clause. With none of them it changes no file at all.
+    NotTakenIn(Vec<(String, &'static str)>),
+    /// Something of the change, or of the state beneath it, does not read signed.
+    NotSigned {
+        /// Whose it is: the change's, or the state's.
+        side: Side,
+        /// Each such thing.
+        things: Vec<NotSigned>,
+    },
+    /// No digest can be made of it, so no yes to it counts: why, as a clause.
+    NoDigest(String),
+    /// Two reads of it gave two digests: the board gave it in two ways.
+    ReadTwoWays,
+    /// This yes does not count, of an account whose yes would.
+    YesLacks {
+        /// The account.
+        by: String,
+        /// The judgment.
+        link: String,
+        /// What it lacks, as a clause.
+        why: String,
+    },
+    /// These stored links count on what it alters, and nobody has said whether they hold.
+    CountsOn(Vec<CountsOn>),
+    /// This seal, a change of the list of judges that has the person's yes, lands first.
+    GoesFirst(String),
+    /// The list of the judges counts, and lists these files and folders for the person's own
+    /// yes: no build yet lands a change there, but of that list alone.
+    ListsFiles(Vec<String>),
     /// No build of skep lands a change yet, this one among them.
     NothingLands,
+}
+
+/// Something that a landing would rest on and that does not read signed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotSigned {
+    /// Its address.
+    pub address: String,
+    /// What it is and by which word it reads, as a clause.
+    pub said: String,
+    /// Whose act mends it, as a clause.
+    pub mends: String,
+    /// Whether that can change while nobody does anything.
+    pub again: Again,
+}
+
+impl NotSigned {
+    fn of(thing: &Thing) -> NotSigned {
+        NotSigned { address: thing.address.clone(), said: thing.to_string(), mends: thing.mended_by(), again: thing.again() }
+    }
 }
 
 /// Whose act comes next.
@@ -162,6 +235,16 @@ pub enum Turn {
     Person(String),
     /// That of any one of these judges.
     Judges(Vec<String>),
+}
+
+/// Whose act mends what keeps a change out and is none of its causes, as only whoever lands
+/// looks for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mends {
+    /// The maker's.
+    Maker,
+    /// That of the account that owns the project.
+    Owner,
 }
 
 /// The words that say why, of a judgment.
@@ -284,9 +367,17 @@ pub struct Standing {
     pub earlier_not_known: Vec<NotKnown>,
     /// How many links there are of others; or why they were not counted.
     pub others: Result<Others, Refusal>,
+    /// What a landing of it would rest on, held to its signatures.
+    pub rests: Rests,
 }
 
 impl Standing {
+    /// Works out anew whose act comes next, the change being kept out by more than the
+    /// causes: `beside` says whose act mends each such thing.
+    pub(crate) fn turns_with(&mut self, maker: &str, beside: &[Mends]) {
+        self.turn = turn(&self.causes, &self.whose, maker, asking(&self.said), beside);
+    }
+
     /// Returns whether the file at `path`, whose document is `document`, waits for the yes
     /// of the person whose project it is.
     pub fn waits_for_the_person(&self, path: &str, document: &str) -> bool {
@@ -352,26 +443,68 @@ pub(crate) fn waits_for_the_person(whose: &Whose, path: &str, document: &str) ->
     path == PATH || whose.judges().is_ok_and(|says| says.person_files.iter().any(|file| file.path == path || file.document == document) || says.person_folders.iter().any(beneath))
 }
 
-/// Reads where the change of the seal `sealed` stands, `files` those that it changes.
+/// Returns whether `sealed` changes the record of the judges and nothing else
+/// (CHANGE-SETS-1204).
+pub(crate) fn is_of_the_record_alone(sealed: &Sealed) -> bool {
+    !sealed.says.files.is_empty() && sealed.says.files.iter().all(|file| file.path == PATH)
+}
+
+/// Returns the files and folders, by their paths, that a record of the judges which counts
+/// lists for the person's own yes: a folder with `/` behind it.
+pub(crate) fn listed(whose: &Whose) -> Vec<String> {
+    let Ok(says) = whose.judges() else { return Vec::new() };
+    says.person_files.iter().map(|file| file.path.clone()).chain(says.person_folders.iter().map(|folder| format!("{folder}/"))).collect()
+}
+
+/// Reads where the change of the seal `sealed` stands, `look` what its reader was shown of it.
+///
+/// **Cost.** What a landing of it would rest on ([`Asks::about`]); and what `over` reads
+/// beside that, no request of the two twice; nor of what came ahead, where `reader` is at one
+/// go ([`Reader::in_one_go`]).
+///
+/// # Errors
+///
+/// What fails of a read, but for the count of the others' links.
+pub fn read(board: &Board, reader: &mut Reader<'_>, sealed: &Sealed, look: &Look) -> Result<Standing, Refusal> {
+    let (token, answered) = (reader.under().1, reader.answers().unwrap_or_default());
+    let current = reader.current(sealed.project().unwrap_or_default())?.acted.snapshot;
+    let (rests, _) = Asks::new(board, token).over(&sealed.version, &current, Rc::clone(&answered))?;
+    let mut standing = over(board, &mut Reader::new(board, token).in_one_reading(answered), sealed, rests)?;
+    if standing.rests.digest.as_ref().is_ok_and(|digest| *digest != look.digest) {
+        let last = standing.causes.len().saturating_sub(1);
+        standing.causes.insert(last, Cause::ReadTwoWays);
+        standing.turns_with(&sealed.says.maker, &[]);
+    }
+    Ok(standing)
+}
+
+/// Tells where the change of the seal `sealed` stands, `rests` what a landing of it would rest
+/// on.
 ///
 /// **Cost.** One `doc_metadata` for the page, and the reads of a newer seal where there is
-/// one; the project's current state, its record and its label; [`Whose::read`]'s; one query
-/// for each account that is no stranger and has said something, and each that is asked for
-/// by name, with one more for its words; for each earlier seal one query for the person, one
-/// for each judge who counts, and one for each other account that is no stranger and has
-/// judged any seal of the change; and the count of the others' links.
+/// one; the project's current state, its record and its label; [`Whose::read`]'s, where the
+/// project has moved; one query for each account that is no stranger and has said something,
+/// and each that is asked for by name, with one more for its words; for each earlier seal one
+/// query for the person, one for each judge who counts, and one for each other account that is
+/// no stranger and has judged any seal of the change; the count of the others' links; the links
+/// on what it alters; and the look for a list of judges that goes first.
 ///
 /// # Errors
 ///
 /// What fails of a read, but for that count.
-pub fn read(board: &Board, reader: &mut Reader<'_>, sealed: &Sealed, files: &[Both]) -> Result<Standing, Refusal> {
-    let (seal, maker) = (&sealed.version, &sealed.says.maker);
+pub(crate) fn over(board: &Board, reader: &mut Reader<'_>, sealed: &Sealed, rests: Rests) -> Result<Standing, Refusal> {
+    let (seal, maker, named_files) = (&sealed.version, &sealed.says.maker, &sealed.says.files);
     let tree = sealed.project().unwrap_or_default().to_string();
     let found = reader.current(&tree)?;
-    let whose = Whose::read(reader, &found)?;
+    // Whom the record names is told by one reading where that was of this very state.
+    let whose = match rests.whose.clone().filter(|whose| whose.state == found.acted.snapshot) {
+        Some(whose) => whose,
+        None => Whose::read(reader, &found)?,
+    };
     let label = reader.label(&tree)?.map(|label| label.text);
-    let is_of_the_record_alone = files.iter().all(|file| file.path == PATH);
-    let change = Change { maker: maker.clone(), is_of_the_record_alone, ..Change::default() };
+    let is_of_the_record_alone = is_of_the_record_alone(sealed);
+    let takes_words_of = rests.takes_from.iter().filter(|other| !matches!(other.landed, Landed::Stands(_))).map(|other| other.maker.clone()).collect();
+    let change = Change { maker: maker.clone(), is_of_the_record_alone, takes_words_of, ..Change::default() };
 
     let mut causes = Vec::new();
     causes.extend(newer(reader, sealed)?);
@@ -385,17 +518,19 @@ pub fn read(board: &Board, reader: &mut Reader<'_>, sealed: &Sealed, files: &[Bo
     let judges = whose.words_of_the_judges(board, &change).map_err(Refusal::Halt)?;
     let (earlier, earlier_not_known) = earlier(board, reader, sealed, &whose, &change, &writers)?;
 
+    let voice = |account: &str| rests.voices.iter().find(|voice| voice.account == account);
     for own in said.iter().filter(|said| said.word.no_counts) {
-        let by = own.word.account.clone();
-        causes.extend(match (own.holds().map(|holds| holds.verdict), &own.judged) {
-            (_, Err(why)) => Some(Cause::NotKnown { by, why: why.clone() }),
-            (Some(Verdict::Declined), _) => Some(Cause::Declined { by, of: seal.clone() }),
-            (Some(Verdict::Asked), _) => Some(Cause::Asked { by }),
-            _ => None,
+        causes.extend(match voice(&own.word.account) {
+            Some(voice) => against(voice),
+            None => as_served(own, seal),
         });
     }
-    let of_the_person = earlier.iter().filter(|earlier| earlier.by == whose.person && earlier.judged.judgment.verdict == Verdict::Declined);
-    causes.extend(of_the_person.map(|earlier| Cause::Declined { by: earlier.by.clone(), of: earlier.seal.clone() }));
+    let person = whose.person.clone();
+    causes.extend(match voice(&person) {
+        // Of an earlier seal only a no of theirs holds, and what is not known is told.
+        Some(voice) => voice.earlier.iter().filter(|said| said.against().is_some()).map(|said| Cause::Declined { by: person.clone(), of: said.seal.clone() }).collect::<Vec<_>>(),
+        None => earlier.iter().filter(|earlier| earlier.by == person && earlier.judged.judgment.verdict == Verdict::Declined).map(|earlier| Cause::Declined { by: person.clone(), of: earlier.seal.clone() }).collect(),
+    });
     if found.acted.snapshot != sealed.says.state {
         let at = reader.at_address(&sealed.says.state)?.state.at();
         causes.push(Cause::Moved { state: found.acted.snapshot.clone(), is_later: found.state.at().zip(at).is_none_or(|(now, own)| now > own) });
@@ -403,22 +538,102 @@ pub fn read(board: &Board, reader: &mut Reader<'_>, sealed: &Sealed, files: &[Bo
     if let Some(branch) = reader.made(&found.acted.snapshot)?.statement.and_then(|statement| statement.reference) {
         causes.push(Cause::Follows(branch));
     }
-    causes.extend(versions(reader, &found, files)?);
-    let record = files.iter().find(|file| file.path == PATH);
+    causes.extend(versions(reader, &found, sealed)?);
+    let record = rests.files.iter().find(|file| file.path == PATH);
     causes.extend(record.and_then(|file| new_record(&file.after.bytes).err()).map(Cause::RecordUnread));
+    causes.extend(not_taken_in(&rests));
+    causes.extend(not_signed(&rests));
 
-    let accepts = |account: &str| said.iter().any(|said| said.word.account == account && matches!(said.word.yes, Yes::Counts { .. }) && said.holds().is_some_and(|holds| holds.verdict == Verdict::Accepted));
+    let accepts = |account: &str| {
+        let counts = said.iter().any(|said| said.word.account == account && matches!(said.word.yes, Yes::Counts { .. }) && said.holds().is_some_and(|holds| holds.verdict == Verdict::Accepted));
+        // Whether it reads signed was looked at of each whose word counts over that state.
+        voice(account).map_or(counts, |voice| voice.yes().is_some())
+    };
+    let mut lacks: Vec<String> = Vec::new();
     if !is_of_the_record_alone {
-        causes.extend(of_the_judges(judges, &accepts));
+        let missing = of_the_judges(judges, &accepts);
+        if let Some(Cause::NoYes(who)) = &missing {
+            lacks.extend(who.iter().cloned());
+        }
+        causes.extend(missing);
     }
-    let waiting: Vec<String> = files.iter().filter(|file| waits_for_the_person(&whose, &file.path, &file.file)).map(|file| file.path.clone()).collect();
-    if !waiting.is_empty() && !accepts(&whose.person) {
-        causes.push(Cause::NoYesOfThePerson { by: whose.person.clone(), files: waiting });
+    let waiting: Vec<String> = named_files.iter().filter(|file| waits_for_the_person(&whose, &file.path, &file.file)).map(|file| file.path.clone()).collect();
+    if !waiting.is_empty() && !accepts(&person) {
+        lacks.push(person.clone());
+        causes.push(Cause::NoYesOfThePerson { by: person.clone(), files: waiting });
+    }
+    causes.extend(rests.voices.iter().filter(|voice| lacks.contains(&voice.account) || voice.against().is_some()).flat_map(yes_lacks));
+    causes.extend(Some(links::counting(board, &rests.files, &person)?).filter(|links| !links.is_empty()).map(Cause::CountsOn));
+    if !is_of_the_record_alone {
+        causes.extend(ahead::goes_first(reader, &tree, &found.acted.snapshot, &person, &sealed.edition)?.map(Cause::GoesFirst));
+        causes.extend(Some(listed(&whose)).filter(|listed| !listed.is_empty()).map(Cause::ListsFiles));
     }
     causes.push(Cause::NothingLands);
-    let asks = said.iter().filter(|said| !said.word.no_counts && said.holds().is_some_and(|holds| holds.verdict == Verdict::Asked)).map(|said| said.word.account.clone()).collect();
-    let turn = turn(&causes, &whose, maker, asks);
-    Ok(Standing { current: found.acted.snapshot, whose, label, causes, turn, said, earlier, earlier_not_known, others })
+    let turn = turn(&causes, &whose, maker, asking(&said), &[]);
+    Ok(Standing { current: found.acted.snapshot, whose, label, causes, turn, said, earlier, earlier_not_known, others, rests })
+}
+
+/// Tells what of the account of `voice` keeps the seal out, by what it said of that one.
+fn against(voice: &Voice) -> Option<Cause> {
+    let by = voice.account.clone();
+    let of_this = Voice { earlier: Vec::new(), ..voice.clone() };
+    Some(match of_this.against()? {
+        Against::NotKnown(why) => Cause::NotKnown { by, why: why.to_string() },
+        Against::Said(_, judged) if judged.judgment.verdict == Verdict::Asked => Cause::Asked { by },
+        Against::Said(of, _) => Cause::Declined { by, of: of.to_string() },
+    })
+}
+
+/// Tells the same by what the board serves, of an account that counts over the project's
+/// current state and did not over the one that the change was made over.
+fn as_served(own: &Said, seal: &str) -> Option<Cause> {
+    let by = own.word.account.clone();
+    match (own.holds().map(|holds| holds.verdict), &own.judged) {
+        (_, Err(why)) => Some(Cause::NotKnown { by, why: why.clone() }),
+        (Some(Verdict::Declined), _) => Some(Cause::Declined { by, of: seal.to_string() }),
+        (Some(Verdict::Asked), _) => Some(Cause::Asked { by }),
+        _ => None,
+    }
+}
+
+/// Tells of each yes of `voice` that would count by whose it is, and lacks something.
+fn yes_lacks(voice: &Voice) -> Vec<Cause> {
+    if !voice.why_not.is_empty() {
+        return Vec::new();
+    }
+    let lacks = |judged: &super::rests::said::Judged| match &judged.accepts {
+        Some(Err(lacks)) => Some(Cause::YesLacks { by: voice.account.clone(), link: judged.judgment.link.clone(), why: lacks.to_string() }),
+        _ => None,
+    };
+    voice.said.judged.iter().flatten().filter_map(lacks).collect()
+}
+
+/// Tells what the change does that no landing takes in yet (CHANGE-SETS-1388): a file that may
+/// be run afterwards and could not before, or the other way about; and a change by which every
+/// file stays as it was, or that names none.
+fn not_taken_in(rests: &Rests) -> Option<Cause> {
+    if rests.digest.is_ok() && rests.files.is_empty() {
+        return Some(Cause::NotTakenIn(Vec::new()));
+    }
+    let modes = rests.files.iter().filter(|file| file.before.executable != file.after.executable);
+    let mut all: Vec<(String, &'static str)> = modes.map(|file| (file.path.clone(), if file.after.executable { "it may be run afterwards, and could not before" } else { "it may be run no longer" })).collect();
+    if all.is_empty() && !rests.files.is_empty() && rests.files.iter().all(crate::landing::stays_as_it_is) {
+        all = rests.files.iter().map(|file| (file.path.clone(), "it stays as it was, word for word")).collect();
+    }
+    (!all.is_empty()).then_some(Cause::NotTakenIn(all))
+}
+
+/// Tells what of the change and of the state beneath it does not read signed.
+fn not_signed(rests: &Rests) -> Vec<Cause> {
+    let of = |side: Side| {
+        let things: Vec<NotSigned> = rests.amiss().filter(|thing| thing.side == side).map(NotSigned::of).collect();
+        (!things.is_empty()).then_some(Cause::NotSigned { side, things })
+    };
+    let mut causes: Vec<Cause> = [Side::Change, Side::State].into_iter().filter_map(of).collect();
+    if let (Err(why), true) = (&rests.digest, causes.is_empty()) {
+        causes.push(Cause::NoDigest(why.to_string()));
+    }
+    causes
 }
 
 /// Reads what each of `accounts` has said of the version `seal`, those left out that have
@@ -454,19 +669,40 @@ fn of_the_judges(judges: Result<Vec<Word>, Nobody>, accepts: &dyn Fn(&str) -> bo
     (!who.iter().any(|judge| accepts(judge))).then_some(Cause::NoYes(who))
 }
 
-/// Tells whose act comes next (CHANGE-SETS-1048): `asks` the accounts that ask for another
-/// seal by a word that does not count.
-fn turn(causes: &[Cause], whose: &Whose, maker: &str, asks: Vec<String>) -> Turn {
+/// Returns the accounts that ask for another seal by a word that does not count.
+fn asking(said: &[Said]) -> Vec<String> {
+    said.iter().filter(|said| !said.word.no_counts && said.holds().is_some_and(|holds| holds.verdict == Verdict::Asked)).map(|said| said.word.account.clone()).collect()
+}
+
+/// Tells whose act comes next (CHANGE-SETS-1048, CHANGE-SETS-1510): `asks` the accounts that
+/// ask for another seal by a word that does not count, and `beside` whose act mends each
+/// thing that keeps the change out beside the causes.
+fn turn(causes: &[Cause], whose: &Whose, maker: &str, asks: Vec<String>, beside: &[Mends]) -> Turn {
     let first = |of: &dyn Fn(&Cause) -> Option<Turn>| causes.iter().find_map(of);
     let person = || Turn::Person(whose.person.clone());
+    // Nobody has to act on such a one: asked again, the board can answer otherwise.
+    let may_pass = |things: &[NotSigned]| things.iter().all(|thing| thing.again == Again::MayHelp);
+    let is_the_makers = |cause: &Cause| match cause {
+        Cause::Moved { .. } | Cause::Asked { .. } | Cause::RecordUnread(_) | Cause::NotTakenIn(_) | Cause::NoDigest(_) => true,
+        Cause::NotSigned { side: Side::Change, things } => !may_pass(things),
+        _ => false,
+    };
+    let is_the_owners = |cause: &Cause| match cause {
+        Cause::Follows(_) | Cause::Versions(_) | Cause::CountsOn(_) | Cause::GoesFirst(_) => true,
+        Cause::NotSigned { side: Side::State, things } => !may_pass(things),
+        _ => false,
+    };
     first(&|cause| match cause {
         Cause::Newer(newer) => Some(Turn::Newer(newer.clone())),
-        Cause::NewerUnread(..) | Cause::Recorded(_) | Cause::NotKnown { .. } => Some(Turn::NotKnown),
+        Cause::NewerUnread(..) | Cause::Recorded(_) | Cause::NotKnown { .. } | Cause::ReadTwoWays => Some(Turn::NotKnown),
         _ => None,
     })
     .or_else(|| first(&|cause| if let Cause::Declined { by, .. } = cause { Some(Turn::WhoDeclined(by.clone())) } else { None }))
-    .or_else(|| first(&|cause| matches!(cause, Cause::Moved { .. } | Cause::Asked { .. } | Cause::RecordUnread(_)).then(|| Turn::Maker(maker.to_string()))))
-    .or_else(|| first(&|cause| matches!(cause, Cause::Follows(_) | Cause::Versions(_)).then(|| Turn::Owner(whose.owner.clone()))))
+    .or_else(|| (causes.iter().any(is_the_makers) || beside.contains(&Mends::Maker)).then(|| Turn::Maker(maker.to_string())))
+    .or_else(|| (causes.iter().any(is_the_owners) || beside.contains(&Mends::Owner)).then(|| Turn::Owner(whose.owner.clone())))
+    // No word is taken on the change while that list stands, so no judge is next.
+    .or_else(|| first(&|cause| matches!(cause, Cause::ListsFiles(_)).then(person)))
+    .or_else(|| first(&|cause| matches!(cause, Cause::NotSigned { .. }).then_some(Turn::NotKnown)))
     .or_else(|| {
         first(&|cause| match cause {
             Cause::NoJudge(_) | Cause::NoneCounts(_) if !asks.is_empty() => Some(Turn::MakerIsAsked { maker: maker.to_string(), by: asks.clone(), person: whose.person.clone() }),
@@ -495,7 +731,8 @@ fn recorded(reader: &Reader<'_>, sealed: &Sealed, owner: &str) -> Result<Option<
 }
 
 /// Finds the files that have a version which no state names (CHANGE-SETS-1335).
-fn versions(reader: &Reader<'_>, found: &Found, files: &[Both]) -> Result<Option<Cause>, Refusal> {
+fn versions(reader: &Reader<'_>, found: &Found, sealed: &Sealed) -> Result<Option<Cause>, Refusal> {
+    let files = &sealed.says.files;
     let documents: Vec<String> = files.iter().map(|file| file.file.clone()).collect();
     let heads = reader.heads(&documents)?;
     let others = files.iter().zip(heads).filter_map(|(file, head)| {
@@ -731,7 +968,7 @@ fn on(board: &Board, reader: &mut Reader<'_>, seal: &str) -> Result<Option<(On, 
 
 /// Returns what whose word counts goes by, of a change as `sealed` has it.
 fn of_a_seal(sealed: &Sealed) -> Change {
-    Change { maker: sealed.says.maker.clone(), is_of_the_record_alone: sealed.says.files.iter().all(|file| file.path == PATH), ..Change::default() }
+    Change { maker: sealed.says.maker.clone(), is_of_the_record_alone: is_of_the_record_alone(sealed), ..Change::default() }
 }
 
 // ── what was said meanwhile ───────────────────────────────────────────────
@@ -1054,9 +1291,9 @@ mod tests {
             (vec![moved, declined, newer], Turn::Newer("1.0.1.0.70.2".to_string())),
         ];
         for (mut causes, expected) in cases {
-            assert_eq!(turn(&causes, &whose(), maker, Vec::new()), expected, "{causes:?}");
+            assert_eq!(turn(&causes, &whose(), maker, Vec::new(), &[]), expected, "{causes:?}");
             causes.reverse();
-            assert_eq!(turn(&causes, &whose(), maker, Vec::new()), expected, "{causes:?}");
+            assert_eq!(turn(&causes, &whose(), maker, Vec::new(), &[]), expected, "{causes:?}");
         }
     }
 
@@ -1076,7 +1313,77 @@ mod tests {
             (vec![Cause::NoJudge(Nobody::NoRecord), Cause::Declined { by: "1.0.1".to_string(), of: String::new() }], Turn::WhoDeclined("1.0.1".to_string())),
             (vec![], owner),
         ] {
-            assert_eq!(turn(&causes, &whose(), maker, by()), expected, "{causes:?}");
+            assert_eq!(turn(&causes, &whose(), maker, by(), &[]), expected, "{causes:?}");
+        }
+    }
+
+    /// A list that lists files for the person makes it the person's turn in the place of any
+    /// judge's, of whom no word is taken, and behind what the maker or the owner mends.
+    #[test]
+    fn no_judge_is_next_where_a_list_lists_files_for_the_person() {
+        let (maker, lists) = ("1.0.1.1.4", || Cause::ListsFiles(vec!["docs/".to_string()]));
+        let (person, owner) = (Turn::Person("1.0.1".to_string()), Turn::Owner("1.0.1.1.2".to_string()));
+        let judge = || Cause::NoYes(vec!["1.0.1.1.3".to_string()]);
+        for (mut causes, expected) in [
+            (vec![lists(), Cause::NothingLands], person.clone()),
+            (vec![judge(), lists()], person.clone()),
+            (vec![Cause::NoneCounts(vec![]), lists()], person),
+            (vec![judge(), Cause::GoesFirst(String::new()), lists()], owner),
+            (vec![Cause::Moved { state: String::new(), is_later: true }, judge(), lists()], Turn::Maker(maker.to_string())),
+            (vec![Cause::Declined { by: "1.0.1.1.3".to_string(), of: String::new() }, judge(), lists()], Turn::WhoDeclined("1.0.1.1.3".to_string())),
+        ] {
+            for _ in 0..2 {
+                assert_eq!(turn(&causes, &whose(), maker, vec!["1.0.1.1.5".to_string()], &[]), expected, "{causes:?}");
+                causes.reverse();
+            }
+        }
+    }
+
+    /// What only whoever lands finds moves the turn as a cause does that the same act mends.
+    #[test]
+    fn what_stands_beside_the_causes_moves_the_turn_too() {
+        let maker = "1.0.1.1.4";
+        let (the_maker, the_owner) = (Turn::Maker(maker.to_string()), Turn::Owner("1.0.1.1.2".to_string()));
+        let judge = || Cause::NoYes(vec!["1.0.1.1.3".to_string()]);
+        let follows = || Cause::Follows(b"refs/heads/main".to_vec());
+        let moved = || Cause::Moved { state: String::new(), is_later: true };
+        let (declined, newer) = (Cause::Declined { by: "1.0.1".to_string(), of: String::new() }, Cause::Newer("1.0.1.0.70.2".to_string()));
+        for (causes, beside, expected) in [
+            (vec![], vec![Mends::Maker], the_maker.clone()),
+            (vec![judge()], vec![Mends::Maker], the_maker.clone()),
+            (vec![follows(), Cause::ListsFiles(vec![])], vec![Mends::Owner, Mends::Maker], the_maker.clone()),
+            (vec![Cause::NoJudge(Nobody::NoRecord)], vec![Mends::Maker], the_maker.clone()),
+            (vec![judge()], vec![Mends::Owner], the_owner.clone()),
+            (vec![Cause::NoJudge(Nobody::NoRecord)], vec![Mends::Owner], the_owner),
+            (vec![moved()], vec![Mends::Owner], the_maker),
+            (vec![declined], vec![Mends::Maker], Turn::WhoDeclined("1.0.1".to_string())),
+            (vec![newer], vec![Mends::Maker], Turn::Newer("1.0.1.0.70.2".to_string())),
+        ] {
+            assert_eq!(turn(&causes, &whose(), maker, vec!["1.0.1.1.5".to_string()], &beside), expected, "{causes:?} {beside:?}");
+        }
+    }
+
+    /// What does not read signed for now alone is nobody's to mend, and hides no act that
+    /// somebody has to do all the same.
+    #[test]
+    fn what_can_come_right_by_itself_hides_nobodys_turn() {
+        let maker = "1.0.1.1.4";
+        let not_signed = |side, again| Cause::NotSigned { side, things: vec![NotSigned { address: String::new(), said: String::new(), mends: String::new(), again }] };
+        let (the_maker, the_owner) = (Turn::Maker(maker.to_string()), Turn::Owner("1.0.1.1.2".to_string()));
+        let judge = || Cause::NoYes(vec!["1.0.1.1.3".to_string()]);
+        for (mut causes, expected) in [
+            (vec![not_signed(Side::Change, Again::MayHelp), judge()], Turn::NotKnown),
+            (vec![not_signed(Side::State, Again::MayHelp)], Turn::NotKnown),
+            (vec![not_signed(Side::Change, Again::Lasts), not_signed(Side::State, Again::MayHelp)], the_maker.clone()),
+            (vec![not_signed(Side::Change, Again::MayHelp), not_signed(Side::State, Again::Lasts)], the_owner),
+            (vec![not_signed(Side::State, Again::MayHelp), Cause::Moved { state: String::new(), is_later: true }], the_maker),
+            (vec![not_signed(Side::State, Again::MayHelp), Cause::ListsFiles(vec![])], Turn::Person("1.0.1".to_string())),
+            (vec![not_signed(Side::State, Again::MayHelp), Cause::Declined { by: "1.0.1".to_string(), of: String::new() }], Turn::WhoDeclined("1.0.1".to_string())),
+        ] {
+            for _ in 0..2 {
+                assert_eq!(turn(&causes, &whose(), maker, Vec::new(), &[]), expected, "{causes:?}");
+                causes.reverse();
+            }
         }
     }
 

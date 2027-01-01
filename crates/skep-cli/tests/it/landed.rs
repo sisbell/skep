@@ -34,6 +34,11 @@ fn address(text: &str) -> skep_address::Address {
 /// owner's hand: the file's next version, which quotes the words where they are public, the
 /// record, its link to the seal, and the new state.
 pub(crate) fn lands(stand: &Stand, project: &str, seal: &str) -> String {
+    lands_with(stand, project, seal, &json!({statement::TYPE: statement::TYPE_SNAPSHOT, statement::ACT: statement::ACT_LANDING}).to_string())
+}
+
+/// The same, `says` the statement in the record of the landing.
+pub(crate) fn lands_with(stand: &Stand, project: &str, seal: &str, says: &str) -> String {
     let hand = Hand::of(stand, &stand.store, 1, "1.0.1");
     let mut reader = Reader::new(&hand.board, None);
     let found = reader.current(project).unwrap();
@@ -78,10 +83,9 @@ pub(crate) fn lands(stand: &Stand, project: &str, seal: &str) -> String {
     let version = acked_addr(&answer).unwrap_or_else(|| panic!("{answer}")).to_string();
 
     // The record, whose one word is the statement.
-    let says = json!({statement::TYPE: statement::TYPE_SNAPSHOT, statement::ACT: statement::ACT_LANDING}).to_string();
     let draft = acked_addr(&asked(&hand.board, Some(&hand.token), &json!({"op": "create_new_document", "account": "1.0.1", "published": false}))).unwrap().to_string();
     let now = hand.board.health().unwrap().log_position();
-    asked(&hand.board, Some(&hand.token), &frames::insert_plain_atom(&draft, 1, &says, now, None));
+    asked(&hand.board, Some(&hand.token), &frames::insert_plain_atom(&draft, 1, says, now, None));
     let publish = json!({"op": "publish", "account": "1.0.1", "mint": true, "draft": draft, "ispans": [frames::shot_ispan(&draft, &format!("{draft}.0.1.1"), 1)]});
     let answer = hand.writes(publish, "1.0.1", &entry_body_publish([ShotSegmentPiece::Value(says.as_bytes())], None));
     let record = page_of(acked_addr(&answer).unwrap_or_else(|| panic!("{answer}"))).unwrap();
@@ -126,7 +130,7 @@ pub(crate) fn lands_on_a_yes(stand: &Stand, project: &str, seal: &str, read: &st
     lands(stand, project, seal)
 }
 
-const NO_SIGNATURE: &str = "No signature was checked";
+const READS_SIGNED: &str = "The seal reads signed, for 1.0.1.";
 
 #[test]
 fn where_a_list_of_judges_has_landed_signatures_tell_whom_it_names() {
@@ -140,27 +144,33 @@ fn where_a_list_of_judges_has_landed_signatures_tell_whom_it_names() {
     // The list, sealed by skep, said yes to by the person at a terminal, and landed.
     let (listed, read) = hands_in(&stand, &begins(), PATH, "1.0.1.1.9", &judge.account);
     let before = as_a_guest(&stand, &[&listed]);
-    assert!(before.code == 0 && before.out.contains(NO_SIGNATURE), "{before:?}");
+    assert!(before.code == 0 && before.out.contains(READS_SIGNED), "{before:?}");
     let state = lands_on_a_yes(&stand, &project, &listed, &read);
 
     // The next change: a line put in and one moved.
     let (seal, read) = hands_in(&stand, &begins(), "a.txt", "red\ngreen\n", "green\nyellow\nred\n");
     let shown = as_a_guest(&stand, &[&seal]);
-    assert!(shown.code == 0 && !shown.out.contains(NO_SIGNATURE) && shown.out.contains("Signatures were looked at for one thing alone") && shown.out.contains("Of this change none was"), "{}", shown.out);
+    assert!(shown.code == 0 && shown.out.contains(READS_SIGNED), "{}", shown.out);
     let told = document_of(&as_a_guest(&stand, &[&seal, "--json"]));
-    assert_eq!((&told["signed"], causes(&told)), (&json!("not_looked_at"), vec!["no_yes_of_a_judge", "build_lands_nothing"]), "{told}");
+    assert_eq!((&told["signed"], causes(&told)), (&json!("signed"), vec!["no_yes_of_a_judge", "build_lands_nothing"]), "{told}");
     let of_the_list = as_a_guest(&stand, &[&listed]);
-    assert!(!of_the_list.out.contains(NO_SIGNATURE) && of_the_list.out.contains("This seal was part of that"), "{}", of_the_list.out);
-    assert_eq!(document_of(&as_a_guest(&stand, &[&listed, "--json"]))["signed"], json!("looked_at_for_the_list_of_judges"));
+    assert!(of_the_list.out.contains(READS_SIGNED), "{}", of_the_list.out);
+    assert_eq!(document_of(&as_a_guest(&stand, &[&listed, "--json"]))["signed"], json!("signed"));
 
     // The judge's own yes, by their own command.
     let line = ["judge", &seal, "--accept", "-m", "Good.", "--read", &read];
     let owed = judge.runs(&stand, &line);
-    assert!(owed.out.contains("did not look whether the seal is signed") && !owed.out.contains(NO_SIGNATURE), "{}", owed.out);
+    assert!(owed.out.contains(READS_SIGNED), "{}", owed.out);
     let owed = document_of(&judge.runs(&stand, &[&line[..], &["--json"]].concat()));
     assert_eq!(owed["counts"], json!(true), "{owed}");
     let given = judge.runs(&stand, &[&line[..], &[&format!("--yes={}", owed["digest"].as_str().unwrap())]].concat());
-    assert!(given.code == 0 && !given.err.contains(NO_SIGNATURE), "{given:?}");
+    assert_eq!(given.code, 0, "{given:?}");
+    // Whoever shows the change tells now that the yes is signed, and no cause is left but that
+    // no build lands.
+    let accepted = as_a_guest(&stand, &[&seal]);
+    assert!(accepted.out.contains("That word counts, and reads signed."), "{}", accepted.out);
+    let told = document_of(&as_a_guest(&stand, &[&seal, "--json"]));
+    assert_eq!(causes(&told), ["build_lands_nothing"], "{told}");
 
     // What a landing of it would rest on.
     let board = Board::new(Origin::parse(&stand.at).unwrap(), PlainHttp::patient());

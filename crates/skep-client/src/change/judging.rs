@@ -10,10 +10,10 @@
 //! was made here (CHANGE-SETS-1486): a program that had looked at nothing would send it back.
 //!
 //! **What is refused** ([`NotJudged`]): what is no seal; one of which any part is not read or
-//! not known; a project whose record of the judges lists files or folders that wait for the
-//! person's own yes, whether or not that record counts, since this build does not tell which
-//! files of a change those are; one whose record does not read, since it could list some,
-//! but for a change of that record alone (CHANGE-SETS-1204); a yes to a new record that does
+//! not known; a project whose record of the judges counts and lists files or folders that wait
+//! for the person's own yes, since no build lands a change there yet but one of that record
+//! alone (CHANGE-SETS-1204), on which a word is taken; one whose record does not read, since it
+//! could list some, but for such a change too; a yes to a new record that does
 //! not read whole; an earlier word of the same account that this build does not know
 //! (CHANGE-SETS-1246); a secret in the reason; and a board that does not say itself that it
 //! keeps such a judgment for good (CHANGE-SETS-1417).
@@ -188,9 +188,11 @@ impl<'s> Held<'s> {
         let is_a_yes = verdict == Verdict::Accepted;
         let holds = |cause: &&Cause| match cause {
             // Each is made, or ended, by what another account says.
-            Cause::Declined { .. } | Cause::Asked { .. } | Cause::NotKnown { .. } | Cause::NoYes(_) | Cause::NoYesOfThePerson { .. } => is_a_yes,
+            Cause::Declined { .. } | Cause::Asked { .. } | Cause::NotKnown { .. } | Cause::NoYes(_) | Cause::NoYesOfThePerson { .. } | Cause::YesLacks { .. } | Cause::CountsOn(_) | Cause::GoesFirst(_) => is_a_yes,
+            // Each goes by what the maker signed, or by how the board answers.
+            Cause::NotSigned { .. } | Cause::NoDigest(_) | Cause::ReadTwoWays => is_a_yes,
             Cause::Newer(_) | Cause::NewerUnread(..) => !(is_the_person && verdict == Verdict::Declined),
-            Cause::Recorded(_) | Cause::Moved { .. } | Cause::Follows(_) | Cause::Versions(_) | Cause::NoJudge(_) | Cause::NoneCounts(_) | Cause::RecordUnread(_) | Cause::NothingLands => true,
+            Cause::Recorded(_) | Cause::Moved { .. } | Cause::Follows(_) | Cause::Versions(_) | Cause::NoJudge(_) | Cause::NoneCounts(_) | Cause::RecordUnread(_) | Cause::NotTakenIn(_) | Cause::ListsFiles(_) | Cause::NothingLands => true,
         };
         Held {
             causes: standing.causes.iter().filter(holds).collect(),
@@ -251,8 +253,8 @@ pub enum NotJudged {
     NoSeal(Box<At>),
     /// Its own read of the seal gives another digest than one that was handed over.
     AnotherRead,
-    /// The project's record of its judges lists these files and folders for the person's own
-    /// yes.
+    /// The project's record of its judges counts, and lists these files and folders for the
+    /// person's own yes; and the change alters something else than that record.
     Lists(Vec<String>),
     /// That record does not read, so whether it lists any is not known: what was met.
     ListsNotKnown(String),
@@ -308,6 +310,10 @@ fn type_of(verdict: Verdict) -> &'static str {
 ///
 /// **Precondition.** `reader` reads under the session of `asked`.
 pub fn weigh(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Weighed, NotJudged> {
+    reader.in_one_go(|reader| weighed(asked, reader))
+}
+
+fn weighed(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Weighed, NotJudged> {
     let Asked { by: By { board, token, account, .. }, seal, verdict, reason, reads, own, commit } = *asked;
     let sealed = match sealed::at(reader, seal)? {
         At::Seal(sealed) => *sealed,
@@ -321,17 +327,16 @@ pub fn weigh(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Weighed, NotJ
     if reads.is_empty() || reads.iter().any(|read| *read != look.digest) {
         return Err(NotJudged::AnotherRead);
     }
-    let standing = standing::read(board, reader, &sealed, &look.files)?;
-    let is_of_the_record_alone = !look.files.is_empty() && look.files.iter().all(|file| file.path == PATH);
-    match standing.whose.record.as_ref().map(|record| &record.says) {
-        Some(Ok(says)) => {
-            let listed: Vec<String> = says.person_files.iter().map(|file| file.path.clone()).chain(says.person_folders.iter().map(|folder| format!("{folder}/"))).collect();
-            if !listed.is_empty() {
-                return Err(NotJudged::Lists(listed));
-            }
+    let standing = standing::read(board, reader, &sealed, &look)?;
+    let is_of_the_record_alone = standing::is_of_the_record_alone(&sealed);
+    if !is_of_the_record_alone {
+        let listed = standing::listed(&standing.whose);
+        if !listed.is_empty() {
+            return Err(NotJudged::Lists(listed));
         }
-        Some(Err(unread)) if !is_of_the_record_alone => return Err(NotJudged::ListsNotKnown(unread.to_string())),
-        _ => {}
+        if let Some(Err(unread)) = standing.whose.record.as_ref().map(|record| &record.says) {
+            return Err(NotJudged::ListsNotKnown(unread.to_string()));
+        }
     }
     let hands = look.files.iter().find(|file| file.path == PATH).map(|file| Hands { before: new_record(&file.before.bytes), after: new_record(&file.after.bytes) });
     if let (Verdict::Accepted, Some(Hands { after: Err(met), .. })) = (verdict, &hands) {
@@ -576,7 +581,7 @@ pub struct Met {
 ///
 /// What fails of a read, or an own judgment that is not known. The word stands all the same.
 pub fn met(asked: &Asked<'_>, reader: &mut Reader<'_>, weighed: &Weighed, given: Option<&str>) -> Result<Met, NotJudged> {
-    let standing = standing::read(asked.by.board, reader, &weighed.sealed, &weighed.look.files)?;
+    let standing = standing::read(asked.by.board, reader, &weighed.sealed, &weighed.look)?;
     let is_the_person = asked.by.account == standing.whose.person;
     let History { holds, corrected } = history(reader, &Of { seal: &weighed.sealed.version, account: asked.by.account, is_the_person, before: None })?;
     let corrected_by = corrected.into_iter().find(|(own, _)| Some(own.link.as_str()) == given).map(|(_, by)| by).unwrap_or_default();
@@ -607,9 +612,9 @@ mod tests {
     fn a_no_and_an_asking_are_held_to_no_word_of_anothers() {
         use crate::change::whose::{Nobody, Whose};
         let by = || "1.0.1.1.3".to_string();
-        let of_words = [Cause::Declined { by: by(), of: String::new() }, Cause::Asked { by: by() }, Cause::NotKnown { by: by(), why: String::new() }, Cause::NoYes(vec![by()]), Cause::NoYesOfThePerson { by: by(), files: vec![] }];
+        let of_words = [Cause::Declined { by: by(), of: String::new() }, Cause::Asked { by: by() }, Cause::NotKnown { by: by(), why: String::new() }, Cause::NoYes(vec![by()]), Cause::NoYesOfThePerson { by: by(), files: vec![] }, Cause::YesLacks { by: by(), link: String::new(), why: String::new() }, Cause::GoesFirst(String::new()), Cause::CountsOn(vec![]), Cause::NoDigest(String::new()), Cause::ReadTwoWays];
         let of_versions = [Cause::Newer("1.0.1.0.70.2".to_string()), Cause::NewerUnread("1.0.1.0.70.2".to_string(), NoSeal::NoSeal)];
-        let of_the_project = [Cause::Recorded(String::new()), Cause::Moved { state: String::new(), is_later: true }, Cause::Follows(vec![]), Cause::Versions(vec![]), Cause::NoJudge(Nobody::NoRecord), Cause::NoneCounts(vec![]), Cause::RecordUnread(String::new()), Cause::NothingLands];
+        let of_the_project = [Cause::Recorded(String::new()), Cause::Moved { state: String::new(), is_later: true }, Cause::Follows(vec![]), Cause::Versions(vec![]), Cause::NoJudge(Nobody::NoRecord), Cause::NoneCounts(vec![]), Cause::RecordUnread(String::new()), Cause::NotTakenIn(vec![]), Cause::ListsFiles(vec![]), Cause::NothingLands];
         let whose = Whose { tree: String::new(), state: String::new(), owner: String::new(), person: "1.0.1".to_string(), record: None, none: crate::change::whose::NoRecord::AsServed };
         let unknown = |no_counts| NotKnown { seal: String::new(), by: by(), no_counts, why: String::new() };
         let standing = Standing {
@@ -622,6 +627,7 @@ mod tests {
             earlier: vec![],
             earlier_not_known: vec![unknown(true), unknown(false)],
             others: Ok(standing::Others::default()),
+            rests: crate::change::rests::Rests::of_nothing(),
         };
         for (verdict, is_the_person, held) in [
             (Verdict::Accepted, false, [true, true, true]),

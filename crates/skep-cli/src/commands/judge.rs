@@ -318,7 +318,7 @@ impl Run<'_> {
                 json!({"is": "another_read"}),
             ),
             NotJudged::Lists(files) => refused(
-                format!("the record of who judges this project lists files that wait for the yes of the person whose project it is: {}. This build cannot tell yet which files of a change are among them, so it takes no word on a change of this project. A later build does.", files.iter().map(|path| named(self.reading.typed(path).as_bytes())).collect::<Vec<_>>().join(", ")),
+                format!("the record of who judges this project lists files that wait for the yes of the person whose project it is: {}. No build lands a change there yet but one of that record alone, so no word is taken on any other. A change of that record alone is judged as ever, and can take the list away.", files.iter().map(|path| named(self.reading.typed(path).as_bytes())).collect::<Vec<_>>().join(", ")),
                 json!({"is": "files_wait_for_the_person", "files": files}),
             ),
             NotJudged::ListsNotKnown(met) => refused(format!("the record of who judges this project does not read ({met}), so whether it lists files that wait for the yes of the person whose project it is is not known, and this build takes no word on a change where it does. A change of that file alone, which mends it, is judged all the same."), json!({"is": "record_not_read", "met": met})),

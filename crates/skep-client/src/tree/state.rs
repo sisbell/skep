@@ -705,6 +705,12 @@ impl State {
         State { names: self.names.laid_over(drafts), ..self }
     }
 
+    /// Returns the same state with the files that a change takes out gone, and those that it
+    /// brings in ([`Names::with_paths`]).
+    pub(crate) fn with_paths(self, out: &[&str], brought: &[super::names::File]) -> State {
+        State { names: self.names.with_paths(out, brought), ..self }
+    }
+
     /// Returns the same state with the modes that the sealed change at `seal` gives
     /// ([`Names::with_modes`]).
     pub(super) fn with_modes(self, may_run: &BTreeMap<String, bool>, seal: &str) -> State {

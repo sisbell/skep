@@ -114,7 +114,7 @@ impl Kept {
         let text = |value: &Value| value.as_str().map(str::to_string);
         let base = match &value["base"] {
             Value::Null => None,
-            base => Some(Made { board: (text(&base["origin"])?, text(&base["chain"])?), entry: File::of(&base["entry"])? }),
+            base => Some(Made { board: (text(&base["origin"])?, text(&base["chain"])?), entry: File::of(&base["entry"]).ok()? }),
         };
         let kind = match (&value["executable"], &value["target_hex"]) {
             (Value::Bool(executable), Value::Null) => Kind::File { executable: *executable },
@@ -210,7 +210,7 @@ fn told_of(aside: &Dir, number: u64) -> Result<Option<Kept>, Fault> {
 
 /// The hash of what holds no bytes that one could be of.
 fn no_hash() -> Hash {
-    Hash { function: "none".to_string(), digest: String::new() }
+    Hash::none()
 }
 
 /// A file to be set aside, which stands in the staging folder.

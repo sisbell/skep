@@ -612,6 +612,13 @@ put there meanwhile a new folder is asked for. Once it is whole no line writes t
 With `--json` the document has `seal`, what was read of it, and `foretold`, what was said
 ahead.
 
+A file of the person's own that skep had entered for an open change, which had brought it
+in from the folder, stays where it is once the state has nothing at its path, and is named
+(TREE-RECORD-1587); with `--json` such files are `stays`, a member that stands only where
+there is one. A folder whose list of files another build of skep wrote, with something in it
+that this one does not know, is refused, and the list stays as it is (TREE-RECORD-1894): the
+way on is that build, or a new folder.
+
 A board that is busy is asked again; how often and for how long the command's
 help says. A file that goes on changing on the board, and a stored file that does
 not come in the time that its fetch is given, end the run as `stopped`, the file
@@ -750,6 +757,21 @@ public, and no file in the folder is touched. It is refused where that state has
 path, where the change is another account's, and where none is named, with the line of
 `change new`; and nothing is written in a change that holds something this build does
 not know (CODE-ORGANIZATION-1128).
+
+**A file that a change brings in or takes out** (CODE-ORGANIZATION-1123). No command of
+this build puts either into a change; one that a later build put there is read, or stops the
+line by name, and is passed over by none (SOURCE-CLIENT-1845). A path is looked for in the
+state beneath with both laid over it. A file that was brought in is read, edited, compared and
+mended by its path as any other, though `change mend --anew` has no text to make it again from;
+`diff` and `change show` give all its lines as new. Of one that was taken out they give all
+lines as gone, and `read-lines` and `edit-text` refuse it, with the line that reads what the
+project has. `list-tree`, typed in the folder of such a change, lists the project, and beneath
+it a row `removed` or `added` for each. `export` writes the one and takes the other away.
+`seal` and `change update` name each such path, write nothing and end 3, and `judge` takes no
+change that is not sealed. A change whose paths do not go with its state, as with a file where
+that has a folder, stops each of them. With `--json` the document has `brings_in` and
+`takes_out`; of `diff` and `change show` each such file has `what`, `brought_in` or
+`taken_out`.
 
 A change is whole while its document counts every edit (CODE-ORGANIZATION-1125). A line
 that is stopped half way leaves it not whole: each of the three commands then says so,

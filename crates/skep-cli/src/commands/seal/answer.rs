@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use skep_client::address::document_of;
 use skep_client::change::foreseen::Foreseen;
 use skep_client::change::sealed::{self, Sealed};
-use skep_client::change::sealing::{edited_since, HandedIn, Since};
+use skep_client::change::sealing::{edited_since, Altered, HandedIn, Since};
 use skep_client::change::standing::Before;
 use skep_client::tree::read::Reader;
 
@@ -28,8 +28,13 @@ fn since(run: &Run<'_>, sealed: Result<&Sealed, String>) -> (Vec<String>, Value)
         Ok(since) => since,
         Err(why) => return (vec![format!("Whether anything was edited in the change since it was read for this seal is not known: {why}. What was is in no seal.")], Value::Null),
     };
-    let one = |Since { path, lines, gone, is_whole }: &Since| {
+    let one = |Since { path, lines, gone, is_whole, what }: &Since| {
         let mut of = Vec::new();
+        match what {
+            Altered::Edited => {}
+            Altered::BroughtIn => of.push("brought in as a new file".to_string()),
+            Altered::TakenOut => of.push("taken out of the project by the change".to_string()),
+        }
         if !lines.is_empty() {
             let numbers = lines.iter().take(LINES).map(u64::to_string).collect::<Vec<_>>().join(", ");
             of.push(format!("{} {numbers}{}", if lines.len() == 1 { "line" } else { "lines" }, if lines.len() > LINES { format!(" and {} more", lines.len() - LINES) } else { String::new() }));
@@ -43,10 +48,22 @@ fn since(run: &Run<'_>, sealed: Result<&Sealed, String>) -> (Vec<String>, Value)
         format!("{} ({})", typed(path), of.join("; "))
     };
     let mut said = vec![format!("Edited in the change after it was read for this seal, so in no seal, and private: {}. It goes out by a further seal alone.", since.iter().map(one).collect::<Vec<_>>().join(", "))];
+    if since.iter().any(|since| since.what != Altered::Edited) {
+        said.push("A file that the change brings in or takes out goes into no seal of this build: a later one seals it.".to_string());
+    }
     if since.iter().any(|since| !since.is_whole) {
         said.push(format!("The change is not whole now, and no further seal takes it so. What is in doubt, and how it is settled, is shown by `skep change mend --change {}{}`", run.change, run.reading.settings.words()));
     }
-    let facts = since.iter().map(|since| json!({"path": since.path, "lines": since.lines, "gone": since.gone, "whole": since.is_whole})).collect();
+    let of = |since: &Since| {
+        let mut of = json!({"path": since.path, "lines": since.lines, "gone": since.gone, "whole": since.is_whole});
+        match since.what {
+            Altered::Edited => {}
+            Altered::BroughtIn => of["what"] = json!("brought_in"),
+            Altered::TakenOut => of["what"] = json!("taken_out"),
+        }
+        of
+    };
+    let facts = since.iter().map(of).collect();
     (said, Value::Array(facts))
 }
 

@@ -35,7 +35,7 @@ pub(super) fn before(run: &Run<'_>, reader: &mut Reader<'_>, within: &In) -> Res
     };
     let names = within.found.state.names();
     let files = &within.kept.document().files;
-    let is_of_the_record_alone = !files.is_empty() && files.iter().all(|own| names.of(&own.file).is_some_and(|file| file.path == PATH));
+    let is_of_the_record_alone = !files.is_empty() && !within.kept.document().has_paths() && files.iter().all(|own| names.of(&own.file).is_some_and(|file| file.path == PATH));
     let change = Change { maker: run.account.to_string(), is_of_the_record_alone, ..Change::default() };
     let current = within.later.as_ref().unwrap_or(&within.found);
     let before = standing::before(run.reading.board(), reader, current, &change, newest.as_ref()).map_err(|not| match not {

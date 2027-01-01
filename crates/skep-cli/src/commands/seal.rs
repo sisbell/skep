@@ -299,6 +299,14 @@ fn not_foreseen(reading: &Reading, reader: &Reader<'_>, within: &In, no: NotFore
             format!("a seal would refuse the change {change}: its project {} has come to follow the branch {} of a git repository, by the record of its current state, so the project's files are git's to write, and no change made in skep can go into it while that is so.", within.tree(), named(&branch)),
             json!({"is": "follows_a_branch", "branch": String::from_utf8_lossy(&branch)}),
         ),
+        NotForeseen::Paths { added, removed } => {
+            let those = |what: &str, paths: &[String]| (!paths.is_empty()).then(|| format!("{what} {}", paths.iter().map(|path| typed(path)).collect::<Vec<_>>().join(", ")));
+            let each: Vec<String> = those("it brings in", &added).into_iter().chain(those("it takes out", &removed)).collect();
+            refused(
+                format!("this build of skep does not hand the change {change} in: {}. No seal of this build can say that, so the change would go out without it, and what is sealed is public for good. The change stays as it is, private and whole, and a later build can hand it in.", each.join(", and ")),
+                json!({"is": "adds_or_takes_out_files", "brings_in": added, "takes_out": removed}),
+            )
+        }
         NotForeseen::Nothing { as_beneath, sealed } => {
             let why = match as_beneath.as_slice() {
                 [] => "it edits no file".to_string(),

@@ -74,7 +74,9 @@
 //! project's file in a change — what the edits left of the project's own words, who
 //! else sees them, each refusal with the board as it was, a state that came later, an
 //! edit cut off at each of its writes and finished by its own line, two programs at
-//! one moment, and a change in a stranger's form; `mending` drives `skep change mend`
+//! one moment, and a change in a stranger's form; `bringing` drives every command that
+//! reads a change over one that brings a file in and takes one out — each takes both in or
+//! stops by name, and no export takes a file that was made by hand; `mending` drives `skep change mend`
 //! — a change that a stop left half made, shown and settled each way by the printed
 //! lines alone, a word that holds for what its giver saw, a board that keeps little of
 //! its past, and what each command says of such a change; `sealing` drives the thirty-fifth,
@@ -113,6 +115,7 @@
 
 mod agreeing;
 mod allow;
+mod bringing;
 mod ceremonies;
 mod change;
 mod changing;

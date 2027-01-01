@@ -23,6 +23,10 @@
 //! counted: the entry has the position that was looked at, so the change is then not
 //! whole, and the file is shown again.
 //!
+//! **A file that the change brings in** is named by its draft
+//! ([`Document::drafts`]), and is kept alone: the state beneath has no text to make it again
+//! from.
+//!
 //! **No other file is settled.** The one entry is written, against what was read of the
 //! document (CODE-ORGANIZATION-1126); where that has moved, all of it is read again.
 
@@ -70,7 +74,7 @@ pub struct Settled {
 pub enum NotSettled {
     /// The change was not read, or holds something that this build does not know.
     Unread(Unread),
-    /// The change edits no such file.
+    /// The change edits no such file, or brings it in and it is to be made again.
     NotEdited,
     /// The draft has changed since the position that the word was given for; where the
     /// board says it, when.
@@ -92,7 +96,7 @@ impl From<Refusal> for NotSettled {
     }
 }
 
-/// Settles the file whose document is `file` in the change at `change`, as `how` says and
+/// Settles the file whose document, or draft where the change brings it in, is `file` in the change at `change`, as `how` says and
 /// for its draft as it stood at `as_of`; `None` where the change counts the draft as it
 /// stands and, at [`How::Keep`], names nothing that a move left out of it: nothing is to be
 /// written then.
@@ -121,7 +125,7 @@ fn tries(board: &Board, token: &Token, reader: &Reader<'_>, change: &str, file: 
     let mut spare: Option<(String, u64)> = None;
     for _ in 0..TRIES {
         let kept = read(reader, change).map_err(NotSettled::Unread)?;
-        let own = kept.document().files.iter().find(|own| own.file == file).cloned().ok_or(NotSettled::NotEdited)?;
+        let own = kept.document().held(file).ok_or(NotSettled::NotEdited)?;
         let left_out: Vec<Place> = if how == How::Keep { kept.document().places.iter().filter(|place| place.file == file).cloned().collect() } else { Vec::new() };
         if let Some((settled, _)) = lost.take_if(|(settled, _)| settled.is == own && left_out.is_empty()) {
             return Ok(Some(Settled { at: kept.as_of, ..settled }));
@@ -135,6 +139,8 @@ fn tries(board: &Board, token: &Token, reader: &Reader<'_>, change: &str, file: 
         }
         let is = match how {
             How::Keep => File { position: changed_at.ok_or(NotSettled::Changed(None))?.max(own.position), ..own.clone() },
+            // The state has nothing of a file that the change brings in.
+            How::Anew { .. } if own.file == own.draft => return Err(NotSettled::NotEdited),
             How::Anew { state, version } => {
                 if kept.document().state != state {
                     return Err(NotSettled::Moving);

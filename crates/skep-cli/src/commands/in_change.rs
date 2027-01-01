@@ -30,6 +30,11 @@
 //! this build does not know, nothing is written and nothing is shown
 //! (CODE-ORGANIZATION-1128).
 //!
+//! **A file that the change brings in or takes out** (`paths`). A path is looked for in the
+//! state beneath with both laid over it (SOURCE-CLIENT-1509). So one that was brought in is
+//! read, compared and edited as any other, by its draft; and a line on one that was taken out
+//! is refused, and says so, but for a comparison, which shows what goes.
+//!
 //! **How an edit ends.** 0 where it is in the change, and the change counts it; 3
 //! where it is in the file's draft and the change is not whole in that file, which is
 //! said last; and else as an edit of a draft ends (`edit_text`).
@@ -40,6 +45,7 @@ use skep_client::change::back::LeftOut;
 use skep_client::change::document::{Fault, Met, Place};
 use skep_client::change::doubt::{looks, Look, Why as InDoubt};
 use skep_client::change::edit::{put, Counted, NotPut, Put, Target, Why};
+use skep_client::change::paths as of_the_change;
 use skep_client::change::standing::{on_it, OnIt};
 use skep_client::change::{self, is_listed, Kept, Unwritten};
 use skep_client::media::MAX_FILE_BYTES;
@@ -58,6 +64,8 @@ use super::texting::{rows_of, said_otherwise, Under, MASKED};
 use super::show::told::{heard, heard_as_facts};
 use super::{clipped, data_verbatim, talk};
 use crate::args::{CommandLine, Usage};
+
+pub(super) mod paths;
 
 /// What an edit that failed did not do. It holds whatever private words were typed
 /// before.
@@ -108,6 +116,9 @@ pub(super) fn none(reading: &Reading, done: &str) -> Usage {
 pub(super) struct In {
     pub(super) kept: Kept,
     pub(super) found: Found,
+    /// The same with each file that the change takes out gone and each that it brings in at
+    /// its path; `None` where it does neither.
+    laid: Option<Found>,
     /// The project's current state, where that is another.
     pub(super) later: Option<Found>,
     /// The files that keep the change from being whole.
@@ -132,7 +143,8 @@ pub(super) struct In {
 /// In this order: a change of another account, where it is to be written in; one that
 /// is not there or may not be read, what is no change, and one that this build does not
 /// know whole; one of another project than the line is on; one whose start was cut off,
-/// where it is to be written in; and what fails of a read.
+/// where it is to be written in; one that brings in or takes out what does not go with the
+/// state; and what fails of a read.
 pub(super) fn find(reading: &Reading, reader: &mut Reader<'_>, account: &str, change: &str, writes: bool) -> Result<In, Unread> {
     let whose = account_of(change).unwrap_or_default();
     if writes && whose != account {
@@ -150,13 +162,14 @@ pub(super) fn find(reading: &Reading, reader: &mut Reader<'_>, account: &str, ch
         return Err(Unread::refused(format!("the start of the change {change} was cut off before its end, so nothing lists it, and nothing is put into it. `skep change new` begins another.")));
     }
     let found = reader.at_address(&kept.document().state).map_err(|refusal| reading.refused(reader, refusal))?;
+    let laid = if kept.document().has_paths() { Some(of_the_change::laid(kept.document(), &found).map_err(|clashes| paths::clashed(reading, change, &found.acted.snapshot, &clashes))?) } else { None };
     let is_current = !found.acted.notices.iter().any(|notice| matches!(notice, Notice::NotCurrent { current: Some(_) }));
     let later = if is_current { None } else { Some(reader.current(&tree).map_err(|refusal| reading.refused(reader, refusal))?) };
     let (looks, not_looked) = looks(reader, &kept, found.state.at()).map_err(|refusal| reading.refused(reader, refusal))?;
     let left = LeftOut::of(reader, &kept, later.as_ref());
     // It is said beside the answer, and no answer waits for it.
     let words = kept.document().edition.as_deref().map_or(Ok(None), |edition| on_it(reading.board(), reader, edition));
-    Ok(In { kept, found, later, looks, not_looked, left, words, is_own: whose == account })
+    Ok(In { kept, found, laid, later, looks, not_looked, left, words, is_own: whose == account })
 }
 
 /// Returns the line that writes the change at `change` into a folder of its project.
@@ -187,9 +200,20 @@ impl In {
         &self.found.acted.tree.address
     }
 
+    /// Returns the state with what the change brings in and takes out laid over it.
+    fn has(&self) -> &Found {
+        self.laid.as_ref().unwrap_or(&self.found)
+    }
+
+    /// Returns the file whose document is `document`, or whose draft where the change brings
+    /// it in; one that it takes out among them.
+    fn named_by(&self, document: &str) -> Option<&File> {
+        self.has().state.names().of(document).or_else(|| self.found.state.names().of(document))
+    }
+
     /// Returns the path of the file `document`, as it is typed here.
     pub(super) fn path_of(&self, reading: &Reading, document: &str) -> String {
-        self.found.state.names().of(document).map_or_else(|| document.to_string(), |file| named(reading.typed(&file.path).as_bytes()))
+        self.named_by(document).map_or_else(|| document.to_string(), |file| named(reading.typed(&file.path).as_bytes()))
     }
 
     /// Returns the line `skep <verb>` in this change, `path` as it is typed here.
@@ -230,6 +254,9 @@ impl In {
         let line = self.line(reading, "change update", "", "");
         let path = |found: &Found, document: &str| found.state.names().of(document).map(|file| file.path.clone());
         let lacks: Vec<String> = self.kept.document().files.iter().filter(|file| path(later, &file.file) != path(&self.found, &file.file)).map(|file| self.path_of(reading, &file.file)).collect();
+        if let Some(all) = paths::named_all(reading, self.kept.document()).filter(|_| self.is_own) {
+            return format!("This build cannot move the change to the newest state yet, since it {all}: `{line}` says so, and writes nothing.");
+        }
         match (self.is_own, lacks.is_empty()) {
             (false, _) => "Its maker alone moves it to the newest state.".to_string(),
             (true, false) => format!("This build cannot move the change to the newest state, which no longer has {}, or has it under another name: `{line}` says so, and writes nothing.", lacks.join(", ")),
@@ -252,6 +279,8 @@ impl In {
         if let Some(later) = &self.later {
             let is_later = later.state.at().zip(self.found.state.at()).is_none_or(|(now, own)| now > own);
             let version = |found: &Found, document: &str| found.state.names().of(document).map(|file| (file.path.clone(), file.version.clone()));
+            // One that the change brings in the project has in neither.
+            let shown: Vec<&&str> = shown.iter().filter(|document| self.brought_in(document).is_none()).collect();
             let others: Vec<String> = shown.iter().filter(|document| version(later, document) != version(&self.found, document)).map(|document| self.path_of(reading, document)).collect();
             let which = match (shown.len(), others.len()) {
                 (0, _) => String::new(),
@@ -276,8 +305,9 @@ impl In {
 
     /// Returns the members of a document that say which change it is of.
     pub(super) fn facts(&self, reading: &Reading, position: Option<u64>) -> Value {
-        let not_whole: Vec<Value> = self.looks.iter().map(|look| doubtful(look, self.found.state.names().of(&look.doubt.file.file))).collect();
+        let not_whole: Vec<Value> = self.looks.iter().map(|look| doubtful(look, self.named_by(&look.doubt.file.file))).collect();
         let all = joined(joined(facts(&self.found, position), reading.of_the_folder()), json!({"change": self.change(), "whole": self.is_whole(), "not_whole": not_whole}));
+        let all = if self.laid.is_some() { joined(all, paths::facts(self.kept.document())) } else { all };
         let all = match &self.words {
             Ok(Some(on_it)) => joined(all, json!({"words_on_the_seal": heard_as_facts(on_it, &reading.settings.words())})),
             _ => all,
@@ -287,9 +317,16 @@ impl In {
         joined(all, json!({"left_out": {"places": left.places.iter().map(place).collect::<Vec<_>>(), "back": left.open().map(|back| back.line(self.change(), &reading.settings)), "a_mark_in_the_file": false}}))
     }
 
-    /// Returns the file at `path`, from the project's root.
+    /// Returns the file at `path`, from the project's root, as the change has the project.
+    ///
+    /// # Errors
+    ///
+    /// One that the change takes out; and what else than a file stands there.
     pub(super) fn file<'f>(&'f self, reading: &Reading, path: &str, slash: bool) -> Result<&'f File, Unread> {
-        match stands_at(reading, &self.found, path, slash)? {
+        if let Some(removed) = self.taken_out(path) {
+            return Err(self.is_taken_out(reading, removed));
+        }
+        match stands_at(reading, self.has(), path, slash)? {
             Entry::File(file) => Ok(file),
             Entry::Symlink(_) => Err(Unread::refused("a symlink has no words of its own")),
         }
@@ -386,7 +423,7 @@ fn edit_at(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, 
             let not_whole = within.not_whole(reading);
             let refuses = |unread: Unread| unread.also(&nothing).also(&not_whole);
             let file = within.file(reading, path, slash).map_err(refuses)?.clone();
-            let version = file.version.clone().ok_or_else(|| refuses(Unread::refused(format!("{} is a private look at a project, in which no act writes.", within.tree()))))?;
+            let version = file.version.clone().or_else(|| within.brought_in(&file.document).map(|added| added.draft.clone())).ok_or_else(|| refuses(Unread::refused(format!("{} is a private look at a project, in which no act writes.", within.tree()))))?;
             let target = Target { change, state: within.state(), file: &file.document, version: &version };
             let made = put(reading.board(), session.token(), &reader, target, &words);
             Ok::<_, Unread>((within, file, made))
@@ -450,6 +487,7 @@ fn unput(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, fil
             return Ok(());
         }
         Why::Planned(answer) => refused(&name, pairs, &answer.clone().into_value(), nothing).also(&[format!("Read: {name} in the change {}, over the state {}.", within.change(), within.state())]).also(&within.beside(reading, &[])).knowing(answer.into_value()),
+        Why::LetGo => Unread::refused(format!("another run has taken {name} out of the change {} meanwhile. {nothing}", within.change())).knowing(json!({"is": "let_go"})),
         Why::NoText => Unread::refused(format!("{name} is no text, so no words of it are edited. {nothing}")).knowing(json!({"is": "no_text"})),
         Why::Unread(change::Unread::Unknown(fault)) => unknown(within.change(), &fault).also(&[nothing.to_string()]),
         Why::Unread(change::Unread::Refused(refusal)) => under.with(|session| reading.refused(&Reader::new(reading.board(), Some(session.token())), refusal)),
@@ -560,12 +598,15 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, pa
         let come = position(&reader, &within.found, None);
         Ok::<_, Unread>((within, come))
     })?;
-    let one = path.map(|path| within.file(reading, path, slash)).transpose().map_err(|unread| unread.also(&within.not_whole(reading)))?;
+    let is_gone = path.is_some_and(|path| within.taken_out(path).is_some());
+    let one = path.filter(|_| !is_gone).map(|path| within.file(reading, path, slash)).transpose().map_err(|unread| unread.also(&within.not_whole(reading)))?;
     let names = within.found.state.names();
-    let mut edited: Vec<_> = within.kept.document().files.iter().filter(|own| one.is_none_or(|one| one.document == own.file)).map(|own| (own, names.of(&own.file))).collect();
+    let mut edited: Vec<_> = within.kept.document().files.iter().filter(|own| path.is_none() || one.is_some_and(|one| one.document == own.file)).map(|own| (own, names.of(&own.file))).collect();
     edited.sort_by_key(|(_, file)| file.map(|file| &file.path));
 
     let (mut text, mut files, mut said) = (String::new(), Vec::new(), Vec::new());
+    let others = within.paths_told(reading, under, c.switch("--json"), path)?;
+    let several = edited.len() + others.len() > 1;
     for (own, file) in &edited {
         let Some((file, version)) = file.and_then(|file| Some((file, file.version.as_deref()?))) else {
             return Err(Unread::refused(format!("nothing was compared: the change {change} edits the document {}, and the state {} has no such file.", own.file, within.state())));
@@ -573,17 +614,19 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, pa
         let name = named(reading.typed(&file.path).as_bytes());
         let Told { first, rows, more, answer } = against(reading, under, c.switch("--json"), &name, &own.draft, version)?;
         text += &format!("{first}\n{rows}");
-        said.extend(more.into_iter().map(|more| if edited.len() > 1 { format!("{name}: {more}") } else { more }));
+        said.extend(more.into_iter().map(|more| if several { format!("{name}: {more}") } else { more }));
         files.push(joined(json!({"path": file.path, "document": file.document}), answer));
     }
-    if let Some(one) = one.filter(|_| edited.is_empty()) {
+    for (path, _, Told { first, rows, more, answer }) in others.iter().map(|(path, count, told)| (path, count, told.clone())) {
+        let name = named(reading.typed(path).as_bytes());
+        text += &format!("{first}\n{rows}");
+        said.extend(more.into_iter().map(|more| if several { format!("{name}: {more}") } else { more }));
+        files.push(answer);
+    }
+    if let Some(one) = one.filter(|_| edited.is_empty() && others.is_empty()) {
         text += &format!("{} is not edited in the change: it reads as the state has it, version {}\n", named(reading.typed(&one.path).as_bytes()), one.version.as_deref().unwrap_or("?"));
     }
-    let count = match within.kept.document().files.len() {
-        0 => "it edits no file".to_string(),
-        1 => "it edits 1 file".to_string(),
-        n => format!("it edits {n} files"),
-    };
+    let count = paths::counted(within.kept.document());
     let mut all = within.not_whole(reading);
     all.extend(said);
     all.push("This is what was put into the change, and no more: nothing is told here of files that were edited in a folder by hand.".to_string());
@@ -602,6 +645,7 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, pa
 
 /// A comparison as it is told: its first line, its rows, what is said beside them, and
 /// the library's answer.
+#[derive(Clone)]
 pub(super) struct Told {
     pub(super) first: String,
     pub(super) rows: String,
@@ -664,7 +708,7 @@ pub(super) fn reads(c: &CommandLine, reading: &Reading, change: &str, names: &[&
     let mut reader = Reader::new(reading.board(), Some(session.token()));
     let read = find(reading, &mut reader, session.account(), change, false).and_then(|within| {
         let file = within.file(reading, &path, slash).map_err(|unread| unread.also(&within.not_whole(reading)).also(&within.beside(reading, &[])))?.clone();
-        let own = within.kept.document().files.iter().find(|own| own.file == file.document).cloned();
+        let own = within.kept.document().held(&file.document);
         let address = own.as_ref().map(|own| own.draft.clone()).or_else(|| file.version.clone()).unwrap_or_else(|| file.document.clone());
         let came = reader.text_at(&address, MAX_FILE_BYTES).map_err(|refusal| reading.refused(&reader, refusal))?.came;
         let come = position(&reader, &within.found, came.at);
@@ -675,7 +719,12 @@ pub(super) fn reads(c: &CommandLine, reading: &Reading, change: &str, names: &[&
     let (within, file, own, address, came, come) = read.map_err(|unread| unread.knowing(json!({"change": change, "path": path})))?;
     let name = named(reading.typed(&path).as_bytes());
     let mut said = within.not_whole(reading);
+    let is_brought_in = within.brought_in(&file.document).is_some();
     said.push(match &own {
+        Some(_) if is_brought_in => {
+            let other = if within.kept.document().removed.iter().any(|removed| removed.path == path) { "the file that the project has at that path is another, which the change takes out" } else { "the project has no such file" };
+            format!("{name} is in the change {change} alone, which brings it in: {other}.")
+        }
         Some(_) => format!("{name} is given as the change {change} has it, and not as the project does."),
         None => format!("The change {change} has not edited {name}: it is as the state beneath the change has it."),
     });
@@ -687,12 +736,15 @@ pub(super) fn reads(c: &CommandLine, reading: &Reading, change: &str, names: &[&
         facts["folder"]["file"] = json!(here.word());
     }
     let words = if own.is_some() { format!("draft {address}") } else { format!("version {address}") };
+    if is_brought_in {
+        facts["brought_in"] = json!(true);
+    }
     let of = Of {
         opens: format!("{} in the change {change}, over the state {} of the project {}, {words}, {}", named(path.as_bytes()), within.state(), within.tree(), as_of(come)),
         name: named(path.as_bytes()),
         facts: joined(facts, json!({"path": path, "address": address, "document": file.document, "version": file.version, "draft": own.as_ref().map(|own| &own.draft), "edited": own.is_some(), "changed_at": came.at})),
         said,
-        written_out: format!("`skep export {} <a new folder> --at {}{}` writes the whole project out as that state has it, with the file", within.tree(), within.state(), reading.settings.words()),
+        written_out: if is_brought_in { format!("`{}`, typed in a folder of the project, writes the change out there, with the file", exports(reading, change)) } else { format!("`skep export {} <a new folder> --at {}{}` writes the whole project out as that state has it, with the file", within.tree(), within.state(), reading.settings.words()) },
     };
     gives(c, reading, of, came, asked)
 }

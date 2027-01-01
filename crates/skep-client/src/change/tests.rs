@@ -1,4 +1,4 @@
-use super::document::{Kind, Met, Place, SCHEMA};
+use super::document::{Added, Kind, Met, Place, Removed, SCHEMA};
 use super::*;
 
 fn a_title() -> StoredIspan {
@@ -7,7 +7,7 @@ fn a_title() -> StoredIspan {
 
 fn a_document() -> Document {
     let file = |n: u64| File { file: format!("1.0.1.0.{n}"), draft: format!("1.0.1.0.{}", n + 100), position: 400 + n };
-    Document { state: "1.0.1.0.64.0.2.9".to_string(), title: a_title(), edition: None, places: Vec::new(), files: vec![file(66), file(67)] }
+    Document { state: "1.0.1.0.64.0.2.9".to_string(), title: a_title(), edition: None, places: Vec::new(), removed: Vec::new(), added: Vec::new(), files: vec![file(66), file(67)] }
 }
 
 fn values(document: &Document) -> Vec<Option<Vec<u8>>> {
@@ -48,7 +48,7 @@ fn a_place_that_a_move_left_out_is_spelled_by_addresses_alone() {
         copy: (1, 1),
     };
     let file = File { file: "1.0.1.0.66".to_string(), draft: "1.0.1.0.74".to_string(), position: 433 };
-    let moved = Document { state: "1.0.1.0.64.0.2.12".to_string(), title: StoredIspan { first: 1, ..a_title() }, places: vec![place.clone()], files: vec![file], edition: None };
+    let moved = Document { state: "1.0.1.0.64.0.2.12".to_string(), title: StoredIspan { first: 1, ..a_title() }, places: vec![place.clone()], removed: Vec::new(), added: Vec::new(), files: vec![file], edition: None };
     let readme = include_str!("../../README.md");
     assert!(readme.contains(&format!("```json\n{}\n```\n", moved.values().join("\n"))), "{:?}", moved.values());
     let handed_in = Document { edition: Some("1.0.1.0.75".to_string()), ..moved.clone() };
@@ -73,6 +73,68 @@ fn a_place_that_a_move_left_out_is_spelled_by_addresses_alone() {
     }
 }
 
+/// A change that brings a file in and takes one out is of the fourth schema, whatever else is
+/// so of it, and each of the two has an entry of its own between the places and the files, as
+/// the README shows it. It reads back whole; and what does not go together in it is named.
+#[test]
+fn what_a_change_brings_in_and_takes_out_reads_back_whole() {
+    let typed = |first: u64, width: u64| StoredIspan { chain: "1.0.1.0.70.0.1".to_string(), first, width };
+    let added = Added { path: "src/new.rs".to_string(), draft: "1.0.1.0.78".to_string(), position: 440, imported: vec![typed(40, 120), typed(200, 6)] };
+    let removed = Removed { file: "1.0.1.0.68".to_string(), path: "src/old.rs".to_string(), draft: Some("1.0.1.0.73".to_string()) };
+    let file = File { file: "1.0.1.0.66".to_string(), draft: "1.0.1.0.72".to_string(), position: 412 };
+    let document = Document { title: StoredIspan { first: 1, ..a_title() }, removed: vec![removed.clone()], added: vec![added.clone()], files: vec![file.clone()], ..a_document() };
+    let readme = include_str!("../../README.md");
+    assert!(readme.contains(&format!("```json\n{}\n```\n", document.values().join("\n"))), "{:?}", document.values());
+
+    let place = Place { file: file.file.clone(), kind: Kind::Met, state: document.state.clone(), draft: "1.0.1.0.71".to_string(), before: vec![typed(1, 2)], change: Vec::new(), project: Vec::new(), above: None, below: None, copy: (1, 1) };
+    let of_one_path = Document { added: vec![Added { path: removed.path.clone(), imported: Vec::new(), ..added.clone() }], ..document.clone() };
+    for document in [
+        document.clone(),
+        Document { removed: Vec::new(), ..document.clone() },
+        Document { added: Vec::new(), removed: vec![Removed { draft: None, ..removed.clone() }], files: Vec::new(), ..document.clone() },
+        Document { edition: Some("1.0.1.0.75".to_string()), places: vec![place.clone()], ..document.clone() },
+        of_one_path,
+    ] {
+        assert_eq!(Document::of(&values(&document)).as_ref(), Ok(&document));
+        assert!(document.values()[0].contains("\"schema\":4,") && document.has_paths());
+        assert!(document.files.iter().enumerate().all(|(k, file)| document.values()[document.position_of(k) as usize - 1] == file.value()));
+        assert!(document.added.iter().enumerate().all(|(k, added)| document.values()[document.position_of_added(k) as usize - 1] == added.value()));
+    }
+    // Every draft that it holds is told of, the one that was brought in by itself.
+    assert_eq!(document.drafts().collect::<Vec<_>>(), [file.clone(), File { file: added.draft.clone(), draft: added.draft.clone(), position: 440 }]);
+    assert_eq!((document.held(&added.draft).map(|own| own.position), document.held(&removed.file)), (Some(440), None));
+
+    let met = |document: &Document| Document::of(&values(document)).map_err(|fault| (fault.position, fault.met)).unwrap_err();
+    let with = |more: Added| met(&Document { added: vec![added.clone(), more], ..document.clone() });
+    let other = Added { path: "b".to_string(), draft: "1.0.1.0.79".to_string(), ..added.clone() };
+    assert_eq!(with(Added { path: added.path.clone(), ..other.clone() }), (4, Met::Twice("src/new.rs".to_string())));
+    assert_eq!(with(Added { path: "src/new.rs/mod.rs".to_string(), ..other.clone() }), (4, Met::Inside { path: "src/new.rs/mod.rs".to_string(), within: "src/new.rs".to_string() }));
+    assert_eq!(with(Added { draft: file.draft.clone(), ..other.clone() }), (5, Met::Twice(file.draft.clone())));
+    assert_eq!(with(Added { imported: vec![typed(1, 5), typed(5, 1)], ..other.clone() }), (4, Met::Value("imported")), "one word, typed twice");
+    for path in ["", "/a", "a/", "a//b", "../a", "a/./b", "a\0b"] {
+        assert_eq!(with(Added { path: path.to_string(), ..other.clone() }), (4, Met::Value("path")), "{path:?}");
+    }
+    assert_eq!(met(&Document { files: vec![File { file: removed.file.clone(), ..file.clone() }], ..document.clone() }), (4, Met::Twice(removed.file.clone())), "it is edited and taken out");
+    assert_eq!(met(&Document { removed: vec![removed.clone(), Removed { file: "1.0.1.0.69".to_string(), draft: None, ..removed.clone() }], ..document.clone() }), (3, Met::Twice(removed.path.clone())));
+    assert_eq!(met(&Document { places: vec![Place { file: removed.file.clone(), ..place }], ..document.clone() }), (2, Met::Value("file")), "a place of a file that goes");
+
+    // Neither stands at an earlier number, nor out of its order; and a number with none is no
+    // document.
+    let of = |values: &[&str]| Document::of(&values.iter().map(|value| Some(value.as_bytes().to_vec())).collect::<Vec<_>>()).map_err(|fault| (fault.position, fault.met)).unwrap_err();
+    let values = document.values();
+    let [head, out, into, edited] = &values[..] else { panic!("four values") };
+    for schema in [1, 2, 3] {
+        let edition = if schema == 2 { r#","edition":"1.0.1.0.75"}"# } else { "}" };
+        let head = format!("{}{edition}", head.replacen("\"schema\":4", &format!("\"schema\":{schema}"), 1).strip_suffix('}').unwrap());
+        assert!(matches!(of(&[&head, out, into, edited]), (1, Met::Value("schema")) | (2, Met::Type(Some(_)))), "{schema}");
+    }
+    assert_eq!(of(&[head, edited]), (1, Met::Value("schema")));
+    assert_eq!(of(&[head, into, out, edited]), (3, Met::Type(Some("removed".to_string()))));
+    assert_eq!(of(&[head, out, edited, into]), (4, Met::Type(Some("added".to_string()))));
+    assert_eq!(of(&[head, out, &into.replacen("\"imported\"", "\"runs\":true,\"imported\"", 1), edited]), (3, Met::Member("runs".to_string())));
+    assert_eq!(of(&[head, &out.replacen(",\"draft\":\"1.0.1.0.73\"", "", 1), into, edited]), (2, Met::Lacks("draft")));
+}
+
 /// Whatever is not known is met at its position and named, and nothing is passed over.
 #[test]
 fn what_is_not_known_in_a_document_is_named() {
@@ -88,7 +150,7 @@ fn what_is_not_known_in_a_document_is_named() {
         met(&[head, &entry.replacen(from, to, 1)]).unwrap_err()
     };
     assert_eq!(of_head(r#""works-on""#, r#""snapshot""#), (1, Met::Type(Some("snapshot".to_string()))));
-    assert_eq!(of_head(r#""schema":1"#, r#""schema":4,"more":true"#), (1, Met::Schema(Some("4".to_string()))), "another schema says what its members are");
+    assert_eq!(of_head(r#""schema":1"#, r#""schema":5,"more":true"#), (1, Met::Schema(Some("5".to_string()))), "another schema says what its members are");
     assert_eq!(of_head(r#""schema":1"#, r#""schema":2"#), (1, Met::Lacks("edition")));
     assert_eq!(of_head(r#""schema":1"#, r#""schema":2,"edition":"1.0.1.0.75.1""#), (1, Met::Value("edition")), "a version is no document");
     assert_eq!(of_head(r#""schema":1"#, r#""schema":"1""#), (1, Met::Schema(Some("\"1\"".to_string()))));

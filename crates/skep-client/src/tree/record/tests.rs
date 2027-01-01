@@ -26,7 +26,7 @@ fn config() -> Config {
 /// target is not text.
 fn files() -> Vec<File> {
     let stat = Stat { size: 3, modified: (1_700_000_000, 5), changed: (1_700_000_001, 999_999_999) };
-    let file = |path: &str, kind: Kind, stat| File { path: path.into(), document: matches!(kind, Kind::File { .. }).then(|| "1.0.1.0.11".into()), version: None, at: Some(410), change: None, sealed: None, kind, stat, hash: Hash::of(path.as_bytes()), unknown: false };
+    let file = |path: &str, kind: Kind, stat| File { path: path.into(), document: matches!(kind, Kind::File { .. }).then(|| "1.0.1.0.11".into()), version: None, at: Some(410), change: None, sealed: None, kind, stat, hash: Hash::of(path.as_bytes()), somebodys: false, unknown: false };
     vec![
         file("a b/é.txt", Kind::File { executable: true }, Some((stat, (1_700_000_002, 0)))),
         file("b", Kind::File { executable: false }, None),
@@ -371,5 +371,62 @@ fn a_sealed_change_is_recorded_by_its_seal() {
             _ => assert_eq!(record_of(tmp.path()).files, None, "{other}"),
         }
         fs::write(&at, text).expect("as it was");
+    }
+}
+
+/// A file that was somebody's is marked so and reads back, and an entry with no mark is
+/// spelled as it was before there was one: a build of before reads it still.
+#[test]
+fn a_file_that_was_somebodys_is_marked_and_no_other_is() {
+    let tmp = recorded();
+    let text = || fs::read_to_string(tmp.path().join(FOLDER).join(FILES)).expect("it reads");
+    assert!(!text().contains("somebodys"));
+    let mut entries = files();
+    entries[1] = File { change: Some("1.0.1.0.72".into()), somebodys: true, ..entries[1].clone() };
+    take(tmp.path(), &mut || panic!("nobody holds it")).expect("the lock").write(&config(), &entries).expect("it is written");
+    assert_eq!(text().matches("\"somebodys\":true").count(), 1);
+    assert_eq!(record_of(tmp.path()).files, Some(entries));
+}
+
+/// A list that another build wrote is not lost: what shows it is named, no act reads past it,
+/// and it stands as it was. One that is damaged, or of another tree, is made again as ever;
+/// and a damaged line beside one of another build's hides that one from nobody.
+#[test]
+fn a_list_in_another_builds_form_is_not_lost() {
+    let tmp = recorded();
+    let at = tmp.path().join(FOLDER).join(FILES);
+    let good = fs::read_to_string(&at).expect("it reads");
+    let b = good.lines().find(|line| line.contains("\"path\":\"b\"")).expect("an entry").to_string();
+    let with = |line: &str| good.replace(&b, line);
+    for (list, says) in [
+        (with(&b.replacen('{', "{\"mark\":\"from a later build\",", 1)), "holds `mark`"),
+        (with(&b.replacen('{', "{\"somebodys\":\"lent\",", 1)), "`somebodys` is"),
+        (with(&b.replace("\"unknown\":false", "\"unknown\":false,\"unknown2\":1")), "holds `unknown2`"),
+        (with(&b.replace(",\"unknown\":false", "")), "holds no `unknown`"),
+        (with(&b.replace("\"blake3\"", "\"blake4\"")), "`blake4`"),
+        (with("{\"path\":\"b\",\"gone\":true,\"by\":\"a person\"}"), "holds `by`"),
+        (good.replacen("\"version\":1", "\"version\":2", 1), "version is 2"),
+        (good.replacen("\"version\":1", "\"version\":1,\"of\":\"x\"", 1), "holds `of`"),
+        (format!("{}not a line\n", with(&b.replacen('{', "{\"mark\":1,", 1))), "holds `mark`"),
+        (format!("{}\n", b.replacen('{', "{\"mark\":1,", 1)), "holds `mark`"),
+        (format!("{good}not a line\n{}\n", b.replacen('{', "{\"mark\":1,", 1)), "holds `mark`"),
+    ] {
+        fs::write(&at, &list).expect("another build's");
+        let Err(Fault::List { path, met }) = look(tmp.path()) else { panic!("{says}: {:?}", look(tmp.path())) };
+        assert!(path == at && met.contains(says), "{says}: {met}");
+        let held = take(tmp.path(), &mut || panic!("nobody holds it")).expect("the lock");
+        assert!(matches!(held.shorten(), Err(Fault::List { .. })));
+        assert_eq!(fs::read_to_string(&at).expect("it reads"), list, "{says}");
+    }
+    for (list, why) in [
+        (with("not a line"), "garbled"),
+        (with(&b.replace("\"unknown\":false", "\"unknown\":7")), "a value of another kind"),
+        (good.replacen(TREE, "1.0.1.0.12", 1), "another tree's"),
+        (String::new(), "empty"),
+        (format!("{b}\n"), "lost, with what a run added since"),
+        (format!("{}\n", b.replacen("\"version\":null", "\"version\":\"1.0.1.0.11.1\"", 1)), "so, with a text of a version"),
+    ] {
+        fs::write(&at, list).expect("it is written");
+        assert_eq!(record_of(tmp.path()).files, None, "{why}");
     }
 }

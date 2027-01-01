@@ -27,7 +27,7 @@ pub struct Since {
     /// Whether the document has.
     pub document: bool,
     /// The files whose drafts have changed since the position that the document gives
-    /// for each, or are gone.
+    /// for each, or are gone: one that the change brings in by its draft.
     pub files: Vec<File>,
     /// Whether the document, as it was read, names a place that a move left out.
     pub has_left_out: bool,
@@ -91,14 +91,15 @@ impl Kept {
     /// What fails of a read.
     pub fn since(&self, reader: &Reader<'_>) -> Result<Since, Refusal> {
         let draft = |address: &str| Named { path: String::new(), link: String::new(), document: address.to_string(), version: None, executable: None };
-        let asked: Vec<Named> = std::iter::once(draft(&self.address)).chain(self.document.files.iter().map(|file| draft(&file.draft))).collect();
+        let files: Vec<File> = self.document.drafts().collect();
+        let asked: Vec<Named> = std::iter::once(draft(&self.address)).chain(files.iter().map(|file| draft(&file.draft))).collect();
         let changed = reader.changed_at(&asked.iter().collect::<Vec<_>>())?;
         let moved = |at: &Option<u64>, position: u64| at.is_none_or(|at| at > position);
         let (own, drafts) = changed.split_first().ok_or_else(|| Refusal::shape("doc_metadata"))?;
         Ok(Since {
             document: moved(own, self.as_of),
             has_left_out: self.has_left_out(),
-            files: self.document.files.iter().zip(drafts).filter(|(file, at)| moved(at, file.position)).map(|(file, _)| file.clone()).collect(),
+            files: files.into_iter().zip(drafts).filter(|(file, at)| moved(at, file.position)).map(|(file, _)| file).collect(),
         })
     }
 

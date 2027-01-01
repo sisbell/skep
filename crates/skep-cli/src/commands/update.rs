@@ -34,6 +34,7 @@ use skep_client::change::update::{seal_of, update, Came, Cause, Moved, NotMoved,
 use skep_client::change::{self, Kept, Unwritten};
 use skep_client::tree::read::{Reader, Refusal};
 
+use super::in_change::paths::named_all;
 use super::in_change::{asked, exports, find, none, of_the_folder, unknown, In};
 use super::places::{counted, place_fact, placed, Whose};
 use super::reading::{a_tree, document_text, ended, joined, named, prints, On, Reading, Unread};
@@ -144,6 +145,8 @@ fn stops(reading: &Reading, within: &In, over: &str, to: &str, causes: &[Cause])
         Cause::Gone { file, path, another: None } => format!("{} is gone: the newest state has no such file any more (its document is {file}), and nothing stands at its path. What is to become of the change's edits in it this build cannot ask.", typed(path)),
         Cause::Gone { file, path, another: Some(other) } => format!("{} is gone: the newest state has another file at that path, {other}, and not the one that the change edits, {file}. An edit of the one is none of the other.", typed(path)),
         Cause::Renamed { file, path, now } => format!("{} is called {} in the newest state (its document is {file}). An edit is not carried along to a new name by this build.", typed(path), typed(now)),
+        Cause::Added { path } => format!("the change brings {} in, and this build cannot tell yet whether the newest state has room for it.", typed(path)),
+        Cause::Removed { path, .. } => format!("the change takes {} out, and this build cannot tell yet whether the newest state still has that file as the change took it out.", typed(path)),
         Cause::NotLaid { path, why, .. } => format!("{} cannot be laid over the newest state: {why}.", typed(path)),
         Cause::Landed { state, seal } => format!("a seal of this change has landed already: the state {state} was made by the landing of {seal}. What of the change is in the project by that and what is not this build does not tell apart."),
         Cause::NotTold { state, why } => format!("whether a seal of this change has landed is not known, for of the state {state} {why}."),
@@ -152,6 +155,8 @@ fn stops(reading: &Reading, within: &In, over: &str, to: &str, causes: &[Cause])
     let word = |cause: &Cause| match cause {
         Cause::Gone { file, path, another } => json!({"is": "gone", "path": path, "document": file, "another": another}),
         Cause::Renamed { file, path, now } => json!({"is": "renamed", "path": path, "now": now, "document": file}),
+        Cause::Added { path } => json!({"is": "brought_in", "path": path}),
+        Cause::Removed { file, path } => json!({"is": "taken_out", "path": path, "document": file}),
         Cause::NotLaid { file, path, why } => json!({"is": "not_laid", "path": path, "document": file, "why": why}),
         Cause::Landed { state, seal } => json!({"is": "landed", "state": state, "seal": seal}),
         Cause::NotTold { state, why } => json!({"is": "landing_not_known", "state": state, "why": why}),
@@ -294,6 +299,8 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
     said.push(of_the_seal(kept, &seal, moved.is_some()));
     said.extend(within.iter().flat_map(|within| within.heard(reading)));
     said.push(of_a_folder(reading, kept, moved.map(|moved| moved.from.as_str()), !places.is_empty()));
+    let paths = named_all(reading, kept.document());
+    said.extend(paths.as_ref().map(|all| format!("The change {all}, as before.")));
     said.push(NOT_LOOKED.to_string());
     let moves_on = in_line(reading, change, tree, "change update");
     said.extend(later.map(|later| format!("The project has got yet another state meanwhile, {later}. {}", if places.is_empty() { format!("`{moves_on}` moves the change there.") } else { format!("Once the move is taken back, `{moves_on}` moves the change there.") })));
@@ -302,7 +309,10 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
         said.extend(back.as_ref().map(|back| of_the_way_back(change, back, reading)));
         said.extend(back_not_read.map(|why| format!("Whether the change was moved before, and can be taken back from that, was not read ({why}).")));
         let line = exports(reading, change);
-        said.push(format!("What comes next: `{line}`, in a folder of the project, to build and to test the change over this state; and then `skep seal -m <summary> --change {change}{}`, which hands it in once you have said yes to what that makes public.", reading.settings.words()));
+        said.push(format!("What comes next: `{line}`, in a folder of the project, to build and to test the change over this state{}", match &paths {
+            Some(all) => format!(". This build of skep cannot hand it in, since it {all}: a later one can."),
+            None => format!("; and then `skep seal -m <summary> --change {change}{}`, which hands it in once you have said yes to what that makes public.", reading.settings.words()),
+        }));
         line
     } else {
         said.push(format!("What comes next is `{mends}`. It shows each place again, for as long as it is not settled, and gives the line that settles it, once you have made the edit again in the file, by `skep edit-text`, or mean to drop it."));

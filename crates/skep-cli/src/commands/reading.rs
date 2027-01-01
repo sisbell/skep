@@ -718,10 +718,15 @@ impl Reading {
         } else if let Some(base) = config.base.as_ref().filter(|base| base.snapshot != *state) {
             said.push(format!("This folder holds another state than the one that was read: {}, by its record. `--at {}` reads that one.", base.snapshot, base.snapshot));
         }
-        if let (Some(change), None) = (&config.change, &config.going) {
-            said.push(format!("This folder shows the change {change} too, laid over its state. This answer is of the project, and has nothing of the change."));
-        }
+        said.extend(self.shows_a_change().map(|shows| format!("{shows} This answer is of the project, and has nothing of the change.")));
         said
+    }
+
+    /// Returns what is said of the change that the folder shows; `None` where it shows none, or
+    /// where an export has not ended.
+    pub(super) fn shows_a_change(&self) -> Option<String> {
+        let config = &self.inside.as_ref()?.config;
+        config.change.as_ref().filter(|_| config.going.is_none()).map(|change| format!("This folder shows the change {change} too, laid over its state."))
     }
 
     /// Returns what is to be said beside a change that is begun over `found`, the current

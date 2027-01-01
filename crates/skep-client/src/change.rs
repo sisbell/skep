@@ -17,8 +17,9 @@
 //!   (CODE-ORGANIZATION-1129, CHANGE-SETS-1085). One link
 //!   leads from it to the project ([`stages_for`], CODE-ORGANIZATION-1130);
 //! - the *document of the change* ([`document`]), which names the state that the
-//!   change is over, where its title stands, and each file that it edits
-//!   (CODE-ORGANIZATION-1122);
+//!   change is over, where its title stands, each file that it edits, and each that it
+//!   brings in or takes out (CODE-ORGANIZATION-1122, CODE-ORGANIZATION-1123). What those do
+//!   to the state is asked in one place (the module [`paths`]);
 //! - the link from that document to the project ([`works_on`]), homed in the staging
 //!   draft in which the change's title stands (CODE-ORGANIZATION-1142). A change is
 //!   listed by it and by nothing else.
@@ -108,6 +109,7 @@ pub mod judges;
 #[cfg(feature = "merge")]
 pub mod judging;
 pub mod mend;
+pub mod paths;
 pub mod sealed;
 #[cfg(feature = "merge")]
 pub mod sealing;
@@ -253,13 +255,15 @@ pub struct Doubt {
 /// its document: none where it is whole (CODE-ORGANIZATION-1125). What a move left out
 /// keeps it from that too, and is asked by [`Kept::has_left_out`].
 ///
+/// A file that the change brings in is one of them, by its draft ([`Document::drafts`]).
+///
 /// **Cost.** One `doc_metadata` for each 4,096 files.
 ///
 /// # Errors
 ///
 /// What fails of a read.
 pub fn doubts(reader: &Reader<'_>, kept: &Kept) -> Result<Vec<Doubt>, Refusal> {
-    let files = &kept.document.files;
+    let files: Vec<File> = kept.document.drafts().collect();
     let draft = |file: &File| names::File { path: String::new(), link: String::new(), document: file.draft.clone(), version: None, executable: None };
     let drafts: Vec<names::File> = files.iter().map(draft).collect();
     let changed = reader.changed_at(&drafts.iter().collect::<Vec<_>>())?;
@@ -305,8 +309,10 @@ impl Kept {
     }
 
     /// Writes `files` into the change's document: each in the place of the file's entry
-    /// where it has one, and else behind the last. No other entry is written, and all
-    /// go in by one write or none. Returns the change as it then stands.
+    /// where it has one, and else behind the last. One that the change brings in is given by
+    /// its draft ([`Document::drafts`]), and its entry takes the new position alone. No other
+    /// entry is written, and all go in by one write or none. Returns the change as it then
+    /// stands.
     ///
     /// The write is made against the position at which the document was read, so one
     /// that has changed since is left as it is (CODE-ORGANIZATION-1126).
@@ -317,13 +323,18 @@ impl Kept {
     /// with nothing sent; [`NotEntered::Moved`]; and what became of the write else.
     pub fn enter(&self, board: &Board, token: &Token, files: &[File]) -> Result<Kept, NotEntered> {
         let mut next = self.document.clone();
-        let (mut replaced, mut added) = (Vec::new(), Vec::new());
+        let (mut replaced, mut brought, mut added) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
         for file in files {
+            if let Some(k) = next.added.iter().position(|own| own.draft == file.file) {
+                next.added[k].position = file.position;
+                brought.insert(k);
+                continue;
+            }
             match next.files.iter().position(|own| own.file == file.file) {
                 Some(k) => {
                     next.files[k] = file.clone();
                     if k < self.document.files.len() {
-                        replaced.push(k);
+                        replaced.insert(k);
                     }
                 }
                 None => next.files.push(file.clone()),
@@ -333,10 +344,9 @@ impl Kept {
         Document::of(&values).map_err(NotEntered::Fault)?;
         let stood = self.document.files.len();
         added.extend(next.files[stood..].iter().map(File::value));
-        // The entries stand behind the head and the places, and a frame's changes ascend.
-        replaced.sort_unstable();
-        replaced.dedup();
-        let mut changes: Vec<Value> = replaced.into_iter().map(|k| frames::minted_atoms(next.position_of(k), 1, &[next.files[k].value()])).collect();
+        // The entries of the files stand last, and a frame's changes ascend.
+        let mut changes: Vec<Value> = brought.into_iter().map(|k| frames::minted_atoms(next.position_of_added(k), 1, &[next.added[k].value()])).collect();
+        changes.extend(replaced.into_iter().map(|k| frames::minted_atoms(next.position_of(k), 1, &[next.files[k].value()])));
         if !added.is_empty() {
             changes.push(frames::minted_atoms(next.position_of(stood), 0, &added));
         }
@@ -377,7 +387,8 @@ impl Kept {
     /// moved (CODE-ORGANIZATION-1138) or a place is settled. Returns the change as it then
     /// stands.
     ///
-    /// **Precondition.** `next` has the files of this document in their order.
+    /// **Precondition.** `next` has the files of this document in their order, and brings in
+    /// and takes out what this one does.
     ///
     /// # Errors
     ///
@@ -386,6 +397,7 @@ impl Kept {
     fn becomes(&self, board: &Board, token: &Token, next: Document) -> Result<Kept, NotEntered> {
         let values = next.values();
         Document::of(&values.iter().map(|value| Some(value.clone().into_bytes())).collect::<Vec<_>>()).map_err(NotEntered::Fault)?;
+        debug_assert!(next.added == self.document.added && next.removed == self.document.removed, "what it brings in and takes out stays");
         // The head and the places are one stretch, and so is each run of entries that change.
         let mut stretches: Vec<(u64, u64, Vec<String>)> = vec![(1, self.document.places.len() as u64 + 1, values[..=next.places.len()].to_vec())];
         for (k, (own, file)) in self.document.files.iter().zip(&next.files).enumerate().filter(|(_, (own, file))| own != file) {
@@ -710,7 +722,7 @@ pub struct Stopped {
 pub fn begin(board: &Board, token: &Token, reader: &Reader<'_>, plan: &Plan) -> Result<Begun, Stopped> {
     let mut left = false;
     let staged = staged_title(board, token, reader, plan, &mut left).and_then(|title| {
-        let document = Document { state: plan.state.clone(), title, edition: None, places: Vec::new(), files: Vec::new() };
+        let document = Document { state: plan.state.clone(), title, edition: None, places: Vec::new(), removed: Vec::new(), added: Vec::new(), files: Vec::new() };
         let (address, at) = mint(board, token, &plan.account, &mut left)?;
         let values = document.values();
         let head: Vec<Content<'_>> = values.iter().map(|value| Content::Atom(value)).collect();

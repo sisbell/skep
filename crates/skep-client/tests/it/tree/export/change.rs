@@ -10,6 +10,8 @@ use skep_client::tree::names::Names;
 
 use super::*;
 
+mod paths;
+
 /// A change of the project of some [`States`], with its drafts by path.
 struct Changing<'s> {
     states: &'s States,
@@ -311,7 +313,7 @@ fn a_change_that_is_not_whole_is_not_written() {
         let now = states.rig.board.health().expect("it answers").log_position();
         states.rig.plain(&frames::edit(&change.address, &[frames::minted_atoms(1, 1, &[value])], now, None));
     };
-    for (other, words) in [(head.replace("\"schema\":1", "\"schema\":4"), "its schema is `4`"), (head.replace("\"title\"", "\"removed\":[],\"title\""), "it has a member `removed`"), ("{\"type\":\"other\"}".to_string(), "is no change that this build of skep knows")] {
+    for (other, words) in [(head.replace("\"schema\":1", "\"schema\":5"), "its schema is `5`"), (head.replace("\"title\"", "\"removed\":[],\"title\""), "it has a member `removed`"), ("{\"type\":\"other\"}".to_string(), "is no change that this build of skep knows")] {
         put(other);
         let answer = change.run(&change.goes_on(&shows));
         assert_eq!((answer.ending, answer.wrote), (Ending::Refused, false));

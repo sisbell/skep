@@ -13,8 +13,15 @@
 //! | another text, or a new path | any, or none | that text already | enters it |
 //! | another text, or a new path | any, or none | anything else | writes it; what stood there is skep's own, or is set aside |
 //! | nothing | one | a file or a symlink | takes it out; the same is judged of it |
+//! | nothing | one that says it was somebody's | anything | leaves it, and names it; the entry goes, or stays for as long as another change has the file |
 //! | nothing | one | nothing, a folder, a pipe | takes out nothing; what of skep's comes back there while it runs goes; another file stays |
 //! | nothing | none | anything | touches nothing |
+//!
+//! **A file that was somebody's** ([`File::somebodys`]) is skep's own only to the change
+//! that brought it in, which may write a later text of its own over it (SOURCE-CLIENT-1851).
+//! Where the state has nothing at its path it stays (TREE-RECORD-1587, SOURCE-CLIENT-1846);
+//! and where the state has another text there, or needs a folder, it is set aside as any file
+//! that no export wrote, and never deleted (TREE-RECORD-1592).
 //!
 //! Where the filesystem takes two names for one, two entries can speak of one
 //! file, once a run that was to rename it was killed: it is then the file of the
@@ -160,6 +167,12 @@ pub(super) struct Plan<'s> {
     /// The recorded paths at which nothing of skep's stands, and which the
     /// state does not name either.
     pub gone: Vec<String>,
+    /// The recorded files that were somebody's and that stand at no path of the state: each
+    /// by its path, with whether its entry stays.
+    pub stays: BTreeMap<String, bool>,
+    /// The recorded paths whose file is somebody's own again, or is about to be set aside as
+    /// that: the entry goes, ahead of anything that is done there.
+    pub let_go: BTreeSet<String>,
     /// The recorded paths that the state does not name, each another spelling of
     /// a name it has, or of another that goes, whose file is that one's: the
     /// entry goes, and no file.
@@ -185,8 +198,38 @@ pub(super) struct Barred {
 /// What says that a path's entry names the text the state gives it.
 pub(super) type SameText<'n> = &'n dyn Fn(&File, &Entry) -> bool;
 
+/// What is known of the files that were somebody's.
+#[derive(Debug, Default)]
+pub(super) struct Somebodys {
+    /// The change that is laid over the state.
+    pub change: Option<String>,
+    /// The paths that it brings files in at.
+    pub brought: BTreeSet<String>,
+    /// The recorded ones that the folder took in for another change, which has them still or
+    /// was not read.
+    pub elsewhere: BTreeSet<String>,
+}
+
+impl Somebodys {
+    /// Returns the entry by which what stands at its path is skep's own to write over:
+    /// `own`, but for a file that was somebody's and whose text is none of this very change's.
+    fn takes<'e>(&self, own: Option<&'e File>) -> Option<&'e File> {
+        own.filter(|own| !own.somebodys || (own.change.is_some() && own.change == self.change && self.brought.contains(&own.path)))
+    }
+
+    /// Returns whether the file that holds what `brings` does, and that this run only enters
+    /// or puts in the place of `takes`, was somebody's before skep entered it.
+    ///
+    /// One that `stands` already no export put there, but where its own entry says so of that
+    /// very text.
+    pub fn marks(&self, brings: &File, takes: Option<&File>, stands: bool) -> bool {
+        let is_skeps = |takes: &File| !takes.somebodys && !takes.unknown && takes.hash == brings.hash && takes.kind == brings.kind;
+        self.brought.contains(&brings.path) && (takes.is_some_and(|takes| takes.somebodys) || (stands && !takes.is_some_and(is_skeps)))
+    }
+}
+
 /// Plans what brings the folder to `state`.
-pub(super) fn plan<'s>(state: &'s Names, recorded: &Recorded, same_text: SameText<'_>, held: &Held) -> Result<Plan<'s>, Fault> {
+pub(super) fn plan<'s>(state: &'s Names, recorded: &Recorded, same_text: SameText<'_>, somebodys: &Somebodys, held: &Held) -> Result<Plan<'s>, Fault> {
     let mut plan = Plan::default();
     let mut named: BTreeMap<Id, Vec<&String>> = BTreeMap::new();
     for path in recorded.entries.keys().filter(|path| state.at(path).is_some()) {
@@ -199,8 +242,26 @@ pub(super) fn plan<'s>(state: &'s Names, recorded: &Recorded, same_text: SameTex
     let mut shadowed: BTreeSet<&String> = BTreeSet::new();
     let leave = recorded.entries.values().filter(|entry| state.at(&entry.path).is_none());
     let doubles = looks::doubles(held, leave.filter_map(|entry| if let Seen::One(one) = &recorded.seen[&entry.path] { Some((entry, one.id)) } else { None }))?;
+    // Which file each of somebody's is.
+    let mut theirs: BTreeMap<Id, &String> = BTreeMap::new();
     for (path, entry) in &recorded.entries {
         if state.at(path).is_some() {
+            continue;
+        }
+        if entry.somebodys {
+            let is_elsewhere = somebodys.elsewhere.contains(path);
+            match &recorded.seen[path] {
+                // It is told of by another name of its own.
+                Seen::One(one) if doubles.contains(path) || named.contains_key(&one.id) => plan.alias.push(path.clone()),
+                Seen::One(one) => {
+                    theirs.insert(one.id, path);
+                    plan.stays.insert(path.clone(), is_elsewhere);
+                }
+                _ => {}
+            }
+            if !is_elsewhere {
+                plan.let_go.insert(path.clone());
+            }
             continue;
         }
         match &recorded.seen[path] {
@@ -255,7 +316,15 @@ pub(super) fn plan<'s>(state: &'s Names, recorded: &Recorded, same_text: SameTex
             }
         }
         let again = own.is_some() && matches!(seen, Seen::Nothing | Seen::Under(_));
-        plan.wants.push(Want { entry, takes: own.cloned(), again, stands });
+        // The state has it under another spelling of its name.
+        if let Some(theirs) = stands.as_ref().and_then(|one| theirs.get(&one.id)) {
+            plan.is_theirs(theirs);
+        }
+        let takes = somebodys.takes(own).cloned();
+        if takes.is_none() && own.is_some() {
+            plan.let_go.insert(path.to_string());
+        }
+        plan.wants.push(Want { entry, takes, again, stands });
     }
     plan.clear_the_way(recorded, held)?;
     plan.empties = plan.out.keys().chain(&plan.gone).flat_map(|path| above(path)).map(str::to_string).collect();
@@ -263,18 +332,36 @@ pub(super) fn plan<'s>(state: &'s Names, recorded: &Recorded, same_text: SameTex
 }
 
 impl Plan<'_> {
+    /// Notes that the file at `path`, somebody's, stays no more where it is: it goes the way
+    /// of any file that no export wrote.
+    fn is_theirs(&mut self, path: &str) {
+        self.stays.remove(path);
+        self.let_go.insert(path.to_string());
+    }
+
+    /// Returns the entry with which the recorded file `entry` is taken out: none for one that
+    /// was somebody's, which is then set aside.
+    pub fn goes_as(&mut self, entry: &File) -> Option<File> {
+        if entry.somebodys {
+            self.is_theirs(&entry.path);
+            return None;
+        }
+        Some(entry.clone())
+    }
+
     /// Has each file that stands where a path to be written needs a folder come
     /// out: the state's own names are none of them, since no name of a state
     /// stands inside another.
     fn clear_the_way(&mut self, recorded: &Recorded, held: &Held) -> Result<(), Fault> {
-        for want in &self.wants {
-            let path = want.entry.path();
+        let paths: Vec<&str> = self.wants.iter().map(|want| want.entry.path()).collect();
+        for path in paths {
             if let Seen::Under(name) = looks::look(held, path)? {
                 // One that leaves under another spelling of the name is on its
                 // way out already.
                 let leaves = matches!(looks::look(held, &name)?, Seen::One(one) if self.leaving.contains(&one.id));
-                if !leaves {
-                    self.out.entry(name.clone()).or_insert_with(|| recorded.entries.get(&name).cloned());
+                if !leaves && !self.out.contains_key(&name) {
+                    let goes = recorded.entries.get(&name).and_then(|entry| self.goes_as(entry));
+                    self.out.insert(name, goes);
                 }
             }
         }
@@ -557,6 +644,13 @@ fn is_of_its_kind(one: &One, entry: &Entry) -> bool {
     }
 }
 
+impl File {
+    /// Returns the same, said to have been somebody's where `is` says so.
+    pub(super) fn somebodys_if(self, is: bool) -> File {
+        File { somebodys: is, ..self }
+    }
+}
+
 /// Returns the entry of a file of the state, its text's hash given, with no
 /// figures yet. `change` is the one that is laid over the state, whose text a file
 /// with no version then is.
@@ -571,6 +665,7 @@ pub(super) fn brought(file: &Named, at: Option<u64>, hash: Hash, change: Option<
         kind: Kind::File { executable: file.executable.is_some() },
         stat: None,
         hash,
+        somebodys: false,
         unknown: false,
     }
 }

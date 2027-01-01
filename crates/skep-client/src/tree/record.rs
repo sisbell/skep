@@ -16,7 +16,9 @@
 //!   each, the last line of a path the one that counts (SOURCE-CLIENT-1055).
 //!   It is derived: its first line names the tree it was written of, so one
 //!   that a stop left beside another tree's `config` is told from the
-//!   folder's own, and one that does not read whole is answered as none. A run
+//!   folder's own, and one that does not read whole is answered as none. One in
+//!   another build's form is not lost, and is neither made again nor written over:
+//!   whoever has to go by it stops ([`Fault::List`]). A run
 //!   adds to its end what it did, a batch in one write (SOURCE-CLIENT-1054):
 //!   what stands at a path now, or that nothing of skep's does;
 //! - [`STAGING`], for files on their way in or out, with [`STAGED`], which says
@@ -36,6 +38,12 @@
 //! bringing the folder to stands with the change that is laid over it, and the
 //! folder is in that change only once the run has ended
 //! (SOURCE-CLIENT-1044): a stopped one leaves a record that says so of neither text.
+//!
+//! **A file that was somebody's** before skep entered it is marked
+//! ([`File::somebodys`]), for as long as its text is that of an open change: the change
+//! brought it in from a folder, and may let it go again, and no export wrote it. An entry
+//! with no mark is spelled as if there were none. A build that knows neither the mark nor
+//! [`Fault::List`] takes a list that holds one for lost, and makes it again.
 //!
 //! **So is one that holds a sealed change** ([`Config::sealed`], [`File::sealed`],
 //! CHANGE-SETS-1127). `config` names the seal from its first writing on, since such a
@@ -245,6 +253,10 @@ pub struct File {
     pub stat: Option<(Stat, Time)>,
     /// The hash of its bytes, or of its target.
     pub hash: Hash,
+    /// Whether the file was somebody's before skep entered it, as one is that an open change
+    /// brings in from a folder: an export then leaves it where the change has it no more
+    /// (SOURCE-CLIENT-1851, TREE-RECORD-1587).
+    pub somebodys: bool,
     /// Whether its own entry was lost, and what stood there was not the text of
     /// the state the folder was at, which this entry then gives: whether it was
     /// edited here is not known (SOURCE-CLIENT-1067). It is kept here, since the
@@ -281,11 +293,19 @@ pub struct Hash {
 
 /// The name of the hash this build makes.
 const BLAKE3: &str = "blake3";
+/// What stands for a function's name where the board gave no text to hash.
+const NO_HASH: &str = "none";
 
 impl Hash {
     /// Returns the hash whose digest is `digest`, BLAKE3's.
     pub fn blake3(digest: &[u8; 32]) -> Hash {
         Hash { function: BLAKE3.to_string(), digest: crate::hex::encode(digest) }
+    }
+
+    /// Returns what stands in a hash's place where there was no text to make one of: no file
+    /// holds it.
+    pub(in crate::tree) fn none() -> Hash {
+        Hash { function: NO_HASH.to_string(), digest: String::new() }
     }
 
     /// Returns the hash of `bytes`.
@@ -390,6 +410,15 @@ pub enum Fault {
         /// The version it names.
         version: u64,
     },
+    /// A list of what skep wrote or staged is in another build's form
+    /// (SOURCE-CLIENT-1734, TREE-RECORD-1894): a line of it stands whole and holds what this
+    /// build does not know, or lacks what it asks for.
+    List {
+        /// The file.
+        path: PathBuf,
+        /// What shows it, as a clause.
+        met: String,
+    },
     /// The filesystem cannot exchange two files in one step
     /// (TREE-RECORD-1606).
     NoExchange {
@@ -414,6 +443,7 @@ impl fmt::Display for Fault {
             Fault::Config { path, said } => write!(f, "{} says what this folder is a copy of, and does not read: {said}. Nothing else says it, so it is left as it is", path.display()),
             Fault::Older { path, lacks } => write!(f, "{} is in an older form, which this build does not read: it holds no `{lacks}`", path.display()),
             Fault::Newer { path, version } => write!(f, "{} was written by a newer build (its version is {version}): use that one here", path.display()),
+            Fault::List { path, met } => write!(f, "{} says what skep wrote in this folder, and is in the form of another build of skep: {met}. Nothing else says from which version a file was made that was edited here, so nothing is written over the list, and no file is judged by it. The build that wrote it can go on here", path.display()),
             Fault::NoExchange { folder, said } => {
                 write!(f, "the filesystem that {} stands on cannot exchange two files in one step ({said}), so no file could be put in its place there without a moment with none: use a folder on another one", folder.display())
             }
@@ -437,7 +467,7 @@ impl Fault {
     /// something else.
     pub fn folder(&self) -> Option<&Path> {
         let path = match self {
-            Fault::Disk { path, .. } | Fault::Own { path, .. } | Fault::Config { path, .. } | Fault::Older { path, .. } | Fault::Newer { path, .. } => path,
+            Fault::Disk { path, .. } | Fault::Own { path, .. } | Fault::Config { path, .. } | Fault::Older { path, .. } | Fault::Newer { path, .. } | Fault::List { path, .. } => path,
             Fault::NoExchange { folder, .. } => return Some(folder),
             Fault::Apart { .. } => return None,
         };
@@ -581,7 +611,7 @@ impl Filesystem for System {}
 ///
 /// [`Fault::Disk`] where something there could not be read;
 /// [`Fault::Config`], [`Fault::Older`] and [`Fault::Newer`] for a `config` that
-/// is not read.
+/// is not read; [`Fault::List`] for a list in another build's form.
 pub fn look(folder: &Path) -> Result<Standing, Fault> {
     let skeps = folder.join(FOLDER);
     match fs::symlink_metadata(&skeps) {
@@ -648,7 +678,7 @@ fn what_is(symlink: bool, folder: bool, file: bool) -> &'static str {
 /// Returns whether `path` may be a path of a tree's in a working folder: of the
 /// form that a state's names have, so that it leads out of no folder, and with
 /// neither of [`NO_TREES`] in it.
-pub(in crate::tree) fn is_a_trees(path: &str) -> bool {
+pub(crate) fn is_a_trees(path: &str) -> bool {
     name_form(path.as_bytes(), false).is_ok() && !path.split('/').any(|part| NO_TREES.iter().any(|name| part.eq_ignore_ascii_case(name)))
 }
 
@@ -738,29 +768,71 @@ fn config_of(skeps: &Path) -> Result<Option<Config>, Fault> {
 }
 
 /// Reads the `files` that stand in `skeps` of the tree `tree`; `None` where
-/// they are to be made again.
+/// they are to be made again: where they are missing, are another tree's, or hold a line
+/// that is damaged.
+///
+/// # Errors
+///
+/// [`Fault::List`] where a line is in another build's form, whatever else is wrong with the
+/// list; [`Fault::Disk`].
 fn files_of(skeps: &Path, tree: &str) -> Result<Option<Vec<File>>, Fault> {
     let path = skeps.join(FILES);
     let Some(read) = read_lines(&path).map_err(disk(&path, "read"))? else { return Ok(None) };
     let mut lines = read.lines.iter();
-    let of_this_tree = lines.next().and_then(|line| members(line, &["version", "tree"]).ok()).is_some_and(|head| head["version"] == VERSION && head["tree"] == tree);
-    if !of_this_tree {
-        return Ok(None);
+    let another = |met: String| Fault::List { path: path.clone(), met };
+    let head = read.lines.first().and_then(|line| serde_json::from_slice::<Value>(line).ok()).unwrap_or_default();
+    // Where the list was lost, what a run did since stands there with no such line ahead of it.
+    let mut is_damaged = !head["version"].is_number();
+    if !is_damaged {
+        lines.next();
+        if head["version"] != VERSION {
+            return Err(another(format!("its version is {}, and this build knows {VERSION} alone", head["version"])));
+        }
+        if head["tree"] != tree {
+            return Ok(None);
+        }
+        of_another_form(&head, &["version", "tree"]).map_err(another)?;
     }
     // The last line of a path stands. A line cut short is the tail, and was
     // never whole: the reader leaves it out.
     let mut files: BTreeMap<String, File> = BTreeMap::new();
     for line in lines {
         match Entered::read(line) {
-            Some(Entered::Stands(file)) => drop(files.insert(file.path.clone(), file)),
-            Some(Entered::Gone(path)) => drop(files.remove(&path)),
-            None => return Ok(None),
+            Ok(Entered::Stands(file)) => drop(files.insert(file.path.clone(), file)),
+            Ok(Entered::Gone(path)) => drop(files.remove(&path)),
+            Err(Unlike::Damaged) => is_damaged = true,
+            Err(Unlike::Another(met)) => return Err(another(met)),
         }
     }
-    Ok(Some(files.into_values().collect()))
+    Ok((!is_damaged).then(|| files.into_values().collect()))
 }
 
 // ── the forms ─────────────────────────────────────────────────────────────
+
+/// Why a line of a list does not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::tree) enum Unlike {
+    /// It is cut short or garbled.
+    Damaged,
+    /// Another build wrote it: what shows that, as a clause.
+    Another(String),
+}
+
+/// Asks that `value`, an object that stands whole, has the members `named` and no others.
+///
+/// # Errors
+///
+/// What it has or lacks, as a clause: another build wrote it.
+pub(in crate::tree) fn of_another_form(value: &Value, named: &[&str]) -> Result<(), String> {
+    let other = value.as_object().into_iter().flat_map(Map::keys).find(|key| !named.contains(&key.as_str()));
+    if let Some(other) = other {
+        return Err(format!("it holds `{}`, which this build does not know", shown(other.as_bytes())));
+    }
+    match named.iter().find(|name| value.get(**name).is_none()) {
+        Some(lacked) => Err(format!("it holds no `{lacked}`, which this build asks for")),
+        None => Ok(()),
+    }
+}
 
 /// Why a file of the record's does not read.
 enum Unread {
@@ -871,12 +943,15 @@ pub enum Entered {
 
 impl Entered {
     /// Reads one line.
-    fn read(line: &[u8]) -> Option<Entered> {
-        let value: Value = serde_json::from_slice(line).ok()?;
+    fn read(line: &[u8]) -> Result<Entered, Unlike> {
+        let value: Value = serde_json::from_slice(line).map_err(|_| Unlike::Damaged)?;
         match value.get("gone") {
             None => File::of(&value).map(Entered::Stands),
-            Some(gone) if *gone == true && value.as_object()?.len() == 2 => Some(Entered::Gone(value["path"].as_str().filter(|path| is_a_trees(path))?.to_string())),
-            Some(_) => None,
+            Some(gone) => {
+                of_another_form(&value, &["path", "gone"]).map_err(Unlike::Another)?;
+                let path = value["path"].as_str().filter(|path| *gone == true && is_a_trees(path)).ok_or(Unlike::Damaged)?;
+                Ok(Entered::Gone(path.to_string()))
+            }
         }
     }
 
@@ -971,13 +1046,38 @@ impl Config {
 
 impl File {
     /// Reads what [`File::value`] gave.
-    pub(in crate::tree) fn of(value: &Value) -> Option<File> {
+    ///
+    /// # Errors
+    ///
+    /// [`Unlike::Another`] for a member that is not known or not there, a mark that is none of
+    /// this build's, and a hash of a function that it does not have (SOURCE-CLIENT-1052);
+    /// [`Unlike::Damaged`] for anything else that does not read.
+    pub(in crate::tree) fn of(value: &Value) -> Result<File, Unlike> {
         const MEMBERS: [&str; 12] = ["path", "document", "version", "at", "executable", "target_hex", "size", "modified", "changed", "looked", "hash", "unknown"];
+        // Those that are spelled only where they say something.
+        const AT_TIMES: [&str; 3] = ["change", "sealed", "somebodys"];
+        if !value.is_object() {
+            return Err(Unlike::Damaged);
+        }
+        let named: Vec<&str> = MEMBERS.into_iter().chain(AT_TIMES.into_iter().filter(|name| value.get(name).is_some())).collect();
+        of_another_form(value, &named).map_err(Unlike::Another)?;
+        if value.get("somebodys").is_some_and(|mark| *mark != true) {
+            return Err(Unlike::Another(format!("its `somebodys` is {}, which this build does not know", shown(value["somebodys"].to_string().as_bytes()))));
+        }
+        let functions: Vec<&String> = value["hash"].as_object().into_iter().flat_map(Map::keys).collect();
+        if let [function] = functions[..] {
+            if ![BLAKE3, NO_HASH].contains(&function.as_str()) {
+                return Err(Unlike::Another(format!("it has a hash made by `{}`, which this build does not have", shown(function.as_bytes()))));
+            }
+        }
+        File::with(value).ok_or(Unlike::Damaged)
+    }
+
+    /// Reads the members of an entry whose names are known.
+    fn with(value: &Value) -> Option<File> {
         let object = value.as_object()?;
         let (change, sealed) = (change_of(object)?, seal_of(object)?);
-        if object.len() != MEMBERS.len() + usize::from(change.is_some()) + usize::from(sealed.is_some()) || !MEMBERS.iter().all(|name| object.contains_key(*name)) {
-            return None;
-        }
+        let somebodys = object.contains_key("somebodys");
         let path = object["path"].as_str().filter(|path| is_a_trees(path))?.to_string();
         let kind = match (&object["executable"], maybe(&object["target_hex"])?) {
             (Value::Bool(executable), None) => Kind::File { executable: *executable },
@@ -993,7 +1093,7 @@ impl File {
             [(function, digest)] => Hash { function: function.clone(), digest: digest.as_str()?.to_string() },
             _ => return None,
         };
-        Some(File { path, document: maybe(&object["document"])?, version: maybe(&object["version"])?, at: natural(&object["at"])?, change, sealed, kind, stat, hash, unknown: object["unknown"].as_bool()? })
+        Some(File { path, document: maybe(&object["document"])?, version: maybe(&object["version"])?, at: natural(&object["at"])?, change, sealed, kind, stat, hash, somebodys, unknown: object["unknown"].as_bool()? })
     }
 
     /// Returns it as an object.
@@ -1017,7 +1117,11 @@ impl File {
             "hash": {(self.hash.function.as_str()): self.hash.digest},
             "unknown": self.unknown,
         });
-        with_member(with_change(value, self.change.as_ref()), "sealed", self.sealed.as_ref())
+        let mut value = with_member(with_change(value, self.change.as_ref()), "sealed", self.sealed.as_ref());
+        if self.somebodys {
+            value["somebodys"] = json!(true);
+        }
+        value
     }
 }
 

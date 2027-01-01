@@ -26,13 +26,14 @@ mod tests;
 pub struct File {
     /// The path, relative to the tree's root.
     pub path: String,
-    /// The path link that gives the path.
+    /// The path link that gives the path; empty for a file that a change brings in, which has
+    /// none.
     pub link: String,
     /// The file's document.
     pub document: String,
     /// The version of the document the state holds. `None` in a private tree,
     /// whose state names the document itself and pins no version of it
-    /// (TREE-RECORD-1755).
+    /// (TREE-RECORD-1755), and for a file that a change laid over the state holds in a draft.
     pub version: Option<String>,
     /// The executable link the state names for the document; `None` where the
     /// file is not executable at this state.
@@ -118,6 +119,28 @@ impl Names {
             }
         }
         names
+    }
+
+    /// Returns the same names without those at the paths `out`, and then with each file of
+    /// `brought`, which no link of the state names.
+    pub(crate) fn with_paths(&self, out: &[&str], brought: &[File]) -> Names {
+        let mut names = self.clone();
+        for path in out {
+            names.entries.remove(*path);
+            names.documents.retain(|_, at| at != path);
+            names.links.retain(|_, at| at != path);
+        }
+        for file in brought {
+            names.documents.insert(file.document.clone(), file.path.clone());
+            names.entries.insert(file.path.clone(), Entry::File(file.clone()));
+        }
+        names
+    }
+
+    /// Returns whether any name stands beneath `path`, as in a folder.
+    pub(crate) fn has_beneath(&self, path: &str) -> bool {
+        let folder = format!("{path}/");
+        self.entries.range(folder.clone()..).next().is_some_and(|(name, _)| name.starts_with(&folder))
     }
 
     /// Returns the same names with the modes that the sealed change at `seal` gives: each

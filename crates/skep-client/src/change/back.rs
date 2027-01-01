@@ -144,7 +144,7 @@ fn behind(reader: &Reader<'_>, kept: &Kept, as_of: u64) -> Result<Result<Back, C
     }
     // An edit that the change counts stands ahead of the write that counts it, so a move
     // that this very document is of came behind them all.
-    let since = kept.document.files.iter().map(|file| file.position).max().unwrap_or_default();
+    let since = kept.document.drafts().map(|file| file.position).max().unwrap_or_default();
     for write in writes(reader, &kept.address, since)?.iter().rev().filter(|write| write.at < as_of).take(MOST) {
         if stood(reader, &kept.address, write.at)?.as_ref() != Some(&kept.document) {
             continue;

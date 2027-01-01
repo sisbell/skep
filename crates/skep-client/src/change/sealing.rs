@@ -453,11 +453,25 @@ pub struct Since {
     /// Whether the change counts the edit: it does not where a line was stopped, or is
     /// still at work.
     pub is_whole: bool,
+    /// What became of the file.
+    pub what: Altered,
+}
+
+/// What became of a file in a change since its seal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Altered {
+    /// It was edited.
+    Edited,
+    /// It was brought in: all its lines are new.
+    BroughtIn,
+    /// It was taken out. Its lines are not counted.
+    TakenOut,
 }
 
 /// Reads what was edited in the change at `change` since `sealed` was handed in: each
 /// file whose draft reads otherwise by now than the seal has it, one with an edit that was
-/// stopped among them (CHANGE-SETS-1016, CHANGE-SETS-1028).
+/// stopped among them (CHANGE-SETS-1016, CHANGE-SETS-1028). So is each file that the change
+/// brings in or takes out, since no seal of this build says either.
 ///
 /// **Cost.** The change's document and one `doc_metadata` for its drafts; and for each
 /// draft that was written in since, its text and the reads of what the seal has.
@@ -480,7 +494,7 @@ pub fn edited_since(by: &By<'_>, reader: &mut Reader<'_>, change: &str, sealed: 
     let named: Vec<crate::tree::names::File> = own.iter().map(|file| crate::tree::names::File { path: String::new(), link: String::new(), document: file.draft.clone(), version: None, executable: None }).collect();
     let changed = reader.changed_at(&named.iter().collect::<Vec<_>>()).map_err(said)?;
     let written: Vec<_> = own.iter().zip(changed).filter(|(_, at)| at.is_none_or(|at| at > sealed.says.read_at)).collect();
-    if written.is_empty() {
+    if written.is_empty() && !kept.document().has_paths() {
         return Ok(Vec::new());
     }
     let laid = sealed::files(reader, sealed).map_err(said)?.map_err(|no| format!("the seal {} does not read ({no:?})", sealed.version))?;
@@ -506,9 +520,21 @@ pub fn edited_since(by: &By<'_>, reader: &mut Reader<'_>, change: &str, sealed: 
         let is_whole = at.is_some_and(|at| at <= file.position);
         if now != was || !is_whole {
             let (lines, gone) = others(&was, &now);
-            since.push(Since { path, lines, gone, is_whole });
+            since.push(Since { path, lines, gone, is_whole, what: Altered::Edited });
         }
     }
+    let document = kept.document();
+    let brought: Vec<crate::tree::names::File> = document.added.iter().map(|added| crate::tree::names::File { path: added.path.clone(), link: String::new(), document: added.draft.clone(), version: None, executable: None }).collect();
+    let changed = reader.changed_at(&brought.iter().collect::<Vec<_>>()).map_err(said)?;
+    for (added, at) in document.added.iter().zip(changed) {
+        let now = match draft::read(&asks, &added.draft) {
+            Ok(Ok(read)) => read.text.bytes,
+            Ok(Err(_)) => return Err(format!("the draft of {} does not read", added.path)),
+            Err(halt) => return Err(halt.in_a_line()),
+        };
+        since.push(Since { path: added.path.clone(), lines: others(b"", &now).0, gone: 0, is_whole: at.is_some_and(|at| at <= added.position), what: Altered::BroughtIn });
+    }
+    since.extend(document.removed.iter().map(|removed| Since { path: removed.path.clone(), lines: Vec::new(), gone: 0, is_whole: true, what: Altered::TakenOut }));
     since.sort_by(|one, other| one.path.cmp(&other.path));
     Ok(since)
 }

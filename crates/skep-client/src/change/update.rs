@@ -15,7 +15,9 @@
 //! as its maker has not settled it (the module [`again`]).
 //!
 //! **What stops it** ([`Cause`]), with nothing written: a file that the current state no
-//! longer has, or has under another name; a change of which something has landed; and
+//! longer has, or has under another name; a file that the change brings in or takes out,
+//! which this build cannot hold to another state (SOURCE-CLIENT-1845); a change of which
+//! something has landed; and
 //! whatever of the two states or of a draft cannot be read as lines of text. All of it is
 //! gathered before it is told.
 //!
@@ -207,6 +209,18 @@ pub enum Cause {
         path: String,
         /// The path that it has.
         now: String,
+    },
+    /// The change brings a file in at this path.
+    Added {
+        /// The path.
+        path: String,
+    },
+    /// The change takes the file out.
+    Removed {
+        /// The file's document.
+        file: String,
+        /// The path that it has.
+        path: String,
     },
     /// The file cannot be laid over the current version: why, as a clause.
     NotLaid {
@@ -435,6 +449,8 @@ impl Run<'_> {
         }
         let old = reader.at_address(&state)?;
         let mut causes = self.of_the_project(&mut reader, &kept, &old, &current)?;
+        causes.extend(kept.document().added.iter().map(|added| Cause::Added { path: added.path.clone() }));
+        causes.extend(kept.document().removed.iter().map(|removed| Cause::Removed { file: removed.file.clone(), path: removed.path.clone() }));
 
         let (mut files, mut over) = (Vec::new(), Vec::new());
         for own in &kept.document().files {

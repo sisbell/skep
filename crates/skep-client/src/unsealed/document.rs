@@ -3,7 +3,8 @@
 //! A change of a project has one private document, which says what belongs to it
 //! (CODE-ORGANIZATION-1122). It holds composite values alone, each one JSON object
 //! that opens with its `type`: the head at the first position, behind it one entry for
-//! each place that a move left out, and last one for each file that the change edits. An
+//! each place that a move left out, one for each file that the change takes out of the
+//! project, one for each that it brings in, and last one for each that it edits. An
 //! entry has a position of its own, so a write of one leaves every other as it stands
 //! (CODE-ORGANIZATION-1126), and a change of many files is not stored whole again
 //! at each edit.
@@ -13,17 +14,17 @@
 //! | member | JSON type | what it says |
 //! |---|---|---|
 //! | `type` | string | `works-on`, the kind of the link that leads from the document to the project ([`TYPE`]) |
-//! | `schema` | number | the form of this document: `1` ([`SCHEMA`]), `2` once the change was handed in ([`HANDED_IN`]), and `3` while it names a place that a move left out ([`LEFT_OUT`]) |
+//! | `schema` | number | the form of this document: `1` ([`SCHEMA`]), `2` once the change was handed in ([`HANDED_IN`]), `3` while it names a place that a move left out ([`LEFT_OUT`]), and `4` while it brings a file in or takes one out ([`PATHS`]) |
 //! | `state` | string | the state of the project that the change is over, by its snapshot's address (CODE-ORGANIZATION-1119) |
 //! | `title` | object | where the change's title stands in its maker's staging draft (CODE-ORGANIZATION-1129): `address`, a string, its first position, and `width`, a number, how many positions it has |
-//! | `edition` | string | at schema `2`, and at `3` where the change was handed in: the change's edition, the public document whose versions are its seals (CODE-ORGANIZATION-1124) |
+//! | `edition` | string | at schema `2`, and at `3` and `4` where the change was handed in: the change's edition, the public document whose versions are its seals (CODE-ORGANIZATION-1124) |
 //!
 //! A change that was never handed in has no edition, and its document stands at schema `1`,
 //! which every build reads. The head is written anew once its first seal stands, and is
 //! `2` from then on: a build that knows `1` alone then names what it met, and writes
 //! nothing in the change. So does one that knows `1` and `2` alone with a change that a move
-//! left something out of. Once the document names no place it is `1` or `2` again, and so
-//! where a move left nothing out.
+//! left something out of, and one that knows those three with a change that brings a file in
+//! or takes one out. Once the document has no such entry it is `1`, `2` or `3` again.
 //!
 //! **An entry of a file** says which file is edited, and where:
 //!
@@ -58,6 +59,36 @@
 //! Lines are given by the stretches of their words, `["<the first address>", <how many>]`
 //! each, in their order; an empty list is no line.
 //!
+//! **An entry of a file brought in** says at which path, and where its text is
+//! (CODE-ORGANIZATION-1123). The project has no document for such a file, so it goes by its
+//! draft:
+//!
+//! | member | JSON type | what it says |
+//! |---|---|---|
+//! | `type` | string | `added` ([`ADDED`]) |
+//! | `path` | string | the path, from the project's root |
+//! | `draft` | string | the private draft that holds the file |
+//! | `position` | number | the position of the board at which that draft stood: the last write in it that the change counts |
+//! | `imported` | list | the stretches of the maker's staging draft that an import typed for the file, in the form below, none twice: until the seal nothing else tells an imported word from one that was typed (CODE-ORGANIZATION-1409) |
+//!
+//! It stays whole as the file is edited: a stretch of it that the draft quotes no more was
+//! imported all the same.
+//!
+//! **An entry of a file taken out** says which, and where (CODE-ORGANIZATION-1123):
+//!
+//! | member | JSON type | what it says |
+//! |---|---|---|
+//! | `type` | string | `removed` ([`REMOVED`]) |
+//! | `file` | string | the file's own document in the project |
+//! | `path` | string | the path that the state beneath has it at |
+//! | `draft` | string or null | the draft that held what the change had edited in it, and that it counts no more; `null` where it had edited nothing (SOURCE-CLIENT-1855) |
+//!
+//! No path is brought in twice or taken out twice, and none lies inside another that is
+//! brought in; a path can be taken out and brought in again, as another file. A file that is
+//! taken out is not edited, and no place is named of it. What a path is to the state beneath
+//! this form cannot say: whoever lays the change over that state asks it
+//! (`change::paths`).
+//!
 //! **What is not known stops the reader** (CODE-ORGANIZATION-1128). A member or an
 //! entry that a later build adds would be dropped or passed over by this one, in a
 //! change that then reads as whole. So a document is read whole or not at all, and
@@ -88,11 +119,21 @@ pub const HANDED_IN: u64 = 2;
 /// handed in or not.
 pub const LEFT_OUT: u64 = 3;
 
+/// The number of the schema of a change that brings a file in or takes one out, whether a
+/// move left something out of it or not, and whether it was handed in or not.
+pub const PATHS: u64 = 4;
+
 /// The `type` of an entry of a file.
 pub const ENTRY: &str = "file";
 
 /// The `type` of an entry of a place that a move left out.
 pub const PLACE: &str = "place";
+
+/// The `type` of an entry of a file that the change brings in.
+pub const ADDED: &str = "added";
+
+/// The `type` of an entry of a file that the change takes out.
+pub const REMOVED: &str = "removed";
 
 /// What a change's document says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +146,10 @@ pub struct Document {
     pub edition: Option<String>,
     /// The places that a move left out, still to be settled.
     pub places: Vec<Place>,
+    /// The files that it takes out of the project, each once.
+    pub removed: Vec<Removed>,
+    /// The files that it brings in, each once.
+    pub added: Vec<Added>,
     /// The files that it edits, each once.
     pub files: Vec<File>,
 }
@@ -162,10 +207,36 @@ pub struct Place {
     pub copy: (u64, u64),
 }
 
-/// A file that a change edits.
+/// A file that a change brings into the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    /// Its path, from the project's root.
+    pub path: String,
+    /// The draft that holds it.
+    pub draft: String,
+    /// The position of the board at which that draft stood.
+    pub position: u64,
+    /// The stretches of the staging draft that an import typed for it.
+    pub imported: Vec<StoredIspan>,
+}
+
+/// A file that a change takes out of the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removed {
+    /// The file's own document in the project.
+    pub file: String,
+    /// The path that the state beneath the change has it at.
+    pub path: String,
+    /// The draft that held what the change had edited in it.
+    pub draft: Option<String>,
+}
+
+/// A file that a change holds in a draft: one that it edits or, as [`Document::drafts`]
+/// gives it, one that it brings in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
-    /// The file's own document in the project.
+    /// The file's own document in the project; of one that the change brings in, which has
+    /// none, the draft itself.
     pub file: String,
     /// The draft that holds it as the change has it.
     pub draft: String,
@@ -205,8 +276,15 @@ pub enum Met {
     /// A value that is spelled otherwise than this build spells it, as with a
     /// member that is given twice.
     Spelling,
-    /// The file or the draft at this address, which an earlier entry has too.
+    /// The file or the draft at this address, or the path, which an earlier entry has too.
     Twice(String),
+    /// A path that is brought in beneath another that is, or the other way round.
+    Inside {
+        /// The path.
+        path: String,
+        /// The one that would have to be a folder.
+        within: String,
+    },
 }
 
 impl fmt::Display for Fault {
@@ -218,13 +296,14 @@ impl fmt::Display for Fault {
             Met::NoObject => f.write_str("it holds a value that is no JSON object")?,
             Met::Type(Some(ty)) => write!(f, "it holds a record of the type `{}`", said(ty))?,
             Met::Type(None) => f.write_str("it holds a record that names no `type`")?,
-            Met::Schema(Some(schema)) => write!(f, "its schema is `{}`, and this build knows {SCHEMA}, {HANDED_IN} and {LEFT_OUT} alone", said(schema))?,
+            Met::Schema(Some(schema)) => write!(f, "its schema is `{}`, and this build knows {SCHEMA}, {HANDED_IN}, {LEFT_OUT} and {PATHS} alone", said(schema))?,
             Met::Schema(None) => f.write_str("it names no `schema`")?,
             Met::Member(name) => write!(f, "it has a member `{}`", said(name))?,
             Met::Lacks(name) => write!(f, "it lacks the member `{name}`")?,
             Met::Value(name) => write!(f, "its member `{name}` has a value of another kind")?,
             Met::Spelling => f.write_str("it holds a record that is spelled in another way, as one that names a member twice")?,
-            Met::Twice(address) => write!(f, "it names {address} twice")?,
+            Met::Twice(what) => write!(f, "it names {} twice", said(what))?,
+            Met::Inside { path, within } => write!(f, "it brings in `{}` and `{}`, and no file lies inside another", said(within), said(path))?,
         }
         write!(f, ", at position {}", self.position)
     }
@@ -233,11 +312,31 @@ impl fmt::Display for Fault {
 impl Document {
     /// Returns the values that the document holds, in their order.
     pub fn values(&self) -> Vec<String> {
-        std::iter::once(self.head()).chain(self.places.iter().map(Place::value)).chain(self.files.iter().map(File::value)).collect()
+        let places = self.places.iter().map(Place::value);
+        let paths = self.removed.iter().map(Removed::value).chain(self.added.iter().map(Added::value));
+        std::iter::once(self.head()).chain(places).chain(paths).chain(self.files.iter().map(File::value)).collect()
+    }
+
+    /// Returns whether the change brings a file in or takes one out.
+    pub fn has_paths(&self) -> bool {
+        !(self.added.is_empty() && self.removed.is_empty())
+    }
+
+    /// Returns each file that the change holds in a draft: those that it edits, in their
+    /// order, and then those that it brings in, each by its draft for its document.
+    pub fn drafts(&self) -> impl Iterator<Item = File> + '_ {
+        let brought = self.added.iter().map(|added| File { file: added.draft.clone(), draft: added.draft.clone(), position: added.position });
+        self.files.iter().cloned().chain(brought)
+    }
+
+    /// Returns the one of them whose document is `file`, as [`Document::drafts`] gives it.
+    pub fn held(&self, file: &str) -> Option<File> {
+        self.drafts().find(|own| own.file == file)
     }
 
     pub(crate) fn head(&self) -> String {
         let schema = match (&self.edition, self.places.is_empty()) {
+            _ if self.has_paths() => PATHS,
             (_, false) => LEFT_OUT,
             (Some(_), true) => HANDED_IN,
             (None, true) => SCHEMA,
@@ -254,7 +353,13 @@ impl Document {
     /// Returns the position in the document at which the entry of its file `k`, from 0,
     /// stands.
     pub(crate) fn position_of(&self, k: usize) -> u64 {
-        (self.places.len() + k) as u64 + 2
+        (self.places.len() + self.removed.len() + self.added.len() + k) as u64 + 2
+    }
+
+    /// Returns the position in the document at which the entry of the file that it brings in
+    /// as its `k`th, from 0, stands.
+    pub(crate) fn position_of_added(&self, k: usize) -> u64 {
+        (self.places.len() + self.removed.len() + k) as u64 + 2
     }
 
     /// Reads the document that holds `values`, `None` in the place of a position
@@ -268,28 +373,61 @@ impl Document {
     pub fn of(values: &[Option<Vec<u8>>]) -> Result<Document, Fault> {
         let Some((head, entries)) = values.split_first() else { return Err(Fault { position: 1, met: Met::Nothing }) };
         let (document, schema) = head_of(head.as_deref()).map_err(|met| Fault { position: 1, met })?;
-        let is_a_place = |entry: &&Option<Vec<u8>>| entry.as_deref().is_some_and(|bytes| object_of(bytes, PLACE).is_ok());
-        // The places stand ahead of the files, and at this schema alone.
-        let count = if schema == LEFT_OUT { entries.iter().take_while(is_a_place).count() } else { 0 };
-        if schema == LEFT_OUT && count == 0 {
+        // The entries stand kind behind kind, and those of a kind at its schema alone.
+        let count = |from: usize, ty: &str, has: bool| {
+            let is_one = |entry: &&Option<Vec<u8>>| entry.as_deref().is_some_and(|bytes| object_of(bytes, ty).is_ok());
+            if has { from + entries[from..].iter().take_while(is_one).count() } else { from }
+        };
+        let has_paths = schema == PATHS;
+        let places_end = count(0, PLACE, has_paths || schema == LEFT_OUT);
+        let removed_end = count(places_end, REMOVED, has_paths);
+        let added_end = count(removed_end, ADDED, has_paths);
+        if (schema == LEFT_OUT && places_end == 0) || (has_paths && added_end == places_end) {
             return Err(Fault { position: 1, met: Met::Value("schema") });
         }
         let fault = |k: usize, met| Fault { position: k as u64 + 2, met };
-        let places = entries[..count].iter().enumerate().map(|(k, entry)| Place::of(entry.as_deref()).map_err(|met| fault(k, met))).collect::<Result<Vec<_>, _>>()?;
-        let (mut files, mut met) = (Vec::with_capacity(entries.len()), BTreeSet::new());
-        for (k, entry) in entries.iter().enumerate().skip(count) {
-            let file = File::of(entry.as_deref()).map_err(|met| fault(k, met))?;
-            for address in [&file.file, &file.draft] {
-                if !met.insert(address.clone()) {
-                    return Err(fault(k, Met::Twice(address.clone())));
-                }
+        fn each<T>(entries: &[Option<Vec<u8>>], from: usize, read: impl Fn(Option<&[u8]>) -> Result<T, Met>) -> Result<Vec<T>, Fault> {
+            entries[from..].iter().zip(from as u64 + 2..).map(|(entry, position)| read(entry.as_deref()).map_err(|met| Fault { position, met })).collect()
+        }
+        let places = each(&entries[..places_end], 0, Place::of)?;
+        let removed = each(&entries[..removed_end], places_end, Removed::of)?;
+        let added = each(&entries[..added_end], removed_end, Added::of)?;
+        let files = each(entries, added_end, File::of)?;
+
+        let mut met = BTreeSet::new();
+        let mut once = |k: usize, address: &String| if met.insert(address.clone()) { Ok(()) } else { Err(fault(k, Met::Twice(address.clone()))) };
+        for (k, removed) in (places_end..).zip(&removed) {
+            once(k, &removed.file)?;
+            removed.draft.iter().try_for_each(|draft| once(k, draft))?;
+        }
+        for (k, added) in (removed_end..).zip(&added) {
+            once(k, &added.draft)?;
+        }
+        for (k, file) in (added_end..).zip(&files) {
+            once(k, &file.file)?;
+            once(k, &file.draft)?;
+        }
+        let mut paths = BTreeSet::new();
+        for (k, path) in (places_end..).zip(removed.iter().map(|removed| &removed.path)) {
+            if !paths.insert(path) {
+                return Err(fault(k, Met::Twice(path.clone())));
             }
-            files.push(file);
+        }
+        let mut paths = BTreeSet::new();
+        for (k, path) in (removed_end..).zip(added.iter().map(|added| &added.path)) {
+            if !paths.insert(path) {
+                return Err(fault(k, Met::Twice(path.clone())));
+            }
+        }
+        for (k, path) in (removed_end..).zip(added.iter().map(|added| &added.path)) {
+            if let Some((at, _)) = path.match_indices('/').find(|(at, _)| paths.contains(&path[..*at].to_string())) {
+                return Err(fault(k, Met::Inside { path: path.clone(), within: path[..at].to_string() }));
+            }
         }
         if let Some(k) = places.iter().position(|place| !files.iter().any(|file| file.file == place.file)) {
             return Err(fault(k, Met::Value("file")));
         }
-        Ok(Document { places, files, ..document })
+        Ok(Document { places, removed, added, files, ..document })
     }
 }
 
@@ -299,9 +437,9 @@ fn head_of(value: Option<&[u8]>) -> Result<(Document, u64), Met> {
     let head = object_of(bytes, TYPE)?;
     let schema = match &head["schema"] {
         Value::Null => return Err(Met::Schema(None)),
-        schema => schema.as_u64().filter(|schema| [SCHEMA, HANDED_IN, LEFT_OUT].contains(schema)).ok_or_else(|| Met::Schema(Some(schema.to_string())))?,
+        schema => schema.as_u64().filter(|schema| [SCHEMA, HANDED_IN, LEFT_OUT, PATHS].contains(schema)).ok_or_else(|| Met::Schema(Some(schema.to_string())))?,
     };
-    let (state, title, edition) = if schema == HANDED_IN || (schema == LEFT_OUT && head.get("edition").is_some()) {
+    let (state, title, edition) = if schema == HANDED_IN || ([LEFT_OUT, PATHS].contains(&schema) && head.get("edition").is_some()) {
         let [state, title, edition] = members(&head, ["state", "title", "edition"], &["type", "schema"])?;
         (state, title, Some(edition))
     } else {
@@ -311,7 +449,7 @@ fn head_of(value: Option<&[u8]>) -> Result<(Document, u64), Met> {
     let state = state.as_str().filter(|state| is_a_link(state)).ok_or(Met::Value("state"))?.to_string();
     let title = title_of(title).ok_or(Met::Value("title"))?;
     let edition = edition.map(|edition| a_document(edition).ok_or(Met::Value("edition"))).transpose()?;
-    let document = Document { state, title, edition, places: Vec::new(), files: Vec::new() };
+    let document = Document { state, title, edition, places: Vec::new(), removed: Vec::new(), added: Vec::new(), files: Vec::new() };
     if document.head_at(schema).as_bytes() == bytes { Ok((document, schema)) } else { Err(Met::Spelling) }
 }
 
@@ -320,11 +458,65 @@ fn a_document(value: &Value) -> Option<String> {
     value.as_str().filter(|text| own_document(text).as_deref() == Some(*text)).map(str::to_string)
 }
 
+/// Returns stretches of words as an entry gives them.
+fn spelled(spans: &[StoredIspan]) -> Value {
+    json!(spans.iter().map(|span| json!([format!("{}.{}", span.chain, span.first), span.width])).collect::<Vec<Value>>())
+}
+
+/// Reads them: `None` where one is no stretch of a document's words.
+fn spans_of(value: &Value) -> Option<Vec<StoredIspan>> {
+    value.as_array()?.iter().map(span_of).collect()
+}
+
+/// Reads a path: names one behind another, none of them empty or a step to a folder. Whether
+/// a state can have it is asked by whoever lays the change over one.
+fn a_path(value: &Value) -> Option<String> {
+    value.as_str().filter(|path| !path.contains('\0') && path.split('/').all(|part| !["", ".", ".."].contains(&part))).map(str::to_string)
+}
+
+impl Added {
+    /// Returns the entry as the document holds it.
+    pub(crate) fn value(&self) -> String {
+        let Added { path, draft, position, imported } = self;
+        format!(r#"{{"type":{},"path":{},"draft":{},"position":{position},"imported":{}}}"#, json!(ADDED), json!(path), json!(draft), spelled(imported))
+    }
+
+    fn of(value: Option<&[u8]>) -> Result<Added, Met> {
+        let bytes = value.ok_or(Met::NoValue)?;
+        let entry = object_of(bytes, ADDED)?;
+        let [path, draft, position, imported] = members(&entry, ["path", "draft", "position", "imported"], &["type"])?;
+        let imported = spans_of(imported).ok_or(Met::Value("imported"))?;
+        let mut in_order: Vec<&StoredIspan> = imported.iter().collect();
+        in_order.sort_by(|one, other| one.chain.cmp(&other.chain).then(one.first.cmp(&other.first)));
+        // One word is told of once, whichever run typed it.
+        if in_order.windows(2).any(|pair| pair[0].chain == pair[1].chain && pair[0].reach() > pair[1].first) {
+            return Err(Met::Value("imported"));
+        }
+        let added = Added { path: a_path(path).ok_or(Met::Value("path"))?, draft: a_document(draft).ok_or(Met::Value("draft"))?, position: position.as_u64().ok_or(Met::Value("position"))?, imported };
+        if added.value().as_bytes() == bytes { Ok(added) } else { Err(Met::Spelling) }
+    }
+}
+
+impl Removed {
+    /// Returns the entry as the document holds it.
+    pub(crate) fn value(&self) -> String {
+        format!(r#"{{"type":{},"file":{},"path":{},"draft":{}}}"#, json!(REMOVED), json!(self.file), json!(self.path), json!(self.draft))
+    }
+
+    fn of(value: Option<&[u8]>) -> Result<Removed, Met> {
+        let bytes = value.ok_or(Met::NoValue)?;
+        let entry = object_of(bytes, REMOVED)?;
+        let [file, path, draft] = members(&entry, ["file", "path", "draft"], &["type"])?;
+        let draft = if draft.is_null() { None } else { Some(a_document(draft).ok_or(Met::Value("draft"))?) };
+        let removed = Removed { file: a_document(file).ok_or(Met::Value("file"))?, path: a_path(path).ok_or(Met::Value("path"))?, draft };
+        if removed.value().as_bytes() == bytes { Ok(removed) } else { Err(Met::Spelling) }
+    }
+}
+
 impl Place {
     /// Returns the entry as the document holds it.
     pub(crate) fn value(&self) -> String {
         let Place { file, kind, state, draft, before, change, project, above, below, copy: (which, of) } = self;
-        let spelled = |spans: &[StoredIspan]| json!(spans.iter().map(|span| json!([format!("{}.{}", span.chain, span.first), span.width])).collect::<Vec<Value>>());
         let line = |spans: &Option<Vec<StoredIspan>>| spans.as_ref().map_or(Value::Null, |spans| spelled(spans));
         format!(
             r#"{{"type":{},"file":{},"kind":{},"state":{},"draft":{},"before":{},"change":{},"project":{},"above":{},"below":{},"copy":[{which},{of}]}}"#,
@@ -336,7 +528,7 @@ impl Place {
         let bytes = value.ok_or(Met::NoValue)?;
         let entry = object_of(bytes, PLACE)?;
         let [file, kind, state, draft, before, change, project, above, below, copy] = members(&entry, ["file", "kind", "state", "draft", "before", "change", "project", "above", "below", "copy"], &["type"])?;
-        let lines = |name: &'static str, value: &Value| value.as_array().and_then(|spans| spans.iter().map(span_of).collect::<Option<Vec<_>>>()).ok_or(Met::Value(name));
+        let lines = |name: &'static str, value: &Value| spans_of(value).ok_or(Met::Value(name));
         let line = |name: &'static str, value: &Value| match value {
             Value::Null => Ok(None),
             value => lines(name, value).and_then(|spans| if spans.is_empty() { Err(Met::Value(name)) } else { Ok(Some(spans)) }),
@@ -406,7 +598,7 @@ fn title_of(value: &Value) -> Option<StoredIspan> {
     stretch(address, width).filter(|title| title.document().and_then(|document| own_document(&document)).is_some())
 }
 
-/// Reads a stretch of words as an entry of a place gives it.
+/// Reads a stretch of words as an entry gives it.
 fn span_of(value: &Value) -> Option<StoredIspan> {
     let [address, width] = value.as_array()?.as_slice() else { return None };
     stretch(address, width)

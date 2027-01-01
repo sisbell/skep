@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use skep_client::change::{NoTitle, Open};
 use skep_client::tree::read::Reader;
 
+use super::super::in_change::paths::counted;
 use super::super::in_change::{against, find, Told};
 use super::super::reading::{document_text, joined, named, position, prints, Reading, Unread};
 use super::super::texting::Under;
@@ -33,7 +34,7 @@ fn gives(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str) ->
     })?;
     let title = open.into_iter().find(|open| open.address == change).map(|Open { title, .. }| title);
     let names = within.found.state.names();
-    let mut files: Vec<(String, u64, Told)> = Vec::new();
+    let mut files: Vec<(String, u64, Told)> = within.paths_told(reading, under, c.switch("--json"), None)?;
     for own in &within.kept.document().files {
         let Some((file, version)) = names.of(&own.file).and_then(|file| Some((file, file.version.as_deref()?))) else {
             return Err(Unread::refused(format!("nothing was shown: the change {change} edits the document {}, and the state {} has no such file.", own.file, within.state())));
@@ -60,6 +61,7 @@ fn gives(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str) ->
     let seals = format!("by `{}`, which shows you first what that makes public.", within.line(reading, "seal", "", " -m <summary>"));
     said.push(match &within.later {
         _ if !within.is_whole() => "Whose turn it is: yours. It cannot be handed in while it is not whole. What was met, and what can be done, stands next.".to_string(),
+        _ if within.is_not_sealed(reading).is_some() => format!("Whose turn it is: yours. {}", within.is_not_sealed(reading).unwrap_or_default()),
         Some(later) => format!("Whose turn it is: yours. The project has another state by now, {}, and a change that is handed in over this one cannot land. What gets it there is said below. It is then handed in, public for good, {seals}", later.acted.snapshot),
         None => format!("Whose turn it is: yours. It is handed in, public for good, {seals}"),
     });
@@ -67,8 +69,10 @@ fn gives(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str) ->
     let shown: Vec<&str> = within.kept.document().files.iter().map(|own| own.file.as_str()).collect();
     said.extend(within.beside(reading, &shown));
     said.push("There is no digest: a judgment is given to a seal, and this has none.".to_string());
+    let count = counted(within.kept.document());
     said.push(match files.len() {
         0 => "It edits no file.".to_string(),
+        _ if within.kept.document().has_paths() => format!("{}: what has no line to show first, and then the largest change first, by the lines that come and go.", count.replacen("it", "It", 1)),
         n => format!("It edits {n} {}, those with no new line first, and then the largest change first, by the lines that come and go.", if n == 1 { "file" } else { "files" }),
     });
 

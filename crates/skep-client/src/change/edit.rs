@@ -9,7 +9,9 @@
 //! (CODE-ORGANIZATION-1119), whatever a folder shows. Its first edit makes a private
 //! draft of that version, which keeps every word of it by reference
 //! (CODE-ORGANIZATION-1117, CODE-ORGANIZATION-1118); a later edit goes on in that
-//! draft.
+//! draft. One that the change brings in has its draft from the start, and every edit of it
+//! goes on in that; where another run has let the file go, or has taken out the one that was
+//! to be edited, nothing is written ([`Why::LetGo`]).
 //!
 //! **The writes, in their order** ([`put`]; CODE-ORGANIZATION-1125):
 //!
@@ -76,9 +78,10 @@ pub struct Target<'t> {
     pub change: &'t str,
     /// The state that the file was looked for in, which the change is over.
     pub state: &'t str,
-    /// The file's own document.
+    /// The file's own document; of one that the change brings in, its draft.
     pub file: &'t str,
-    /// The version of it that the state holds.
+    /// The version of it that the state holds; of one that the change brings in, its draft
+    /// again.
     pub version: &'t str,
 }
 
@@ -142,6 +145,8 @@ pub enum Why {
     /// The change is over another state by now than the one that the file was looked
     /// for in.
     AnotherState,
+    /// The change has taken the file out by now, or brings it in no more.
+    LetGo,
     /// The file is no text.
     NoText,
     /// The edit's own answer: a refusal of the plan, or that there is nothing to change.
@@ -226,7 +231,10 @@ impl Run<'_> {
         if kept.document().state != self.target.state {
             return Err(Why::AnotherState);
         }
-        let Some(own) = kept.document().files.iter().find(|own| own.file == self.target.file).cloned() else {
+        let Some(own) = kept.document().held(self.target.file) else {
+            if self.target.file == self.target.version || kept.document().removed.iter().any(|removed| removed.file == self.target.file) {
+                return Err(Why::LetGo);
+            }
             self.names(&kept)?;
             return Ok(None);
         };
@@ -341,9 +349,9 @@ impl Run<'_> {
                 Err(Unread::Unknown(fault)) => return Counted::Unknown(fault),
                 Err(Unread::Refused(refusal)) => return Counted::NotWritten(refusal.to_string()),
             };
-            let own = match kept.document().files.iter().find(|own| own.file == self.target.file) {
+            let own = match kept.document().held(self.target.file) {
                 Some(own) if own.draft == draft => own,
-                other => return Counted::Elsewhere(other.map(|own| own.draft.clone())),
+                other => return Counted::Elsewhere(other.map(|own| own.draft)),
             };
             if own.position >= at {
                 return Counted::In;
@@ -357,7 +365,7 @@ impl Run<'_> {
                 continue;
             }
             tried += 1;
-            match kept.enter(self.board, self.token, &[File { position: at, ..own.clone() }]) {
+            match kept.enter(self.board, self.token, &[File { position: at, ..own }]) {
                 Ok(_) => return Counted::In,
                 Err(NotEntered::Moved) => {}
                 Err(NotEntered::Fault(fault)) => return Counted::Unknown(fault),

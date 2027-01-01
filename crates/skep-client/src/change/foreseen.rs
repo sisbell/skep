@@ -9,7 +9,8 @@
 //! else is sent.
 //!
 //! **What is refused** ([`NotForeseen`]) is what a seal is to refuse: a change on a
-//! project that follows a git branch, one that changes nothing, one that holds what this
+//! project that follows a git branch, one that brings a file in or takes one out, which no
+//! seal of this build says (SOURCE-CLIENT-1845), one that changes nothing, one that holds what this
 //! build does not read or words of a draft that is nobody's to publish here
 //! (CHANGE-SETS-1025), one with a merge in it, whose open places no look here would
 //! meet, one that would put in place a record of the judges which nobody could read whole
@@ -306,6 +307,14 @@ pub enum NotForeseen {
         /// The branch, by its full name.
         branch: Vec<u8>,
     },
+    /// It brings files in or takes files out, and a seal of this build says neither: it would
+    /// go out without them, for good.
+    Paths {
+        /// The paths that it brings files in at.
+        added: Vec<String>,
+        /// The paths of the files that it takes out.
+        removed: Vec<String>,
+    },
     /// The change changes nothing: it edits no file, or these alone, which read as the
     /// state has them.
     Nothing {
@@ -425,8 +434,8 @@ impl Stretch {
 ///
 /// # Errors
 ///
-/// In this order: [`NotForeseen::LeftOut`]; [`NotForeseen::Follows`]; [`NotForeseen::Title`];
-/// [`NotForeseen::Edition`], [`NotForeseen::PublicElsewhere`]; [`NotForeseen::NotRead`]; [`NotForeseen::Quotes`];
+/// In this order: [`NotForeseen::LeftOut`]; [`NotForeseen::Paths`]; [`NotForeseen::Follows`];
+/// [`NotForeseen::Title`]; [`NotForeseen::Edition`], [`NotForeseen::PublicElsewhere`]; [`NotForeseen::NotRead`]; [`NotForeseen::Quotes`];
 /// [`NotForeseen::Nothing`]; [`NotForeseen::Record`]; [`NotForeseen::TooMuch`]; [`NotForeseen::Moved`]; and what
 /// fails of a read, where it does. A secret is no error: it is told with all the rest
 /// ([`Foreseen::checked`]).
@@ -437,6 +446,11 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
     let Asked { board, token, account, kept, found, current, summary, own, commit, words } = *asked;
     if kept.has_left_out() {
         return Err(NotForeseen::LeftOut);
+    }
+    // Ahead of every other look: what is sealed is public for good.
+    let document = kept.document();
+    if document.has_paths() {
+        return Err(NotForeseen::Paths { added: document.added.iter().map(|added| added.path.clone()).collect(), removed: document.removed.iter().map(|removed| removed.path.clone()).collect() });
     }
     let current = reader.made(current)?;
     if let Some(branch) = current.statement.and_then(|statement| statement.reference) {

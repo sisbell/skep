@@ -164,6 +164,22 @@ fn each_document_of_a_change_is_known_for_what_it_is() {
     }
 }
 
+/// What a change had edited in a file that it takes out is kept in as it was before, by
+/// itself and where a page quotes it: it was never handed in. So it is beside a file that the
+/// change brings in.
+#[test]
+fn what_was_edited_in_a_file_that_goes_is_kept_in() {
+    let mut world = World::new();
+    let values = &mut world.docs.get_mut(CHANGE).unwrap().values;
+    values[0] = values[0].replacen(r#""schema":1"#, r#""schema":4"#, 1);
+    values[1] = format!(r#"{{"type":"removed","file":"{FILE}","path":"a.txt","draft":"{DRAFT}"}}"#);
+    values.push(r#"{"type":"added","path":"b.txt","draft":"1.0.1.0.79","position":8,"imported":[]}"#.to_string());
+    let of = Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: None, left_by_a_move: false };
+    for refused in [kept(world.clone(), HERS, DRAFT, None), kept(world, HERS, PAGE, Some(DRAFT))] {
+        assert_eq!((&refused.of, refused.document.to_string()), (&of, DRAFT.to_string()), "{refused}");
+    }
+}
+
 /// A copy that was staged from a change's draft of a file shows the file as the change has
 /// it, and is kept in as that draft is, also at a second hand; one staged from the file
 /// itself goes out, and so does a page that quotes what was typed into the copy.

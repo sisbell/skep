@@ -18,6 +18,13 @@
 //! every run until somebody has taken it away, since the run that set it aside
 //! may have been killed before it said a word.
 //!
+//! **A file that was somebody's before skep entered it** stays where it is once the state
+//! has nothing there, and is said so ([`Stays`]; SOURCE-CLIENT-1851, TREE-RECORD-1587).
+//! That is one which an open change brought in from a folder: the change can let it go
+//! again, and no export wrote it. Where the folder is not in that change its entry stays
+//! for as long as the change has the file (SOURCE-CLIENT-1846), and where that could not be
+//! read; else the entry goes, and the file is the person's own again.
+//!
 //! **Nothing outside the folder is touched** (TREE-RECORD-1575). The folder is
 //! held open, and each step is made in a folder reached from it through no
 //! symlink; what stands in its `.skep-folder` is held to its form before anything goes
@@ -123,7 +130,7 @@ use aside::Aside;
 use change::Laid;
 use disk::Seen;
 use install::Installer;
-use plan::{brought, Plan, Recorded, Want};
+use plan::{brought, Plan, Recorded, Somebodys, Want};
 use sealed::{is_as_left, Lay};
 use stage::{whole, Staged, Staging};
 
@@ -319,6 +326,21 @@ pub struct Left {
     pub apart: bool,
 }
 
+/// A file of the person's own that skep had entered for a change, and that stays where it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stays {
+    /// Its path.
+    pub path: String,
+    /// The change that it was brought into, by its document.
+    pub change: String,
+    /// The draft that holds its words there.
+    pub draft: Option<String>,
+    /// Whether that change, which the folder is then not in, has it still: the folder's list
+    /// goes on telling of it. Else it is the person's own again. The inner error is why that
+    /// was not read.
+    pub still: Result<bool, String>,
+}
+
 /// The files of a change that are another in a later state of its project: each path, with
 /// the one that it has there, `None` where the file is gone.
 pub type Others = Vec<(String, Option<String>)>;
@@ -363,6 +385,12 @@ pub struct Answer {
     pub again: Vec<String>,
     /// The files left as they stand that are edited, or may be.
     pub left: Vec<Left>,
+    /// The files of the person's own that stay, since no export wrote them, though the folder's
+    /// list had them and the state has nothing there.
+    pub stays: Vec<Stays>,
+    /// The paths at which the change that is laid over the state brings files in, and those of
+    /// the files that it takes out.
+    pub paths: (Vec<String>, Vec<String>),
     /// The files set aside, each with the acts that bring it in: those of this
     /// run, and then every one that stands since an earlier.
     pub kept_files: Vec<Row>,
@@ -417,6 +445,8 @@ impl Answer {
             removed: Vec::new(),
             again: Vec::new(),
             left: Vec::new(),
+            stays: Vec::new(),
+            paths: (Vec::new(), Vec::new()),
             kept_files: Vec::new(),
             renamed: Vec::new(),
             respelled: Vec::new(),
@@ -511,6 +541,7 @@ impl From<Fault> for Stop {
             // The same line meets it again until a person has changed it.
             Fault::Disk { .. } if fault.is_barred() => Stop::refused(format!("{} Let it be read and written, or export the tree into a new folder.", sentence(&fault.to_string()))),
             Fault::Disk { .. } => Stop::Disk(fault.to_string()),
+            fault @ Fault::List { .. } => Stop::refused(record_refused(&fault)),
             fault => Stop::refused(sentence(&fault.to_string())),
         }
     }
@@ -591,7 +622,7 @@ pub(in crate::tree) fn tried(names: &Names, folder: &Path, filesystem: &dyn File
         let refused = (|| {
             held.trial(filesystem, std::iter::empty())?;
             let recorded = Recorded::looked_at(&held, Vec::new(), held.moment()?)?;
-            let plan = plan::plan(names, &recorded, &|_, _| false, &held)?;
+            let plan = plan::plan(names, &recorded, &|_, _| false, &Somebodys::default(), &held)?;
             let staging = Staging::open(&held, filesystem)?;
             let refused = keeps::refused(staging.dir(), names, filesystem).and_then(|mut refused| {
                 refused.extend(plan.refused(names, &held, staging.dir(), filesystem)?.refused);
@@ -645,8 +676,22 @@ fn stopped_early(wanted: &Wanted, came_to: Result<Ending, Stop>) -> Answer {
 pub fn record_refused(fault: &Fault) -> String {
     match fault {
         Fault::Older { .. } => format!("{} Export the tree into a new folder instead: the files here stay as they are.", sentence(&fault.to_string())),
+        Fault::List { .. } => format!("{} Or export the tree into a new folder: the files here stay as they are.{}", sentence(&fault.to_string()), fault.folder().map(staged_there).unwrap_or_default()),
         fault => sentence(&fault.to_string()),
     }
+}
+
+/// Names each file that stands in the staging folder of the folder at `folder`, as a sentence
+/// with a space ahead of it; nothing where there is none.
+fn staged_there(folder: &Path) -> String {
+    let staging = folder.join(FOLDER).join(record::STAGING);
+    let names = fs::read_dir(&staging).into_iter().flatten().flatten().map(|entry| entry.file_name());
+    let mut names: Vec<String> = names.filter(|name| !record::is_finders(name.as_encoded_bytes())).map(|name| shown(name.as_encoded_bytes())).collect();
+    names.sort();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(" An export that was stopped left files in {}, each of which can be the only copy of an edit: {}.", shown(staging.as_os_str().as_encoded_bytes()), names.join(", "))
 }
 
 impl Wanted {
@@ -753,6 +798,11 @@ impl Wants<'_> {
     /// Returns the address of the change that is laid over the state.
     fn change(&self) -> Option<&str> {
         self.laid.map(|laid| laid.kept.address())
+    }
+
+    /// Returns the paths that the change which is laid over the state brings files in at.
+    fn brought_in(&self) -> BTreeSet<String> {
+        self.laid.iter().flat_map(|laid| &laid.kept.document().added).map(|added| added.path.clone()).collect()
     }
 
     /// Returns the seal and the bytes of the file at `path`, where the sealed change makes it.
@@ -1222,7 +1272,9 @@ impl Run<'_> {
 
         // The plan, and everything that keeps it from being carried out.
         let same_text = |own: &File, entry: &Entry| own.sealed.as_deref() == wants.sealed_text(entry.path()).map(|(seal, _)| seal) && names_text(own, entry, drafts);
-        let mut plan = plan::plan(names, &recorded, &same_text, held)?;
+        let somebodys = self.somebodys(wants, &recorded, reader);
+        let mut plan = plan::plan(names, &recorded, &same_text, &somebodys, held)?;
+        self.answer.stays.retain(|stays| plan.stays.contains_key(&stays.path));
         plan.empties.extend(judged.folders);
         let mut staging = Staging::open(held, self.filesystem)?;
         let refused = keeps::refused(staging.dir(), names, self.filesystem).and_then(|mut refused| {
@@ -1252,7 +1304,7 @@ impl Run<'_> {
         }
 
         // Every file in hand, before anything of the folder is touched.
-        let staged = self.staged(wants, &mut plan, &recorded, &mut staging, held, now).and_then(|staged| {
+        let staged = self.staged(wants, &mut plan, &recorded, &somebodys, &mut staging, held, now).and_then(|staged| {
             wants.laid.map_or(Ok(()), |laid| self.is_as_read(laid))?;
             Ok(staged)
         });
@@ -1275,6 +1327,8 @@ impl Run<'_> {
                 return Err(Stop::Refused { said: vec![format!("This state cannot be written here as it is, at {}.", paths_of(kept.refused.len()))], paths: kept.refused });
             }
         }
+        // One that stood where something was left out was set aside after all.
+        self.answer.stays.retain(|stays| plan.stays.contains_key(&stays.path));
         self.answer.renamed = said::renamed(held, &recorded, &plan, names)?;
         self.answer.not_applied = names.iter().filter(|entry| matches!(entry, Entry::File(_)) && entry.path().rsplit('/').next() == Some(".gitattributes")).map(|entry| entry.path().to_string()).collect();
         self.answer.left = plan.left.iter().map(|path| Left { path: path.clone(), unknown: recorded.is_unknown(path), apart: false }).collect();
@@ -1307,6 +1361,9 @@ impl Run<'_> {
             let names = found.as_ref().map_or(wants.state.names(), |found| found.state.names());
             let is_asked = |entry: &&Entry| state.is_some() || file_of(entry).is_some_and(|file| file.version.is_none());
             let change = laid.filter(|_| state.is_none());
+            // Nothing tells by now whether a file that the change brings in was somebody's
+            // before: it is taken for one (SOURCE-CLIENT-1851).
+            let brought_in = change.map(|_| wants.brought_in()).unwrap_or_default();
             let mut files: Vec<&Named> = Vec::new();
             for entry in names.iter().filter(is_asked) {
                 if entries.contains_key(entry.path()) {
@@ -1324,7 +1381,7 @@ impl Run<'_> {
                     }
                     // The folder had it, and lacks it now.
                     (Entry::Symlink(symlink), Seen::Nothing) => drop(entries.insert(symlink.path.clone(), of_symlink(symlink))),
-                    (Entry::File(file), Seen::Nothing) => drop(entries.insert(file.path.clone(), brought(file, None, Hash::of(b""), change))),
+                    (Entry::File(file), Seen::Nothing) => drop(entries.insert(file.path.clone(), brought(file, None, Hash::of(b""), change).somebodys_if(brought_in.contains(&file.path)))),
                     _ => {}
                 }
             }
@@ -1335,8 +1392,7 @@ impl Run<'_> {
                     _ => None,
                 };
                 // One that the board does not give is not known either.
-                let none = || Hash { function: "none".to_string(), digest: String::new() };
-                let (read, holds) = disk::entry_of(held, &brought(files[k], at, hash.unwrap_or_else(none), change), now)?;
+                let (read, holds) = disk::entry_of(held, &brought(files[k], at, hash.unwrap_or_else(Hash::none), change).somebodys_if(brought_in.contains(&files[k].path)), now)?;
                 if holds {
                     entries.insert(read.path.clone(), read);
                 } else {
@@ -1351,6 +1407,35 @@ impl Run<'_> {
             held.write_files(&own.tree, entries.values())?;
         }
         Ok(entries.into_values().collect())
+    }
+
+    /// Asks what is known of the files that the folder's list says were somebody's: of each
+    /// that the state does not have, and that the folder took in for another change than the
+    /// one laid over it, whether that change has it still.
+    ///
+    /// **Cost.** Nothing where there is none; else the read of each such change.
+    fn somebodys(&mut self, wants: &Wants<'_>, recorded: &Recorded, reader: &Reader<'_>) -> Somebodys {
+        let (change, brought) = (wants.change().map(str::to_string), wants.brought_in());
+        let mut somebodys = Somebodys { change, brought, elsewhere: BTreeSet::new() };
+        let mut read: BTreeMap<&String, Result<BTreeSet<String>, String>> = BTreeMap::new();
+        for entry in recorded.entries.values().filter(|entry| entry.somebodys && wants.state.names().at(&entry.path).is_none()) {
+            let Some(other) = entry.change.as_ref().filter(|other| somebodys.change.as_ref() != Some(*other)) else {
+                self.answer.stays.push(Stays { path: entry.path.clone(), change: entry.change.clone().unwrap_or_default(), draft: entry.document.clone(), still: Ok(false) });
+                continue;
+            };
+            let has = read.entry(other).or_insert_with(|| match crate::change::read(reader, other) {
+                Ok(kept) => Ok(kept.document().added.iter().map(|added| added.path.clone()).collect()),
+                Err(crate::change::Unread::Refused(refusal)) => Err(refusal.to_string()),
+                Err(crate::change::Unread::Unknown(fault)) => Err(fault.to_string()),
+            });
+            let still = has.as_ref().map(|paths| paths.contains(&entry.path)).map_err(Clone::clone);
+            // Where it is not known the entry stays, which alone says whose the file was.
+            if still != Ok(false) {
+                somebodys.elsewhere.insert(entry.path.clone());
+            }
+            self.answer.stays.push(Stays { path: entry.path.clone(), change: other.clone(), draft: entry.document.clone(), still });
+        }
+        somebodys
     }
 
     /// Returns which of `paths`, at each of which something stands that the
@@ -1490,7 +1575,7 @@ impl Run<'_> {
     ///
     /// Every file that does not come whole, together (TREE-RECORD-1812); what
     /// fails of a read or of this disk.
-    fn staged(&mut self, wants: &Wants<'_>, plan: &mut Plan<'_>, recorded: &Recorded, staging: &mut Staging<'_>, folder: &Held, now: record::Time) -> Result<(Vec<Staged>, Vec<File>), Stop> {
+    fn staged(&mut self, wants: &Wants<'_>, plan: &mut Plan<'_>, recorded: &Recorded, somebodys: &Somebodys, staging: &mut Staging<'_>, folder: &Held, now: record::Time) -> Result<(Vec<Staged>, Vec<File>), Stop> {
         let of = plan.wants.len() as u64;
         let mut staged: Vec<Staged> = Vec::new();
         let mut stands: Vec<File> = Vec::new();
@@ -1499,7 +1584,13 @@ impl Run<'_> {
         let mut unknown: BTreeMap<usize, Vec<String>> = BTreeMap::new();
         // The drafts that went on changing.
         let mut moving: Vec<RefusedPath> = Vec::new();
-        let held = |want: &Want<'_>, brings: &File| stands_already(folder, want, brings, now);
+        let held = |want: &Want<'_>, brings: &File| -> Result<Option<File>, Stop> {
+            let entry = stands_already(folder, want, brings, now)?;
+            // By the entry it has, also where that is not gone by.
+            let own = recorded.entries.get(&brings.path);
+            Ok(entry.map(|entry| File { somebodys: somebodys.marks(brings, own, true), ..entry }))
+        };
+        let marked = |want: &Want<'_>, brings: File| File { somebodys: somebodys.marks(&brings, want.takes.as_ref(), false), ..brings };
         let files: Vec<(usize, &Named)> = plan.wants.iter().enumerate().filter_map(|(k, want)| Some((k, file_of(want.entry).filter(|file| wants.sealed_text(&file.path).is_none())?))).collect();
         let named: Vec<&Named> = files.iter().map(|(_, file)| *file).collect();
         let mut done = 0u64;
@@ -1534,7 +1625,7 @@ impl Run<'_> {
             let want = &plan.wants[k];
             match read {
                 FileRead::Whole(bytes) if refused.is_empty() && moving.is_empty() => {
-                    let brings = brought(file, at, Hash::of(&bytes), wants.change());
+                    let brings = marked(want, brought(file, at, Hash::of(&bytes), wants.change()));
                     match held(want, &brings)? {
                         Some(entry) => stands.push(entry),
                         None => {
@@ -1563,7 +1654,7 @@ impl Run<'_> {
         for (k, at, cell, address) in stored {
             let want = &plan.wants[k];
             let Some(file) = file_of(want.entry) else { continue };
-            let brings = brought(file, at, Hash::blake3(&cell.hash), wants.change());
+            let brings = marked(want, brought(file, at, Hash::blake3(&cell.hash), wants.change()));
             let lost = match held(want, &brings)? {
                 Some(entry) => {
                     stands.push(entry);
@@ -1619,8 +1710,10 @@ impl Run<'_> {
         for (k, kinds) in unknown {
             let want = &plan.wants[k];
             let path = want.entry.path().to_string();
-            if let (Some(entry), Some(_)) = (recorded.entries.get(&path), &want.stands) {
-                plan.out.insert(path.clone(), Some(entry.clone()));
+            let stands = want.stands.is_some();
+            if let Some(entry) = recorded.entries.get(&path).filter(|_| stands) {
+                let goes = plan.goes_as(entry);
+                plan.out.insert(path.clone(), goes);
             } else if recorded.entries.contains_key(&path) {
                 plan.gone.push(path.clone());
             }
@@ -1703,7 +1796,7 @@ impl Run<'_> {
         let same_base = config.is_some_and(|config| was.is_some_and(|was| was.shows() == config.going && was.going.is_none() && was.origin == config.origin));
         let enters = config.is_some_and(|config| config.going.as_ref().is_some_and(|going| going.change != config.change));
         let chain = self.chain.clone();
-        let nothing = plan.out.is_empty() && staged.is_empty() && plan.gone.is_empty() && plan.alias.is_empty() && stood.is_empty();
+        let nothing = plan.out.is_empty() && staged.is_empty() && plan.gone.is_empty() && plan.alias.is_empty() && plan.let_go.is_empty() && stood.is_empty();
         if let (Some(config), false) = (config, nothing && same_base) {
             // The state it goes to, beside the one it was at, ahead of the
             // first write (TREE-RECORD-1579).
@@ -1730,12 +1823,21 @@ impl Run<'_> {
         let left_out: BTreeSet<&str> = self.answer.not_rendered.iter().map(|file| file.path.as_str()).collect();
         let paths = || names.iter().map(Entry::path).filter(|path| !left_out.contains(path));
         let needed: BTreeSet<&str> = paths().flat_map(disk::above).collect();
-        let mut installer = Installer::new(held, &recorded.entries, paths().collect(), self.filesystem, staging, aside, config.cloned())?;
+        // What was somebody's is skep's own no more, wherever it is met from here on.
+        let before: BTreeMap<String, File> = recorded.entries.iter().filter(|(path, _)| !(plan.let_go.contains(*path) || plan.stays.contains_key(*path))).map(|(path, entry)| (path.clone(), entry.clone())).collect();
+        let mut installer = Installer::new(held, &before, paths().collect(), self.filesystem, staging, aside, config.cloned())?;
+        // Nor is a text of it one of skep's that may come back.
+        let mut watched = watched;
+        watched.retain(|path, texts| {
+            texts.retain(|text| !text.somebodys);
+            !(texts.is_empty() || plan.let_go.contains(path) || plan.stays.contains_key(path))
+        });
         installer.watches(watched);
         installer.were_absent(&plan.gone);
         installer.go_if_empty(plan.empties.iter().filter(|name| !needed.contains(name.as_str())).cloned());
         let gone: Vec<File> = plan.wants.iter().filter(|want| want.again).filter_map(|want| want.takes.clone()).collect();
-        let done = installer.tell_what_goes(&out, &gone).and_then(|()| installer.take_out(&out, &needed)).and_then(|()| {
+        let let_go: Vec<record::Entered> = plan.let_go.iter().cloned().map(record::Entered::Gone).collect();
+        let done = installer.enter(let_go).map_err(Stop::from).and_then(|()| installer.tell_what_goes(&out, &gone)).and_then(|()| installer.take_out(&out, &needed)).and_then(|()| {
             // What stood there already, under the state's own spelling; and
             // after a run that stopped every name, since that one may have
             // spelled some as another state has them.
@@ -1747,7 +1849,7 @@ impl Run<'_> {
                 installer.spell(path)?;
             }
             let gone = plan.alias.iter().cloned().map(record::Entered::Gone);
-            let stood = stood.drain(..).chain(recorded.righted.iter().filter(|file| names.at(&file.path).is_some()).cloned()).map(record::Entered::Stands);
+            let stood = stood.drain(..).chain(recorded.righted.iter().filter(|file| !plan.let_go.contains(&file.path) && (names.at(&file.path).is_some() || plan.stays.contains_key(&file.path))).cloned()).map(record::Entered::Stands);
             installer.enter(gone.chain(stood).collect())?;
             for path in &plan.gone {
                 installer.rid_of_empty(path)?;
@@ -1788,7 +1890,7 @@ impl Run<'_> {
         let lacked: BTreeSet<&str> = plan.wants.iter().filter(|want| want.again).map(|want| want.entry.path()).collect();
         self.answer.again = self.answer.written.iter().filter(|path| lacked.contains(path.as_str())).cloned().collect();
         done?;
-        let touched = installer.touched || !installer.kept.is_empty();
+        let touched = installer.touched || !installer.kept.is_empty() || !plan.let_go.is_empty();
         Ok(if touched || finishes || enters || taken.record.is_none() { Ending::Done } else { Ending::Unchanged })
     }
 }
@@ -1924,10 +2026,7 @@ fn not_found(refusal: &Refusal, guest: bool) -> Stop {
 /// Returns the first value of the chain of the board that the record of the
 /// folder at `folder` names, where a record reads there.
 fn chain_of_the_record(folder: &Path) -> Option<String> {
-    match record::look(folder) {
-        Ok(Standing::Record(record)) => Some(record.config.chain),
-        _ => None,
-    }
+    record::own(folder).ok().flatten().map(|config| config.chain)
 }
 
 /// Returns the entry of what stands at the path of `want` where that is what
@@ -1949,7 +2048,7 @@ fn file_of(entry: &Entry) -> Option<&Named> {
 
 /// Returns the entry of a symlink of the state, with no figures yet.
 fn of_symlink(symlink: &crate::tree::names::Symlink) -> File {
-    File { path: symlink.path.clone(), document: None, version: None, at: None, change: None, sealed: None, kind: Kind::Symlink { target: symlink.target.clone() }, stat: None, hash: Hash::of(&symlink.target), unknown: false }
+    File { path: symlink.path.clone(), document: None, version: None, at: None, change: None, sealed: None, kind: Kind::Symlink { target: symlink.target.clone() }, stat: None, hash: Hash::of(&symlink.target), somebodys: false, unknown: false }
 }
 
 /// Returns whether a path's entry names the text that a state gives the path

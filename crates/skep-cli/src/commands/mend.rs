@@ -33,6 +33,10 @@
 //! left out. The new draft is written ahead of the change's entry of it, so it can stand
 //! with nothing settled: each ending names it then.
 //!
+//! **A file that the change brings in** is in doubt and settled as any other, but that
+//! nothing makes it again: the state beneath has no text of it. One that the change takes
+//! out is in no doubt, and is named.
+//!
 //! **A word holds for what its giver saw** (SOURCE-CLIENT-1225). `--keep` and `--anew` each
 //! settle one file, and need `--as-of`. Where the draft has changed since that position
 //! nothing is written, the file is shown again, and the line ends 3.
@@ -211,14 +215,20 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, on
             return Err(Unread::refused(format!("the change {change} was written in as often as it was read, so a run is at work in it. {} Type the same line once that is done.", nothing_or_a_draft())));
         }
     };
-    let files = within.kept.document().files.len();
-    let edits = if files == 1 { "1 file that it edits".to_string() } else { format!("{files} files that it edits") };
+    let files = within.kept.document().drafts().count();
+    let edits = match (files, within.kept.document().added.is_empty()) {
+        (1, true) => "1 file that it edits".to_string(),
+        (_, true) => format!("{files} files that it edits"),
+        (1, false) => "1 file that it edits or brings in".to_string(),
+        (_, false) => format!("{files} files that it edits or brings in"),
+    };
     let is_whole = within.is_whole();
     let left = within.left.as_ref().map(|left| (left.places.len(), left.files().len()));
     let left_out = left.map(|(places, files)| format!("a move left edits out of it at {places} {} in {files} {}", if places == 1 { "place" } else { "places" }, if files == 1 { "file" } else { "files" }));
     let is = if let (Some(left_out), true) = (&left_out, within.looks.is_empty()) { format!("NOT whole: {left_out}") } else if is_whole { format!("whole: the change counts all that stands in the {edits}") } else { format!("NOT whole: {} of the {edits} {} in doubt", within.looks.len(), if within.looks.len() == 1 { "is" } else { "are" }) + &left_out.map(|left_out| format!(", and {left_out}")).unwrap_or_default() };
     let mut said = Vec::new();
     said.extend(only.map(|(_, why)| why.to_string()));
+    said.extend(within.of_paths(reading));
     let left_out = within.left_out_beside(reading, None);
     // The way back stands ahead of the places where the project has moved once more.
     let first = if within.left.as_ref().is_some_and(LeftOut::is_back_first) { left_out.last().cloned() } else { None };
@@ -321,6 +331,7 @@ fn shown(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, nam
     let Look { doubt, why, written, kept_at, as_counted } = look;
     let Entry { file, draft, position: counted } = &doubt.file;
     let version = within.found.state.names().of(file).and_then(|file| file.version.clone());
+    let brought_in = within.brought_in(file);
     let when = match (doubt.changed_at, written) {
         (Some(at), Some(time)) => format!("{name} was last written at position {at}, on {}.", clock(*time)),
         (Some(at), None) => format!("{name} was last written at position {at}; the board does not say when."),
@@ -329,6 +340,7 @@ fn shown(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, nam
     let told = match (kept_at, doubt.changed_at, &version) {
         (Some(at), Some(_), _) => since(c, reading, under, name, draft, *at, *counted)?,
         (None, Some(_), Some(version)) => against(reading, under, c.switch("--json"), name, draft, version)?,
+        (None, Some(_), None) if brought_in.is_some() => within.all_brought_in(reading, under, c.switch("--json"), brought_in.unwrap_or_else(|| unreachable!("it was asked")))?,
         _ => {
             let come = under.with(|session| {
                 let reader = Reader::new(reading.board(), Some(session.token()));
@@ -346,6 +358,14 @@ fn shown(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, nam
     let mut lines = json!({"keep": keep, "restore": restore, "anew": null});
     let half = format!("Where an edit in it is only half made, finish it first by `{}`, and type `{}` again.", within.line(reading, "edit-text", name, " --old <words> --new <words>"), within.line(reading, FORM.trim_start_matches("skep "), "", ""));
     match (why, &restore) {
+        (Why::Gone, _) if brought_in.is_some() => {
+            lines["keep"] = Value::Null;
+            said.push(format!("The change brings {name} in, so the project has no text to make it again from, and this build cannot take it out of the change. What is left is to tell whoever runs the board that it lacks {draft}."));
+        }
+        (Why::NotKept, _) if brought_in.is_some() => {
+            said.push(format!("The board no longer keeps {name} as it stood at position {counted}, where the change last counted it, so nothing can show what was written since, and it cannot be put back to that. What is shown is all of the file, which the change brings in."));
+            said.push(format!("To keep {name} as it stands: `{keep}`. Nothing that stands there is lost; but where an edit was stopped half way, that half counts as meant, so read it first. {half}"));
+        }
         (Why::Gone, _) => {
             lines["keep"] = Value::Null;
             lines["anew"] = json!(anew);
@@ -371,7 +391,7 @@ fn shown(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, nam
         }
     }
     said.extend(told.more.iter().map(|more| format!("{name}: {more}")));
-    let facts = json!({"path": within.found.state.names().of(file).map(|file| &file.path), "document": file, "version": version, "last_written": {"position": doubt.changed_at, "time": written}, "as_the_change_had_it": as_counted, "past_is_kept": kept_at.is_some(), "compared_with": if kept_at.is_some() { "the_change" } else { "the_state" }, "lines_to_settle": lines});
+    let facts = json!({"path": brought_in.map(|added| &added.path).or_else(|| within.found.state.names().of(file).map(|file| &file.path)), "document": file, "version": version, "last_written": {"position": doubt.changed_at, "time": written}, "as_the_change_had_it": as_counted, "past_is_kept": kept_at.is_some(), "compared_with": if kept_at.is_some() { "the_change" } else { "the_state" }, "lines_to_settle": lines});
     let counts = within.facts(reading, None)["not_whole"].as_array().and_then(|all| all.iter().find(|one| one["document"] == *file)).cloned().unwrap_or(Value::Null);
     Ok(Shown { text: format!("{}\n{}", told.first, told.rows), said, facts: joined(told.answer, joined(counts, facts)) })
 }
@@ -385,6 +405,9 @@ fn settles(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, 
         let mut reader = Reader::new(reading.board(), Some(session.token()));
         let within = looked(reading, &mut reader, session.account(), change).map_err(|unread| unread.also(&nothing))?;
         let (document, name) = named_by(reading, &within, word).map_err(|unread| unread.also(&nothing))?;
+        if word.anew && within.brought_in(&document).is_some() {
+            return Err(Unread::refused(format!("the change brings {name} in, so the state beneath it has no text to make the file again from. {NOTHING} `{}` shows whether it is in doubt, and how it is settled.", within.line(reading, "change mend", "", ""))));
+        }
         // Nobody was shown a draft where the board has not been.
         let come = reader.oldest().unwrap_or_default();
         if word.as_of > come {
@@ -442,16 +465,16 @@ fn tries(reading: &Reading, token: &Token, reader: &Reader<'_>, within: &In, doc
 ///
 /// A path with no file at it, and a file that the change does not edit.
 fn named_by(reading: &Reading, within: &In, word: &Word<'_>) -> Result<(String, String), Unread> {
-    let files = &within.kept.document().files;
+    let all = within.kept.document();
     let document = if is_a_document(word.what) {
         // The draft's address names the file too: no document is both.
-        files.iter().find(|own| own.draft == word.what).map_or_else(|| word.what.to_string(), |own| own.file.clone())
+        all.drafts().find(|own| own.draft == word.what).map_or_else(|| word.what.to_string(), |own| own.file)
     } else {
         let path = resolved(&parts(word.what)?, reading.inside.as_ref())?;
         within.file(reading, &path, word.what.ends_with('/'))?.document.clone()
     };
     let name = within.path_of(reading, &document);
-    if files.iter().any(|own| own.file == document) {
+    if all.held(&document).is_some() {
         return Ok((document, name));
     }
     Err(Unread::refused(format!("the change {} does not edit {name}, so there is nothing of it to settle.", within.change())).also(&within.not_whole(reading)))
@@ -522,7 +545,10 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, wo
         Ok(within) => {
             let not_whole = within.not_whole(reading);
             if not_whole.is_empty() {
-                said.push(format!("The change {change} is whole. `{}` writes it out, to build and to test it, `{}` shows all that it did, and `{}` hands it in, once you have said yes to what that makes public.", exports(reading, within.change()), within.line(reading, "diff", "", ""), within.line(reading, "seal", "", " -m <summary>")));
+                said.push(format!("The change {change} is whole. `{}` writes it out, to build and to test it, `{}` shows all that it did{}", exports(reading, within.change()), within.line(reading, "diff", "", ""), match within.is_not_sealed(reading) {
+                    Some(not) => format!(". {not}"),
+                    None => format!(", and `{}` hands it in, once you have said yes to what that makes public.", within.line(reading, "seal", "", " -m <summary>")),
+                }));
             }
             said.extend(not_whole);
             // A seal over a state that is past could never land.
@@ -551,5 +577,6 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, wo
 
 /// Returns the path of the file `document`, where the change was read again.
 fn name_of(now: &Result<In, Unread>, document: &str) -> Option<String> {
-    now.as_ref().ok()?.found.state.names().of(document).map(|file| file.path.clone())
+    let now = now.as_ref().ok()?;
+    now.brought_in(document).map(|added| added.path.clone()).or_else(|| now.found.state.names().of(document).map(|file| file.path.clone()))
 }

@@ -260,10 +260,10 @@ fn of_the_change(reader: &Reader<'_>, takes: &TakesBack, known: &str) -> (Vec<St
         None => format!("Whether it is whole was not read: `{}` says it.", line("change mend")),
     });
     // One that came in between the look ahead of the write and the write.
-    let strays: Vec<&str> = match (&now, doubts(reader, &takes.kept)) {
+    let strays: Vec<String> = match (&now, doubts(reader, &takes.kept)) {
         (Some((_, kept)), Ok(late)) => {
-            let is_named = |draft: &str| kept.document().files.iter().any(|file| file.draft == draft);
-            takes.kept.document().files.iter().filter(|file| !is_named(&file.draft) && late.iter().any(|doubt| doubt.file.draft == file.draft)).map(|file| file.draft.as_str()).collect()
+            let is_named = |draft: &str| kept.document().drafts().any(|file| file.draft == draft);
+            takes.kept.document().drafts().map(|file| file.draft).filter(|draft| !is_named(draft) && late.iter().any(|doubt| doubt.file.draft == *draft)).collect()
         }
         _ => Vec::new(),
     };

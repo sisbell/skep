@@ -42,7 +42,7 @@ use serde_json::{json, Map, Value};
 use super::aside::{Kept, Made};
 use super::disk::{self as looks, above, cut, place, Seen, Way};
 use super::plan::{Plan, Recorded};
-use super::{Answer, Ending, Left, Next, NotRendered, RefusedPath};
+use super::{Answer, Ending, Left, Next, NotRendered, RefusedPath, Stays};
 use crate::address::is_address_text;
 use crate::hex;
 use crate::sheet::shell_word;
@@ -449,6 +449,7 @@ impl Answer {
     pub(super) fn say(&mut self, found: &Found, first: bool, follows: bool) {
         let mut said = self.kept_lines();
         said.extend(self.left_lines(follows));
+        said.extend(self.stays.iter().map(Stays::line));
         let look = !found.acted.tree.published;
         for Pair { gone, new } in &self.renamed {
             let (gone, new) = (shown(gone.as_bytes()), shown(new.as_bytes()));
@@ -461,6 +462,7 @@ impl Answer {
             said.extend(what_it_is.iter().cloned());
         }
         said.push(self.state_line(first));
+        said.extend(self.paths_line());
         for (was, is) in &self.respelled {
             said.push(format!("{} is spelled {} now, as the state has it.", shown(was.as_bytes()), shown(is.as_bytes())));
         }
@@ -564,6 +566,19 @@ impl Answer {
         line
     }
 
+    /// Names what the change brings in and takes out, as a clause; `None` where there is none
+    /// of either.
+    fn paths_named(&self) -> Option<String> {
+        let those = |what: &str, paths: &[String]| (!paths.is_empty()).then(|| format!("{what} {}", paths.iter().map(|path| shown(path.as_bytes())).collect::<Vec<_>>().join(", ")));
+        let each: Vec<String> = those("brings in", &self.paths.0).into_iter().chain(those("takes out", &self.paths.1)).collect();
+        (!each.is_empty()).then(|| each.join(" and "))
+    }
+
+    /// Says what the change brings in and takes out.
+    fn paths_line(&self) -> Option<String> {
+        self.paths_named().map(|all| format!("The change {all}: so it is in this folder, and not in the project."))
+    }
+
     /// Says in a folder of a change that the project has come to a later state, where
     /// `notice` says so and nothing else is said of the one that the change is over.
     fn later_line(&self, notice: &Notice, all: &[Notice]) -> Option<String> {
@@ -583,7 +598,7 @@ impl Answer {
         };
         let line = self.typed.moves(&change.address, self.tree.as_deref().unwrap_or("<tree>"));
         let is_named_so = |(path, now): &(String, Option<String>)| now.as_ref() == Some(path);
-        let moves = if matches!(&self.behind, Some(Ok(others)) if !others.iter().all(is_named_so)) { format!("This build cannot move the change there, since a file of it is not there or has another name: `{line}` says so, and writes nothing.") } else { format!("`{line}` moves the change there.") };
+        let moves = if let Some(all) = self.paths_named() { format!("This build cannot move the change there yet, since it {all}: `{line}` says so, and writes nothing.") } else if matches!(&self.behind, Some(Ok(others)) if !others.iter().all(is_named_so)) { format!("This build cannot move the change there, since a file of it is not there or has another name: `{line}` says so, and writes nothing.") } else { format!("`{line}` moves the change there.") };
         let (which, that) = if is_older { ("a later", "the later one") } else { ("another", "that one") };
         Some(format!("The project has {which} state, {current}. The change is made over {state}, so nothing of {that} is in this folder.{others} {moves}"))
     }
@@ -659,6 +674,7 @@ impl Answer {
         let again: BTreeSet<&String> = self.again.iter().collect();
         let mut rows: Vec<String> = self.kept_files.iter().map(|kept| format!("{:<9}  {}  {}", "set aside", kept.copy.path.as_deref().map_or_else(|| "-".to_string(), path), path(&kept.copy.at))).collect();
         rows.extend(self.left.iter().map(|left| row("left", &left.path)));
+        rows.extend(self.stays.iter().map(|stays| row("left", &stays.path)));
         rows.extend(self.not_rendered.iter().map(|file| row("left out", &file.path)));
         rows.extend(self.removed.iter().map(|removed| row("removed", removed)));
         rows.extend(self.written.iter().map(|written| row(if again.contains(written) { "again" } else { "written" }, written)));
@@ -709,8 +725,15 @@ impl Answer {
             "refused_paths": self.refused_paths.iter().map(RefusedPath::value).collect::<Vec<Value>>(),
             "said": self.said,
         });
+        if !self.stays.is_empty() {
+            document["stays"] = self.stays.iter().map(Stays::value).collect();
+        }
         if let Some(change) = &self.change {
             document["change"] = json!({"address": change.address, "title": change.title.as_deref().map(text_or_hex)});
+            if self.paths_named().is_some() {
+                document["change"]["brings_in"] = json!(self.paths.0);
+                document["change"]["takes_out"] = json!(self.paths.1);
+            }
             if let Some(behind) = &self.behind {
                 document["change"]["others_in_the_current_state"] = behind.as_ref().map_or(Value::Null, |others| others.iter().map(|(path, now)| json!({"path": path, "there": now})).collect());
             }
@@ -723,6 +746,25 @@ impl Answer {
             document["foretold"] = json!(self.foretold);
         }
         document
+    }
+}
+
+impl Stays {
+    /// Says whose the file is, and why it stays.
+    fn line(&self) -> String {
+        let Stays { path, change, draft, still } = self;
+        let path = shown(path.as_bytes());
+        let change = shown(change.as_bytes());
+        let held = draft.as_ref().map(|draft| format!(" What the change had of it stands in the private draft {}.", shown(draft.as_bytes()))).unwrap_or_default();
+        match still {
+            Ok(true) => format!("{path} stays as it stands: it is a file of your own, which the change {change} brings in from this folder. This folder is not in that change, and the project has no such file."),
+            Ok(false) => format!("{path} stays as it stands: it was a file of your own before skep entered it for the change {change}, which has it no more. It is your own again, and no export writes it or takes it out.{held}"),
+            Err(why) => format!("{path} stays as it stands: it was a file of your own before skep entered it for the change {change}. Whether that change has it still was not read ({why}). The project has no such file."),
+        }
+    }
+
+    fn value(&self) -> Value {
+        json!({"path": self.path, "change": self.change, "draft": self.draft, "is_in_the_change": self.still.as_ref().ok()})
     }
 }
 

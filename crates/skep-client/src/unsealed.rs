@@ -26,10 +26,11 @@
 //!   second one that two starts at one moment made is marked as the first is, and one
 //!   whose own link was taken back stays marked while a change keeps to it;
 //! - *the document of a change*: the link of the type works-on that leads from it;
-//! - *the draft of a file*: such a document names it. Nothing in the draft itself tells
-//!   it from one that somebody staged by hand from the same file. A copy that was staged
-//!   from it is marked too, by what the board says it was made from: it shows the file as
-//!   the change has it. Words that are typed into the copy are nothing of the change's;
+//! - *the draft of a file*: such a document names it, also where the change has taken the
+//!   file out since. Nothing in the draft itself tells it from one that somebody staged by
+//!   hand from the same file. A copy that was staged from it is marked too, by what the
+//!   board says it was made from: it shows the file as the change has it. Words that are
+//!   typed into the copy are nothing of the change's;
 //! - *the draft that a move left behind*, by a move of the change to another state or by
 //!   the line that takes one back: no document names it any more, or none does yet. A move
 //!   makes each new draft from the older one, so the board leads from the one to the other,
@@ -612,8 +613,10 @@ fn drafts_of(door: &Door<'_>, links: &Links, is: impl Fn(&Work) -> bool) -> Resu
         }
         match Read::of(door, &work.change)?.document {
             Ok(document) => {
-                for file in document.files {
-                    let path = work.project.as_deref().filter(|_| drafts.len() < NAMED).and_then(|project| path_of(door, project, &file.file));
+                for file in files_of(&document) {
+                    // One that the project does not have yet the change itself says the path of.
+                    let brought = document.added.iter().find(|added| added.draft == file.draft).map(|added| shown(added.path.as_bytes()));
+                    let path = brought.or_else(|| work.project.as_deref().filter(|_| drafts.len() < NAMED).and_then(|project| path_of(door, project, &file.file)));
                     drafts.push(FileDraft { change: work.change.clone(), file: file.file, path, draft: file.draft, now_in: None, has_left_out: !document.places.is_empty() });
                 }
             }
@@ -621,6 +624,14 @@ fn drafts_of(door: &Door<'_>, links: &Links, is: impl Fn(&Work) -> bool) -> Resu
         }
     }
     Ok((drafts, unknown))
+}
+
+/// Returns every file's draft that the change of `document` has or had: those of the files
+/// that it edits and brings in, and what it had edited in one that it takes out, which is as
+/// private as before.
+fn files_of(document: &Document) -> Vec<document::File> {
+    let out = document.removed.iter().filter_map(|removed| Some(document::File { file: removed.file.clone(), draft: removed.draft.clone()?, position: 0 }));
+    document.drafts().chain(out).collect()
 }
 
 /// Reads the path that the project `project` has `file` at; `None` where it does not
@@ -885,7 +896,7 @@ impl<'d> Looked<'d> {
             let project = work.project.clone().unwrap_or_default();
             let read = self.reads(&work.change)?;
             let own = match &read.document {
-                Ok(change) => change.files.iter().find(|own| own.file == file || held.contains(&own.draft)).cloned(),
+                Ok(change) => files_of(change).into_iter().find(|own| own.file == file || held.contains(&own.draft)),
                 Err(_) => {
                     let names = held.iter().any(|draft| read.names(draft));
                     unknown.push((work, project, names));

@@ -20,6 +20,9 @@ What to know:
   In the project's folder each path is spelled from where you stand, and the
   board and the account are the folder's. A line that names another project or
   another board is read as outside of the folder.
+  In the folder of a change that brings files in or takes files out the list is
+  the project's still. Beneath it stands a row for each of those: added or
+  removed, and the path.
   A published project is read with no key. It writes nothing.
 
 What it reads:

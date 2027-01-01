@@ -30,6 +30,11 @@
 //! still here is, and nothing of the folder. A run killed among its deletions
 //! leaves the next one nothing to conclude from what is gone.
 //!
+//! **A list in another build's form stops the run** (SOURCE-CLIENT-1734, TREE-RECORD-1894):
+//! it says what a file here is, which can be the only copy of an edit. It is read before
+//! anything here is touched, and is neither cleared nor gone by. A line that is damaged
+//! tells nothing, as ever.
+//!
 //! **A run begins by judging what an earlier one left** ([`judge`]). A file that
 //! holds the text it was to bring never went in; one that holds its entry's
 //! text came out, and is skep's own; anything else is someone's, and is set
@@ -59,7 +64,7 @@ use super::keeps::{clear, TRIAL};
 use super::spell::Spelling;
 use super::Stop;
 use crate::tree::dir::Dir;
-use crate::tree::record::{disk, is_a_trees, is_a_trials, is_finders, Config, Doing, Entered, Fault, File, Filesystem, Held, Kind, CLEARED, GOES, STAGED, STAGING, TRIALS};
+use crate::tree::record::{disk, is_a_trees, is_a_trials, is_finders, of_another_form, Config, Doing, Entered, Fault, File, Filesystem, Held, Kind, Unlike, CLEARED, GOES, STAGED, STAGING, TRIALS};
 
 /// How many files are told of, entered or waited for together.
 pub(super) const BATCH: usize = 256;
@@ -88,11 +93,30 @@ impl Staged {
     }
 
     /// Reads what [`Staged::written`] gave.
-    fn read(line: &[u8]) -> Option<Staged> {
-        let value: Value = serde_json::from_slice(line).ok()?;
-        let file = |value: &Value| if value.is_null() { Some(None) } else { File::of(value).map(Some) };
-        Some(Staged { number: value["number"].as_u64()?, path: a_trees(&value["path"])?, brings: file(&value["brings"])?, takes: file(&value["takes"])? })
+    fn read(line: &[u8]) -> Result<Staged, Unlike> {
+        let value: Value = serde_json::from_slice(line).ok().filter(Value::is_object).ok_or(Unlike::Damaged)?;
+        of_another_form(&value, &["number", "path", "brings", "takes"]).map_err(Unlike::Another)?;
+        let file = |value: &Value| if value.is_null() { Ok(None) } else { File::of(value).map(Some) };
+        Ok(Staged { number: value["number"].as_u64().ok_or(Unlike::Damaged)?, path: a_trees(&value["path"]).ok_or(Unlike::Damaged)?, brings: file(&value["brings"])?, takes: file(&value["takes"])? })
     }
+}
+
+/// Reads the list `list` of staged files, by their numbers; a line that is damaged tells
+/// nothing.
+///
+/// # Errors
+///
+/// [`Fault::List`] for one in another build's form; [`Fault::Own`]; [`Fault::Disk`].
+fn staged_in(held: &Held, list: &str) -> Result<BTreeMap<u64, Staged>, Fault> {
+    let mut staged = BTreeMap::new();
+    for line in held.lines(list)? {
+        match Staged::read(&line) {
+            Ok(one) => drop(staged.insert(one.number, one)),
+            Err(Unlike::Damaged) => {}
+            Err(Unlike::Another(met)) => return Err(Fault::List { path: held.skeps().at().join(list), met }),
+        }
+    }
+    Ok(staged)
 }
 
 /// Returns the path that `value` gives, where it is one that a tree can have.
@@ -114,19 +138,25 @@ pub(super) struct Goes {
 pub(super) type Texts = BTreeMap<String, Vec<File>>;
 
 impl Goes {
-    /// Reads the list; what does not read tells nothing.
+    /// Reads the list; a line that is damaged tells nothing.
     ///
     /// # Errors
     ///
-    /// [`Fault::Own`]; [`Fault::Disk`].
+    /// [`Fault::List`] for one in another build's form; [`Fault::Own`]; [`Fault::Disk`].
     pub fn read(held: &Held) -> Result<Goes, Fault> {
         let mut goes = Goes::default();
         for line in held.lines(GOES)? {
-            let Ok(value) = serde_json::from_slice::<Value>(&line) else { continue };
+            let Some(value) = serde_json::from_slice::<Value>(&line).ok().filter(Value::is_object) else { continue };
+            let another = |met| Fault::List { path: held.skeps().at().join(GOES), met };
+            of_another_form(&value, &[if value.get("folders").is_some() { "folders" } else { "file" }]).map_err(another)?;
             if let Some(folders) = value["folders"].as_array().and_then(|folders| folders.iter().map(a_trees).collect::<Option<Vec<String>>>()) {
                 goes.folders.extend(folders);
-            } else if let Some(file) = File::of(&value["file"]) {
-                goes.files.entry(file.path.clone()).or_default().push(file);
+                continue;
+            }
+            match File::of(&value["file"]) {
+                Ok(file) => goes.files.entry(file.path.clone()).or_default().push(file),
+                Err(Unlike::Damaged) => {}
+                Err(Unlike::Another(met)) => return Err(another(met)),
             }
         }
         Ok(goes)
@@ -415,15 +445,14 @@ struct Strangers<'t> {
 ///
 /// # Errors
 ///
-/// [`Fault::Own`]; [`Fault::Disk`].
+/// [`Fault::List`], with nothing touched; [`Fault::Own`]; [`Fault::Disk`].
 pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Config>, aside: &mut Aside) -> Result<Judged, Fault> {
     let mut judged = Judged::default();
-    let dir = held.staging()?;
-    // A line that does not read tells nothing, and its file is then nobody's
-    // that can be named: it is set aside.
-    let staged = |name: &str| Ok::<_, Fault>(held.lines(name)?.iter().filter_map(|line| Staged::read(line)).map(|staged| (staged.number, staged)).collect::<BTreeMap<u64, Staged>>());
-    let (tells, over_told) = (staged(STAGED)?, staged(CLEARED)?);
+    // A line that is damaged tells nothing, and its file is then nobody's that can be named:
+    // it is set aside. All of them are read before anything is touched.
+    let (tells, over_told) = (staged_in(held, STAGED)?, staged_in(held, CLEARED)?);
     let Goes { folders, files } = Goes::read(held)?;
+    let dir = held.staging()?;
 
     let mut own: Vec<(OsString, Option<Reading>)> = Vec::new();
     let mut someones: Vec<Strangers<'_>> = Vec::new();

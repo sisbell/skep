@@ -6,6 +6,11 @@
 //! the act is as at any other state: what differs is planned and written by the same
 //! rules, and an edit made by hand is as safe.
 //!
+//! **What the change brings in and takes out** is laid over the state too
+//! (CODE-ORGANIZATION-1123): the one is written from its draft, and the other is none of the
+//! folder's files, and goes as any that a state has no more. A change whose paths do not go
+//! with its state is not written.
+//!
 //! **A folder is in one change.** `--change` brings a project's folder into one, its
 //! record names it from then on, and an export there writes it again. Another change,
 //! another state and the project by itself each go into another folder.
@@ -32,7 +37,7 @@ use crate::change::back::LeftOut;
 use crate::change::document::{Fault, File, Met};
 use crate::change::doubt::{looks, Look, Why};
 use crate::change::whole::{whole, NotWhole};
-use crate::change::{Kept, Unread};
+use crate::change::{paths, Kept, Unread};
 use crate::tree::read::{Found, Notice, Reader, Refusal};
 use crate::tree::record::Config;
 use crate::tree::source::shown;
@@ -139,6 +144,8 @@ impl Run<'_> {
         };
         self.answer.change = Some(self.titled(&kept, reader).map_err(read)?);
         let found = self.over(&kept, tree, reader)?;
+        let document = kept.document();
+        self.answer.paths = (document.added.iter().map(|added| added.path.clone()).collect(), document.removed.iter().map(|removed| removed.path.clone()).collect());
         self.answer.behind = self.later(&found, reader).map(|later| later.map(|later| others(&kept, &found, &later))).map_err(|refusal| refusal.to_string()).transpose();
         let Found { acted, state, others } = found;
         let drafts: BTreeMap<String, String> = kept.document().files.iter().map(|file| (file.file.clone(), file.draft.clone())).collect();
@@ -173,13 +180,21 @@ impl Run<'_> {
         format!("{named} is not whole: {}. Nothing is written of a change that is not whole. {gets_on}", why.join("; "))
     }
 
-    /// Finds the state that `kept` is made over, a state of `tree`.
+    /// Finds the state that `kept` is made over, a state of `tree`, with what the change
+    /// brings in and takes out laid over it.
     fn over(&self, kept: &Kept, tree: &str, reader: &mut Reader<'_>) -> Result<Found, NotLaid> {
         let state = &kept.document().state;
         if let Some(other) = document_of(state).filter(|other| other != tree) {
             return Err((Stop::refused(format!("{} is a change of the project {other}, and this folder is one of {tree}. It is written into a folder of its own project.", kept.address())), false));
         }
-        reader.at_address(state).map_err(not_read)
+        let found = reader.at_address(state).map_err(not_read)?;
+        if !kept.document().has_paths() {
+            return Ok(found);
+        }
+        paths::laid(kept.document(), &found).map_err(|clashes| {
+            let said = format!("The change {} does not go with the state it is over, {state}, so this build does not know what it does to the project. Nothing of it is written.", kept.address());
+            (Stop::Refused { said: vec![said], paths: clashes.into_iter().map(|clash| RefusedPath::of(clash.path, clash.why)).collect() }, false)
+        })
     }
 
     /// Finds the project's current state, where that is another than `found`.

@@ -27,6 +27,12 @@
 //!    a run that is stopped ahead of it leaves nothing amiss: the next one finds the
 //!    edition by the title.
 //!
+//! **A no that counts is looked for once more** ahead of the publication of a further seal,
+//! behind everything else that could take time (CHANGE-SETS-1225). Its maker may have read
+//! the statement for minutes, and nothing takes a seal back. Where one holds, or the look
+//! fails, nothing of the change goes out ([`Why::Declined`], [`Why::NotLooked`]). A change
+//! that was never handed in has no seal for anybody to have said no to.
+//!
 //! **What the owner lets pass** of what looks like a secret is read again ahead of the
 //! first write, ahead of the first public one and ahead of the last (PUB-3014).
 //!
@@ -35,7 +41,7 @@
 //! board lets no word of a draft out twice: so a request that comes late, or a second
 //! program, makes no second edition and no second seal.
 //!
-//! **Where no answer says what became of a write** it is looked for ([`made_as`]), and
+//! **Where no answer says what became of a write** it is looked for ([`made_by`]), and
 //! where the look finds nothing the act ends as not known ([`Stopped::may_stand`]). A
 //! board that has halted answers `poisoned`, and what it was sent can stand all the same
 //! once it is started again; so that is no refusal here.
@@ -45,8 +51,9 @@ use skep_identity::{entry_body_empty, ContentFreeOp};
 use super::edit::Asks;
 use super::foreseen::composed::{spelled, Composed};
 use super::foreseen::lines::others;
-use super::foreseen::{edition_of, made_as, Foreseen, Ready};
+use super::foreseen::{edition_of, made_by, Foreseen, Ready};
 use super::sealed::{self, Sealed};
+use super::standing::{declined, Declined, NotRead};
 use super::{acked_addr, acked_at, id, read, types_all, write, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::address::{account_of, document_of};
 use crate::allow::Lines as OwnersLines;
@@ -128,6 +135,10 @@ pub enum Why {
     /// A newer seal of the change stands by now, this one, or its title is public by
     /// another page: `None`.
     Newer(Option<String>),
+    /// A no that counts holds by now.
+    Declined(Box<Declined>),
+    /// Whether one does is not known.
+    NotLooked(NotRead),
     /// The session came with no key to sign by, or the board gave nothing to sign over:
     /// why.
     NotSigned(String),
@@ -203,7 +214,7 @@ pub fn hand_in_altered(by: &By<'_>, reader: &mut Reader<'_>, kept: &Kept, forese
 ///
 /// **Cost.** Where nothing stands in the way: one read of the staging draft and one write
 /// into it; at a first seal the query for the document of links, and where there is none
-/// two writes; the publication; the owner's lines, up to three times, where they let anything pass;
+/// two writes; at a further one [`declined`]'s reads; the publication; the owner's lines, up to three times, where they let anything pass;
 /// one read of the change's document and one write into it at a first seal.
 ///
 /// # Errors
@@ -286,6 +297,7 @@ impl Run<'_, '_> {
         };
         let publication = Publication { account: by.account, onto, judged: &judged, words: &words, draft: &foreseen.staging, also: &also, places: &[], keep_base: true, id: &id() };
         let frame = publication.signed(by.board, Some(by.signer))?;
+        self.is_not_declined()?;
         let (seal, at, was_found) = match write(by.board, by.token, &frame) {
             Ok(answer) => match acked_addr(&answer) {
                 Some(seal) => (seal.to_string(), acked_at(&answer), false),
@@ -317,11 +329,22 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    /// Asks that no no which counts holds by now (CHANGE-SETS-1225).
+    fn is_not_declined(&self) -> Result<(), Why> {
+        let Some(prior) = &self.foreseen.prior else { return Ok(()) };
+        // What the run's own reader has read may be minutes old.
+        match declined(self.by.board, &mut Reader::new(self.by.board, Some(self.by.token)), &prior.version) {
+            Ok(None) => Ok(()),
+            Ok(Some(declined)) => Err(Why::Declined(Box::new(declined))),
+            Err(not) => Err(Why::NotLooked(not)),
+        }
+    }
+
     /// Looks for the seal that this yes was given to; `else_` is what is so where it is
     /// not found.
     fn found(&self, ready: &Ready, else_: Why) -> Result<String, Why> {
         let By { board, account, .. } = *self.by;
-        if let Ok(Some(sealed)) = made_as(board, account, self.reader, self.kept, &ready.digest) {
+        if let Ok(Some((sealed, _))) = made_by(board, account, self.reader, self.kept, &ready.digest) {
             return Ok(sealed.version);
         }
         // Another run's: it is told by its address.

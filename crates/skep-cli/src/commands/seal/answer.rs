@@ -6,14 +6,14 @@ use skep_client::address::document_of;
 use skep_client::change::foreseen::Foreseen;
 use skep_client::change::sealed::{self, Sealed};
 use skep_client::change::sealing::{edited_since, Altered, HandedIn, Since};
-use skep_client::change::standing::Before;
+use skep_client::change::standing::{Before, Spoken};
 use skep_client::tree::read::Reader;
 
 use super::super::in_change::{find, In};
 use super::super::reading::{document_text, joined, named, prints, Unread};
 use super::super::talk;
 use super::statement::{behind, folder_of, of_the_folder, waits, STILL};
-use super::{judges, Run};
+use super::{judges, meanwhile, Run};
 
 /// How many lines of a file are named by their numbers.
 const LINES: usize = 12;
@@ -95,13 +95,14 @@ fn not_named(why: &str) -> String {
     format!("The change's own private document could not be brought to name its public page ({why}). Nothing is lost by it: the page is found all the same, and the same line typed again writes it.")
 }
 
-/// Tells a change that was handed in by this line.
+/// Tells a change that was handed in by this line, `stated` being what was said of the last
+/// seal as the statement was read, where that was at this run's terminal.
 ///
 /// # Errors
 ///
 /// Where whoever reads the output takes no more of it: the seal stands all the same, and
 /// that is said.
-pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &Foreseen, handed_in: &HandedIn) -> Result<(), Unread> {
+pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &Foreseen, handed_in: &HandedIn, stated: Option<&Spoken>) -> Result<(), Unread> {
     let HandedIn { seal, edition, at, links, linked_in, was_found, not_named: unnamed } = handed_in;
     let mut reader = Reader::new(run.reading.board(), Some(run.token));
     let mut said = vec![format!("The change {} is handed in. Its seal is {seal}, a version of the public page {edition}{}.", run.change, at.map(|at| format!(", published at position {at}")).unwrap_or_default())];
@@ -123,6 +124,10 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
     if let Some(prior) = &foreseen.prior {
         said.push(format!("The seal before it, {}, can no longer land. It stays public.", prior.version));
     }
+    let said_meanwhile = foreseen.prior.as_ref().map(|prior| meanwhile::told(run, &prior.version, stated)).map(|(told, facts)| {
+        said.extend(told);
+        facts
+    });
     said.push("The drafts that you edit the change in are private still, and stand as they stood: the change can be edited on, and what is edited stays private until a further seal.".to_string());
 
     let sealed = match sealed::read(&reader, seal) {
@@ -157,6 +162,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
         "document_of_links": linked_in.as_ref().or(foreseen.links.as_ref()),
         "document_of_links_made": links.is_some(),
         "was_found": was_found,
+        "said_meanwhile": said_meanwhile,
         "ended_the_seal": foreseen.prior.as_ref().map(|prior| &prior.version),
         "in_no_seal": in_no_seal,
         "current_state": current.as_ref().map(|current| &current.acted.snapshot),
@@ -186,6 +192,11 @@ pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: 
         said.push(format!("A newer seal has taken its place since, so it can no longer land. The newest version of {edition} is the one that counts."));
     }
     said.push("What it says is public for good.".to_string());
+    // The run that handed it in may have been stopped before it could tell of them.
+    let said_meanwhile = sealed.before().filter(|_| by_a_yes).map(|before| meanwhile::told(run, &before, None)).map(|(told, facts)| {
+        said.extend(told);
+        facts
+    });
     let (edited, in_no_seal) = since(run, Ok(sealed));
     said.extend(edited);
     // What a move left out is said by every answer about the change; and where it is over
@@ -209,6 +220,6 @@ pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: 
     // No seal takes a change that a move left something out of.
     said.extend((!has_left_out).then(|| further(run)));
     said.extend(unnamed.as_deref().map(not_named));
-    let facts = json!({"outcome": "stands", "is_newest": is_newest, "in_no_seal": in_no_seal, "tree": sealed.project(), "state": sealed.says.state, "signed": "not_looked_at"});
+    let facts = json!({"outcome": "stands", "is_newest": is_newest, "in_no_seal": in_no_seal, "said_meanwhile": said_meanwhile, "tree": sealed.project(), "state": sealed.says.state, "signed": "not_looked_at"});
     gives(run, "stands", version, &said, facts)
 }

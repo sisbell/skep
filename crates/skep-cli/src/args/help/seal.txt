@@ -34,9 +34,13 @@ What to know:
   your yes to exactly that: the word seal, typed at a terminal, or
   --yes=<digest>. If you seal because somebody asked you to, an agent say, put
   what it says to that person first, where they are there, and give the yes once
-  they have said it. Where anything that would be public is another by then, a
-  word on the last seal has come or gone, or a newer seal stands, nothing goes
-  out, and it is said anew.
+  they have said it. Where anything that would be public is another by then, or
+  a newer seal stands, nothing goes out, and it is said anew, at a terminal with
+  what has changed.
+  What others say of the last seal while you read does not hold you up, an
+  asking for something altered neither: it is told once the new seal stands.
+  Where the yes came by --yes, all that was said of that seal is told, each with
+  when, since which of it you had read is not known.
   What is handed in is public for good, as a version of a public page of the
   change's own. Your drafts stay private and as they were. What is edited later
   is in no seal until you seal again; a newer seal takes the older one's place,
@@ -50,7 +54,9 @@ What to know:
   last one. It says whose no it is. Two ways lead out: that whoever said it
   corrects it, or asks for another seal in its place. Where such an account asks
   for the change again with something altered, it goes out also with nothing
-  edited. What anybody else says stops nothing.
+  edited. What anybody else says stops nothing. Such a no is looked for once
+  more just before the seal is published: where there is one by then, or that
+  look fails, nothing goes out.
 
 The same line again:
   Where nothing was edited and the summary is the same it finds the seal, prints

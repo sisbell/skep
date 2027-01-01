@@ -99,6 +99,8 @@
 //! `looking_again` drives `change show`, `judge` and `diff` over a change that was handed in
 //! more than once — what was asked for at an earlier seal, whose turn it is, and what a newer
 //! seal alters, the maker's words told apart from the project's;
+//! `meanwhile` drives `judge` and `seal` while others write words on the change between the
+//! statement and the yes — which of them void it, and how the answer tells of the rest;
 //! `unsealed` drives the lines that would
 //! let out something of a change by hand — a share of the draft of its new
 //! words, a merge that would publish a passage of it — and types the lines that are
@@ -137,6 +139,7 @@ mod interrupts;
 mod judging;
 mod lines;
 mod looking_again;
+mod meanwhile;
 mod mending;
 mod merge;
 mod publish;

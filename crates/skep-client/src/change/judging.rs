@@ -24,11 +24,18 @@
 //!
 //! **The digest of the statement** ([`Weighed::digest`]) is what a yes names. It is over the
 //! board, the account, the seal, the digest of what was read there, the word, its reason,
-//! what it corrects, whether it counts, each cause that keeps the change out, and each word on
-//! an earlier seal that is stated with them. So a
-//! cause that comes or goes between the statement and the yes voids the yes
-//! (CHANGE-SETS-1247), and so does another word of the same account; a comment of a
+//! what it corrects, whether it counts, and what it is held to of all that keeps the change
+//! out ([`Held`]). So another word of the same account voids the yes, and a comment of a
 //! stranger's does not (CHANGE-SETS-1092).
+//!
+//! **What a yes is held to, and a no is not** (CHANGE-SETS-1247, CHANGE-SETS-1530). The yes to
+//! an accept is void where any cause has come or gone, and where a word that counts has on an
+//! earlier seal. A no and an asking keep a change out, so they wait on nobody who wants it in:
+//! no word of another account's voids the yes to one, nor a cause that such a word makes or
+//! ends. Nor does a newer version of the change, at a no of the person's whose project it is,
+//! since that no holds over each (CHANGE-SETS-1207). All of that is told once the word stands
+//! ([`met`], CHANGE-SETS-1248); and where a yes is void, [`Weighed::altered_since`] tells by
+//! what.
 //!
 //! **One publication holds the whole word**: the statement of what was read ([`Says`]), the
 //! reason behind it, and the link from the reason to the seal, which stands in the account's
@@ -47,8 +54,8 @@ use super::judged::{history, statement, History, Holding, Judgment, NotTold, Of,
 use super::judges::{Judges, PATH};
 use super::sealed::{self, At, Look, NoSeal, Sealed};
 use super::sealing::{document_of_links, links_made, By, Links, Step, Why};
-use super::standing::{self, new_record, Reason, Standing, MAX_REASON_BYTES};
-use super::whose::{Change, Word};
+use super::standing::{self, new_record, Cause, Earlier, NotKnown, Reason, Standing, MAX_REASON_BYTES};
+use super::whose::{Change, Is, Word};
 use super::{acked_addr, acked_at, id, staging_draft, staging_made, types_all, write, Unwritten};
 use crate::address::document_of;
 use crate::allow::Lines as OwnersLines;
@@ -160,6 +167,81 @@ pub struct Weighed {
     /// The digest that a yes to this names.
     pub digest: String,
     answer: Checked,
+}
+
+/// What the yes to a word is held to of where the change stands: where any of it has come or
+/// gone since the statement the yes is void.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held<'s> {
+    /// The causes that keep the change out.
+    pub causes: Vec<&'s Cause>,
+    /// The words on an earlier seal.
+    pub earlier: Vec<&'s Earlier>,
+    /// Those of them that this build does not know.
+    pub not_known: Vec<&'s NotKnown>,
+}
+
+impl<'s> Held<'s> {
+    /// Returns what the yes to `verdict` is held to, `is_the_person` saying whether it is
+    /// given by the person whose project it is.
+    fn of(verdict: Verdict, is_the_person: bool, standing: &'s Standing) -> Held<'s> {
+        let is_a_yes = verdict == Verdict::Accepted;
+        let holds = |cause: &&Cause| match cause {
+            // Each is made, or ended, by what another account says.
+            Cause::Declined { .. } | Cause::Asked { .. } | Cause::NotKnown { .. } | Cause::NoYes(_) | Cause::NoYesOfThePerson { .. } => is_a_yes,
+            Cause::Newer(_) | Cause::NewerUnread(..) => !(is_the_person && verdict == Verdict::Declined),
+            Cause::Recorded(_) | Cause::Moved { .. } | Cause::Follows(_) | Cause::Versions(_) | Cause::NoJudge(_) | Cause::NoneCounts(_) | Cause::RecordUnread(_) | Cause::NothingLands => true,
+        };
+        Held {
+            causes: standing.causes.iter().filter(holds).collect(),
+            earlier: standing.earlier.iter().filter(|one| is_a_yes && one.word.no_counts).collect(),
+            not_known: standing.earlier_not_known.iter().filter(|one| is_a_yes && one.no_counts).collect(),
+        }
+    }
+}
+
+/// What of a statement is another than in the one before it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Altered {
+    /// This earlier word of the same account is corrected now, and was not.
+    Corrects(Corrects),
+    /// This one is corrected no more.
+    CorrectsNoMore(Corrects),
+    /// Whether the word counts.
+    Counts,
+    /// This cause keeps the change out now, and did not.
+    Comes(Cause),
+    /// This one keeps it out no more.
+    Goes(Cause),
+    /// This word on an earlier seal stands now, and did not.
+    Says(Earlier),
+    /// This one stands no more.
+    SaysNoMore(Earlier),
+    /// This word on an earlier seal, which this build does not know, was not met before.
+    NotKnown(NotKnown),
+}
+
+impl Weighed {
+    /// Returns what the yes to this is held to.
+    pub fn held(&self) -> Held<'_> {
+        Held::of(self.says.verdict, self.word.is == Is::ThePersons, &self.standing)
+    }
+
+    /// Returns what the yes to this is held to and was another by `before`, the statement of
+    /// the same line that was read earlier (SOURCE-CLIENT-1293).
+    pub fn altered_since(&self, before: &Weighed) -> Vec<Altered> {
+        let (now, then) = (self.held(), before.held());
+        let link = |one: &Earlier| one.judged.judgment.link.clone();
+        let mut altered: Vec<Altered> = self.corrects.iter().filter(|one| !before.corrects.contains(one)).cloned().map(Altered::Corrects).collect();
+        altered.extend(before.corrects.iter().filter(|one| !self.corrects.contains(one)).cloned().map(Altered::CorrectsNoMore));
+        altered.extend(((before.word.is, &before.word.yes, before.word.no_counts) != (self.word.is, &self.word.yes, self.word.no_counts)).then_some(Altered::Counts));
+        altered.extend(now.causes.iter().filter(|cause| !then.causes.contains(cause)).map(|cause| Altered::Comes((*cause).clone())));
+        altered.extend(then.causes.iter().filter(|cause| !now.causes.contains(cause)).map(|cause| Altered::Goes((*cause).clone())));
+        altered.extend(now.earlier.iter().filter(|one| !then.earlier.iter().any(|known| link(known) == link(one))).map(|one| Altered::Says((*one).clone())));
+        altered.extend(then.earlier.iter().filter(|one| !now.earlier.iter().any(|known| link(known) == link(one))).map(|one| Altered::SaysNoMore((*one).clone())));
+        altered.extend(now.not_known.iter().filter(|one| !then.not_known.contains(one)).map(|one| Altered::NotKnown((*one).clone())));
+        altered
+    }
 }
 
 /// Why no word is given.
@@ -279,12 +361,10 @@ pub fn weigh(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Weighed, NotJ
     }
     digest.list(corrects.iter(), |digest, one| digest.field(&one.judgment.link));
     digest.field(format!("{:?} {:?} {}", word.is, word.yes, word.no_counts));
-    digest.list(standing.causes.iter(), |digest, cause| digest.field(format!("{cause:?}")));
-    // What was said of an earlier seal stands in the statement where there is any.
-    if !(standing.earlier.is_empty() && standing.earlier_not_known.is_empty()) {
-        digest.list(standing.earlier.iter(), |digest, one| digest.field(&one.judged.judgment.link));
-        digest.list(standing.earlier_not_known.iter(), |digest, one| digest.field(format!("{one:?}")));
-    }
+    let held = Held::of(verdict, word.is == Is::ThePersons, &standing);
+    digest.list(held.causes.iter(), |digest, cause| digest.field(format!("{cause:?}")));
+    digest.list(held.earlier.iter(), |digest, one| digest.field(&one.judged.judgment.link));
+    digest.list(held.not_known.iter(), |digest, one| digest.field(format!("{one:?}")));
     Ok(Weighed { digest: digest.end(), checked: answer.said(), sealed, look, standing, word, corrects, stands, hands, links, says, answer })
 }
 
@@ -476,8 +556,8 @@ impl Run<'_, '_> {
     }
 }
 
-/// What came to the change ahead of a word that was not in its statement
-/// (CHANGE-SETS-1248).
+/// How a change stands once a word on it was given, for what came ahead of the word and was
+/// not in its statement (CHANGE-SETS-1248).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Met {
     /// Where the change stands now.
@@ -518,5 +598,43 @@ mod tests {
         let most = "é".repeat(MAX_REASON_BYTES as usize / 2);
         assert_eq!(reason(&most), Ok(most.as_str()));
         assert_eq!(reason(&format!("{most}x")), Err(ReasonFault::TooLong));
+    }
+
+    /// Each cause that another's word makes or ends voids a yes, and neither a no nor an asking;
+    /// a newer version voids every word but the person's no; and what is so of the project
+    /// voids each.
+    #[test]
+    fn a_no_and_an_asking_are_held_to_no_word_of_anothers() {
+        use crate::change::whose::{Nobody, Whose};
+        let by = || "1.0.1.1.3".to_string();
+        let of_words = [Cause::Declined { by: by(), of: String::new() }, Cause::Asked { by: by() }, Cause::NotKnown { by: by(), why: String::new() }, Cause::NoYes(vec![by()]), Cause::NoYesOfThePerson { by: by(), files: vec![] }];
+        let of_versions = [Cause::Newer("1.0.1.0.70.2".to_string()), Cause::NewerUnread("1.0.1.0.70.2".to_string(), NoSeal::NoSeal)];
+        let of_the_project = [Cause::Recorded(String::new()), Cause::Moved { state: String::new(), is_later: true }, Cause::Follows(vec![]), Cause::Versions(vec![]), Cause::NoJudge(Nobody::NoRecord), Cause::NoneCounts(vec![]), Cause::RecordUnread(String::new()), Cause::NothingLands];
+        let whose = Whose { tree: String::new(), state: String::new(), owner: String::new(), person: "1.0.1".to_string(), record: None };
+        let unknown = |no_counts| NotKnown { seal: String::new(), by: by(), no_counts, why: String::new() };
+        let standing = Standing {
+            current: String::new(),
+            whose,
+            label: None,
+            causes: of_words.iter().chain(&of_versions).chain(&of_the_project).cloned().collect(),
+            turn: standing::Turn::NotKnown,
+            said: vec![],
+            earlier: vec![],
+            earlier_not_known: vec![unknown(true), unknown(false)],
+            others: Ok(standing::Others::default()),
+        };
+        for (verdict, is_the_person, held) in [
+            (Verdict::Accepted, false, [true, true, true]),
+            (Verdict::Accepted, true, [true, true, true]),
+            (Verdict::Asked, false, [false, true, true]),
+            (Verdict::Asked, true, [false, true, true]),
+            (Verdict::Declined, false, [false, true, true]),
+            (Verdict::Declined, true, [false, false, true]),
+        ] {
+            let expected: Vec<&Cause> = [(&of_words[..], held[0]), (&of_versions, held[1]), (&of_the_project, held[2])].into_iter().filter(|(_, held)| *held).flat_map(|(causes, _)| causes).collect();
+            let own = Held::of(verdict, is_the_person, &standing);
+            assert_eq!(own.causes, expected, "{verdict:?}, {is_the_person}");
+            assert_eq!(own.not_known.len(), usize::from(verdict == Verdict::Accepted), "{verdict:?}");
+        }
     }
 }

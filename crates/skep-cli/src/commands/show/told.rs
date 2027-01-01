@@ -443,7 +443,7 @@ pub(in crate::commands) fn why_not(word: &Word) -> String {
 }
 
 /// Returns whether the judgment that holds counts, as a sentence.
-pub(super) fn counts(word: &Word, judgment: &Judgment) -> String {
+pub(in crate::commands) fn counts(word: &Word, judgment: &Judgment) -> String {
     match (&word.yes, word.is, judgment.verdict) {
         (Yes::Counts { .. }, Is::ThePersons, Verdict::Accepted) => format!("That is the person's own yes. By itself it lets in nothing but a change of the file that names the judges, `{PATH}`."),
         (Yes::Counts { .. }, _, Verdict::Accepted) => "That word counts, once it is found to be signed, which this build does not look at.".to_string(),

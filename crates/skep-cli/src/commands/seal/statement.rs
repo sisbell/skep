@@ -212,7 +212,7 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
         }
     }
     check.push(match digest {
-        Some(digest) => format!("The digest of this statement: {digest}. Where anything that would go public changes{}, so does the digest, and a yes to this one is refused. What a folder holds, or what comes into the project, does not change it.", if prior.is_some() { ", or a word that is told here of the last seal comes or goes" } else { "" }),
+        Some(digest) => format!("The digest of this statement: {digest}. Where anything that would go public changes{}, so does the digest, and a yes to this one is refused. What a folder holds, or what comes into the project, does not change it.{}", if prior.is_some() { ", or a newer seal stands" } else { "" }, if prior.is_some() { " Nor does what anybody says of the last seal meanwhile. But a no that counts stops the seal, up to the moment that it is published; anything else that was said is told in the answer." } else { "" }),
         None => "It has no digest, since there is no yes to it.".to_string(),
     });
 

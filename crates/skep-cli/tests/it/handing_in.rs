@@ -627,7 +627,7 @@ fn a_seal_that_does_not_give_the_change_back_is_not_sent() {
         let kept = read(reader, &made.change).unwrap();
         let found = reader.at_address(&kept.document().state).unwrap();
         let current = found.acted.snapshot.clone();
-        let asked = Asked { board: by.board, token: by.token, account: by.account, kept: &kept, found: &found, current: &current, summary: SAYS, own: &OwnSecrets::none(), commit: None, words: &Ok(None) };
+        let asked = Asked { board: by.board, token: by.token, account: by.account, kept: &kept, found: &found, current: &current, summary: SAYS, own: &OwnSecrets::none(), commit: None };
         let foreseen = foresee(&asked, reader).unwrap();
         for alter in [Alter::AByte, Alter::Executable] {
             let stopped = hand_in_altered(by, reader, &kept, &foreseen, alter).unwrap_err();

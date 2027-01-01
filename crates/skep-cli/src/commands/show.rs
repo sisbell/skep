@@ -42,6 +42,7 @@ use crate::args::{CommandLine, Usage};
 use crate::terminal::shows_the_data;
 
 pub(super) mod before;
+pub(super) mod meanwhile;
 pub(super) mod told;
 mod unsealed;
 

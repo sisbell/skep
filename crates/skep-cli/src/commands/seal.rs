@@ -16,8 +16,9 @@
 //! fits has the statement said once more, on stderr, ahead of the first write
 //! (CLIENT-2978): whoever types the line need not have seen it. Behind a
 //! typed word all of it is read again, and where it is another by then it is said anew and
-//! asked anew (SOURCE-CLIENT-1293). The statement tells of each word on the last seal, so one
-//! that came or went since is among what makes it another.
+//! asked anew, with what of it has changed (SOURCE-CLIENT-1293). The statement tells of each
+//! word on the last seal too, and none of those makes it another (CHANGE-SETS-1364): what came
+//! meanwhile is told once the seal stands (`meanwhile`, CHANGE-SETS-1529).
 //!
 //! **The same line again** (CHANGE-SETS-1029). A `--yes` whose seal went out finds that
 //! seal, asks for nothing and says what was edited since, also where that edit was itself
@@ -37,7 +38,8 @@
 //! handed in: whose no it is is named, with the two ways out. Where such an account asks for
 //! another seal in the place of the last one, the change goes out again though nothing was
 //! edited, and the statement says why (CHANGE-SETS-1195). Where such a word cannot be read
-//! nothing goes out.
+//! nothing goes out. A no is looked for again just before the seal is published, whatever was
+//! read before.
 //!
 //! **What the folder holds refuses nothing** (CHANGE-SETS-1022), and neither does a later
 //! state of the project: both are said before, and again in the answer, since either can
@@ -54,11 +56,11 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 use skep_client::address::account_of;
-use skep_client::change::foreseen::{foresee, made_by, summary, Asked, Foreseen, NotForeseen, SummaryFault, MAX_SUMMARY_BYTES};
+use skep_client::change::foreseen::{foresee, made_by, summary, Altered, Asked, Foreseen, NotForeseen, SummaryFault, MAX_SUMMARY_BYTES};
 use skep_client::change::judges::PATH;
 use skep_client::change::sealed::Sealed;
 use skep_client::change::sealing::{hand_in, names_the_edition, By, Step, Stopped, Why};
-use skep_client::change::standing::Before;
+use skep_client::change::standing::{Before, NotRead, Spoken};
 use skep_client::change::{self, NoTitle, Unwritten};
 use skep_client::leak_gate::OwnSecrets;
 use skep_client::sign::Signer;
@@ -73,6 +75,7 @@ use crate::terminal::Terminal;
 
 mod answer;
 mod judges;
+mod meanwhile;
 pub(super) mod statement;
 
 use statement::{folder_of, prints_it, says_it, Owed};
@@ -162,8 +165,12 @@ impl Run<'_> {
                 return answer::stands(self, &sealed, is_newest, true);
             }
         }
-        let mut asked = false;
+        // The statement that was read at the terminal, with what was said of the last seal then.
+        let mut stated: Option<(Foreseen, Option<Spoken>)> = None;
         loop {
+            // Ahead of the reads of the statement: what comes as they are made is told twice, and
+            // never not at all.
+            let spoken = if agreed.is_none() && !self.c.is_a_dry_run() && has_terminal() { meanwhile::ahead(self) } else { None };
             let mut reader = Reader::new(reading.board(), Some(self.token));
             let (within, before, foreseen) = self.looks(&mut reader).map_err(|unread| unread.also(&nothing))?;
             // One that is asked for again goes out also where it says the same.
@@ -182,7 +189,7 @@ impl Run<'_> {
                 return prints_it(self.c, reading, &shown, Owed::Nothing);
             }
             if agreed.as_ref() != Some(&digest) {
-                if agreed.is_some() && !asked {
+                if agreed.is_some() && stated.is_none() {
                     prints_it(self.c, reading, &shown, Owed::Restated)?;
                     return Err(Unread::in_part(format!("the digest of `--yes` is that of another statement, so something of it has changed: it is as is said above. {NOTHING} The yes to exactly that is `--yes={digest}`, on the same line. {PUT_FIRST}")));
                 }
@@ -190,32 +197,61 @@ impl Run<'_> {
                     prints_it(self.c, reading, &shown, Owed::Yes)?;
                     return Err(Unread::in_part(format!("this makes the change public for good, so it waits for a yes to what is said above. {NOTHING} {PUT_FIRST} At a terminal, answer the question with the word `{SEAL}`; elsewhere, give `--yes={digest}`, on the same line.")));
                 }
-                if asked {
-                    talk("Since this was said something of it has changed, so nothing was handed in. As it is now:");
-                }
+                // Said of what was read again behind the word.
+                let spoken = match &stated {
+                    Some((last, spoken)) => {
+                        talk("Since this was said something of it has changed, so nothing was handed in. What has changed:");
+                        self.altered(&foreseen, last).iter().for_each(talk);
+                        talk("As it is now:");
+                        spoken.clone()
+                    }
+                    None => spoken,
+                };
+                let shown_now = within.words.as_ref().ok().and_then(Option::as_ref);
+                let spoken = spoken.map(|spoken| shown_now.iter().fold(spoken, |spoken, shown| spoken.and_shown(shown)));
                 shown.lines().iter().for_each(talk);
                 confirm_by(&mut Terminal, &mut |line| talk(line), &format!("Type `{SEAL}` to hand the change in, for good, or `no` to leave it private."), SEAL, "seal")?;
-                (agreed, asked) = (Some(digest), true);
+                (agreed, stated) = (Some(digest), Some((foreseen, spoken)));
                 continue;
             }
             // It is said on the run that goes on to the act, whoever saw it before
             // (CLIENT-2978).
-            if !asked {
+            if stated.is_none() {
                 shown.on_the_act().iter().for_each(talk);
             }
             let handed_in = hand_in(&self.by(), &mut reader, &within.kept, &foreseen).map_err(|stopped| self.stopped(&reader, stopped))?;
-            return answer::handed_in(self, &within, &before, &foreseen, &handed_in);
+            return answer::handed_in(self, &within, &before, &foreseen, &handed_in, stated.as_ref().and_then(|(_, spoken)| spoken.as_ref()));
         }
+    }
+
+    /// Returns what of the statement `now` is another than in `then`, a line each.
+    fn altered(&self, now: &Foreseen, then: &Foreseen) -> Vec<String> {
+        let typed = |path: &str| named(self.reading.typed(path).as_bytes());
+        let one = |altered: &Altered| match altered {
+            Altered::Prior(_, Some(now)) => format!("the change was handed in meanwhile, by the seal {now}: a further seal would end that one"),
+            Altered::Prior(Some(then), None) => format!("the last seal, {then}, is found no more"),
+            Altered::Prior(None, None) => "which seal this one would end".to_string(),
+            Altered::State(state) => format!("the change was moved: it is over the state {state} now"),
+            Altered::Title => "the title is another".to_string(),
+            Altered::Comes(path) => format!("{} is changed now, and was not", typed(path)),
+            Altered::Goes(path) => format!("{} is changed no more", typed(path)),
+            Altered::File(path) => format!("{} is changed otherwise than it was", typed(path)),
+        };
+        let mut said: Vec<String> = now.altered_since(then).iter().map(|altered| format!("  - {}.", one(altered))).collect();
+        if said.is_empty() {
+            said.push("  - Every file reads as it did, and which words of them would go out as new ones is another.".to_string());
+        }
+        said
     }
 
     /// Finds the seal that the yes `yes` was given to, where it went out; and has the
     /// change's document name its edition, where a stopped run could not.
     fn gone_out(&self, yes: &str) -> Result<Option<(Sealed, bool)>, Unread> {
         let reading = self.reading;
-        let mut reader = Reader::new(reading.board(), Some(self.token));
+        let reader = Reader::new(reading.board(), Some(self.token));
         // What is wrong with the change is said behind this, by whoever looks for it.
         let Ok(kept) = change::read(&reader, self.change) else { return Ok(None) };
-        match made_by(reading.board(), self.account, &mut reader, &kept, yes) {
+        match made_by(reading.board(), self.account, &reader, &kept, yes) {
             Ok(found) => Ok(found),
             Err(NotForeseen::Refused(refusal)) => Err(reading.refused(&reader, refusal)),
             Err(_) => Ok(None),
@@ -238,7 +274,7 @@ impl Run<'_> {
         }
         let before = judges::before(self, reader, &within)?;
         let current = within.later.as_ref().unwrap_or(&within.found).acted.snapshot.clone();
-        let asked = Asked { board: reading.board(), token: self.token, account: self.account, kept: &within.kept, found: &within.found, current: &current, summary: self.summary, own: &self.own, commit: built_from(), words: &within.words };
+        let asked = Asked { board: reading.board(), token: self.token, account: self.account, kept: &within.kept, found: &within.found, current: &current, summary: self.summary, own: &self.own, commit: built_from() };
         let foreseen = foresee(&asked, reader).map_err(|no| not_foreseen(reading, reader, &within, no))?;
         Ok((within, before, foreseen))
     }
@@ -267,6 +303,10 @@ impl Run<'_> {
             }
             Why::Newer(Some(newer)) => Unread::refused(format!("the change {change} was not handed in by this line: another program handed it in meanwhile, by the seal {newer}, and the yes was given with no word of that one. {is_private} The same line without `--yes` shows what a further seal would do.")).knowing(json!({"is": "newer_seal", "seal": newer, "outcome": "restated"})),
             Why::Newer(None) => Unread::refused(format!("the change {change} was not handed in: the board says that some of its words were published before, or that a newer version stands, and no seal of the change was found. {is_private} {again}")).knowing(json!({"is": "published_before"})),
+            // Said as where it was met ahead of the statement; what stands by this is said behind.
+            Why::Declined(no) => judges::declined(self, &no).also(&[format!("It was met at the last look, just before the seal would have been published. {is_private}")]),
+            Why::NotLooked(NotRead::Unknown { by, seal, why }) => judges::not_known(self, &by, &seal, &why).also(&[is_private]),
+            Why::NotLooked(NotRead::Refused(refusal)) => Unread::refused(format!("the change {change} was not handed in: whether somebody whose word counts has said no to it meanwhile could not be read, just before the seal would have been published ({refusal}), and nothing goes out past a no. {is_private} {again}")).knowing(json!({"is": "no_not_looked_for"})),
             Why::NotSigned(why) => Unread::refused(format!("the change {change} was not handed in: {why}. {is_private}")),
             Why::Failed(refusal) => self.reading.refused(reader, refusal).also(&[is_private]),
             Why::Unwritten(Unwritten::Unknown(why)) if step == Step::Seal => Unread::not_known(format!("whether the change {change} is handed in is not known: no answer says it ({why}), and it was not found by a look for it.{page} It can stand by now, public for good, or come to stand once the board goes on. The same line, typed again with the same yes, finds the seal where it stands, and else hands the change in: never twice.")).knowing(json!({"outcome": "not_known"})),

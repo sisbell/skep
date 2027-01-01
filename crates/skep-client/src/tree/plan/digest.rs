@@ -50,10 +50,6 @@ pub(crate) const BEGINS_A_CHANGE: &str = "change new --hidden";
 #[cfg(feature = "merge")]
 pub(crate) const SEALS: &str = "seal";
 
-/// The same, where words on the last seal of the change are told beside it.
-#[cfg(feature = "merge")]
-pub(crate) const SEALS_OVER_WORDS: &str = "seal, over words";
-
 /// The act of a word on a sealed change.
 #[cfg(feature = "merge")]
 pub(crate) const JUDGES: &str = "judge";

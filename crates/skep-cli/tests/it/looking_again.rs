@@ -131,49 +131,6 @@ fn an_asking_is_told_at_the_next_seal_where_no_judge_counts() {
     assert_eq!((now["judged_before"].as_array().unwrap().len(), &now["judged_before"][0]["account"], &now["turn"]["is"]), (1, &json!(other.account), &json!("person")), "who has accepted a later one asks for nothing: {now}");
 }
 
-/// The yes to a further seal is to the words on the last one too, which its statement tells:
-/// one that comes, or that another takes the place of, between the statement and the yes has
-/// nothing go out, and the statement is said anew with it. The line whose seal went out finds
-/// it all the same, whatever was edited and said since.
-#[test]
-fn a_word_on_the_last_seal_that_comes_or_goes_voids_the_yes_to_the_next() {
-    let made = Made::new();
-    let (stand, change) = (&made.stand, made.change.clone());
-    let reader = agent(stand, "reader");
-    made.edit("a.txt", "red", "blue");
-    let first = sealed_at(&made.yes(&change, "It stuck."));
-    made.edit("a.txt", "grey", "pink");
-    let digest = || digest_in(&document_of(&made.here(&["seal", "--dry-run", "-m", "It stuck.", "--json"])));
-    let seals = |digest: &str| made.here(&["seal", "-m", "It stuck.", &format!("--yes={digest}")]);
-    let told = |run: &Run, what: &str| {
-        let heard = format!("The last seal of this change, {first}, was judged: {} {what}", reader.account);
-        assert!(run.code == 3 && run.out.contains(&heard) && run.err.contains("is that of another statement") && run.err.contains("Nothing was written."), "{what}: {run:?}");
-        assert_eq!(look(stand, &first)["causes"].as_array().unwrap().iter().filter(|cause| cause["is"] == "newer_seal").count(), 0, "nothing went out");
-    };
-
-    let with_none = digest();
-    assert_eq!(digest(), with_none);
-    says(stand, &reader, &first, "--ask", WHY);
-    told(&seals(&with_none), "asks for another seal");
-    let asked = digest();
-    assert!(asked != with_none && asked == digest());
-    // Another word in its place: the asking is gone.
-    says(stand, &reader, &first, "--accept", "It does.");
-    told(&seals(&asked), "");
-    let accepted = digest();
-    assert!(accepted != asked && accepted != with_none);
-
-    let second = sealed_at(&seals(&accepted));
-    made.edit("a.txt", "pink", "green");
-    says(stand, &reader, &first, "--ask", "Once more.");
-    says(stand, &reader, &second, "--ask", WHY);
-    let again = seals(&accepted);
-    assert!(again.code == 0 && again.out == format!("stands {second}\n"), "{again:?}");
-    // What was never said yes to finds nothing, and waits.
-    let other = seals(&asked);
-    assert!(other.code == 3 && other.out.contains(&format!("The last seal of this change, {second}, was judged")), "{other:?}");
-}
-
 /// The turn after each of the three words, where no judge counts: an asking alone is the
 /// maker's to heed, and only while it holds.
 #[test]

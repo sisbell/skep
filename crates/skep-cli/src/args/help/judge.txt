@@ -39,9 +39,13 @@ What to know:
   in before, what was said of that and not taken back, and the line that shows
   what was altered since; and what skep has not looked at. Then it waits for your
   yes to exactly that: the word accept, decline or ask, typed at a terminal, or
-  --yes=<digest>. Where the change, what keeps it out, what was said of an
-  earlier seal or your own earlier word is another by then, nothing is written
-  and it is said anew.
+  --yes=<digest>. Where the seal, what keeps it out or your own earlier word is
+  another by then, nothing is written and it is said anew, at a terminal with
+  what has changed. A yes to the change is void too where somebody whose word
+  counts has said, or taken back, a no or an asking on an earlier seal.
+  A no and an asking wait on nobody's word: whatever others say meanwhile, yours
+  is written, and the answer tells what they said. The no of the person whose
+  project it is waits on no newer seal either, and holds over that one too.
   The word of the person whose project it is is typed by a person and needs a
   terminal: --yes stands for nothing there. Without a terminal it prints the line
   for them to type.
@@ -50,7 +54,9 @@ What to know:
   their own change never counts as a judge's. A no of the person whose project it
   is counts already: it keeps the change out, each later seal of it too, and
   stops its maker from handing it in again, until it is corrected. To have
-  something altered say --ask, and not --decline.
+  something altered say --ask, and not --decline. An asking stops nobody: the
+  maker's next seal can go out, for good, before they have read it. Only a no
+  that counts stops that.
   It takes no issue yet, and no change of a project whose record of its judges
   lists files that wait for that person's own yes. It is refused too for a secret
   in the reason, and on a board that does not say that it keeps such words for

@@ -44,6 +44,7 @@ use skep_client::address::account_of;
 use skep_client::change::back::LeftOut;
 use skep_client::change::document::{Fault, Met, Place};
 use skep_client::change::doubt::{looks, Look, Why as InDoubt};
+use skep_client::change::foreseen::edition_of;
 use skep_client::change::edit::{put, Counted, NotPut, Put, Target, Why};
 use skep_client::change::paths as of_the_change;
 use skep_client::change::standing::{on_it, OnIt};
@@ -168,7 +169,8 @@ pub(super) fn find(reading: &Reading, reader: &mut Reader<'_>, account: &str, ch
     let (looks, not_looked) = looks(reader, &kept, found.state.at()).map_err(|refusal| reading.refused(reader, refusal))?;
     let left = LeftOut::of(reader, &kept, later.as_ref());
     // It is said beside the answer, and no answer waits for it.
-    let words = kept.document().edition.as_deref().map_or(Ok(None), |edition| on_it(reading.board(), reader, edition));
+    // Where a run was stopped behind its seal the change's document does not name the page yet.
+    let words = edition_of(reader, &kept).and_then(|edition| edition.map_or(Ok(None), |edition| on_it(reading.board(), reader, &edition)));
     Ok(In { kept, found, laid, later, looks, not_looked, left, words, is_own: whose == account })
 }
 

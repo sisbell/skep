@@ -207,6 +207,7 @@ pub(super) fn what_it_does(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
         }
         Verdict::Asked => {
             said.push("This asks the maker to hand the change in again with what you say altered. It holds for this seal alone: once a newer one stands it is left behind, and the newer one waits for no word of yours in particular.".to_string());
+            said.push("It holds nothing back: the maker's next seal can go out, for good, before they have read what you say here. Only a no that counts stops that, by `--decline`.".to_string());
             said.push(match &not {
                 Some(why) => format!("This word does NOT count: {why}. So nobody has to heed it, and it keeps nothing out."),
                 None => "This word counts. From now on it keeps this seal out, until a newer one takes its place or you correct it by another word. The maker can hand the change in again, also with nothing edited.".to_string(),
@@ -314,7 +315,11 @@ pub(super) fn lines(run: &Run<'_>, weighed: &Weighed, before: &Before, owed: Opt
     check.extend(weighed.checked.told().into_iter().map(|line| format!("  {line}")));
     let is_the_person = run.account == weighed.standing.whose.person;
     if !is_the_person && !matches!(owed, Some(Owed::APerson(_))) {
-        check.push(format!("The digest of this statement, for `--yes`: {}. It is not the one for `--read`, which is of the change. Where the word, its reason, the seal, what was said of an earlier one, or what keeps the change out is another by then, so is this digest, and a yes to this one is refused.", weighed.digest));
+        check.push(format!("The digest of this statement, for `--yes`: {}. It is not the one for `--read`, which is of the change. {}", weighed.digest, if run.line.verdict == Verdict::Accepted {
+            "Where the word, its reason, the seal, what keeps the change out, or what somebody whose word counts says of an earlier seal is another by then, so is this digest, and a yes to this one is refused."
+        } else {
+            "Where the word, its reason, the seal, or what keeps the change out is another by then, so is this digest, and a yes to this one is refused. But nothing that others say meanwhile makes it another: that is told in the answer."
+        }));
     }
     parts.push(check);
     parts.join(&String::new())

@@ -36,6 +36,7 @@ use crate::address::{account_of, document_of};
 use crate::change::back::LeftOut;
 use crate::change::document::{Fault, File, Met};
 use crate::change::doubt::{looks, Look, Why};
+use crate::change::foreseen::edition_of;
 use crate::change::whole::{whole, NotWhole};
 use crate::change::{paths, Kept, Unread};
 use crate::tree::read::{Found, Notice, Reader, Refusal};
@@ -51,8 +52,8 @@ pub struct Change {
     pub address: String,
     /// Its title, once it was read; `None` too where the board holds none.
     pub title: Option<Vec<u8>>,
-    /// The public page on which it was handed in, once it was read; `None` too where its
-    /// document names none.
+    /// The public page on which it was handed in, once it was read, by its title where its
+    /// document does not name it; `None` too where it was never handed in.
     pub edition: Option<String>,
 }
 
@@ -204,7 +205,7 @@ impl Run<'_> {
     }
 
     fn titled(&self, kept: &Kept, reader: &Reader<'_>) -> Result<Change, Refusal> {
-        Ok(Change { address: kept.address().to_string(), title: kept.title(reader)?.ok(), edition: kept.document().edition.clone() })
+        Ok(Change { address: kept.address().to_string(), title: kept.title(reader)?.ok(), edition: edition_of(reader, kept)? })
     }
 
     /// Asks, with every file in hand and none written, that the change is still as it

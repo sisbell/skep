@@ -990,8 +990,8 @@ anything in; when a judge whom the project names last gave a word on any change
 (CHANGE-SETS-1381); what comes after a seal, with the accounts whose yes would count or why
 nobody's does (CHANGE-SETS-1047, CHANGE-SETS-1365); what the check for secrets found, in each new word with the line that
 it stands on, in the title and in the summary; and the digest of all that would go public. A
-change that was handed in before has each word on its last seal told in the statement too, and
-the digest is over those as well; it moves with nothing else (CHANGE-SETS-1364).
+change that was handed in before has each word on its last seal told in the statement too. The
+digest is not over those, nor over anything else that others do or say (CHANGE-SETS-1364).
 
 Last stands all that speaks against a seal now (CHANGE-SETS-1369): that it ends the seal
 before it, which can then never land (CHANGE-SETS-1368); a later state of the project;
@@ -1005,8 +1005,9 @@ looked for, which is said.
 
 **The yes** is given to that very statement: the word `seal`, typed at a terminal, or
 `--yes=<digest>`. Off a terminal with neither the statement is printed on stdout and the
-line ends 3. Where anything that would be public is another by the yes, a word on the last seal
-came or went since, or a newer seal stands, nothing goes out and the statement is said anew.
+line ends 3. Where anything that would be public is another by the yes, or a newer seal stands,
+nothing goes out and the statement is said anew, behind a typed word with what has changed
+(SOURCE-CLIENT-1293). What others say of the last seal meanwhile voids no yes.
 Where the line has the yes the statement is said all the same, on stderr, ahead of the
 publication. `--dry-run`, or `-n`, says it, asks nothing and writes nothing.
 
@@ -1019,12 +1020,23 @@ version, in which nothing stands that it has no longer; with nothing edited and 
 summary the line prints `stands` and the seal's address, and writes nothing
 (CHANGE-SETS-1195).
 
+**What others said meanwhile** is told once a further seal stands (CHANGE-SETS-1529): each word
+on the seal that it ended that came since the statement was read at this terminal, with its
+reason and when it was given, those that count first; the comments; and of strangers the number
+alone. A no of the person's is said to hold over the new seal too. Where the yes came by
+`--yes`, which of it was read before is not known: that is said, and all that stands is given.
+The same line again, which finds its seal, gives that too. Where the words cannot be read, that
+is said.
+
 **A word that counts is heeded, and no other.** While a no holds, of the person whose project
 it is on any seal of the change or of a judge whom the project names on the last one, nothing
 goes out: the line ends 3, says whose no it is with its reason, and names the two ways out
 (CHANGE-SETS-1225). Where such an account asks for the change again with something altered, it
 goes out also with nothing edited, and the statement says why in their words. A word that does
 not count stops nothing. Where one that counts is not known to this build, nothing goes out.
+Such a no is looked for once more as the last thing ahead of the publication. Where there is one
+by then, or the look fails, no seal is published and the line ends 3; the summary is then typed
+in your private draft, and nothing is public.
 
 **A stop leaves the whole seal or none.** The same line with the same yes finds the seal
 where it went out, asks for no second yes and names what was edited since; and else hands
@@ -1046,8 +1058,9 @@ With `--json` it is one document, whose `outcome` is `sealed`; `stands`; `forese
 `unknown`. A statement has `files`, each with its `lines`; `checked`; `digest`;
 `ends_the_seal`, the seal before it; `folder`, with `edited_by_hand`, `behind_the_change`
 and `level`; and `against`. An answer has `seal`, `edition`, `document_of_links`,
-`in_no_seal`, each file that was edited since with its `lines`, and
-`can_land_over_the_current_state`. Both have `judges`, each with whether its yes counts,
+`in_no_seal`, each file that was edited since with its `lines`,
+`can_land_over_the_current_state`, and `said_meanwhile`, with the `seal` before, its `words` and
+`comments`, and `since_the_statement`, `false` where these are all that stand. Both have `judges`, each with whether its yes counts,
 `no_judge_counts`, why nobody's does, `judges_last_acted` and `asked_for_by`.
 
 `judge` gives a word on a change that was handed in, for all to read and for good
@@ -1075,9 +1088,14 @@ files come to wait for the person's own yes, and what a judge's yes can then let
 
 **The yes** is given to that very statement: the word `accept`, `decline` or `ask`, typed at
 a terminal, or `--yes=<digest>`, the digest of the statement, which is another than the one of
-`--read`. Behind it all of it is read again, and where it is another by then, or a cause that
-keeps the change out has come or gone, nothing is written and it is said anew
-(CHANGE-SETS-1247). Under the account of the person whose project it is the word is typed at a
+`--read`. Behind it all of it is read again, and where something that the yes is held to is
+another by then, nothing is written and it is said anew, behind a typed word with what has
+changed (CHANGE-SETS-1247, SOURCE-CLIENT-1293). Each yes is held to the word itself, the seal,
+the earlier words of the same account and how the project stands. A yes that lets the change in
+is held to each cause that keeps it out too, and to each word on an earlier seal that counts.
+`--decline` and `--ask` wait on nobody's word (CHANGE-SETS-1530), and the no of the person whose
+project it is on no newer seal either, over which it holds. What others said meanwhile is told
+in the answer (CHANGE-SETS-1248). Under the account of the person whose project it is the word is typed at a
 terminal, however that account was named; `--yes` stands for nothing there, and without a
 terminal the line prints the whole line for a person to type (CHANGE-SETS-1251). So under
 that account, and no other, `judge` is a person door.
@@ -1106,7 +1124,7 @@ With `--json` it is one document, whose `outcome` is `done`, `unchanged`, `refus
 that goes on. A statement has `causes`, each with `said` and `mends`; `counts` and
 `does_not_count`; `corrects`; `judges`, what a change of their record does; and `digest`. An
 answer has `link`, `page`, `document_of_links`, `document_of_links_made`, `account_named_by`
-and `came_meanwhile`.
+and `came_meanwhile`, with the new `causes` and the `words` of others.
 
 `allow` lets one exact value past the check for secrets, where it is no secret
 or is a dead one (SOURCE-CLIENT-1687). `skep allow <draft>`, by the draft's

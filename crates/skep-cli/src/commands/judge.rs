@@ -14,9 +14,15 @@
 //! on stderr where the run goes on, and is the answer, on stdout, where it does not.
 //!
 //! **The yes** is given to that very statement: by the word that the question names, typed
-//! at a terminal, or by `--yes=<digest>`. Behind it all of it is read again, and where any of
-//! it is another by then, a cause that keeps the change out among it, nothing is written and
-//! it is stated anew (CHANGE-SETS-1247, SOURCE-CLIENT-1293).
+//! at a terminal, or by `--yes=<digest>`. Behind it all of it is read again, and where
+//! something that the yes is held to is another by then, nothing is written and it is stated
+//! anew, with what has changed (CHANGE-SETS-1247, SOURCE-CLIENT-1293). What a yes is held to
+//! the library says (`change::judging::Held`).
+//!
+//! **A no and an asking wait on nobody** (CHANGE-SETS-1530). Whatever other accounts say
+//! between the statement and the word, those two are written at the first time of saying; and
+//! the person's no also where the change was handed in again. What came so is told in the
+//! answer (`answer`, CHANGE-SETS-1248).
 //!
 //! **The person's word is typed by a person** (CHANGE-SETS-1251). Whether this is one is told
 //! by the account, however it was named, and never by the line. Under the account of the
@@ -41,7 +47,7 @@ use serde_json::{json, Value};
 use skep_client::board::Token;
 use skep_client::change::judged::says::is_a_digest;
 use skep_client::change::judged::Verdict;
-use skep_client::change::judging::{give, reason, weigh, Asked, NotJudged, ReasonFault, Stopped, Weighed};
+use skep_client::change::judging::{give, reason, weigh, Altered, Asked, NotJudged, ReasonFault, Stopped, Weighed};
 use skep_client::change::sealed::At;
 use skep_client::change::sealing::{By, Step, Why};
 use skep_client::change::standing::MAX_REASON_BYTES;
@@ -55,6 +61,7 @@ use skep_client::tree::typed::{Besides, Settings};
 
 use super::reading::{ended, is_an_address, named, On, Reading, Unread};
 use super::show::before::Before;
+use super::show::told::verdict;
 use super::{clipped, has_terminal, store_of, talk, Stop};
 use crate::args::{built_from, CommandLine, Usage};
 use crate::terminal::Terminal;
@@ -208,7 +215,8 @@ impl Run<'_> {
     fn goes(&self) -> Result<(), Unread> {
         let reader = || Reader::new(self.reading.board(), Some(self.token));
         let mut weighed = self.weighs(&mut reader())?;
-        let mut is_anew = false;
+        // The statement that was said before this one.
+        let mut last: Option<Weighed> = None;
         loop {
             if let Some(stands) = &weighed.stands {
                 return answer::stands(self, &weighed, stands);
@@ -223,16 +231,20 @@ impl Run<'_> {
             match self.line.yes {
                 Some(yes) if yes != weighed.digest => {
                     statement::prints_it(self, &weighed, Owed::Restated)?;
+                    // Where this run said the one that the yes is to, what has changed is known.
+                    let changed: Vec<String> = last.as_ref().filter(|last| last.digest == *yes).map(|last| self.altered(&weighed, last)).unwrap_or_default();
                     let swapped = if self.line.reads.iter().any(|read| read == yes) { " What `--yes` holds is the digest of a look, which belongs behind `--read`." } else { "" };
-                    return Err(Unread::in_part(format!("the digest of `--yes` is that of another statement, so something of it has changed: it is as is said above. {NOTHING}{swapped} The yes to exactly that is `--yes={}`, on the same line, beside the same `--read`.", weighed.digest)));
+                    return Err(Unread::in_part(format!("the digest of `--yes` is that of another statement, so something of it has changed: it is as is said above. {NOTHING}{swapped} The yes to exactly that is `--yes={}`, on the same line, beside the same `--read`.", weighed.digest)).also(&changed));
                 }
                 None if !has_terminal() => {
                     statement::prints_it(self, &weighed, Owed::Yes)?;
                     return Err(Unread::in_part(format!("this word would be public for good, so it waits for a yes to what is said above. {NOTHING} At a terminal, answer the question with the word `{}`; elsewhere, give `--yes={}`, on the same line, beside the same `--read`.", spelled(self.line.verdict).1, weighed.digest)));
                 }
                 yes => {
-                    if is_anew {
-                        talk("Since this was said something of it has changed, so nothing was written. As it is now:");
+                    if let Some(last) = &last {
+                        talk("Since this was said something of it has changed, so nothing was written. What has changed:");
+                        self.altered(&weighed, last).iter().for_each(talk);
+                        talk("As it is now:");
                     }
                     statement::lines(self, &weighed, &self.before(&weighed)?, None).iter().for_each(talk);
                     if yes.is_none() {
@@ -245,10 +257,30 @@ impl Run<'_> {
             let again = self.weighs(&mut now)?;
             if again.digest == weighed.digest && again.stands.is_none() {
                 let given = give(&self.asked(), &now, &again).map_err(|stopped| self.stopped(&now, &again, stopped))?;
-                return answer::given(self, &again, &given);
+                return answer::given(self, &weighed, &again, &given);
             }
-            (weighed, is_anew) = (again, true);
+            last = Some(std::mem::replace(&mut weighed, again));
         }
+    }
+
+    /// Returns what of the statement `now` is another than in `then`, a line each.
+    fn altered(&self, now: &Weighed, then: &Weighed) -> Vec<String> {
+        let (place, before) = (statement::place(self, now), statement::place(self, then));
+        let one = |altered: &Altered| match altered {
+            Altered::Corrects(one) => format!("Another word of your own account stands by now, which {}, by the link {}: this one would correct it.", verdict(one.judgment.verdict), one.judgment.link),
+            Altered::CorrectsNoMore(one) => format!("Your earlier word {} is no longer one that this one would correct.", one.judgment.link),
+            Altered::Counts => "Whether your word counts, or why it does not, is another.".to_string(),
+            Altered::Comes(cause) => format!("This keeps the change out now, and did not: {}", place.cause(cause)),
+            Altered::Goes(cause) => format!("This keeps the change out no more: {}", before.cause(cause)),
+            Altered::Says(one) => format!("{} {} to the earlier seal {}, by the link {}, and that word counts.", place.who(&one.by), verdict(one.judged.judgment.verdict), one.seal, one.judged.judgment.link),
+            Altered::SaysNoMore(one) => format!("This word on the earlier seal {} stands no more: {} {}, by the link {}.", one.seal, before.who(&one.by), verdict(one.judged.judgment.verdict), one.judged.judgment.link),
+            Altered::NotKnown(one) => format!("{} says something of the earlier seal {} that this build does not know: {}.", place.who(&one.by), one.seal, one.why),
+        };
+        let mut said: Vec<String> = now.altered_since(then).iter().map(|altered| format!("  - {}", one(altered))).collect();
+        if said.is_empty() {
+            said.push("  - What skep compares of it is the same; the board names itself otherwise.".to_string());
+        }
+        said
     }
 
     /// Asks for the word that stands for the yes. A slip is asked again.
@@ -348,7 +380,8 @@ impl Run<'_> {
                 Unread::refused(format!("no word was given: what looks like a secret in the reason was let pass by a line of its owner's, and by now none lets it pass. {stands}")).also(&each).knowing(json!({"ends": "secret"}))
             }
             Why::NotSigned(why) => Unread::refused(format!("no word was given: {why}. {stands}")),
-            Why::Differs(_) | Why::Newer(_) => Unread::refused(format!("no word was given. {stands}")),
+            // These four are of a seal alone.
+            Why::Differs(_) | Why::Newer(_) | Why::Declined(_) | Why::NotLooked(_) => Unread::refused(format!("no word was given. {stands}")),
         };
         // What the run has sent decides its exit, and so its outcome (`end_of`, CLIENT-2960).
         end.knowing(facts)

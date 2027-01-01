@@ -1,14 +1,20 @@
 //! What is said once a word on a sealed change stands, or where it stood already: what is
 //! public now, for good, what came to the change ahead of it, and what it does.
+//!
+//! **What others said meanwhile** is told here, since no word of theirs had a no or an asking
+//! stated again, nor one that does not count a yes (CHANGE-SETS-1248, CHANGE-SETS-1530). It is
+//! held to the statement that was read at this run's terminal. Where the yes came by its digest
+//! that one is not at hand: then all that stands is given, each with when it was said.
 
 use serde_json::{json, Value};
-use skep_client::change::judged::Judgment;
+use skep_client::change::judged::{Judgment, Verdict};
 use skep_client::change::judging::{met, Given, Met, Weighed};
-use skep_client::change::standing::Cause;
+use skep_client::change::standing::{Cause, Earlier, Standing};
 use skep_client::tree::read::Reader;
 
 use super::super::reading::{document_text, joined, prints, Unread};
-use super::super::show::told::{cause_of, verdict};
+use super::super::show::meanwhile::{each, each_not_known, holds_over_all};
+use super::super::show::told::{cause_of, counts, verdict};
 use super::super::talk;
 use super::statement::{facts, place, shows, what_it_does};
 use super::Run;
@@ -32,7 +38,8 @@ fn under(run: &Run<'_>) -> String {
 }
 
 /// Returns what came to the change ahead of the word and was not in its statement
-/// (CHANGE-SETS-1248), and what can be done then.
+/// (CHANGE-SETS-1248), and what can be done then: `weighed` is the one that was said at this
+/// run.
 fn between(run: &Run<'_>, weighed: &Weighed, link: Option<&str>) -> (Vec<String>, Value) {
     let mut reader = Reader::new(run.reading.board(), Some(run.token));
     let Met { standing, beside, corrected_by } = match met(&run.asked(), &mut reader, weighed, link) {
@@ -44,10 +51,12 @@ fn between(run: &Run<'_>, weighed: &Weighed, link: Option<&str>) -> (Vec<String>
     };
     let place = super::statement::place(run, weighed);
     let mut said = Vec::new();
+    let is_no_of_the_person = run.line.verdict == Verdict::Declined && run.account == standing.whose.person;
     let is_new = |cause: &&Cause| !weighed.standing.causes.contains(cause);
     let new: Vec<&Cause> = standing.causes.iter().filter(is_new).filter(|cause| matches!(cause, Cause::Newer(_) | Cause::NewerUnread(..) | Cause::Recorded(_) | Cause::Moved { .. })).collect();
     for cause in &new {
         let then = match cause {
+            Cause::Newer(_) | Cause::NewerUnread(..) if is_no_of_the_person => " Your no holds over that one too, until you correct it.".to_string(),
             Cause::Newer(newer) => format!(" What you said is of the older one. Look at the newer one and judge that: `{}`", shows(run, newer)),
             Cause::NewerUnread(..) | Cause::Recorded(_) => " A build of skep that knows it can tell more.".to_string(),
             _ => " Your word stays with this seal, and a newer one starts without it.".to_string(),
@@ -61,17 +70,65 @@ fn between(run: &Run<'_>, weighed: &Weighed, link: Option<&str>) -> (Vec<String>
     if !corrected_by.is_empty() {
         said.push(format!("A later word of your own account has corrected this one already: {}. That one is your word now.", corrected_by.join(", ")));
     }
-    let facts = json!({"causes": new.iter().map(|cause| cause_of(cause)).collect::<Vec<_>>(), "beside": beside.iter().map(|one| &one.link).collect::<Vec<_>>(), "corrected_by": corrected_by});
+    let (words, words_as_facts) = of_others(run, weighed, &standing, &reader);
+    said.extend(words);
+    let facts = json!({"words": words_as_facts, "causes": new.iter().map(|cause| cause_of(cause)).collect::<Vec<_>>(), "beside": beside.iter().map(|one| &one.link).collect::<Vec<_>>(), "corrected_by": corrected_by});
     (said, facts)
 }
 
-/// Tells a word that this line gave.
+/// Returns what other accounts said of this seal and of those before it, and was not in the
+/// statement `weighed`; all that stands, where that one is not the one that the yes was given
+/// to, but a reading of this run's own.
+fn of_others(run: &Run<'_>, weighed: &Weighed, now: &Standing, reader: &Reader<'_>) -> (Vec<String>, Value) {
+    let seal = &weighed.sealed.version;
+    let is_at_hand = run.line.yes.is_none();
+    let (then, then_not_known) = (weighed.standing.words(seal), weighed.standing.words_not_known(seal));
+    let is_told = |one: &Earlier| is_at_hand && then.iter().any(|known| known.judged.judgment.link == one.judged.judgment.link);
+    let theirs: Vec<Earlier> = now.words(seal).into_iter().filter(|one| one.by != run.account).collect();
+    let new: Vec<Earlier> = theirs.iter().filter(|one| !is_told(one)).cloned().collect();
+    let not_known: Vec<_> = now.words_not_known(seal).into_iter().filter(|one| one.by != run.account && !(is_at_hand && then_not_known.contains(one))).collect();
+    // One in whose place its writer has put another is told by that one.
+    let is_gone = |one: &&Earlier| is_at_hand && one.by != run.account && !theirs.iter().any(|now| now.judged.judgment.link == one.judged.judgment.link) && !new.iter().any(|now| now.by == one.by);
+    let gone: Vec<&Earlier> = then.iter().filter(is_gone).collect();
+    let of = |one: &Earlier| {
+        let what = if holds_over_all(one) && one.seal != *seal {
+            "That word counts, and holds over this seal too.".to_string()
+        } else if one.seal != *seal && one.word.no_counts {
+            "That word counts. It was of that seal, and by itself it keeps this one out no more.".to_string()
+        } else {
+            counts(&one.word, &one.judged.judgment)
+        };
+        if one.seal == *seal { what } else { format!("That was of an earlier seal, {}. {what}", one.seal) }
+    };
+    let mut said = Vec::new();
+    if !new.is_empty() || !not_known.is_empty() {
+        said.push(if is_at_hand {
+            "SAID MEANWHILE by others, since you were shown the statement, so you were not told of it there:".to_string()
+        } else {
+            "What others say of the change, each with when it was said. The yes came by its digest, so this line cannot tell which of it is new since that statement was read:".to_string()
+        });
+    }
+    let (each, facts) = each(reader, &new, run.account, &of);
+    said.extend(each);
+    said.extend(each_not_known(&not_known));
+    said.extend(gone.iter().map(|one| format!("What {} said of the seal {}, by the link {}, stands no more.", one.by, one.seal, one.judged.judgment.link)));
+    let facts = json!({
+        "since_the_statement": is_at_hand,
+        "said": facts,
+        "not_known": not_known.iter().map(|one| json!({"account": one.by, "seal": one.seal, "not_known": one.why})).collect::<Vec<_>>(),
+        "no_more": gone.iter().map(|one| &one.judged.judgment.link).collect::<Vec<_>>(),
+    });
+    (said, facts)
+}
+
+/// Tells a word that this line gave: `stated` is the statement that this run said, and
+/// `weighed` what was read behind the yes.
 ///
 /// # Errors
 ///
 /// Where whoever reads the output takes no more of it: the word stands all the same, and
 /// that is said.
-pub(super) fn given(run: &Run<'_>, weighed: &Weighed, given: &Given) -> Result<(), Unread> {
+pub(super) fn given(run: &Run<'_>, stated: &Weighed, weighed: &Weighed, given: &Given) -> Result<(), Unread> {
     let Given { link, page, at, links, links_made, was_found } = given;
     let (seal, page) = (&weighed.sealed.version, page.as_deref().unwrap_or("a page that the board did not name"));
     let mut said = vec![format!("Your word on the seal {seal} is public now: it {}. It was given under {}{}.", verdict(run.line.verdict), under(run), at.map(|at| format!(", at position {at}")).unwrap_or_default())];
@@ -95,7 +152,7 @@ pub(super) fn given(run: &Run<'_>, weighed: &Weighed, given: &Given) -> Result<(
     for one in &weighed.corrects {
         said.push(format!("Your earlier word {} no longer counts. It stays to be read, marked as corrected.", one.judgment.link));
     }
-    let (came, met) = between(run, weighed, link.as_deref());
+    let (came, met) = between(run, stated, link.as_deref());
     said.extend(came);
     said.push("This build did not look whether anything of this is signed, nor whether the change is too large to land.".to_string());
     gives(run, weighed, first, name, &said, json!({"outcome": "done", "ending": "judged", "link": link, "page": page, "at": at, "document_of_links": links, "document_of_links_made": links_made, "was_found": was_found, "came_meanwhile": met}))

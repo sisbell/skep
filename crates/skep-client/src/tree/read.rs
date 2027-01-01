@@ -913,6 +913,11 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Reads the link at `address`; `None` where the board has none there.
+    pub(crate) fn link_at(&self, address: &str) -> Result<Option<LinkValue>, Refusal> {
+        Ok(link_values(&[address], |frame| self.list(frame), too_large)?.pop().flatten())
+    }
+
     /// Reads the addresses of the links that `asked` matches, in address order from
     /// `cur` on, at most `pages` requests: them, and whether those are all.
     ///

@@ -58,14 +58,16 @@
 //! give one digest, and what a folder holds, or a later state of the project, gives no
 //! other.
 //!
-//! **The yes is to the words on the last seal too** ([`Asked::words`]): the statement tells its
-//! maker of each, so one that comes or goes between the statement and the yes gives another
-//! digest (SOURCE-CLIENT-1616). Of strangers' words the statement tells nothing, and none of
-//! theirs moves it.
+//! **What others say of the last seal is no part of it** (CHANGE-SETS-1364). The statement
+//! tells its maker of each word there, and a word that comes or goes moves no digest: whoever
+//! could write one could else hold up every further seal. A no that counts stops a seal by
+//! itself, and is looked for once more just before the publication (`sealing`).
 //!
-//! **It can be worked out again from a seal that stands** ([`made_by`]), with the words that
-//! stood on the one before it as it was handed in: so the line whose answer was lost finds its
-//! own seal, and asks for no second yes.
+//! **It can be worked out again from a seal that stands** ([`made_by`]): so the line whose
+//! answer was lost finds its own seal, and asks for no second yes.
+//!
+//! **What is another in a later statement** is told by [`Foreseen::altered_since`], for whoever
+//! gave a yes to the one before (SOURCE-CLIENT-1293).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -84,7 +86,7 @@ use crate::publication::StoredIspan;
 use crate::text::compare::image;
 use crate::text::draft::{self, Answer};
 use crate::tree::names::File as Named;
-use crate::tree::plan::digest::{Digest, SEALS, SEALS_OVER_WORDS};
+use crate::tree::plan::digest::{Digest, SEALS};
 use crate::tree::plan::statement::by;
 use crate::tree::read::{too_large, Asked as Links, Found, Reader, Refusal};
 use crate::tree::record::Hash;
@@ -95,7 +97,7 @@ use super::edit::Asks;
 use super::sealed::says::{Moved, Part, Says};
 use super::judges::PATH;
 use super::sealed::{self, NoSeal, Sealed};
-use super::standing::{is_judged, new_record, words_on, OnIt};
+use super::standing::new_record;
 use super::{Kept, NoTitle};
 
 pub mod beside;
@@ -188,9 +190,6 @@ pub struct Asked<'a> {
     pub own: &'a OwnSecrets,
     /// The commit that this build is of; `None` where no commit holds what was built.
     pub commit: Option<&'a str>,
-    /// The words on the change's last seal, as the statement tells its maker of them
-    /// ([`on_it`](super::standing::on_it)); or why they were not read, which it tells too.
-    pub words: &'a Result<Option<OnIt>, Refusal>,
 }
 
 /// What the seal of a change would make public.
@@ -265,7 +264,7 @@ pub(super) struct Ready {
     /// The answer of the check for secrets over the files, and that over the page.
     pub(super) of_the_files: Checked,
     pub(super) of_the_page: Checked,
-    /// The digest of what it says, with no word on an earlier seal in it.
+    /// The digest of what it says, which is the one that a yes names.
     pub(super) digest: String,
 }
 
@@ -443,7 +442,7 @@ impl Stretch {
 /// **Precondition.** `reader` reads under the session of `asked`, which is the maker's,
 /// and the change was found whole.
 pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, NotForeseen> {
-    let Asked { board, token, account, kept, found, current, summary, own, commit, words } = *asked;
+    let Asked { board, token, account, kept, found, current, summary, own, commit } = *asked;
     if kept.has_left_out() {
         return Err(NotForeseen::LeftOut);
     }
@@ -540,7 +539,7 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
         links,
         last_landed: current.time.map(|testimony| testimony.time),
         checked,
-        digest: ready.as_ref().map(|ready| over_words(&ready.digest, &told_of(words))),
+        digest: ready.as_ref().map(|ready| ready.digest.clone()),
         staging,
         beneath: as_beneath,
         ready,
@@ -605,50 +604,20 @@ fn earlier(reader: &Reader<'_>, kept: &Kept) -> Result<Option<Sealed>, NotForese
 }
 
 /// Finds the seal of the change `kept` that the yes `yes` was given to, and whether it
-/// is the newest: the one whose answer was lost, where the same line is typed again.
+/// is the newest: the one whose answer was lost, where the same line is typed again, or where
+/// the run that sent it had none.
 ///
 /// **Cost.** [`edition_of`]'s; and one `doc_metadata`, with the reads of each seal from
-/// the newest on back to that one, or to the first. Of a change that was sealed more than once,
-/// one query for whether anybody has judged it; and where somebody has, for each of those
-/// seals but the first the words on the one before it.
+/// the newest on back to that one, or to the first.
 ///
 /// # Errors
 ///
 /// What fails of a read. A seal that this build does not read is passed over.
-pub fn made_by(board: &Board, account: &str, reader: &mut Reader<'_>, kept: &Kept, yes: &str) -> Result<Option<(Sealed, bool)>, NotForeseen> {
-    let Some(made) = AllMade::of(board, account, reader, kept)? else { return Ok(None) };
-    let mut judged = None;
-    for n in (1..=made.last).rev() {
-        let Some((sealed, digest)) = made.read(reader, n)? else { continue };
-        if digest == yes {
-            return Ok(Some((sealed, n == made.last)));
-        }
-        if n == 1 {
-            continue;
-        }
-        let is_judged = match judged {
-            Some(known) => known,
-            None => *judged.insert(is_judged(board, &made.edition)?),
-        };
-        // As they stood when it was handed in: a word that was given later is in no statement of it.
-        if is_judged && words_on(board, reader, &sealed::version(&made.edition, n - 1), sealed.at)?.is_some_and(|words| over_words(&digest, &words.names()) == yes) {
-            return Ok(Some((sealed, n == made.last)));
-        }
-    }
-    Ok(None)
-}
-
-/// Finds the seal of the change `kept` that says what the digest `digest` is of, by
-/// [`Ready::digest`]: the one that a run has sent, and had no answer to.
-///
-/// # Errors
-///
-/// As [`made_by`]'s.
-pub(super) fn made_as(board: &Board, account: &str, reader: &Reader<'_>, kept: &Kept, digest: &str) -> Result<Option<Sealed>, NotForeseen> {
+pub fn made_by(board: &Board, account: &str, reader: &Reader<'_>, kept: &Kept, yes: &str) -> Result<Option<(Sealed, bool)>, NotForeseen> {
     let Some(made) = AllMade::of(board, account, reader, kept)? else { return Ok(None) };
     for n in (1..=made.last).rev() {
-        if let Some((sealed, _)) = made.read(reader, n)?.filter(|(_, own)| own == digest) {
-            return Ok(Some(sealed));
+        if let Some((sealed, _)) = made.read(reader, n)?.filter(|(_, digest)| digest == yes) {
+            return Ok(Some((sealed, n == made.last)));
         }
     }
     Ok(None)
@@ -682,28 +651,6 @@ impl<'m> AllMade<'m> {
         let digest = named.digest(prior.as_deref(), &SaysToAll::of(&sealed.says, sealed.page()));
         Ok(Some((sealed, digest)))
     }
-}
-
-/// Returns what the statement tells of the words on the last seal, for its digest: nothing
-/// where it tells of none.
-fn told_of(words: &Result<Option<OnIt>, Refusal>) -> Vec<String> {
-    match words {
-        Ok(words) => words.as_ref().map(OnIt::names).unwrap_or_default(),
-        // That they were not read is told, and is no yes to what is read later.
-        Err(_) => vec!["not read".to_string()],
-    }
-}
-
-/// Returns the digest that a yes names: `digest`, that of what the seal says, where no word on
-/// an earlier seal is told beside it, and else one over both.
-fn over_words(digest: &str, words: &[String]) -> String {
-    if words.is_empty() {
-        return digest.to_string();
-    }
-    let mut over = Digest::of(SEALS_OVER_WORDS);
-    over.field(digest);
-    over.list(words.iter(), |over, word| over.field(word));
-    over.end()
 }
 
 /// What a seal says to everybody, for two of them to be compared: each part laid out one
@@ -1092,7 +1039,51 @@ fn composed_summary(composed: &Composed) -> Vec<u8> {
     composed.pieces.iter().filter(|piece| matches!(piece.is, Is::Summary(_))).flat_map(|piece| piece.words.iter().copied()).collect()
 }
 
+/// What of a statement is another than in the one before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Altered {
+    /// The seal that this one would take the place of: that one then, and this one now.
+    Prior(Option<String>, Option<String>),
+    /// The state that the change is over, now.
+    State(String),
+    /// The title.
+    Title,
+    /// This file, by its path, is changed now, and was not.
+    Comes(String),
+    /// This file is changed no more.
+    Goes(String),
+    /// This file is changed otherwise.
+    File(String),
+}
+
 impl Foreseen {
+    /// Returns what would go public otherwise than by `before`, the statement of the same line
+    /// that was read earlier. Where the two have another digest and nothing is returned, a file
+    /// reads as it did, and which of its words are new is another.
+    pub fn altered_since(&self, before: &Foreseen) -> Vec<Altered> {
+        let prior = |of: &Foreseen| of.prior.as_ref().map(|prior| prior.version.clone());
+        let mut altered = Vec::new();
+        if prior(before) != prior(self) {
+            altered.push(Altered::Prior(prior(before), prior(self)));
+        }
+        if before.state != self.state {
+            altered.push(Altered::State(self.state.clone()));
+        }
+        if before.title != self.title {
+            altered.push(Altered::Title);
+        }
+        let of = |all: &[Touched], path: &str| all.iter().find(|file| file.path == path).map(|file| (file.hash.clone(), file.executable, file.version.clone()));
+        for file in &self.files {
+            match of(&before.files, &file.path) {
+                None => altered.push(Altered::Comes(file.path.clone())),
+                was if was != of(&self.files, &file.path) => altered.push(Altered::File(file.path.clone())),
+                _ => {}
+            }
+        }
+        altered.extend(before.files.iter().filter(|file| of(&self.files, &file.path).is_none()).map(|file| Altered::Goes(file.path.clone())));
+        altered
+    }
+
     /// Returns the title; `None` where a secret stands in it, or it could not be judged.
     pub fn title_shown(&self) -> Option<&[u8]> {
         (!self.is_met(|place| matches!(place, Place::Thing(what) if what == THE_TITLE))).then_some(&self.title)

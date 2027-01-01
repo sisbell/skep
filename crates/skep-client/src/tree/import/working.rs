@@ -31,8 +31,7 @@
 //! **A second line there makes no second project, and no look** (TREE-RECORD-1904,
 //! SOURCE-CLIENT-1109): each kind of line names the project and what goes on with it.
 //! Where the folder is as the project has it, there was nothing to do; where it is not,
-//! the act that would bring the difference in is one that this build lacks, and the
-//! line is refused.
+//! the line brings nothing in and is refused, and names what does.
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
@@ -50,6 +49,7 @@ use crate::board::Health;
 use crate::tree::export::is_suspect;
 use crate::tree::home::{taken_back, Came, Listed};
 use crate::tree::names::Entry as Name;
+use crate::tree::plan::afterwards::LANDS;
 use crate::tree::plan::folder::{a_commit, becomes, is_dirty};
 use crate::tree::plan::since::{How, Since};
 use crate::tree::plan::Plan;
@@ -339,15 +339,16 @@ impl Run<'_> {
         Ok((Base { snapshot, position, change: None }, files))
     }
 
-    /// Says what would bring into the project what this folder holds otherwise, and what
-    /// serves until this build has it.
+    /// Says what brings into the project what this folder holds otherwise, and what serves
+    /// for the rest until a build does.
     fn what_brings_it_in(&self, statement: &Statement, source: &Source) -> String {
         let commit = if let Origin::Folder(folder) = &source.origin { if let By::Git(tree @ WorkTree { head: Some(_), .. }) = &folder.by { Some(a_commit(&tree.prefix)) } else { None } } else { None };
-        let act = if statement.reference.is_some() { "a commit on that branch, and then `skep sync`" } else { "a change made in skep that lands" };
-        let files = if statement.reference.is_some() { String::new() } else { format!(" A new text file here comes into a change by its name, `skep import <file>{}`, and an edit by `skep edit-text`.", self.answer.typed.settings.words()) };
         let copy = format!("a copy of this folder at another path, without its `{}`", record::FOLDER);
         let meanwhile = commit.map_or_else(|| copy.clone(), |commit| format!("{commit}, with `--git HEAD --published`, or {copy}"));
-        format!("What brings that into the project is {act}, which this build does not have yet.{files} Meanwhile it goes out only as another project, whose every word is published again: by {meanwhile}.")
+        if statement.reference.is_some() {
+            return format!("What brings that into the project is a commit on that branch, and then `skep sync`, which this build does not have yet. Meanwhile it goes out only as another project, whose every word is published again: by {meanwhile}.");
+        }
+        format!("What brings that into the project is a change made in skep that lands: an edit comes into one by `skep edit-text`, and a new text file by its name, `skep import <file>{}`. {LANDS} Anything more goes out only as another project, whose every word is published again: by {meanwhile}.", self.answer.typed.settings.words())
     }
 
     // ── the other lines there ─────────────────────────────────────────

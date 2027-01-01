@@ -69,10 +69,11 @@ What to know:
   through, or the one that --ref names, and none where the commit is named by
   its id or a tag. A folder's follows the branch that HEAD is on where the
   folder is all of that commit and nothing else, and else none.
-  Afterwards a change of the project is begun by `skep change new` and handed in
-  by `skep seal`; this build lands none, and changes no project that follows a
-  branch. A file that should not have gone out stays readable for good: where it
-  holds a secret, make that useless where it was issued, at once.
+  Afterwards a change of the project is begun by `skep change new`, handed in by
+  `skep seal`, judged by `skep judge` and put into the project by `skep land`.
+  This build lands changed words of text files alone, and changes no project
+  that follows a branch. A file that should not have gone out stays readable for
+  good: where it holds a secret, make that useless where it was issued, at once.
 
   A private import, a look. You, your agents, the accounts above and beneath
   yours, anyone you ever grant it, anything running on the machine this board
@@ -113,9 +114,9 @@ What to know:
   that stands in the folder just as the project has it, is put back: the same
   document, and nothing is sent. The folder is the one that the files stand in,
   and its record says from then on that they were yours, so no export takes them
-  away as skep's. This build hands in no change that brings a file in, and lands
-  none: a later one can. A whole folder, a picture and a newer text of a file
-  that stands come in by nothing yet.
+  away as skep's. This build hands in no change that brings a file in, and so
+  lands none: a later one can. A whole folder, a picture and a newer text of a
+  file that stands come in by nothing yet.
 
   The plan of --dry-run is a row a file, a row a path left out with the reason,
   what goes by upload, and what a person would not guess. Nothing is then

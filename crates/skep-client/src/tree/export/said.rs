@@ -597,10 +597,11 @@ impl Answer {
             lines.push("The tree is published, and follows a branch of a git repository: what is committed there comes in by an act which this build does not have yet. Until it does, nothing changes the tree.".to_string());
         } else {
             lines.push(format!(
-                "The tree is published. It is changed by a change of the project, which is worked on in private: `{}` begins one, `{}` edits a file in it, and `{}` hands it in, public for good once you have said yes. A new text file of this folder comes into a change by `{}`, and this build hands in no change that has one. It puts no change into the tree, so until a later build does the tree stays as it is.",
+                "The tree is published. It is changed by a change of the project, which is worked on in private: `{}` begins one, `{}` edits a file in it, and `{}` hands it in, public for good once you have said yes. Once a judge has said yes to it, `skep land <seal>{}` puts it into the tree, typed by whoever owns that. A new text file of this folder comes into a change by `{}`, and this build hands in no change that has one.",
                 self.typed.begins_a_change(),
                 self.typed.edits("<path>", Some("<change>")),
                 self.typed.hands_in("<change>"),
+                self.typed.settings.words(),
                 self.typed.brings_in("<file>", "<change>")
             ));
         }

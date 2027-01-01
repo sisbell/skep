@@ -97,7 +97,7 @@ impl Plan {
             (By::Git(tree), Some(_)) if !tree.prefix.is_empty() => "this folder is a part of its repository, and no commit is just that part".to_string(),
             (By::Git(_), Some(head)) => format!("what comes in is not commit {}, whole and unchanged", head.commit),
         };
-        let mut lines = vec![format!("This project will follow no branch, since {why}: no commit brings anything into it, and its record names none. It is to be changed in skep, once a build of skep can land a change, which this one cannot.")];
+        let mut lines = vec![format!("This project will follow no branch, since {why}: no commit brings anything into it, and its record names none. It is changed in skep, by changes that land.")];
         lines.extend(IN_SKEP_ALONE.map(str::to_string));
         lines.push(match head {
             Some(_) => format!("To make a project that follows a branch instead, publish {}.", self.a_commit_of(folder)),
@@ -120,7 +120,7 @@ impl Plan {
         ]
     }
 
-    /// Says how a later state of the folder goes out while no act changes the project
+    /// Says how a later state of the folder goes out that no act brings into the project
     /// (TREE-RECORD-1826): from this folder no second project is made.
     pub(in crate::tree) fn another_of_the_folder(&self) -> String {
         let options = Options { published: true, rule: &self.rule, name: None, reference: None, proof: None, allow_dirty: self.is_dirty() };

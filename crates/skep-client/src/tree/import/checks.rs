@@ -444,7 +444,7 @@ pub(super) fn into_a_tree(at: &Path, config: &Config, typed: &Typed) -> Stop {
         String::new()
     };
     Stop::refused(format!(
-        "{} is the folder of the tree {tree}, which is published, and a folder is one tree's: nothing was made here, and nothing was sent or written. To bring the whole folder into that tree is an act that this build does not have yet. A new text file of it comes into a change of the project by its name: `skep import <file>{}`.{exports} For a project or a look of these files, import a copy of the folder at another path, without its `{}`.",
+        "{} is the folder of the tree {tree}, which is published, and a folder is one tree's: nothing was made here, and nothing was sent or written. To bring the whole folder into that tree is an act that this build does not have yet. A new text file of it comes into a change of the project by its name, `skep import <file>{}`, and this build lands no change that has one.{exports} For a project or a look of these files, import a copy of the folder at another path, without its `{}`.",
         shown(at.as_os_str().as_encoded_bytes()),
         typed.settings.words(),
         record::FOLDER,

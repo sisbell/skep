@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use super::addresses::find;
-use super::afterwards::{nothing_changes_it, taken_out_later};
+use super::afterwards::{taken_out_later, what_changes_it};
 use super::digest::{Digest, GOES_ON, LOOKS, LOOKS_ON, PUBLISHES};
 use super::folder::becomes;
 use super::said::{at_time, day, row, several, told, who_reads};
@@ -155,10 +155,10 @@ pub enum LookOf {
 /// What a plan of a published import leaves untried.
 pub(in crate::tree) const NO_PROOF: &str = "Whether the disk can hold these files as they are was not tried: the import tries it before it sends anything, in the folder that it proves them in. No sending was tried, and no write.";
 
-/// What is so of a project that follows no branch, until this build can land a change.
+/// What is so of a project that follows no branch, which is changed in skep alone.
 pub(super) const IN_SKEP_ALONE: [&str; 2] = [
-    "No edit made in skep to one of these files is published by itself: each goes out as a change that lands, an urgent fix too. Until this build has that act there is nothing to do but to wait, or to publish another project as said below.",
-    "This project names no judge yet, an account whose yes each change made in skep needs before it lands. Until a record in it names one, and you have said yes to that, no other change made in skep can land in it. This build has no act that names one yet, and nothing waits on it before a change can land.",
+    "No edit made in skep to one of these files is published by itself: each goes out as a change that lands, an urgent fix too. `skep change` begins one, `skep edit-text` edits in it and `skep seal` hands it in; a judge says yes to it by `skep judge`, and you then land it by `skep land`.",
+    "This project names no judge yet, an account whose yes each change made in skep needs before it lands. Its file `.skep-judges.json` names them, and counts once a change of that file has landed on your own yes: until then no other change made in skep can land in it. This build lands no new file, so a project gets a judge only where that file comes in with it.",
 ];
 
 /// How many of the largest files are named, and of those that hold the most
@@ -387,7 +387,7 @@ impl Plan {
             lines.push("One state comes in, and no history: the commits up to it, their messages and who wrote each line stay in git. The record says that it names no authors, and no later act gives them to this project.".to_string());
         }
         lines.extend(self.where_a_public_one_stops());
-        lines.push(nothing_changes_it(&self.another_beside_it()));
+        lines.push(what_changes_it(named.as_ref().is_some_and(|(commit, _)| commit.reference.is_some()), &self.another_beside_it()));
         lines.push(taken_out_later(named.as_ref().map(|(commit, root)| (commit.id, commit.reference.is_some(), *root)), None));
         if let Some(folder) = self.a_folder() {
             lines.extend(becomes(&self.typed, &folder.real, named.as_ref().and_then(|(commit, _)| commit.reference), None, None));
@@ -479,7 +479,7 @@ impl Plan {
         };
         let gives_up = quoted(&self.typed.gives_up_tree(address));
         match stands {
-            Stands::Whole => format!("Your published project {name} {} {of}. Nothing brings it up to date yet: `skep sync {address}`, which would, is an act that this build does not have. Until it does, a later state goes out as this import has it: as another project beside it, with every word published again.", if made_of.is_some() || commit.is_none() { "is of" } else { "already holds" }),
+            Stands::Whole => format!("Your published project {name} {} {of}. No commit and no folder brings it up to date yet: `skep sync {address}`, which would, is an act that this build does not have. Where it follows no branch, a change made in skep brings changed words of its text files in. Anything else goes out as this import has it: as another project beside it, with every word published again.", if made_of.is_some() || commit.is_none() { "is of" } else { "already holds" }),
             Stands::Stopped => {
                 let goes_on = match (commit, held_here, made_of) {
                     (_, _, Some(at)) => format!("To go on with it: {}.", quoted(&self.typed.over_folder(at).goes_on())),
@@ -719,7 +719,7 @@ impl Plan {
             Err(why) => lines.push(format!("Whether this repository has a remote, so that a sync would publish what is not pushed yet, is not known: {why}.")),
             Ok(_) => {}
         }
-        lines.push(format!("To have the project follow no branch instead: {}. Such a one is changed in skep, once a build of skep can land a change.", quoted(&self.other_line(commit, None))));
+        lines.push(format!("To have the project follow no branch instead: {}. Such a one is changed in skep, by changes that land.", quoted(&self.other_line(commit, None))));
         lines
     }
 
@@ -733,7 +733,7 @@ impl Plan {
             // A branch gives its name, unless no name of it is a text.
             NamedBy::Branch => "the commit came by no branch's name",
         };
-        let mut lines = vec![format!("This project will follow no branch, since {why}: no commit brings anything into it. It is to be changed in skep, once a build of skep can land a change, which this one cannot.")];
+        let mut lines = vec![format!("This project will follow no branch, since {why}: no commit brings anything into it. It is changed in skep, by changes that land.")];
         lines.extend(IN_SKEP_ALONE.map(str::to_string));
         lines.push(match &publishing.branches {
             Ok(Branches { own: Some(branch), .. } | Branches { own: None, remote: Some(branch), .. }) => format!("To have the project follow a branch instead: {}.", quoted(&self.other_line(commit, Some(branch.as_bytes())))),

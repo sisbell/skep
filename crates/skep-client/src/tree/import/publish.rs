@@ -76,7 +76,7 @@ use crate::leak_gate::Answer as Judged;
 use crate::sheet::shell_word;
 use crate::tree::home::{self, Listed};
 use crate::tree::export::a_folders_name;
-use crate::tree::plan::afterwards::{nothing_changes_it, taken_out_later};
+use crate::tree::plan::afterwards::{taken_out_later, what_changes_it};
 use crate::tree::plan::folder::becomes;
 use crate::tree::plan::whole::RecordWords;
 use crate::tree::plan::Plan;
@@ -548,7 +548,7 @@ impl Run<'_> {
             Some(reference) => format!("It follows {}.", shown(reference)),
             None => "It follows no branch.".to_string(),
         });
-        said.push(nothing_changes_it(&plan.another_beside_it()));
+        said.push(what_changes_it(follows.is_some(), &plan.another_beside_it()));
         said.push(taken_out_later(named.as_ref().map(|(commit, root)| (commit.id, commit.reference.is_some(), *root)), Some(tree)));
         said
     }

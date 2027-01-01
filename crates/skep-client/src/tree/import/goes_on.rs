@@ -47,6 +47,7 @@ use crate::leak_gate::Own;
 use crate::meta::Link;
 use crate::publication::StoredIspan;
 use crate::tree::home::{designated_by, Listed};
+use crate::tree::plan::afterwards::LANDS;
 use crate::tree::plan::editions::{Record, Words};
 use crate::tree::plan::since::{How, Since};
 use crate::tree::plan::uploads::Stored;
@@ -330,8 +331,11 @@ impl Run<'_> {
         let mut said = vec![format!("The import of {tree} goes on once each file named here is put back as it was when it began, and nothing leaves one out. Until then it does not, and this run sent and wrote nothing.")];
         if let Some(since) = &self.answer.since {
             said.extend(since.in_the_way());
-            let brings_in = if follows { "a commit on the branch, and then `skep sync`" } else { "a change in skep that lands" };
-            said.push(format!("What brings a change of theirs in, once the import has finished, is {brings_in}, which this build does not have yet. Until it does, such a change goes out as another project alone."));
+            said.push(if follows {
+                "What brings a change of theirs in, once the import has finished, is a commit on the branch, and then `skep sync`, which this build does not have yet. Until it does, such a change goes out as another project alone.".to_string()
+            } else {
+                format!("What brings a change of theirs in, once the import has finished, is a change in skep that lands. {LANDS} Any other goes out as another project alone.")
+            });
             said.extend(since.beside_a_project(follows));
         }
         said.push(format!(

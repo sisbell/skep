@@ -200,8 +200,12 @@ fn a_project_that_follows_none_says_what_keeps_it_from_one() {
     ] {
         let plan = asked(publishing()).plan(source(Origin::Commit(of(named_by, None)), two_files()));
         line(&plan, &format!("This project will follow no branch, {why}"));
-        line(&plan, "No edit made in skep to one of these files is published by itself");
-        line(&plan, "This project names no judge yet");
+        line(&plan, "It is changed in skep, by changes that land.");
+        assert!(line(&plan, "No edit made in skep to one of these files is published by itself").contains("and you then land it by `skep land`"));
+        let judges = line(&plan, "This project names no judge yet");
+        assert!(judges.contains(crate::change::judges::PATH) && judges.contains("This build lands no new file"), "{judges}");
+        assert!(line(&plan, "What does is a change made in skep that lands").contains("changed words of text files that stand in the project, and nothing else"));
+        silent(&plan, "can change nothing of this project");
         let other = line(&plan, "To have the project follow a branch instead");
         assert!(other.contains(&format!("--git {COMMIT}")) && other.contains("--ref refs/heads/main"), "{other}");
         for part in ["skep sync`, which", "Whoever syncs it later"] {
@@ -313,6 +317,8 @@ fn what_a_stop_leaves_and_how_a_file_is_taken_out_are_told_and_the_private_way_l
     assert!(follows.contains("on the branch") && follows.contains("Nothing in this build takes a file out of the project") && follows.contains("stays readable"), "{follows}");
     let none = line(&asked(publishing()).plan(by_its_id(two_files())), "should not have gone out");
     assert!(none.contains(&format!("--git {COMMIT} --exclude <the file> --replace")) && none.contains("stays readable"), "{none}");
+    let in_skep = line(&asked(publishing()).plan(source(Origin::Folder(plain()), two_files())), "should not have gone out");
+    assert!(in_skep.contains("is a change in skep that takes it out by `skep rm`, once a build of skep lands such a one"), "{in_skep}");
     assert!(choice(&plan).last().expect("lines").starts_with("What can be done instead: `--private`"), "{:?}", choice(&plan).last());
 }
 
@@ -475,7 +481,7 @@ fn a_folders_plan_says_what_a_commits_does_and_what_the_folder_becomes() {
     let clean = asked(publishing()).plan(a_checkout(Some(head()), two_files()));
     let plain = asked(publishing()).plan(source(Origin::Folder(plain()), two_files()));
     for plan in [&clean, &plain] {
-        for part in ["Every account on this board may link", "The project is called made", "It publishes 2 files", "can change nothing of this project", "stays readable for good", "No word is public before all of them are gathered", "in a private draft: you, your agents", "at this path alone", "skep leaves a folder of its own, `.skep-folder`", "yours alone again once `.skep-folder` is taken out", "What can be done instead: `--private`"] {
+        for part in ["Every account on this board may link", "The project is called made", "It publishes 2 files", "stays readable for good", "No word is public before all of them are gathered", "in a private draft: you, your agents", "at this path alone", "skep leaves a folder of its own, `.skep-folder`", "yours alone again once `.skep-folder` is taken out", "What can be done instead: `--private`"] {
             line(plan, part);
         }
         assert!(plan.digest().is_ok(), "{:?}", plan.digest());
@@ -492,7 +498,12 @@ fn a_folders_plan_says_what_a_commits_does_and_what_the_folder_becomes() {
         silent(&plain, part);
     }
     // A later state goes out from a commit, or from a copy: this folder is one project's.
-    assert!(line(&clean, "Meanwhile a later state goes out").contains("--git HEAD --published") && line(&plain, "Meanwhile a later state goes out").contains("`skep import <the copy> --published --board http://127.0.0.1:4000`"));
+    let nothing = line(&clean, "can change nothing of this project once it stands, since it follows a branch");
+    assert!(nothing.contains("no change made in skep lands in it") && nothing.contains("Meanwhile a later state goes out") && nothing.contains("--git HEAD --published"), "{nothing}");
+    for part in ["can change nothing of this project", "once a build of skep can land a change", "does not have yet"] {
+        silent(&plain, part);
+    }
+    assert!(line(&plain, "Meanwhile a later state with anything more goes out").contains("`skep import <the copy> --published --board http://127.0.0.1:4000`"));
     // Which folder it is the yes is given to too, and nothing public says it.
     let elsewhere = Folder { key: crate::tree::source::folder::Key::of(b"/elsewhere/made"), ..crate::tree::plan::tests::plain() };
     assert_ne!(asked(publishing()).plan(source(Origin::Folder(elsewhere), two_files())).digest(), plain.digest());

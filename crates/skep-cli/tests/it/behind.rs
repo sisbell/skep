@@ -154,6 +154,7 @@ fn the_line_that_imported_a_folder_finds_its_project_behind_each_landing() {
                 assert_eq!((run.code, &read["ending"], &read["differing_files"]), (3, &json!("refused"), &json!(["a.txt", "b.txt"])), "{what}: {run:?}");
                 assert!(run.err.contains("Changed in the project by what has landed in it since, and here neither as skep knew them nor as the project has them now: a.txt (changed).") && run.err.contains("since the import read them: b.txt (changed). The project has them as they were."), "{what}: {}", run.err);
                 assert!(read.get("behind_files").is_none(), "{what}");
+                assert!(run.err.contains("What brings that into the project is a change made in skep that lands") && run.err.contains("This build lands changed words of text files that stand in the project, and nothing else") && !run.err.contains("does not have yet"), "{what}: {}", run.err);
                 fs::write(made.folder.join("b.txt"), "b\n").unwrap();
 
                 // No line wrote a file, and a plan wrote no record.
@@ -195,6 +196,9 @@ fn a_state_between_two_landings_is_known_by_the_record_alone() {
     let mut made = Made::new();
     made.lands("green", "yellow");
     assert_eq!(made.exports().code, 0);
+    // The first export into a folder says what puts a change into the project.
+    let anew = made.stand.export(&[&made.project, s(&made.folder.with_file_name("anew"))]);
+    assert!(anew.code == 0 && anew.err.contains("Once a judge has said yes to it, `skep land <seal> ") && !anew.err.contains("puts no change into the tree"), "{anew:?}");
     let between = made.has("a.txt");
     assert_eq!(between, made.texts[1]);
     made.lands("blue", "black");

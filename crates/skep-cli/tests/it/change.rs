@@ -312,7 +312,7 @@ fn signed_grant(stand: &Stand, board: &Board, token: &Token) {
 
 /// Sends `frame`, a write into the claimant's published document `doc`, signed over
 /// `body`.
-fn signed(store: &Path, board: &Board, token: &Token, mut frame: Value, doc: &str, body: &skep_identity::EntryBody) -> Value {
+pub fn signed(store: &Path, board: &Board, token: &Token, mut frame: Value, doc: &str, body: &skep_identity::EntryBody) -> Value {
     let store = FileStore::open(store);
     let key = store.device_keys().unwrap().remove(0);
     let signer = store.load(&store.key_path(&key.fingerprint)).unwrap().signer();
@@ -327,12 +327,19 @@ fn signed(store: &Path, board: &Board, token: &Token, mut frame: Value, doc: &st
 /// `swap`, a version and the one that takes its place: the state that was current, and
 /// the later one.
 pub fn later_state(store: &Path, board: &Board, token: &Token, project: &str, swap: Option<(&str, &str)>) -> (String, String) {
+    later_state_of(store, board, token, project, |names| {
+        let to: Vec<String> = names.into_iter().map(|name| swap.filter(|(old, _)| *old == name).map_or(name, |(_, new)| new.to_string())).collect();
+        assert!(swap.is_none_or(|(_, new)| to.iter().any(|address| address == new)), "{to:?}");
+        to
+    })
+}
+
+/// The same, with the names that `of_them` makes of those of the state that is current.
+pub fn later_state_of(store: &Path, board: &Board, token: &Token, project: &str, of_them: impl FnOnce(Vec<String>) -> Vec<String>) -> (String, String) {
     let first = Reader::new(board, Some(token)).current(project).unwrap().acted.snapshot;
     let value = link_value(sole_entry(&asked(board, Some(token), &frames::read_link(&[&first]))).unwrap()).unwrap().unwrap();
     let of = |address: &str| skep_client::address::parse_address(address).unwrap();
-    let another = |address: &str| swap.filter(|(old, _)| *old == address).map_or(address, |(_, new)| new).to_string();
-    let to: Vec<String> = value.to.iter().map(|span| another(&span.start)).collect();
-    assert!(swap.is_none_or(|(_, new)| to.iter().any(|address| address == new)), "{to:?}");
+    let to = of_them(value.to.iter().map(|span| span.start.clone()).collect());
     let to_spans: Vec<_> = to.iter().map(|address| unit_span(&of(address))).collect();
     let ty = [unit_span(&of(T_SNAPSHOT))];
     // The same words made it, by where they were written.
@@ -549,7 +556,7 @@ fn a_document_in_a_strangers_form_is_named_and_not_written() {
         asked(&board, Some(&token), &frames::edit(&change, &[frames::minted_atoms(at, 1, &[value.to_string()])], now, None));
     };
     for (at, own, other, met) in [
-        (1, &head_of, head_of.replace("\"schema\":1", "\"schema\":5"), Met::Schema(Some("5".to_string()))),
+        (1, &head_of, head_of.replace("\"schema\":1", "\"schema\":6"), Met::Schema(Some("6".to_string()))),
         (1, &head_of, head_of.replace("\"title\"", "\"given_up\":true,\"title\""), Met::Member("given_up".to_string())),
         (1, &head_of, head_of.replace(&format!("\"{}\"", two.document().state), "7"), Met::Value("state")),
         (2, &entry, entry.replace("\"position\":9", "\"position\":\"9\""), Met::Value("position")),

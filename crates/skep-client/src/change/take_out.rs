@@ -7,7 +7,9 @@
 //! - a file of the project is taken out by an entry in the change's document, which gives its
 //!   document and its path. Where the change had edited it, those edits go out of the change
 //!   with it, and so does each place of it that a move left out. The entry names the draft
-//!   that holds the edits still (SOURCE-CLIENT-1852, SOURCE-CLIENT-1855);
+//!   that holds the edits still (SOURCE-CLIENT-1852, SOURCE-CLIENT-1855). Where a move had
+//!   left this very removal out, since the file was edited meanwhile, it is the maker's word
+//!   that the file goes all the same, and the document names it as left out no more;
 //! - a file that the change itself brought in is *let go*: its entry goes, and none says that
 //!   it was there (SOURCE-CLIENT-1851, SOURCE-CLIENT-1863). Its words stand in the account's
 //!   staging draft, from which no act by hand lets them out
@@ -28,7 +30,7 @@
 //! lost for good the document is read: it says just what was written, or the write is made
 //! again against what stands.
 
-use super::document::{Added, Document, Fault, File, Removed};
+use super::document::{Added, Document, Fault, File, Removed, What};
 use super::paths::{laid, Clash};
 use super::{back, read, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::board::{Board, Token};
@@ -62,6 +64,9 @@ pub struct Out {
     pub version: Option<String>,
     /// How many places of it that a move left out go with it.
     pub places: usize,
+    /// Whether a move had left this very removal out, since the file was edited meanwhile: it
+    /// is settled by this.
+    pub was_left_out: bool,
 }
 
 /// Why a path is not taken out.
@@ -82,7 +87,8 @@ pub enum Stops {
 /// project's current one, where that is another.
 pub fn weigh(kept: &Kept, found: &Found, over: &Found, later: Option<&Found>, path: &str) -> Goes {
     let (names, document) = (over.state.names(), kept.document());
-    let out = |removed: Removed, places: usize| Out { version: found.state.names().of(&removed.file).and_then(|file| file.version.clone()), removed, places };
+    let left = |file: &str| document.left_whole(file).filter(|left| left.what == What::Removed);
+    let out = |removed: Removed, places: usize| Out { was_left_out: left(&removed.file).is_some(), version: found.state.names().of(&removed.file).and_then(|file| file.version.clone()), removed, places };
     let removed = document.removed.iter().find(|removed| removed.path == path);
     match names.at(path) {
         Some(Entry::Symlink(symlink)) => return Goes::Not(Stops::Symlink(symlink.target.clone())),
@@ -90,7 +96,7 @@ pub fn weigh(kept: &Kept, found: &Found, over: &Found, later: Option<&Found>, pa
             return match document.added.iter().find(|added| added.draft == file.document) {
                 Some(added) => Goes::LetGo { added: added.clone(), stays: removed.cloned() },
                 None => {
-                    let edited = document.files.iter().find(|own| own.file == file.document).map(|own: &File| own.draft.clone());
+                    let edited = document.files.iter().find(|own| own.file == file.document).map(|own: &File| own.draft.clone()).or_else(|| left(&file.document)?.draft.clone());
                     let places = document.places.iter().filter(|place| place.file == file.document).count();
                     Goes::Out(out(Removed { file: file.document.clone(), path: path.to_string(), draft: edited }, places))
                 }
@@ -232,6 +238,7 @@ fn without(document: &Document, paths: &[(String, Goes)]) -> Document {
             Goes::Out(Out { removed, .. }) => {
                 next.files.retain(|own| own.file != removed.file);
                 next.places.retain(|place| place.file != removed.file);
+                next.left.retain(|left| left.key() != removed.file);
                 next.removed.push(removed.clone());
             }
             Goes::LetGo { added, .. } => next.added.retain(|own| own.draft != added.draft),

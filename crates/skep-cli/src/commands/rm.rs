@@ -330,6 +330,7 @@ impl Line<'_, '_> {
                 said.extend((!nothing.is_empty()).then(|| format!("This folder has no file at {}.", spelled(&nothing, ", "))));
             }
         }
+        said.extend(outs.iter().filter(|(_, out, _)| out.was_left_out).map(|(path, ..)| format!("A move of the change had left this removal of {} out, since the file was edited meanwhile. That is settled by this: the file goes as the project has it now, with that edit.", self.typed(path))));
         for (path, out, _) in outs.iter().filter(|(_, out, _)| out.removed.draft.is_some()) {
             let draft = out.removed.draft.as_deref().unwrap_or_default();
             let places = match out.places {

@@ -1,7 +1,8 @@
 //! A change moved to a later state of its project, by `skep_client::change::update`: WHAT
 //! GOES ALONG, held by its bytes and by the address of each word; WHAT MET, run by run, with
 //! all three texts read again from the change's document alone; WHO ALTERED IT, one act
-//! after another; WHAT STOPS A MOVE, with the board where it was; and THE OLDER DRAFTS, which
+//! after another; FILES THAT CAME AND WENT (`apart`), and WHAT HAS LANDED (`landed`), each in
+//! a module of its own; WHAT STOPS A MOVE, with the board where it was; and THE OLDER DRAFTS, which
 //! nothing lets out by hand.
 //!
 //! No command makes a second state of a project yet, so each is made by hand here: a
@@ -25,6 +26,9 @@ use skep_client::tree::read::{Act, FileRead, Reader};
 use skep_client::unsealed::{file_of_a_change, no_link_to, no_version_by_hand, LinkEnds};
 
 use super::*;
+
+mod apart;
+mod landed;
 
 const TEXT: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
 
@@ -473,69 +477,41 @@ fn each_act_that_altered_the_place_is_named_in_order() {
 }
 
 /// What this build cannot move it names, all of it at once, and nothing is written: a file
-/// that is gone, one that is another at the same path, one that was renamed, and one that is
-/// no text by now. A file that this change does not edit stops nothing.
+/// that was renamed, which the change edits or takes out, and one that is no text by now. A
+/// file that this change does nothing with stops nothing.
 #[test]
-fn a_file_that_is_gone_or_renamed_or_no_text_stops_the_move_by_name() {
-    let mut bench = Bench::new(&[("gone", "a\n"), ("other", "b\n"), ("named", "c\n"), ("binary", "d\n"), ("kept", TEXT), ("untouched", "e\n")]);
-    for (path, old) in [("gone", "a"), ("other", "b"), ("named", "c"), ("binary", "d"), ("kept", "two")] {
+fn a_file_that_is_renamed_or_no_text_stops_the_move_by_name() {
+    let mut bench = Bench::new(&[("named", "c\n"), ("out", "o\n"), ("binary", "d\n"), ("kept", TEXT), ("untouched", "e\n")]);
+    for (path, old) in [("named", "c"), ("binary", "d"), ("kept", "two")] {
         bench.edits(path, old, "new");
     }
-    let of = |bench: &Bench, path: &str| bench.file(path).document;
-    let documents = ["gone", "other", "named", "binary"].map(|path| of(&bench, path));
+    bench.takes_out(&["out"]);
+    let documents = ["named", "out"].map(|path| bench.at(path).2.clone());
     // What the change does not edit is no matter.
-    let link = bench.name("untouched-by-another-name", &of(&bench, "untouched"));
-    bench.at("untouched").1 = link;
+    let document = bench.at("untouched").2.clone();
+    bench.at("untouched").1 = bench.name("untouched-by-another-name", &document);
     bench.state(statement::ACT_COMMIT, &[]);
-    assert!(bench.moves().places.is_empty());
+    let moved = bench.moves();
+    assert!(moved.places.is_empty() && moved.apart.is_empty() && moved.others == Default::default());
 
-    bench.files.retain(|(path, ..)| path != "gone" && path != "untouched");
-    let (document, version) = bench.rig.file("another\n");
-    let link = bench.name("other", &document);
-    *bench.at("other") = ("other".to_string(), link, document.clone(), version);
-    let link = bench.name("called/so", &documents[2]);
-    bench.at("named").1 = link;
+    bench.files.retain(|(path, ..)| path != "untouched");
+    bench.at("named").1 = bench.name("called/so", &documents[0]);
+    bench.at("out").1 = bench.name("out/there", &documents[1]);
     bench.writes("binary", &[New("\0\u{1}\0\u{2}")]);
     bench.state(statement::ACT_COMMIT, &[]);
     let causes = bench.stops();
-    let file = |k: usize| documents[k].clone();
-    assert_eq!(causes[..3], [
-        Cause::Gone { file: file(0), path: "gone".to_string(), another: None },
-        Cause::Gone { file: file(1), path: "other".to_string(), another: Some(document) },
-        Cause::Renamed { file: file(2), path: "named".to_string(), now: "called/so".to_string() },
-    ]);
-    assert!(matches!(&causes[3..], [Cause::NotLaid { path, why, .. }] if path == "binary" && why.contains("no text")), "{causes:?}");
+    let renamed = |k: usize, path: &str, now: &str| Cause::Renamed { file: documents[k].clone(), path: path.to_string(), now: now.to_string() };
+    assert!(causes.len() == 3 && causes.contains(&renamed(0, "named", "called/so")) && causes.contains(&renamed(1, "out", "out/there")), "{causes:?}");
+    assert!(causes.iter().any(|cause| matches!(cause, Cause::NotLaid { path, why, .. } if path == "binary" && why.contains("no text"))), "{causes:?}");
 }
 
-/// A change of which a seal has landed is stopped, as the newest state and with another
-/// made after it; one that another change's seal has landed in goes on. And so is one whose
-/// project follows a git branch by now.
+/// A project that follows a git branch by now stops the move.
 #[test]
-fn a_change_that_has_landed_is_not_moved() {
+fn a_project_that_follows_a_branch_by_now_stops_the_move() {
     let mut bench = Bench::new(&[("a", TEXT)]);
     bench.edits("a", "two", "2");
-    // Its edition by hand, as a seal enters it: the title published from the staging draft.
-    let title = bench.kept().document().title.clone();
-    let staging = title.document().unwrap();
-    let (edition, seal) = bench.rig.file("a seal\n");
-    let (_, others) = bench.rig.file("another change's\n");
-    let kept = bench.kept();
-    let head = kept.document().values()[0].replace(r#""schema":1"#, r#""schema":2"#).replacen("}}", &format!(r#"}},"edition":"{edition}"}}"#), 1);
-    bench.rig.plain(&frames::edit(&bench.change, &[frames::minted_atoms(1, 1, &[head])], bench.head(), None));
-    assert_eq!((bench.kept().document().edition.as_deref(), staging.is_empty()), (Some(edition.as_str()), false));
-
-    bench.writes("a", &[Lines(1, 5), New("SIX\n"), Lines(7, 7)]);
-    bench.state(statement::ACT_LANDING, &[&others]);
-    bench.moves();
-    bench.writes("a", &[Lines(1, 5), New("VI\n"), Lines(7, 7)]);
-    let landed = bench.state(statement::ACT_LANDING, &[&seal]);
-    let cause = [Cause::Landed { state: landed, seal }];
-    assert_eq!(bench.stops(), cause);
-    bench.lands("a", &[Lines(1, 5), New("6\n"), Lines(7, 7)]);
-    assert_eq!(bench.stops(), cause);
     bench.state_of(json!({statement::TYPE: statement::TYPE_SNAPSHOT, statement::ACT: statement::ACT_COMMIT, statement::COMMIT: COMMITS[0], statement::REF: "refs/heads/main"}), &[]);
-    let causes = bench.stops();
-    assert!(causes.len() == 2 && causes.contains(&Cause::Follows { branch: b"refs/heads/main".to_vec() }) && causes.contains(&cause[0]), "{causes:?}");
+    assert_eq!(bench.stops(), [Cause::Follows { branch: b"refs/heads/main".to_vec() }]);
 }
 
 /// The draft that a move replaced, and the one that the way back left, let out nothing by
@@ -585,9 +561,10 @@ fn a_draft_that_a_move_left_behind_is_guarded_as_the_changes_own() {
     let (now, version) = (bench.draft("a"), bench.file("a").version.unwrap());
     rig.plain(&frames::edit(&now, &[frames::minted(1, 0, "x")], bench.head(), None));
     let settled = settle(board, &rig.token, &bench.reader(), &bench.change, &bench.file("a").document, bench.head(), How::Anew { state: &bench.kept().document().state, version: &version }).expect("settled").expect("a file in doubt");
-    assert_eq!((bench.draft("a"), bench.text(&bench.draft("a")), bench.addresses(&bench.draft("a"))), (settled.is.draft.clone(), bench.text(&version), bench.addresses(&version)));
+    let anew = settled.is.expect("an entry").draft;
+    assert_eq!((bench.draft("a"), bench.text(&bench.draft("a")), bench.addresses(&bench.draft("a"))), (anew.clone(), bench.text(&version), bench.addresses(&version)));
     for draft in [&older, &newer, &now] {
-        assert!(refused(draft).contains(&format!("in {}", settled.is.draft)), "{draft}");
+        assert!(refused(draft).contains(&format!("in {anew}")), "{draft}");
     }
     assert!(links_to(&by_hand).is_ok());
     // One that a move had only made as it was stopped shows the file as the change has it.

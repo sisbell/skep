@@ -32,7 +32,7 @@ pub(super) fn counted(n: usize, one: &str, many: &str) -> String {
 }
 
 /// Returns what an act of the project's was, as a sentence names it.
-fn act_said(act: &ActOn) -> String {
+pub(super) fn act_said(act: &ActOn) -> String {
     let what = match (&act.act, &act.unread) {
         (_, Some(fault)) => format!("an act that is not known, since the statement of its record {fault}"),
         (Some(Act::FirstImport), _) => "the project's import".to_string(),
@@ -49,7 +49,7 @@ fn act_said(act: &ActOn) -> String {
     format!("{what}, made by the account {}{when}, which gave the state {}{}", act.account, act.state, if act.only_took_out { "; it only took lines out here" } else { "" })
 }
 
-fn act_word(act: &ActOn) -> Value {
+pub(super) fn act_word(act: &ActOn) -> Value {
     let word = match &act.act {
         None => Value::Null,
         Some(Act::FirstImport) => json!("first_import"),
@@ -81,6 +81,16 @@ impl Whose {
         Whose { title: title_of(reader, kept).map_err(|refusal| refusal.to_string()), account: account.to_string() }
     }
 
+    /// Returns it as a sentence names it: by its title, with the account.
+    pub(super) fn said(&self) -> String {
+        let title = match &self.title {
+            Ok(Some(title)) => format!("\"{}\"", inert(title).0),
+            Ok(None) => "whose title is not there".to_string(),
+            Err(why) => format!("whose title was not read ({why})"),
+        };
+        format!("{title}, made by the account {}", self.account)
+    }
+
     /// Returns it as a document has it.
     pub(super) fn fact(&self, change: &str) -> Value {
         json!({"change": change, "title": self.title.as_ref().ok().and_then(Option::as_deref).map(|title| text_or_hex("title", title).1), "account": self.account})
@@ -89,7 +99,7 @@ impl Whose {
 
 /// Returns rows as they are printed, `sign` ahead of each, and what is said where they are
 /// not shown whole or not as they stand.
-fn drawn(sign: char, rows: &[Row]) -> String {
+pub(super) fn drawn(sign: char, rows: &[Row]) -> String {
     let mut text = String::new();
     let shown = if rows.len() > MOST_LINES { MOST_LINES / 2 } else { rows.len() };
     let mut one = |row: &Row| {
@@ -145,12 +155,7 @@ pub(super) fn placed(reading: &Reading, (n, of): (usize, usize), shown: &Shown, 
     }
     text += &format!("  before, in the state {}:\n", shown.place.state);
     text += &if before.is_empty() { "    nothing stood here: the two lines around stood side by side\n".to_string() } else { drawn(' ', before) };
-    let title = match &whose.title {
-        Ok(Some(title)) => format!("\"{}\"", inert(title).0),
-        Ok(None) => "whose title is not there".to_string(),
-        Err(why) => format!("whose title was not read ({why})"),
-    };
-    text += &format!("  the change's side: this change, {title}, made by the account {}:\n", whose.account);
+    text += &format!("  the change's side: this change, {}:\n", whose.said());
     text += &if change.is_empty() { "    it took these lines out, and put nothing in their place\n".to_string() } else { drawn('+', change) };
     if change.iter().any(|row| row.number.is_none()) {
         text += "    (they have no number here: no text of the file with them in it is to be had, and they were read at their addresses)\n";
@@ -223,7 +228,7 @@ pub(super) fn addresses(place: &Place) -> Value {
 }
 
 /// Returns lines as a document has them.
-fn rows(rows: &[Row]) -> Vec<Value> {
+pub(super) fn rows(rows: &[Row]) -> Vec<Value> {
     let row = |row: &Row| {
         let (member, text) = text_or_hex("text", &row.words);
         json!({"number": row.number, member: text})

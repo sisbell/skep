@@ -84,7 +84,7 @@ pub(super) fn width_of(spans: &[StoredIspan]) -> u64 {
 }
 
 /// Puts `span` behind `spans`, as one with the last where it goes on from that.
-fn puts(spans: &mut Vec<StoredIspan>, span: StoredIspan) {
+pub(super) fn puts(spans: &mut Vec<StoredIspan>, span: StoredIspan) {
     match spans.last_mut().filter(|last| last.chain == span.chain && last.reach() == span.first) {
         Some(last) => last.width += span.width,
         None => spans.push(span),
@@ -181,6 +181,15 @@ fn runs(kept: &[(usize, usize)], n: usize, m: usize) -> Vec<Run> {
         (i, j) = (a + 1, b + 1);
     }
     runs
+}
+
+/// A stretch of lines of one text, and the one that stands in its place in another.
+pub(super) type Replaced = (Range<usize>, Range<usize>);
+
+/// Returns each stretch of lines of `before` that `now` has otherwise, with what stands in its
+/// place there.
+pub(super) fn hunks(before: &[u32], now: &[u32]) -> Result<Vec<Replaced>, TooAlike> {
+    Ok(runs(&common(before, now)?, before.len(), now.len()).into_iter().map(|run| (run.before, run.change)).collect())
 }
 
 /// A text by its lines, with the places of each.

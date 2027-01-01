@@ -25,13 +25,20 @@ What to know:
   That line, a `skep restore` of the change's own document, takes the whole move
   back. It writes nothing where anything was edited in the change since, and
   works as long as the board keeps the older state.
+  Files that others brought in or took out are counted, and stop nothing. Files
+  that the change brings in or takes out go along. Three things are left out
+  whole, and named with the line that settles each: an edit in a file that is
+  gone, a file brought in where the project has another by now, and the removal
+  of a file that was edited since.
+  Where a seal of the change has landed, the change keeps only what was edited
+  since.
   An older seal stays as it was, a folder shows the change over the older state
   until the next `skep export` there, and lines that were moved to another file
   are not looked for.
   What it cannot move it names, all of it, and writes nothing: a file of the
-  change that the project no longer has, or has under another name; one that is
-  no text, or too large; a change of which a seal has landed; a project that
-  follows a git branch.
+  change that the project has under another name; one that is no text, or too
+  large; a landing of which it cannot tell what it did with the change; a
+  project that follows a git branch.
 
 The same line again:
   A change that is over the newest state is found so, and nothing is written. A

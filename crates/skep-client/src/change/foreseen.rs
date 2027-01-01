@@ -562,7 +562,7 @@ fn publics(reader: &Reader<'_>, says: &Says) -> Result<Vec<Vec<Vec<u8>>>, Refusa
 /// Reads the records that publications left in the private draft `draft` and that `asked`
 /// matches: where the draft's words stand, and where they were published
 /// (CODE-ORGANIZATION-1137).
-fn records(reader: &Reader<'_>, draft: &str, asked: Links<'_>) -> Result<Vec<(StoredIspan, StoredIspan)>, Refusal> {
+pub(super) fn records(reader: &Reader<'_>, draft: &str, asked: Links<'_>) -> Result<Vec<(StoredIspan, StoredIspan)>, Refusal> {
     let own = |link: &str| crate::tree::read::home_of(link) == Some(draft);
     let found = reader.every(Links { home: Some(draft), ty: &[T_CORRESPONDENCE], ..asked }, |link, value| own(link) && value.typed_exactly(T_CORRESPONDENCE))?;
     let span = |slot: &[crate::board::LinkSpan]| match slot {

@@ -458,7 +458,7 @@ pub fn file_of_a_change(board: &Board, token: &Token, account: &str, draft: &Add
         let mut looked = Looked::over(&door, account, std::slice::from_ref(&own))?;
         let Some(of) = looked.of(&own, false)? else { return Ok(None) };
         let (has_left_out, brought) = match &of {
-            Of::File { change, file, .. } => looked.reads(change)?.document.as_ref().map_or((false, None), |document| (!document.places.is_empty(), brought_at(document, file))),
+            Of::File { change, file, .. } => looked.reads(change)?.document.as_ref().map_or((false, None), |document| (document.has_left_out(), brought_at(document, file))),
             _ => (false, None),
         };
         Ok(Some((of, has_left_out, brought)))
@@ -645,7 +645,7 @@ fn drafts_of(door: &Door<'_>, links: &Links, is: impl Fn(&Work) -> bool) -> Resu
                 for file in files_of(&document) {
                     let path = brought_at(&document, &file.file).or_else(|| work.project.as_deref().filter(|_| drafts.len() < NAMED).and_then(|project| path_of(door, project, &file.file)));
                     let taken_out = takes_out(&document, &file.file);
-                    drafts.push(FileDraft { change: work.change.clone(), file: file.file, path, draft: file.draft, now_in: None, has_left_out: !document.places.is_empty(), taken_out });
+                    drafts.push(FileDraft { change: work.change.clone(), file: file.file, path, draft: file.draft, now_in: None, has_left_out: document.has_left_out(), taken_out });
                 }
             }
             Err(fault) => unknown.push(Unknown { change: work.change.clone(), met: fault.to_string() }),
@@ -655,11 +655,12 @@ fn drafts_of(door: &Door<'_>, links: &Links, is: impl Fn(&Work) -> bool) -> Resu
 }
 
 /// Returns every file's draft that the change of `document` has or had: those of the files
-/// that it edits and brings in, and what it had edited in one that it takes out, which is as
-/// private as before.
+/// that it edits and brings in, what it had edited in one that it takes out, and what a move
+/// left out of it whole, which are as private as before.
 fn files_of(document: &Document) -> Vec<document::File> {
     let out = document.removed.iter().filter_map(|removed| Some(document::File { file: removed.file.clone(), draft: removed.draft.clone()?, position: 0 }));
-    document.drafts().chain(out).collect()
+    let left = document.left.iter().filter_map(|left| Some(document::File { file: left.key().to_string(), draft: left.draft.clone()?, position: 0 }));
+    document.drafts().chain(out).chain(left).collect()
 }
 
 /// Returns whether the change of `document` takes `file` out of the project.
@@ -668,9 +669,11 @@ fn takes_out(document: &Document, file: &str) -> bool {
 }
 
 /// Returns the path of the file that the change of `document` brings in and that goes by
-/// `file`, its draft: the project has no path of it yet, and the change itself says it.
+/// `file`, its draft: the project has no path of it yet, and the change itself says it. So it
+/// is with one that a move left out whole.
 fn brought_at(document: &Document, file: &str) -> Option<String> {
-    document.added.iter().find(|added| added.draft == file).map(|added| shown(added.path.as_bytes()))
+    let brought = document.added.iter().find(|added| added.draft == file).map(|added| &added.path);
+    brought.or_else(|| document.left_whole(file).map(|left| &left.path)).map(|path| shown(path.as_bytes()))
 }
 
 /// Reads the path that the project `project` has `file` at; `None` where it does not

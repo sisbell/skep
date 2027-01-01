@@ -51,7 +51,7 @@ pub fn made() -> Made {
 }
 
 impl Made {
-    fn current(&self, path: &str) -> File {
+    pub fn current(&self, path: &str) -> File {
         self.stand.asked(|board, token| {
             let found = Reader::new(board, Some(token)).current(&self.project).unwrap();
             let Some(Entry::File(file)) = found.state.names().at(path) else { panic!("{path}") };
@@ -114,7 +114,7 @@ impl Made {
 
     /// The file at `path` as the change has it.
     #[track_caller]
-    fn reads(&self, change: &str, path: &str) -> String {
+    pub fn reads(&self, change: &str, path: &str) -> String {
         let document = document_of(&self.on(change, &["read-lines", path, "--json"]));
         document["lines"].as_array().unwrap_or_else(|| panic!("{document}")).iter().map(|line| line["text"].as_str().unwrap()).collect()
     }
@@ -128,14 +128,14 @@ impl Made {
     }
 
     /// Runs a printed line from a folder that is none of the project's.
-    fn types(&self, line: &str) -> Run {
+    pub fn types(&self, line: &str) -> Run {
         typed(line, self.stand.dir.path(), &[])
     }
 }
 
 /// The first printed line of `run` that opens with `opens`.
 #[track_caller]
-fn line(run: &Run, opens: &str) -> String {
+pub fn line(run: &Run, opens: &str) -> String {
     let all = [lines_of(&run.out), lines_of(&run.err)].concat();
     all.into_iter().find(|line| line.starts_with(opens)).unwrap_or_else(|| panic!("no `{opens}` in {run:?}"))
 }
@@ -642,14 +642,14 @@ const WRITES: [&str; 4] = ["stage", "edit", "insert", "set_arrangement"];
 
 /// What the door does with the write that a move is stopped at, and with each behind it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Met {
+pub enum Met {
     Lost,
     AnswerLost,
     Halted,
     HaltedAfter,
 }
 
-fn meets(made: &Made, n: usize, met: Met) {
+pub fn meets(made: &Made, n: usize, met: Met) {
     let count = AtomicUsize::new(0);
     made.stand.under(move |_, body| {
         let op = op_of(body);
@@ -820,7 +820,7 @@ fn each_draft_of_a_large_move_that_was_not_made_is_named() {
 }
 
 /// Runs `one` for each of `all`, a few at one time.
-fn side_by_side<T: Send>(all: Vec<T>, one: impl Fn(T) + Sync) {
+pub fn side_by_side<T: Send>(all: Vec<T>, one: impl Fn(T) + Sync) {
     let all = Mutex::new(all.into_iter());
     std::thread::scope(|scope| {
         for _ in 0..3 {
@@ -859,7 +859,7 @@ fn a_board_that_halts_behind_a_move_leaves_it_known_to_the_next_line() {
 
 /// Runs `theirs` by a second program at the write number `n` of what goes through the door,
 /// ahead of it, or behind it and ahead of the request that follows: what came of it.
-fn meanwhile(made: &Made, n: usize, ahead: bool, theirs: Vec<String>) -> Arc<Mutex<Option<Run>>> {
+pub fn meanwhile(made: &Made, n: usize, ahead: bool, theirs: Vec<String>) -> Arc<Mutex<Option<Run>>> {
     let second = second_program(&made.stand);
     let (count, came): (_, Arc<Mutex<Option<Run>>>) = (AtomicUsize::new(0), Arc::default());
     let kept = Arc::clone(&came);

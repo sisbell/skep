@@ -3,9 +3,9 @@
 //! A change of a project has one private document, which says what belongs to it
 //! (CODE-ORGANIZATION-1122). It holds composite values alone, each one JSON object
 //! that opens with its `type`: the head at the first position, behind it one entry for
-//! each place that a move left out, one for each file that the change takes out of the
-//! project, one for each that it brings in, and last one for each that it edits. An
-//! entry has a position of its own, so a write of one leaves every other as it stands
+//! each place that a move left out, one for each file that a move left out whole, one for
+//! each file that the change takes out of the project, one for each that it brings in, and
+//! last one for each that it edits. An entry has a position of its own, so a write of one leaves every other as it stands
 //! (CODE-ORGANIZATION-1126), and a change of many files is not stored whole again
 //! at each edit.
 //!
@@ -14,17 +14,18 @@
 //! | member | JSON type | what it says |
 //! |---|---|---|
 //! | `type` | string | `works-on`, the kind of the link that leads from the document to the project ([`TYPE`]) |
-//! | `schema` | number | the form of this document: `1` ([`SCHEMA`]), `2` once the change was handed in ([`HANDED_IN`]), `3` while it names a place that a move left out ([`LEFT_OUT`]), and `4` while it brings a file in or takes one out ([`PATHS`]) |
+//! | `schema` | number | the form of this document: `1` ([`SCHEMA`]), `2` once the change was handed in ([`HANDED_IN`]), `3` while it names a place that a move left out ([`LEFT_OUT`]), `4` while it brings a file in or takes one out ([`PATHS`]), and `5` while it names a file that a move left out whole ([`LEFT_WHOLE`]) |
 //! | `state` | string | the state of the project that the change is over, by its snapshot's address (CODE-ORGANIZATION-1119) |
 //! | `title` | object | where the change's title stands in its maker's staging draft (CODE-ORGANIZATION-1129): `address`, a string, its first position, and `width`, a number, how many positions it has |
-//! | `edition` | string | at schema `2`, and at `3` and `4` where the change was handed in: the change's edition, the public document whose versions are its seals (CODE-ORGANIZATION-1124) |
+//! | `edition` | string | at schema `2`, and at `3`, `4` and `5` where the change was handed in: the change's edition, the public document whose versions are its seals (CODE-ORGANIZATION-1124) |
 //!
 //! A change that was never handed in has no edition, and its document stands at schema `1`,
 //! which every build reads. The head is written anew once its first seal stands, and is
 //! `2` from then on: a build that knows `1` alone then names what it met, and writes
 //! nothing in the change. So does one that knows `1` and `2` alone with a change that a move
-//! left something out of, and one that knows those three with a change that brings a file in
-//! or takes one out. Once the document has no such entry it is `1`, `2` or `3` again.
+//! left something out of, one that knows those three with a change that brings a file in
+//! or takes one out, and one that knows those four with a change that a move left a whole
+//! file out of. Once the document has no such entry it stands at a lower number again.
 //!
 //! **An entry of a file** says which file is edited, and where:
 //!
@@ -58,6 +59,26 @@
 //!
 //! Lines are given by the stretches of their words, `["<the first address>", <how many>]`
 //! each, in their order; an empty list is no line.
+//!
+//! **An entry of a file that a move left out whole** says what of the change met another
+//! act in no single line (CODE-ORGANIZATION-1139, CHANGE-SETS-1062): edits in a file that
+//! the project has no more, a file brought in at a path where the project has another, or a
+//! removal of a file that was edited since ([`What`]). It too holds no word, and the
+//! addresses of the change's text, since a run that began before the move can still write in
+//! the draft (CHANGE-SETS-1067):
+//!
+//! | member | JSON type | what it says |
+//! |---|---|---|
+//! | `type` | string | `left` ([`LEFT`]) |
+//! | `what` | string | what was left out: `edited`, `added` or `removed` |
+//! | `path` | string | the path that the change had the file at |
+//! | `file` | string or null | the file's own document; `null` at `added`, where the project has none for it |
+//! | `state` | string | the state that it was done over, by its snapshot's address |
+//! | `draft` | string or null | the draft that holds what the change has of the file, left as it was; `null` at a removal of a file in which the change had edited nothing |
+//! | `change` | list | the whole text of the file as the change has it, by the stretches of its words; empty at a removal |
+//!
+//! Until its maker settles it, the change does nothing of it. It goes by its document or, at
+//! `added`, by its draft ([`Left::key`]), and none goes by one that another has.
 //!
 //! **An entry of a file brought in** says at which path, and where its text is
 //! (CODE-ORGANIZATION-1123). The project has no document for such a file, so it goes by its
@@ -123,11 +144,18 @@ pub const LEFT_OUT: u64 = 3;
 /// move left something out of it or not, and whether it was handed in or not.
 pub const PATHS: u64 = 4;
 
+/// The number of the schema of a change that a move left a whole file out of, whatever else
+/// it holds.
+pub const LEFT_WHOLE: u64 = 5;
+
 /// The `type` of an entry of a file.
 pub const ENTRY: &str = "file";
 
 /// The `type` of an entry of a place that a move left out.
 pub const PLACE: &str = "place";
+
+/// The `type` of an entry of a file that a move left out whole.
+pub const LEFT: &str = "left";
 
 /// The `type` of an entry of a file that the change brings in.
 pub const ADDED: &str = "added";
@@ -146,6 +174,8 @@ pub struct Document {
     pub edition: Option<String>,
     /// The places that a move left out, still to be settled.
     pub places: Vec<Place>,
+    /// The files that a move left out whole, still to be settled.
+    pub left: Vec<Left>,
     /// The files that it takes out of the project, each once.
     pub removed: Vec<Removed>,
     /// The files that it brings in, each once.
@@ -205,6 +235,50 @@ pub struct Place {
     pub below: Option<Vec<StoredIspan>>,
     /// Which copy it is of those that stood in the file, from 1, and how many there were.
     pub copy: (u64, u64),
+}
+
+/// What a move left out of a file whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum What {
+    /// The change's edits in it: the project has the file no more.
+    Edited,
+    /// The file, which the change brings in: the project has another at its path, or one
+    /// that stands in the place of a folder of it, or of which it would be the folder.
+    Added,
+    /// Its removal: the project has another version of it than the one that was taken out.
+    Removed,
+}
+
+impl What {
+    /// Returns the word by which the document spells it.
+    pub fn word(self) -> &'static str {
+        match self {
+            What::Edited => "edited",
+            What::Added => "added",
+            What::Removed => "removed",
+        }
+    }
+
+    fn of(word: &str) -> Option<What> {
+        [What::Edited, What::Added, What::Removed].into_iter().find(|what| what.word() == word)
+    }
+}
+
+/// A file that a move left out of a change whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    /// What was left out.
+    pub what: What,
+    /// The path that the change had the file at.
+    pub path: String,
+    /// The file's own document; `None` where the change brings it in.
+    pub file: Option<String>,
+    /// The state that it was done over.
+    pub state: String,
+    /// The draft that holds what the change has of the file.
+    pub draft: Option<String>,
+    /// The words of the file as the change has it.
+    pub change: Vec<StoredIspan>,
 }
 
 /// A file that a change brings into the project.
@@ -296,7 +370,7 @@ impl fmt::Display for Fault {
             Met::NoObject => f.write_str("it holds a value that is no JSON object")?,
             Met::Type(Some(ty)) => write!(f, "it holds a record of the type `{}`", said(ty))?,
             Met::Type(None) => f.write_str("it holds a record that names no `type`")?,
-            Met::Schema(Some(schema)) => write!(f, "its schema is `{}`, and this build knows {SCHEMA}, {HANDED_IN}, {LEFT_OUT} and {PATHS} alone", said(schema))?,
+            Met::Schema(Some(schema)) => write!(f, "its schema is `{}`, and this build knows {SCHEMA}, {HANDED_IN}, {LEFT_OUT}, {PATHS} and {LEFT_WHOLE} alone", said(schema))?,
             Met::Schema(None) => f.write_str("it names no `schema`")?,
             Met::Member(name) => write!(f, "it has a member `{}`", said(name))?,
             Met::Lacks(name) => write!(f, "it lacks the member `{name}`")?,
@@ -312,7 +386,7 @@ impl fmt::Display for Fault {
 impl Document {
     /// Returns the values that the document holds, in their order.
     pub fn values(&self) -> Vec<String> {
-        let places = self.places.iter().map(Place::value);
+        let places = self.places.iter().map(Place::value).chain(self.left.iter().map(Left::value));
         let paths = self.removed.iter().map(Removed::value).chain(self.added.iter().map(Added::value));
         std::iter::once(self.head()).chain(places).chain(paths).chain(self.files.iter().map(File::value)).collect()
     }
@@ -320,6 +394,16 @@ impl Document {
     /// Returns whether the change brings a file in or takes one out.
     pub fn has_paths(&self) -> bool {
         !(self.added.is_empty() && self.removed.is_empty())
+    }
+
+    /// Returns whether a move left anything out that is not settled.
+    pub fn has_left_out(&self) -> bool {
+        !(self.places.is_empty() && self.left.is_empty())
+    }
+
+    /// Returns what a move left out whole and that goes by `key`.
+    pub fn left_whole(&self, key: &str) -> Option<&Left> {
+        self.left.iter().find(|left| left.key() == key)
     }
 
     /// Returns each file that the change holds in a draft: those that it edits, in their
@@ -336,6 +420,7 @@ impl Document {
 
     pub(crate) fn head(&self) -> String {
         let schema = match (&self.edition, self.places.is_empty()) {
+            _ if !self.left.is_empty() => LEFT_WHOLE,
             _ if self.has_paths() => PATHS,
             (_, false) => LEFT_OUT,
             (Some(_), true) => HANDED_IN,
@@ -353,13 +438,13 @@ impl Document {
     /// Returns the position in the document at which the entry of its file `k`, from 0,
     /// stands.
     pub(crate) fn position_of(&self, k: usize) -> u64 {
-        (self.places.len() + self.removed.len() + self.added.len() + k) as u64 + 2
+        (self.places.len() + self.left.len() + self.removed.len() + self.added.len() + k) as u64 + 2
     }
 
     /// Returns the position in the document at which the entry of the file that it brings in
     /// as its `k`th, from 0, stands.
     pub(crate) fn position_of_added(&self, k: usize) -> u64 {
-        (self.places.len() + self.removed.len() + k) as u64 + 2
+        (self.places.len() + self.left.len() + self.removed.len() + k) as u64 + 2
     }
 
     /// Reads the document that holds `values`, `None` in the place of a position
@@ -378,11 +463,13 @@ impl Document {
             let is_one = |entry: &&Option<Vec<u8>>| entry.as_deref().is_some_and(|bytes| object_of(bytes, ty).is_ok());
             if has { from + entries[from..].iter().take_while(is_one).count() } else { from }
         };
-        let has_paths = schema == PATHS;
+        let has_left = schema == LEFT_WHOLE;
+        let has_paths = has_left || schema == PATHS;
         let places_end = count(0, PLACE, has_paths || schema == LEFT_OUT);
-        let removed_end = count(places_end, REMOVED, has_paths);
+        let left_end = count(places_end, LEFT, has_left);
+        let removed_end = count(left_end, REMOVED, has_paths);
         let added_end = count(removed_end, ADDED, has_paths);
-        if (schema == LEFT_OUT && places_end == 0) || (has_paths && added_end == places_end) {
+        if (schema == LEFT_OUT && places_end == 0) || (schema == PATHS && added_end == left_end) || (has_left && left_end == places_end) {
             return Err(Fault { position: 1, met: Met::Value("schema") });
         }
         let fault = |k: usize, met| Fault { position: k as u64 + 2, met };
@@ -390,13 +477,18 @@ impl Document {
             entries[from..].iter().zip(from as u64 + 2..).map(|(entry, position)| read(entry.as_deref()).map_err(|met| Fault { position, met })).collect()
         }
         let places = each(&entries[..places_end], 0, Place::of)?;
-        let removed = each(&entries[..removed_end], places_end, Removed::of)?;
+        let left = each(&entries[..left_end], places_end, Left::of)?;
+        let removed = each(&entries[..removed_end], left_end, Removed::of)?;
         let added = each(&entries[..added_end], removed_end, Added::of)?;
         let files = each(entries, added_end, File::of)?;
 
+        let mut keys = BTreeSet::new();
+        if let Some((k, left)) = (places_end..).zip(&left).find(|(_, left)| !keys.insert(left.key())) {
+            return Err(fault(k, Met::Twice(left.key().to_string())));
+        }
         let mut met = BTreeSet::new();
         let mut once = |k: usize, address: &String| if met.insert(address.clone()) { Ok(()) } else { Err(fault(k, Met::Twice(address.clone()))) };
-        for (k, removed) in (places_end..).zip(&removed) {
+        for (k, removed) in (left_end..).zip(&removed) {
             once(k, &removed.file)?;
             removed.draft.iter().try_for_each(|draft| once(k, draft))?;
         }
@@ -408,7 +500,7 @@ impl Document {
             once(k, &file.draft)?;
         }
         let mut paths = BTreeSet::new();
-        for (k, path) in (places_end..).zip(removed.iter().map(|removed| &removed.path)) {
+        for (k, path) in (left_end..).zip(removed.iter().map(|removed| &removed.path)) {
             if !paths.insert(path) {
                 return Err(fault(k, Met::Twice(path.clone())));
             }
@@ -427,7 +519,7 @@ impl Document {
         if let Some(k) = places.iter().position(|place| !files.iter().any(|file| file.file == place.file)) {
             return Err(fault(k, Met::Value("file")));
         }
-        Ok(Document { places, removed, added, files, ..document })
+        Ok(Document { places, left, removed, added, files, ..document })
     }
 }
 
@@ -437,9 +529,9 @@ fn head_of(value: Option<&[u8]>) -> Result<(Document, u64), Met> {
     let head = object_of(bytes, TYPE)?;
     let schema = match &head["schema"] {
         Value::Null => return Err(Met::Schema(None)),
-        schema => schema.as_u64().filter(|schema| [SCHEMA, HANDED_IN, LEFT_OUT, PATHS].contains(schema)).ok_or_else(|| Met::Schema(Some(schema.to_string())))?,
+        schema => schema.as_u64().filter(|schema| [SCHEMA, HANDED_IN, LEFT_OUT, PATHS, LEFT_WHOLE].contains(schema)).ok_or_else(|| Met::Schema(Some(schema.to_string())))?,
     };
-    let (state, title, edition) = if schema == HANDED_IN || ([LEFT_OUT, PATHS].contains(&schema) && head.get("edition").is_some()) {
+    let (state, title, edition) = if schema == HANDED_IN || ([LEFT_OUT, PATHS, LEFT_WHOLE].contains(&schema) && head.get("edition").is_some()) {
         let [state, title, edition] = members(&head, ["state", "title", "edition"], &["type", "schema"])?;
         (state, title, Some(edition))
     } else {
@@ -449,7 +541,7 @@ fn head_of(value: Option<&[u8]>) -> Result<(Document, u64), Met> {
     let state = state.as_str().filter(|state| is_a_link(state)).ok_or(Met::Value("state"))?.to_string();
     let title = title_of(title).ok_or(Met::Value("title"))?;
     let edition = edition.map(|edition| a_document(edition).ok_or(Met::Value("edition"))).transpose()?;
-    let document = Document { state, title, edition, places: Vec::new(), removed: Vec::new(), added: Vec::new(), files: Vec::new() };
+    let document = Document { state, title, edition, places: Vec::new(), left: Vec::new(), removed: Vec::new(), added: Vec::new(), files: Vec::new() };
     if document.head_at(schema).as_bytes() == bytes { Ok((document, schema)) } else { Err(Met::Spelling) }
 }
 
@@ -510,6 +602,45 @@ impl Removed {
         let draft = if draft.is_null() { None } else { Some(a_document(draft).ok_or(Met::Value("draft"))?) };
         let removed = Removed { file: a_document(file).ok_or(Met::Value("file"))?, path: a_path(path).ok_or(Met::Value("path"))?, draft };
         if removed.value().as_bytes() == bytes { Ok(removed) } else { Err(Met::Spelling) }
+    }
+}
+
+impl Left {
+    /// Returns the address that it goes by: the file's document or, of one that the change
+    /// brings in, its draft.
+    pub fn key(&self) -> &str {
+        self.file.as_deref().or(self.draft.as_deref()).unwrap_or_default()
+    }
+
+    /// Returns the entry as the document holds it.
+    pub(crate) fn value(&self) -> String {
+        let Left { what, path, file, state, draft, change } = self;
+        format!(r#"{{"type":{},"what":{},"path":{},"file":{},"state":{},"draft":{},"change":{}}}"#, json!(LEFT), json!(what.word()), json!(path), json!(file), json!(state), json!(draft), spelled(change))
+    }
+
+    fn of(value: Option<&[u8]>) -> Result<Left, Met> {
+        let bytes = value.ok_or(Met::NoValue)?;
+        let entry = object_of(bytes, LEFT)?;
+        let [what, path, file, state, draft, change] = members(&entry, ["what", "path", "file", "state", "draft", "change"], &["type"])?;
+        let document = |name: &'static str, value: &Value| if value.is_null() { Ok(None) } else { a_document(value).map(Some).ok_or(Met::Value(name)) };
+        let left = Left {
+            what: what.as_str().and_then(What::of).ok_or(Met::Value("what"))?,
+            path: a_path(path).ok_or(Met::Value("path"))?,
+            file: document("file", file)?,
+            state: state.as_str().filter(|state| is_a_link(state)).ok_or(Met::Value("state"))?.to_string(),
+            draft: document("draft", draft)?,
+            change: spans_of(change).ok_or(Met::Value("change"))?,
+        };
+        if left.file.is_none() != (left.what == What::Added) {
+            return Err(Met::Value("file"));
+        }
+        if left.draft.is_none() && left.what != What::Removed {
+            return Err(Met::Value("draft"));
+        }
+        if !left.change.is_empty() && left.what == What::Removed {
+            return Err(Met::Value("change"));
+        }
+        if left.value().as_bytes() == bytes { Ok(left) } else { Err(Met::Spelling) }
     }
 }
 

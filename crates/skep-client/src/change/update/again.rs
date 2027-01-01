@@ -20,7 +20,8 @@
 
 use std::ops::Range;
 
-use super::lines::{became, cut, found_again, laid, stood, Became, From as Comes, Line, Numbers, Out, TooAlike, Twofold};
+use super::lines::{became, cut, found_again, laid, spans_of, stood, Became, From as Comes, Line, Numbers, Out, TooAlike, Twofold};
+use super::landed::{words_at, Words};
 use super::{acts_on, Over, Row, Run, Shown, Side};
 use crate::board::{Board, Token};
 use crate::change::document::{File, Place};
@@ -116,10 +117,11 @@ fn of_a_state(run: &Run<'_>, reader: &mut Reader<'_>, kept: &Kept, states: [&Fou
         };
         files.push(Of { at: vec![k], own: File { file: place.file.clone(), draft: place.draft.clone(), position: 0 }, named: named.clone(), versions: [versions.0, versions.1] });
     }
+    let landed = words_at(reader, kept, old)?;
     let mut over = Vec::new();
     for of in &files {
         let its: Vec<&Place> = of.at.iter().map(|k| places[*k]).collect();
-        match lays_again(run, reader, old, of, &its)? {
+        match lays_again(run, reader, old, of, &its, landed.as_ref())? {
             Ok(laid) => over.push((of, laid)),
             Err(why) => of.at.iter().zip(&its).for_each(|(k, place)| came[*k] = Some(not_shown(place, &of.named.path, &why))),
         }
@@ -128,7 +130,7 @@ fn of_a_state(run: &Run<'_>, reader: &mut Reader<'_>, kept: &Kept, states: [&Fou
     let mut acts = acts_on(run, reader, old, current, &over)?.into_iter();
     for (of, file) in of.into_iter().zip(&over) {
         let now = match kept.document().files.iter().find(|own| own.file == of.own.file) {
-            Some(own) if reader.metadata(&own.draft)?.is_some() => match run.side(&own.draft)? {
+            Some(own) if reader.metadata(&own.draft)?.is_some() => match run.side(reader, &own.draft, None)? {
                 Ok(Some(side)) => Ok(side),
                 Ok(None) => Err("the file was written in while it was read".to_string()),
                 Err(why) => Err(format!("as the change has the file now, {why}")),
@@ -136,7 +138,7 @@ fn of_a_state(run: &Run<'_>, reader: &mut Reader<'_>, kept: &Kept, states: [&Fou
             _ => Err("the board does not have the draft of the file".to_string()),
         };
         for (k, out) in of.at.iter().zip(&file.out) {
-            let mut shown = file.shown(out, &old.acted.snapshot, acts.next().unwrap_or_default());
+            let mut shown = file.shown(out, acts.next().unwrap_or_default());
             // Of a place that was found again the document says more than was read.
             shown.place = places[*k].clone();
             let (since, now) = match &now {
@@ -160,24 +162,26 @@ fn not_shown(place: &Place, path: &str, why: &str) -> Again {
 }
 
 /// Lays the change's text of a file over the project's once more, with `places` for what is
-/// left out, in their order; the inner error is why that cannot be done.
-fn lays_again<'o>(run: &Run<'_>, reader: &Reader<'_>, old: &Found, of: &'o Of, places: &[&Place]) -> Result<Result<Over<'o>, String>, Refusal> {
+/// left out, in their order; the inner error is why that cannot be done. `landed` has the
+/// words of the seal that made the older state, where one of this change did.
+fn lays_again<'o>(run: &Run<'_>, reader: &Reader<'_>, old: &'o Found, of: &'o Of, places: &[&Place], landed: Option<&Words>) -> Result<Result<Over<'o>, String>, Refusal> {
     let mut sides = Vec::with_capacity(2);
     for (version, whose) in of.versions.iter().zip(["the older state", "the state that it was moved to"]) {
-        match run.side(version)? {
+        match run.side(reader, version, None)? {
             Ok(Some(side)) => sides.push(side),
             Ok(None) => return Ok(Err(format!("the file as {whose} has it was not read whole"))),
             Err(why) => return Ok(Err(format!("as {whose} has the file, {why}"))),
         }
     }
     let Ok([before, project]) = <[Side; 2]>::try_from(sides) else { return Ok(Err("a text of the file was not read".to_string())) };
-    let state = &old.acted.snapshot;
+    let has = spans_of(&before.lines);
+    let landed = landed.map(|words| (words, has.as_slice()));
     // What the older draft holds, and then what it held.
-    let mut tried = Over { own: &of.own, new: &of.named, versions: [&of.versions[0], &of.versions[1]], sides: [before, Side { bytes: Vec::new(), lines: Vec::new() }, project], lines: Vec::new(), along: 0, out: Vec::new(), is_numbered: true };
+    let mut tried = Over { own: of.own.clone(), new: &of.named, over: (&old.acted.snapshot, old.state.at().unwrap_or_default()), versions: [&of.versions[0], &of.versions[1]], sides: [before, Side { bytes: Vec::new(), lines: Vec::new() }, project], lines: Vec::new(), along: 0, out: Vec::new(), is_numbered: true, has_base: true };
     if reader.metadata(&of.own.draft)?.is_some() {
-        if let Ok(Some(side)) = run.side(&of.own.draft)? {
+        if let Ok(Some(side)) = run.side(reader, &of.own.draft, landed)? {
             tried.sides[1] = side;
-            if leaves_out(&mut tried, state, places) {
+            if leaves_out(&mut tried, places) {
                 return Ok(Ok(tried));
             }
         }
@@ -185,13 +189,17 @@ fn lays_again<'o>(run: &Run<'_>, reader: &Reader<'_>, old: &Found, of: &'o Of, p
         for write in wrote.iter().rev().skip(1).take(MOST) {
             let Ok(spans) = image(reader, &of.own.draft, Some(write.at))? else { break };
             let spans: Vec<StoredIspan> = spans.into_iter().map(|(chain, first, width)| StoredIspan { chain, first, width }).collect();
+            let spans = match landed {
+                Some((words, has)) => words.became(reader, &spans, has)?,
+                None => spans,
+            };
             // A text that lacks a place's own words is not asked for.
             if places.iter().any(|place| !place.change.iter().all(|span| holds(&spans, span))) {
                 continue;
             }
             let Some(side) = at_addresses(reader, &[&spans])?.and_then(|mut sides| sides.pop()) else { break };
             tried.sides[1] = side;
-            if leaves_out(&mut tried, state, places) {
+            if leaves_out(&mut tried, places) {
                 return Ok(Ok(tried));
             }
         }
@@ -206,7 +214,7 @@ fn holds(spans: &[StoredIspan], span: &StoredIspan) -> bool {
 
 /// Lays the change's side of `tried` over the project's, and returns whether `places` are
 /// what is left out by that.
-fn leaves_out(tried: &mut Over<'_>, state: &str, places: &[&Place]) -> bool {
+fn leaves_out(tried: &mut Over<'_>, places: &[&Place]) -> bool {
     let laid = {
         let mut numbers = Numbers::default();
         let [before, change, project] = tried.sides.each_ref().map(|side| numbers.of(&side.lines));
@@ -215,7 +223,7 @@ fn leaves_out(tried: &mut Over<'_>, state: &str, places: &[&Place]) -> bool {
     let Ok(laid) = laid else { return false };
     (tried.lines, tried.along) = (laid.lines, laid.along);
     // Of more than these, as where the draft was edited once more, these alone are shown.
-    let all: Vec<(Place, Out)> = laid.out.into_iter().map(|out| (tried.place(&out, state), out)).collect();
+    let all: Vec<(Place, Out)> = laid.out.into_iter().map(|out| (tried.place(&out), out)).collect();
     let its: Option<Vec<Out>> = places.iter().map(|place| all.iter().find(|(own, _)| own == *place).map(|(_, out)| out.clone())).collect();
     its.is_some_and(|its| {
         tried.out = its;

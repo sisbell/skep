@@ -12,7 +12,8 @@ Options:
                         it; else the one that the folder's record names
   --tree <tree>         its project, by its address; in its folder the folder's
                         own
-  --keep <path>         the file stays as it stands, and the change counts that
+  --keep <path>         the file stays as it stands, and the change counts that;
+                        or, by an address, what a move left out of it is dropped
   --anew <path>         the file is made again as the project has it, with no
                         edit of the change's
   --as-of <position>    beside either: the position at which you were shown the
@@ -34,7 +35,8 @@ What to know:
   Where `skep change update` left something out it shows each place again, with
   what the file has there now. Make the edit again by `skep edit-text`, or drop
   it: --keep settles each place of the file, says which edits it drops, and
-  gives the line that takes that word back.
+  gives the line that takes that word back. Where a whole file was left out, as
+  one that the project has no more, it is shown with the line that drops it.
   With neither --keep nor --anew it writes nothing. Nothing of it becomes
   public.
 

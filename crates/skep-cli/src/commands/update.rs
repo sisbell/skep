@@ -7,7 +7,8 @@
 //! **What it answers first** where something was left out (CHANGE-SETS-1135): why, then
 //! each place, and only then the rest. Of each it gives the lines as they stood before, as
 //! the change has them and as the project has them, each side by whose it is, and the lines
-//! around (CHANGE-SETS-1062, CHANGE-SETS-1063). It ends 3 then, `stopped`
+//! around (CHANGE-SETS-1062, CHANGE-SETS-1063). A file that was left out whole, as one that is
+//! gone, stands behind them with the line that settles it (`apart`). It ends 3 then, `stopped`
 //! (CHANGE-SETS-1057), since the change is not whole; the place is told again by every
 //! answer about the change (`change::back`).
 //!
@@ -15,6 +16,9 @@
 //! (CHANGE-SETS-1426, CHANGE-SETS-1427): that nothing went into the project, what becomes
 //! of an older seal, what a folder still shows, that nobody looked for lines in another
 //! file, the line that takes the move back, and what comes next.
+//!
+//! **What it let go it names too**, file by file: what a seal of this change has landed with,
+//! and what another did just so. The files that others brought in and took out are counted.
 //!
 //! **What it cannot move it names**, all of it, and writes nothing.
 //!
@@ -30,10 +34,12 @@
 
 use serde_json::json;
 use skep_client::change::back::{way_back, Back};
-use skep_client::change::update::{seal_of, update, Came, Cause, Moved, NotMoved, Seal, Why};
+use skep_client::change::document::{Document, What};
+use skep_client::change::update::{seal_of, update, Became, Came, Cause, FileMoved, LandedOf, Moved, NotMoved, Others, PathMoved, Seal, Why};
 use skep_client::change::{self, Kept, Unwritten};
 use skep_client::tree::read::{Reader, Refusal};
 
+use super::apart::{fact as apart_fact, told as told_whole, Settles};
 use super::in_change::paths::named_all;
 use super::in_change::{asked, exports, find, none, of_the_folder, unknown, In};
 use super::places::{counted, place_fact, placed, Whose};
@@ -142,23 +148,14 @@ fn not_moved(reading: &Reading, under: &Under<'_>, within: &In, why: Why) -> Unr
 fn stops(reading: &Reading, within: &In, over: &str, to: &str, causes: &[Cause]) -> Unread {
     let typed = |path: &str| named(reading.typed(path).as_bytes());
     let one = |cause: &Cause| match cause {
-        Cause::Gone { file, path, another: None } => format!("{} is gone: the newest state has no such file any more (its document is {file}), and nothing stands at its path. What is to become of the change's edits in it this build cannot ask.", typed(path)),
-        Cause::Gone { file, path, another: Some(other) } => format!("{} is gone: the newest state has another file at that path, {other}, and not the one that the change edits, {file}. An edit of the one is none of the other.", typed(path)),
-        Cause::Renamed { file, path, now } => format!("{} is called {} in the newest state (its document is {file}). An edit is not carried along to a new name by this build.", typed(path), typed(now)),
-        Cause::Added { path } => format!("the change brings {} in, and this build cannot tell yet whether the newest state has room for it.", typed(path)),
-        Cause::Removed { path, .. } => format!("the change takes {} out, and this build cannot tell yet whether the newest state still has that file as the change took it out.", typed(path)),
+        Cause::Renamed { file, path, now } => format!("{} is called {} in the newest state (its document is {file}). What the change does with it is not carried along to a new name by this build.", typed(path), typed(now)),
         Cause::NotLaid { path, why, .. } => format!("{} cannot be laid over the newest state: {why}.", typed(path)),
-        Cause::Landed { state, seal } => format!("a seal of this change has landed already: the state {state} was made by the landing of {seal}. What of the change is in the project by that and what is not this build does not tell apart."),
-        Cause::NotTold { state, why } => format!("whether a seal of this change has landed is not known, for of the state {state} {why}."),
+        Cause::NotTold { state, why } => format!("what the act that made the state {state} did with what this change has is not known, for {why}."),
         Cause::Follows { branch } => format!("the project follows the branch {} of a git repository by now, so its files are git's to write, and a change that was moved there could never go into it.", named(branch)),
     };
     let word = |cause: &Cause| match cause {
-        Cause::Gone { file, path, another } => json!({"is": "gone", "path": path, "document": file, "another": another}),
         Cause::Renamed { file, path, now } => json!({"is": "renamed", "path": path, "now": now, "document": file}),
-        Cause::Added { path } => json!({"is": "brought_in", "path": path}),
-        Cause::Removed { file, path } => json!({"is": "taken_out", "path": path, "document": file}),
         Cause::NotLaid { file, path, why } => json!({"is": "not_laid", "path": path, "document": file, "why": why}),
-        Cause::Landed { state, seal } => json!({"is": "landed", "state": state, "seal": seal}),
         Cause::NotTold { state, why } => json!({"is": "landing_not_known", "state": state, "why": why}),
         Cause::Follows { branch } => json!({"is": "follows_a_branch", "branch": String::from_utf8_lossy(branch)}),
     };
@@ -199,10 +196,11 @@ fn beside(reading: &Reading, under: &Under<'_>, kept: &Kept, moved: Option<&Move
 }
 
 /// Says what becomes of an older seal (CHANGE-SETS-1426).
-fn of_the_seal(kept: &Kept, seal: &Result<Option<Seal>, String>, is_moved: bool) -> String {
+fn of_the_seal(kept: &Kept, seal: &Result<Option<Seal>, String>, is_moved: bool, landed: Option<&LandedOf>) -> String {
     let state = &kept.document().state;
     match seal {
         Ok(None) => "The change was never handed in, so it has no seal that stays behind.".to_string(),
+        Ok(Some(Seal { version, .. })) if landed.is_some_and(|landed| landed.seal == *version) => format!("The last seal of the change, {version}, has landed, so it is done with. What was edited since is in no seal, and can land only by a new one, with a new yes to it."),
         Ok(Some(Seal { version, state: Some(over) })) if over == state => format!("The last seal of the change, {version}, is over this very state and stays as it was. What was edited since is in no seal."),
         Ok(Some(Seal { version, state: over })) => format!(
             "The last seal of the change, {version}, stays as it was, over {}, and nothing of it was moved. {} can land only by a new seal, with a new yes to it.",
@@ -211,6 +209,56 @@ fn of_the_seal(kept: &Kept, seal: &Result<Option<Seal>, String>, is_moved: bool)
         ),
         Err(why) => format!("Whether the change has an older seal was not read ({why}). Where it has one, that stays as it was, over its own state, and the change as it is now can land only by a new seal, with a new yes to it."),
     }
+}
+
+/// How many paths are named one by one.
+const NAMED: usize = 10;
+
+fn some(reading: &Reading, paths: &[String]) -> String {
+    let named: Vec<String> = paths.iter().take(NAMED).map(|path| named(reading.typed(path).as_bytes())).collect();
+    format!("{}{}", named.join(", "), if paths.len() > NAMED { format!(" and {} more", paths.len() - NAMED) } else { String::new() })
+}
+
+/// Counts the files that others brought in and took out, and that are none of the change's.
+fn of_the_others(reading: &Reading, Others { came, went }: &Others) -> Option<String> {
+    let those = |does: &str, paths: &[String]| (!paths.is_empty()).then(|| format!("{does} {} ({})", counted(paths.len(), "file", "files"), some(reading, paths)));
+    let all: Vec<String> = [those("brought in", came), those("took out", went)].into_iter().flatten().collect();
+    (!all.is_empty()).then(|| format!("Others {} since. The change does nothing with any of them, so they were no hindrance.", all.join(" and ")))
+}
+
+/// Says what became of a file that the change edits.
+fn of_a_file(file: &FileMoved, undone: &[String]) -> String {
+    let FileMoved { is_altered, along, left_out, has_landed, is_let_go, .. } = file;
+    match (is_let_go, has_landed, is_altered, along, left_out) {
+        (true, ..) if undone.contains(&file.path) => "let go: what the landed seal did in it was undone in the change since, so the change does nothing with it, and it stays as the project has it".to_string(),
+        (true, ..) => "let go: a seal of this change has landed with it, and it was not edited since".to_string(),
+        (_, true, _, along, 0) => format!("{} since the seal that has landed, over what the project has", if *along == 1 { "1 edit that was made went along".to_string() } else { format!("{along} edits that were made went along") }),
+        (_, true, _, along, left) => format!("of the edits that were made since the seal that has landed {along} went along over what the project has, {left} left out"),
+        (_, _, false, ..) => "as it was, since the project has not altered it".to_string(),
+        (_, _, true, 0, 0) => "the project's newer version; the change had no edit in it that was still to be carried".to_string(),
+        (_, _, true, along, 0) => format!("{} over the project's newer version", counted(*along, "edit went along", "edits went along")),
+        (_, _, true, along, left) => format!("{} over the project's newer version, {left} left out", counted(*along, "edit went along", "edits went along")),
+    }
+}
+
+/// Says what became of a file that the change brings in or takes out, or that is gone.
+fn of_a_path(path: &PathMoved) -> &'static str {
+    match (path.became, path.what) {
+        (Became::LeftOut, _) => "left out whole, above",
+        (Became::Nothing, _) => "let go: the project has it no more, and the change had no edit in it",
+        (Became::Landed, What::Added) => "brought in by this change, whose seal has landed with it: the project has it now",
+        (Became::Landed, What::Removed) => "let go: taken out by this change, whose seal has landed with that",
+        (Became::Landed, What::Edited) => "let go: a seal of this change has landed with it, and the project has it no more",
+        (Became::Alike, What::Added) => "let go: another brought the very same file in, and the project's stays",
+        (Became::Alike, _) => "let go: another took it out as well",
+        (Became::Along, What::Added) => "brought in by the change, as before",
+        (Became::Along, _) => "taken out by the change, as before",
+    }
+}
+
+/// Returns whether the change does nothing any more.
+fn does_nothing(document: &Document) -> bool {
+    document.files.is_empty() && !document.has_paths() && !document.has_left_out()
 }
 
 /// Says what a folder shows (CHANGE-SETS-1427).
@@ -246,36 +294,57 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
     let tree = kept.tree().unwrap_or_default();
     let typed = |path: &str| named(reading.typed(path).as_bytes());
     let places = moved.map(|moved| moved.places.as_slice()).unwrap_or_default();
+    let wholes = moved.map(|moved| moved.apart.as_slice()).unwrap_or_default();
+    let is_all = places.is_empty() && wholes.is_empty();
+    let landed = moved.and_then(|moved| moved.landed.as_ref());
     let edits: usize = places.iter().map(|place| place.edits).sum();
+    let lines: Vec<Settles> = wholes.iter().map(|whole| Settles::of(reading, &whole.left, kept.as_of(), |verb, path, more| in_change(reading, change, tree, &format!("{verb}{}{path}", if path.is_empty() { "" } else { " " }), more))).collect();
+    // What was left out, as the first line and the last one say it.
+    let what_is_out = |at: &str| {
+        let was = |n: usize| if n == 1 { "was" } else { "were" };
+        let files = counted(wholes.len(), "file", "files");
+        match (edits, wholes.len()) {
+            (0, n) => format!("{files} {} left out of it whole", was(n)),
+            (n, 0) => format!("{} {} left out of it{at}", counted(n, "edit", "edits"), was(n)),
+            (n, _) => format!("{} {} left out of it{at}, and {files} whole", counted(n, "edit", "edits"), was(n)),
+        }
+    };
     let strays = moved.map(|moved| moved.strays.as_slice()).unwrap_or_default();
     let later = within.as_ref().and_then(|within| within.later.as_ref()).map(|later| &later.acted.snapshot);
 
     let mut text = match moved {
         None => format!("change {change} of the project {tree}: nothing to move, it is over the state {state}, the project's newest when this was asked. Nothing was written, and nothing went into the project.\n"),
-        Some(moved) if places.is_empty() => format!(
-            "change {change} of the project {tree}: moved from the state {} to {state}, with every edit{}. Nothing went into the project.\n",
+        Some(moved) if is_all => format!(
+            "change {change} of the project {tree}: moved from the state {} to {state}, with {}{}. Nothing went into the project.\n",
             moved.from,
+            if landed.is_some() { "every edit that had not landed" } else { "every edit" },
             if strays.is_empty() { "" } else { " that it had, but NOT with one that another run made in an older draft meanwhile" }
         ),
         Some(moved) => format!(
-            "change {change} of the project {tree}: moved from the state {} to {state}, but {} left out of it at {}, so the change is NOT whole.\nWhy: the project had altered the same lines, or one right beside them, or has them more than once. No rule puts two such sides together, so somebody has to look at both. In the file stand the project's lines there, and no mark. Nothing went into the project, and nothing of the change is lost.\n",
+            "change {change} of the project {tree}: moved from the state {} to {state}, but {}, so the change is NOT whole.\nWhy: {}{}Nothing went into the project, and nothing of the change is lost.\n",
             moved.from,
-            if edits == 1 { "1 edit was".to_string() } else { format!("{edits} edits were") },
-            counted(places.len(), "place", "places")
+            what_is_out(&format!(" at {}", counted(places.len(), "place", "places"))),
+            if places.is_empty() { "" } else { "the project had altered the same lines, or one right beside them, or has them more than once. No rule puts two such sides together, so somebody has to look at both. In the file stand the project's lines there, and no mark. " },
+            match (wholes.is_empty(), places.is_empty()) {
+                (true, _) => "",
+                (false, true) => "what the change did to a file as such met what was done to it in the project since. No rule picks one of the two, so somebody has to look at both. ",
+                (false, false) => "And what the change did to a file as such met what was done to it in the project since. ",
+            }
         ),
     };
     places.iter().enumerate().for_each(|(k, shown)| text += &placed(reading, (k + 1, places.len()), shown, &whose, None));
+    wholes.iter().zip(&lines).enumerate().for_each(|(k, (whole, lines))| text += &told_whole(reading, (k + 1, wholes.len()), whole, &whose, lines));
     if let Some(moved) = moved {
-        text += if places.is_empty() { "" } else { "\nall files of the change:\n" };
+        text += if is_all { "" } else { "\nall files of the change:\n" };
+        let undone = landed.map(|landed| landed.undone.as_slice()).unwrap_or_default();
         for file in &moved.files {
-            let what = match (file.is_altered, file.along, file.left_out) {
-                (false, ..) => "as it was, since the project has not altered it".to_string(),
-                (true, 0, 0) => "the project's newer version; the change had no edit in it that was still to be carried".to_string(),
-                (true, along, 0) => format!("{} over the project's newer version", counted(along, "edit went along", "edits went along")),
-                (true, along, left) => format!("{} over the project's newer version, {} left out", counted(along, "edit went along", "edits went along"), left),
-            };
-            text += &format!("  {}: {what}\n", typed(&file.path));
+            text += &format!("  {}: {}\n", typed(&file.path), of_a_file(file, undone));
         }
+        for path in &moved.paths {
+            text += &format!("  {}: {}\n", typed(&path.path), of_a_path(path));
+        }
+        let others = undone.iter().filter(|path| !moved.files.iter().any(|file| file.path == **path));
+        others.for_each(|path| text += &format!("  {}: undone in the change since the seal that has landed, so it stays as the project has it\n", typed(path)));
     }
 
     let mut said = Vec::new();
@@ -283,7 +352,9 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
         said.push(format!("Another run wrote in the older draft of {} while this one was at work, behind its last look: what it put there is in {draft} and NOT in the change. Type that edit again, in the change, or take the move back first.", typed(path)));
     }
     said.extend(moved.and_then(|moved| moved.not_looked.as_ref()).map(|why| format!("Whether another run wrote in an older draft meanwhile was not read ({why}). A run that did says so itself.")));
-    if places.is_empty() {
+    said.extend(moved.and_then(|moved| of_the_others(reading, &moved.others)));
+    said.extend(landed.map(|landed| format!("The seal {} of this change has landed: it made the state {}. What that brought is the project's, and the change holds only what was edited since.", landed.seal, landed.state)));
+    if is_all {
         said.push(format!("The change is private, as before, and the project {tree} stays as it is, for everybody. This build lands no change."));
     } else {
         said.extend(match &back {
@@ -291,44 +362,46 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
             None => vec!["The line that would take the move back is not known here, since another run has written in the change by now.".to_string()],
         });
         let mut older: Vec<(&str, &str)> = places.iter().map(|shown| (shown.path.as_str(), shown.place.draft.as_str())).collect();
+        older.extend(wholes.iter().filter_map(|whole| Some((whole.left.path.as_str(), whole.left.draft.as_deref()?))));
         older.dedup();
         let each: Vec<String> = older.iter().map(|(path, draft)| format!("`skep read-lines {draft}{}` shows {}", reading.settings.words(), typed(path))).collect();
-        said.push(format!("What was left out stands in the older draft still, private as before: {}. The change's own document keeps each place, by addresses.", each.join(", ")));
+        said.extend((!each.is_empty()).then(|| format!("What was left out stands in the older draft still, private as before: {}. The change's own document keeps each place, by addresses.", each.join(", "))));
         said.push("While it is not settled the change is neither written out, moved nor sealed.".to_string());
     }
-    said.push(of_the_seal(kept, &seal, moved.is_some()));
+    said.push(of_the_seal(kept, &seal, moved.is_some(), landed));
     said.extend(within.iter().flat_map(|within| within.heard(reading)));
-    said.push(of_a_folder(reading, kept, moved.map(|moved| moved.from.as_str()), !places.is_empty()));
+    said.push(of_a_folder(reading, kept, moved.map(|moved| moved.from.as_str()), !is_all));
     let paths = named_all(reading, kept.document());
     said.extend(paths.as_ref().map(|all| format!("The change {all}, as before.")));
     said.push(NOT_LOOKED.to_string());
     let moves_on = in_line(reading, change, tree, "change update");
-    said.extend(later.map(|later| format!("The project has got yet another state meanwhile, {later}. {}", if places.is_empty() { format!("`{moves_on}` moves the change there.") } else { format!("Once the move is taken back, `{moves_on}` moves the change there.") })));
+    said.extend(later.map(|later| format!("The project has got yet another state meanwhile, {later}. {}", if is_all { format!("`{moves_on}` moves the change there.") } else { format!("Once the move is taken back, `{moves_on}` moves the change there.") })));
     let mends = in_line(reading, change, tree, "change mend");
-    let next = if places.is_empty() {
+    let next = if is_all {
         said.extend(back.as_ref().map(|back| of_the_way_back(change, back, reading)));
         said.extend(back_not_read.map(|why| format!("Whether the change was moved before, and can be taken back from that, was not read ({why}).")));
         let line = exports(reading, change);
-        said.push(format!("What comes next: `{line}`, in a folder of the project, to build and to test the change over this state{}", match &paths {
+        said.push(if does_nothing(kept.document()) { format!("The change does nothing now that the project does not have: there is nothing in it to hand in. `skep edit-text` and `skep import` go on with it, and `{line}` brings a folder of the project to this state.") } else { format!("What comes next: `{line}`, in a folder of the project, to build and to test the change over this state{}", match &paths {
             Some(all) => format!(". This build of skep cannot hand it in, since it {all}: a later one can."),
             None => format!("; and then `skep seal -m <summary> --change {change}{}`, which hands it in once you have said yes to what that makes public.", reading.settings.words()),
-        }));
+        }) });
         line
     } else {
-        said.push(format!("What comes next is `{mends}`. It shows each place again, for as long as it is not settled, and gives the line that settles it, once you have made the edit again in the file, by `skep edit-text`, or mean to drop it."));
+        said.push(if places.is_empty() { format!("What comes next is one of the lines above for each file, or `{mends}`, which shows each again for as long as it is not settled, with its lines.") } else { format!("What comes next is `{mends}`. It shows each place again, for as long as it is not settled, and gives the line that settles it, once you have made the edit again in the file, by `skep edit-text`, or mean to drop it.") });
         mends
     };
-    let is_stopped = !places.is_empty() || !strays.is_empty();
-    let end = if places.is_empty() {
+    let is_stopped = !is_all || !strays.is_empty();
+    let end = if is_all {
         format!("the change {change} is moved to the state {state}, but an edit that another run made meanwhile is not in it.")
     } else {
-        format!("the change {change} is moved to the state {state}, and {} left out of it: it is not whole.", if edits == 1 { "1 edit was".to_string() } else { format!("{edits} edits were") })
+        format!("the change {change} is moved to the state {state}, and {}: it is not whole.", what_is_out(""))
     };
     if c.switch("--json") {
         let all: Vec<&String> = reading.said.iter().chain(&said).chain(is_stopped.then_some(&end)).collect();
         let outcome = if is_stopped { "stopped" } else if moved.is_some() { "moved" } else { "there" };
-        let facts = within.as_ref().map_or_else(|| json!({"tree": tree, "state": {"address": state}, "whole": places.is_empty()}), |within| within.facts(reading, None));
-        let files = moved.map(|moved| moved.files.iter().map(|file| json!({"path": file.path, "document": file.document, "draft": file.is, "older_draft": file.was, "altered_by_the_project": file.is_altered, "along": file.along, "left_out": file.left_out})).collect::<Vec<_>>());
+        let facts = within.as_ref().map_or_else(|| json!({"tree": tree, "state": {"address": state}, "whole": is_all}), |within| within.facts(reading, None));
+        let files = moved.map(|moved| moved.files.iter().map(|file| json!({"path": file.path, "document": file.document, "draft": file.is, "older_draft": file.was, "altered_by_the_project": file.is_altered, "along": file.along, "left_out": file.left_out, "has_landed": file.has_landed, "let_go": file.is_let_go})).collect::<Vec<_>>());
+        let paths = moved.map(|moved| moved.paths.iter().map(|path| json!({"path": path.path, "document": path.document, "what": path.what.word(), "became": word_of(path.became)})).collect::<Vec<_>>());
         let own = json!({
             "outcome": outcome,
             "ending": if is_stopped { "stopped" } else { "done" },
@@ -337,6 +410,10 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
             "to": state,
             "at": moved.and_then(|moved| moved.at),
             "places": places.iter().map(place_fact).collect::<Vec<_>>(),
+            "left_whole": wholes.iter().zip(&lines).map(|(whole, lines)| apart_fact(reading, whole, lines)).collect::<Vec<_>>(),
+            "paths": paths,
+            "landed": landed.map(|landed| json!({"state": landed.state, "seal": landed.seal, "undone_since": landed.undone})),
+            "others": moved.map(|moved| json!({"brought_in": moved.others.came, "took_out": moved.others.went})),
             "change_side": whose.fact(change),
             "files": files,
             "not_in_the_change": strays.iter().map(|(path, draft)| json!({"path": path, "draft": draft})).collect::<Vec<_>>(),
@@ -355,8 +432,24 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
     if is_stopped { Err(Unread::in_part(end)) } else { Ok(()) }
 }
 
+/// Returns the word by which a document says what became of a file.
+fn word_of(became: Became) -> &'static str {
+    match became {
+        Became::Along => "along",
+        Became::Landed => "landed",
+        Became::Alike => "alike",
+        Became::Nothing => "no_edit",
+        Became::LeftOut => "left_out",
+    }
+}
+
 /// Returns the line `skep <verb>` on the change.
 fn in_line(reading: &Reading, change: &str, tree: &str, verb: &str) -> String {
+    in_change(reading, change, tree, verb, "")
+}
+
+/// Returns the same with `more` behind it.
+fn in_change(reading: &Reading, change: &str, tree: &str, verb: &str, more: &str) -> String {
     let tree = if reading.inside.is_some() { String::new() } else { format!(" --tree {tree}") };
-    format!("skep {verb} --change {change}{tree}{}", reading.settings.words())
+    format!("skep {verb} --change {change}{tree}{more}{}", reading.settings.words())
 }

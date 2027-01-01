@@ -837,7 +837,7 @@ same line finishes it, with each file there once; a private draft that no change
 stay behind, and is named. The folder's record then says of each file that it was the
 person's own, by which no export takes it away. The answer names the change and the account,
 and the line that takes the files out of it again. This build hands in no change that brings
-a file in, and moves none: `seal` and `change update` name the files and write nothing.
+a file in: `seal` names the files and writes nothing.
 
 `skep rm <path> ... --change <change>` takes files out of the project, in the change
 (SOURCE-CLIENT-1137). Each is typed by its path; a folder and a symlink are refused. All
@@ -864,7 +864,7 @@ mended by its path as any other, though `change mend --anew` has no text to make
 lines as gone, and `read-lines` and `edit-text` refuse it, with the line that reads what the
 project has. `list-tree`, typed in the folder of such a change, lists the project, and beneath
 it a row `removed` or `added` for each. `export` writes the one and takes the other away.
-`seal` and `change update` name each such path, write nothing and end 3, and `judge` takes no
+`seal` names each such path, writes nothing and ends 3, and `judge` takes no
 change that is not sealed. A change whose paths do not go with its state, as with a file where
 that has a folder, stops each of them. With `--json` the document has `brings_in` and
 `takes_out`; of `diff` and `change show` each such file has `what`, `brought_in` or
@@ -927,6 +927,15 @@ moved once more, and nothing was edited since the move, the line that takes the 
 stands first (CHANGE-SETS-1430). That a folder still shows the older state is said too.
 `--anew` settles no place.
 
+**A file that a move left out whole** it shows too, with what the one side edited in it or
+with both files, and by which act of the project it came to that. Three lines settle one.
+`--keep <address> --as-of <position>` drops what was left out: the edits in a file that is
+gone, the file that the change brought in, or its removal. The line names the file by an
+address, since a path may lead to another by then (CHANGE-SETS-1062); a path is taken too
+where it says which is meant. `rm <path>` takes a file out all the same that was edited
+since. What was dropped stays in a private draft, which is named, and one line takes the
+word back.
+
 A command that meets a change which is not whole names the line that was stopped first,
 and then `change mend`; where a draft was put back it names that alone, since no line
 typed again helps there. `skep edit-text <draft>` and `skep restore <draft>`, given the
@@ -941,6 +950,9 @@ the members of a comparison, and `lines_to_settle`, with `keep`, `restore` and `
 file has there, and `is_dropped`, true where a `--keep` drops the edit and null where only
 its maker can tell; `places_to_settle` has the `keep` line of each such file. After a
 `--keep` it is `places` too, with `dropped`, how many of them were dropped, and `back`.
+`left_whole` has each file that was left out whole, with `left_out` (`edited`, `added`,
+`removed`), `project_has`, `edits`, `change`, `project`, `acts` and `lines_to_settle`; where a
+`--keep` dropped one the `outcome` is `dropped`.
 Where no answer says whether a word was taken, that is said, the `outcome` is `unknown`,
 and it ends 3.
 
@@ -1015,6 +1027,21 @@ kept, the change's title and account, and each act of the project that altered t
 (CHANGE-SETS-1062, CHANGE-SETS-1063, CHANGE-SETS-1431); and then the rest. In the file
 stand the project's lines, and no mark (CHANGE-SETS-1428). It ends 3, `stopped`.
 
+**Files that came and went.** What others brought into the project and took out of it, and
+the change does nothing with, is counted and stops nothing. A file that the change brings in
+or takes out goes along. Three things are left out whole, each named with the line that
+settles it (CODE-ORGANIZATION-1139, CHANGE-SETS-1062): an edit in a file that is gone; a file
+brought in at a path where the project has another by now, a folder, or a file in the place of
+a folder; and the removal of a file that somebody edited since, which stays until its maker
+says that it goes all the same. What another did just alike, the same file taken out or the
+same words brought in at one path, is let go (CODE-ORGANIZATION-1415).
+
+**What has landed** is let go too (CODE-ORGANIZATION-1397). Where a seal of this change has
+landed and nobody has taken that back, the change keeps what was edited since, and nothing
+else. A file that it had brought in is then one of the project's that it edits, and its words
+stand at their public addresses. What was undone since that seal stays as the project has it,
+and is named.
+
 The change is then not whole: `export`, `seal` and `change update` refuse it, edits still
 go into it, and every answer about it names the files. `skep change mend` shows each place
 again, and settles it, above.
@@ -1027,8 +1054,8 @@ It says each time, also where there was nothing to move, what becomes of an olde
 (CHANGE-SETS-1426), that a folder shows the older state until the next `export` there
 (CHANGE-SETS-1427), that lines moved to another file were not looked for, and what comes
 next. What it cannot move it names, all of it, with nothing written: a file of the change
-that is gone, or has another name; one that is no text, or too large to be read; a change
-of which a seal has landed; and a project that follows a git branch by now.
+that has another name; one that is no text, or too large to be read; a landing of which it is
+not known what it did with the change; and a project that follows a git branch by now.
 
 Of its writes the last alone moves the change (CODE-ORGANIZATION-1138): a stop leaves it as
 it was, or moved whole, and the same line ends with one move. Where the answer to that
@@ -1038,8 +1065,10 @@ then is named by its address; they are no part of the change (CLIENT-2960). An e
 that another program makes meanwhile goes along, or one of the two says that it is not in
 the change, and which draft holds it. With `--json` it is one document, whose `outcome` is
 `moved`, `there`, `stopped`, `refused`, or `unknown`; `places` has for each its `before`,
-`change`, `project`, `above` and `below`, line by line, its `acts` and its `addresses`; and
-`files`, `back`, `older_seal` and `next` stand beside them.
+`change`, `project`, `above` and `below`, line by line, its `acts` and its `addresses`; `left_whole` has each file that was left out whole, as above; `paths` what became of each
+that the change brings in, takes out or has lost; `landed` the seal that it let go of, with
+`undone_since`; `others` what others brought in and took out; and `files`, `back`,
+`older_seal` and `next` stand beside them.
 
 `change new` begins a change of a project, in private (SOURCE-CLIENT-1139). `skep
 change new --hidden -m <title>` is typed in the project's folder, or with `--tree

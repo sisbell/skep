@@ -134,13 +134,18 @@ fn every_command_takes_both_in_or_stops_by_name() {
     assert_eq!(head(&made.stand), stood, "none of them wrote a thing");
     assert!(made.stand.asked(|board, token| read(&Reader::new(board, Some(token)), &change).unwrap().document().edition.is_none()));
 
-    // The project comes to a later state: the change stays where it is, whole.
+    // The project comes to a later state, and the change goes along with both.
     made.stand.asked(|board, token| later_state(&made.stand.store, board, token, &made.project, None));
     let stood = head(&made.stand);
-    says(&here(&made, &["change", "update"]), 3, &["the change brings new/note.txt in", "the change takes src/c.txt out", "Nothing was written."]);
-    says(&made.on(&change, &["diff"]), 0, &["This build cannot move the change to the newest state yet, since it brings in new/note.txt and takes out src/c.txt"]);
-    says(&here(&made, &["export"]), 0, &["This build cannot move the change there yet, since it brings in new/note.txt and takes out src/c.txt"]);
+    says(&made.on(&change, &["diff"]), 0, &["moves the change to the newest state."]);
+    says(&here(&made, &["export"]), 0, &["moves the change there."]);
     assert_eq!(head(&made.stand), stood);
+    let before = made.stand.asked(|board, token| read(&Reader::new(board, Some(token)), &change).unwrap().document().clone());
+    says(&here(&made, &["change", "update"]), 0, &["with every edit", "new/note.txt: brought in by the change, as before", "src/c.txt: taken out by the change, as before", "This build of skep cannot hand it in, since it brings in new/note.txt and takes out src/c.txt"]);
+    let after = made.stand.asked(|board, token| read(&Reader::new(board, Some(token)), &change).unwrap().document().clone());
+    assert_eq!((&after.added, &after.removed, &after.files), (&before.added, &before.removed, &before.files));
+    assert_ne!(after.state, before.state);
+    says(&here(&made, &["export"]), 0, &["The change brings in new/note.txt and takes out src/c.txt"]);
 }
 
 /// A file that the change brings in is edited by exact words, and an edit that somebody else

@@ -371,8 +371,8 @@ fn what_a_seal_would_refuse_is_refused_and_named() {
     let head_of = kept(change).document().values().remove(0);
 
     // Something of a later build's.
-    put(change, &head_of.replace("\"schema\":1", "\"schema\":5"));
-    refused(change, &["is not one that this build of skep knows whole", "its schema is `5`"]);
+    put(change, &head_of.replace("\"schema\":1", "\"schema\":6"));
+    refused(change, &["is not one that this build of skep knows whole", "its schema is `6`"]);
     put(change, &head_of);
 
     // Words of a private draft that is none of the change's.

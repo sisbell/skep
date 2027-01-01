@@ -24,7 +24,7 @@ What to know:
   seal of the change each says so, with the line that shows their reason.
   `skep import <file>` brings a new text file of the project's folder into a
   change, and `skep rm <path>` takes a file out of the project in one. This
-  build hands in no such change, and moves none to a later state.
+  build hands in no such change.
   None of the four makes anything public.
 
 @busy

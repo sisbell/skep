@@ -14,7 +14,8 @@
 //! **What a move left out** (`update`) it shows as the move did (`places`), each place with
 //! what stood there before and both sides, and with what became of it since; for each such
 //! file the line that settles it; and that a folder still shows the older state
-//! (CHANGE-SETS-1427). Where the project has moved once more and nothing was edited, the way
+//! (CHANGE-SETS-1427). What a move left out of a file whole it shows likewise (`apart`), each
+//! with the line that drops it, by an address. Where the project has moved once more and nothing was edited, the way
 //! back stands ahead of them all (CHANGE-SETS-1430).
 //!
 //! **The two ways.** `--keep` counts the draft as it stands (SOURCE-CLIENT-1723), and names
@@ -44,16 +45,17 @@
 //! **What it prints.** On stdout a line that names the change, its project, its state and
 //! the position, and beneath it each file with its rows, or the word `kept` or `anew` with
 //! the file; on stderr what is said of each, and its lines. With `--json` one document,
-//! whose `outcome` is `whole`, `in_doubt`, `left_out`, `kept`, `anew`, `counted` where the change
+//! whose `outcome` is `whole`, `in_doubt`, `left_out`, `kept`, `dropped`, `anew`, `counted` where the change
 //! counted the file already, or `changed_since`.
 
 use serde_json::{json, Value};
 use skep_client::board::Token;
 use skep_client::change::back::LeftOut;
-use skep_client::change::document::File as Entry;
+use skep_client::change::document::{File as Held, Left};
 use skep_client::change::doubt::{Look, Why};
 use skep_client::change::mend::{settle, How, NotSettled, Settled};
 use skep_client::change::update::again::{again, Again, Since};
+use skep_client::change::update::apart;
 use skep_client::change::{self, Unwritten};
 use skep_client::halt::Halt;
 use skep_client::media::MAX_FILE_BYTES;
@@ -61,9 +63,11 @@ use skep_client::sheet::shell_word;
 use skep_client::text::compare::diff_since;
 use skep_client::text::draft::{read as text_of, Calls};
 use skep_client::text::rows::Bounds;
+use skep_client::tree::names::Entry;
 use skep_client::tree::plan::said::clock;
 use skep_client::tree::read::Reader;
 
+use super::apart::{fact as apart_fact, left_fact, settled as dropped_whole, told as told_whole, Settles};
 use super::diff::{mapped, Sides};
 use super::in_change::{against, all_anew, asked, exports, find, is_apart, none, of_the_folder, told_as, unknown, In, Told};
 use super::places::{again_fact, counted, placed_again, settled, Whose};
@@ -189,14 +193,15 @@ fn left_out_of(reading: &Reading, within: &In, name: &str, its: &[&Again], keep:
 /// document is `only`; nothing is written.
 fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, only: Option<(&str, &str)>) -> Result<(), Unread> {
     let mut tried = 0;
-    let (within, come, each, places, whose) = loop {
-        let (within, come, places, whose) = under.with(|session| {
+    let (within, come, each, places, wholes, whose) = loop {
+        let (within, come, places, wholes, whose) = under.with(|session| {
             let mut reader = Reader::new(reading.board(), Some(session.token()));
             let within = looked(reading, &mut reader, session.account(), change)?;
             let come = position(&reader, &within.found, None);
             let places = again(reading.board(), session.token(), &mut reader, &within.kept, only.map(|(document, _)| document)).map_err(|refusal| reading.refused(&reader, refusal))?;
+            let wholes = apart::all(&mut reader, &within.kept, only.map(|(document, _)| document)).map_err(|refusal| reading.refused(&reader, refusal))?;
             let whose = Whose::of(&reader, &within.kept, session.account());
-            Ok::<_, Unread>((within, come, places, whose))
+            Ok::<_, Unread>((within, come, places, wholes, whose))
         })?;
         let mut looks: Vec<(String, &Look)> = within.looks.iter().filter(|look| only.is_none_or(|(document, _)| look.doubt.file.file == document)).map(|look| (within.path_of(reading, &look.doubt.file.file), look)).collect();
         looks.sort_by(|(one, _), (other, _)| one.cmp(other));
@@ -209,7 +214,7 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, on
             within.kept.since(&reader).map(|since| !since.document && since.files.len() == within.looks.len() && within.looks.iter().all(still)).map_err(|refusal| reading.refused(&reader, refusal))
         })?;
         if is_as_read {
-            break (within, come, each?, places, whose);
+            break (within, come, each?, places, wholes, whose);
         }
         if tried == TRIES {
             return Err(Unread::refused(format!("the change {change} was written in as often as it was read, so a run is at work in it. {} Type the same line once that is done.", nothing_or_a_draft())));
@@ -223,8 +228,12 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, on
         (_, false) => format!("{files} files that it edits or brings in"),
     };
     let is_whole = within.is_whole();
-    let left = within.left.as_ref().map(|left| (left.places.len(), left.files().len()));
-    let left_out = left.map(|(places, files)| format!("a move left edits out of it at {places} {} in {files} {}", if places == 1 { "place" } else { "places" }, if files == 1 { "file" } else { "files" }));
+    let left_out = within.left.as_ref().map(|left| {
+        let (places, files) = (left.places.len(), left.files().len());
+        let edits = (places > 0).then(|| format!("edits out of it at {} in {}", counted(places, "place", "places"), counted(files, "file", "files")));
+        let whole = (!left.whole.is_empty()).then(|| format!("{} out of it whole", counted(left.whole.len(), "file", "files")));
+        format!("a move left {}", edits.into_iter().chain(whole).collect::<Vec<_>>().join(", and "))
+    });
     let is = if let (Some(left_out), true) = (&left_out, within.looks.is_empty()) { format!("NOT whole: {left_out}") } else if is_whole { format!("whole: the change counts all that stands in the {edits}") } else { format!("NOT whole: {} of the {edits} {} in doubt", within.looks.len(), if within.looks.len() == 1 { "is" } else { "are" }) + &left_out.map(|left_out| format!(", and {left_out}")).unwrap_or_default() };
     let mut said = Vec::new();
     said.extend(only.map(|(_, why)| why.to_string()));
@@ -234,7 +243,7 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, on
     let first = if within.left.as_ref().is_some_and(LeftOut::is_back_first) { left_out.last().cloned() } else { None };
     said.extend(left_out);
     if let Some(left) = &within.left {
-        said.push(of_a_folder(reading, &within.kept, left.places.first().map(|place| place.state.as_str()), true));
+        said.push(of_a_folder(reading, &within.kept, left.open().map(|back| back.state.as_str()).or_else(|| left.places.first().map(|place| place.state.as_str())).or_else(|| left.whole.first().map(|left| left.state.as_str())), true));
     }
     said.extend(each.iter().flat_map(|shown| shown.said.iter().cloned()));
     let mut files_left: Vec<&str> = places.iter().map(|again| again.place.file.as_str()).collect();
@@ -251,6 +260,8 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, on
         said.extend(left_out_of(reading, &within, &name, &its, keep.as_deref()));
         settles.push(json!({"path": its[0].path, "document": file, "places": its.len(), "keep": keep}));
     }
+    let at = come.unwrap_or_else(|| within.kept.as_of());
+    let lines: Vec<Settles> = wholes.iter().map(|whole| Settles::of(reading, &whole.left, at, |verb, path, more| within.line(reading, verb, path, more))).collect();
     // Behind a write it is shown for the word that it overtook, and the ending says the rest.
     let stands = sent().lines();
     if !within.looks.is_empty() {
@@ -263,10 +274,12 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, on
         let all: Vec<&String> = reading.said.iter().chain(&said).chain(&stands).collect();
         let outcome = if only.is_some() { "changed_since" } else if is_whole { "whole" } else if within.looks.is_empty() { "left_out" } else { "in_doubt" };
         let files_shown: Vec<&Value> = each.iter().map(|shown| &shown.facts).collect();
-        prints(&document_text(&joined(within.facts(reading, come), json!({"files": files_shown, "places": places.iter().map(again_fact).collect::<Vec<_>>(), "change_side": whose.fact(within.change()), "places_to_settle": settles, "edits": files, "outcome": outcome, "said": all, "ending": if only.is_some() { "refused" } else { "done" }}))))?;
+        prints(&document_text(&joined(within.facts(reading, come), json!({"files": files_shown, "left_whole": wholes.iter().zip(&lines).map(|(whole, lines)| apart_fact(reading, whole, lines)).collect::<Vec<_>>(), "places": places.iter().map(again_fact).collect::<Vec<_>>(), "change_side": whose.fact(within.change()), "places_to_settle": settles, "edits": files, "outcome": outcome, "said": all, "ending": if only.is_some() { "refused" } else { "done" }}))))?;
     } else {
         let ahead = first.as_ref().map(|first| format!("first: {first}\n")).unwrap_or_default();
-        let text: String = ahead + &each.iter().map(|shown| shown.text.clone()).chain(places.iter().enumerate().map(|(k, again)| placed_again(reading, (k + 1, places.len()), again, &whose))).collect::<String>();
+        let text: String = ahead + &each.iter().map(|shown| shown.text.clone()).chain(places.iter().enumerate().map(|(k, again)| placed_again(reading, (k + 1, places.len()), again, &whose)))
+            .chain(wholes.iter().zip(&lines).enumerate().map(|(k, (whole, lines))| told_whole(reading, (k + 1, wholes.len()), whole, &whose, lines)))
+            .collect::<String>();
         prints(&format!("change {change} of the project {}, over its state {}, {}: {is}\n{text}", within.tree(), within.state(), as_of(come)))?;
     }
     said.iter().filter(|line| c.switch("--json") || Some(*line) != first.as_ref()).for_each(talk);
@@ -329,7 +342,7 @@ fn since(c: &CommandLine, reading: &Reading, under: &Under<'_>, name: &str, draf
 /// Shows a file in doubt, with the lines that settle it.
 fn shown(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, name: &str, look: &Look) -> Result<Shown, Unread> {
     let Look { doubt, why, written, kept_at, as_counted } = look;
-    let Entry { file, draft, position: counted } = &doubt.file;
+    let Held { file, draft, position: counted } = &doubt.file;
     let version = within.found.state.names().of(file).and_then(|file| file.version.clone());
     let brought_in = within.brought_in(file);
     let when = match (doubt.changed_at, written) {
@@ -466,7 +479,9 @@ fn tries(reading: &Reading, token: &Token, reader: &Reader<'_>, within: &In, doc
 /// A path with no file at it, and a file that the change does not edit.
 fn named_by(reading: &Reading, within: &In, word: &Word<'_>) -> Result<(String, String), Unread> {
     let all = within.kept.document();
-    let document = if is_a_document(word.what) {
+    let document = if let Some(left) = left_by(reading, within, word)? {
+        left
+    } else if is_a_document(word.what) {
         // The draft's address names the file too: no document is both.
         all.drafts().find(|own| own.draft == word.what).map_or_else(|| word.what.to_string(), |own| own.file)
     } else {
@@ -474,10 +489,38 @@ fn named_by(reading: &Reading, within: &In, word: &Word<'_>) -> Result<(String, 
         within.file(reading, &path, word.what.ends_with('/'))?.document.clone()
     };
     let name = within.path_of(reading, &document);
-    if all.held(&document).is_some() {
+    if all.held(&document).is_some() || all.left_whole(&document).is_some() {
         return Ok((document, name));
     }
     Err(Unread::refused(format!("the change {} does not edit {name}, so there is nothing of it to settle.", within.change())).also(&within.not_whole(reading)))
+}
+
+/// Returns what goes by what the line names of that which a move left out whole: by the
+/// address of the file or of its draft, or by the path, where the change holds no file there
+/// that the line could mean.
+///
+/// # Errors
+///
+/// A path at which more than one was left out.
+fn left_by(reading: &Reading, within: &In, word: &Word<'_>) -> Result<Option<String>, Unread> {
+    let all = within.kept.document();
+    if is_a_document(word.what) {
+        return Ok(all.left.iter().find(|left| left.key() == word.what || left.draft.as_deref() == Some(word.what)).map(|left| left.key().to_string()));
+    }
+    if all.left.is_empty() {
+        return Ok(None);
+    }
+    let path = resolved(&parts(word.what)?, reading.inside.as_ref())?;
+    let there = within.has().state.names().at(&path).and_then(|entry| if let Entry::File(file) = entry { Some(&file.document) } else { None });
+    if there.is_some_and(|document| all.held(document).is_some()) {
+        return Ok(None);
+    }
+    let lefts: Vec<&Left> = all.left.iter().filter(|left| left.path == path).collect();
+    match lefts[..] {
+        [] => Ok(None),
+        [left] => Ok(Some(left.key().to_string())),
+        _ => Err(Unread::refused(format!("a move left more than one thing out at {}, so the path does not say which is meant. `{}` shows each, and gives its line, by an address.", named(reading.typed(&path).as_bytes()), within.line(reading, "change mend", "", "")))),
+    }
 }
 
 /// Ends a line that settled nothing, or of which that is not known.
@@ -511,7 +554,9 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, wo
         places.iter().find(|again| again.place == *place).cloned().unwrap_or_else(|| Again { place: place.clone(), path: name.to_string(), shown: Err(why.clone()), since: Since::NotTold(why), now: Vec::new() })
     }).collect();
     let dropped = places.iter().filter(|again| again.since == Since::AsLeft).count();
+    let dropped_file = made.as_ref().and_then(|made| made.whole.as_ref());
     let (outcome, first) = match &made {
+        Some(Settled { whole: Some(left), at, .. }) => ("dropped", format!("settled in the change {change}, at position {at}. {}", dropped_whole(reading, left))),
         None if word.anew => ("counted", format!("{name} in the change {change}: not made again, since the change counts it as it stands")),
         Some(made) if !places.is_empty() => {
             let drops = match (dropped, places.len()) {
@@ -533,8 +578,7 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, wo
         // Another run settled the file first, and a draft that was made for it stands.
         said.extend(sent().lines());
     }
-    if let Some(made) = made.as_ref().filter(|_| word.anew) {
-        let was = &made.was.draft;
+    if let Some(was) = made.as_ref().filter(|_| word.anew).and_then(|made| made.was.as_ref()).map(|was| &was.draft) {
         said.push(format!("Every edit that the change had of {name} is out of it. They still stand in the private draft {was}, which is no part of the change any more: `skep read-lines {was}{}` shows it.", reading.settings.words()));
     }
     let now = under.with(|session| {
@@ -561,11 +605,11 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, wo
         }
     };
     if let Some(back) = &back {
-        said.push(format!("To take this word back, so that {}: `{back}`. It writes nothing once anything else was entered in the change.", if places.is_empty() { format!("{name} is in doubt again") } else { format!("each place of {name} is named again, and shown by `{FORM}`") }));
+        said.push(format!("To take this word back, so that {}: `{back}`. It writes nothing once anything else was entered in the change.", if dropped_file.is_some() { format!("what was left out is named again, and shown by `{FORM}`") } else if places.is_empty() { format!("{name} is in doubt again") } else { format!("each place of {name} is named again, and shown by `{FORM}`") }));
     }
     let text = if c.switch("--json") {
         let all: Vec<&String> = reading.said.iter().chain(&said).collect();
-        let own = json!({"outcome": outcome, "path": name_of(&now, document), "document": document, "draft": made.as_ref().map(|made| &made.is.draft), "was_draft": made.as_ref().map(|made| &made.was.draft), "counted_at": made.as_ref().map(|made| made.is.position), "at": made.as_ref().map(|made| made.at), "places": places.iter().map(again_fact).collect::<Vec<_>>(), "dropped": dropped, "whole": whole, "back": back, "said": all, "ending": "done"});
+        let own = json!({"outcome": outcome, "path": name_of(&now, document), "document": document, "draft": made.as_ref().and_then(|made| made.is.as_ref()).map(|is| &is.draft), "was_draft": made.as_ref().and_then(|made| made.was.as_ref()).map(|was| &was.draft), "counted_at": made.as_ref().and_then(|made| made.is.as_ref()).map(|is| is.position), "left_whole": dropped_file.map(left_fact), "at": made.as_ref().map(|made| made.at), "places": places.iter().map(again_fact).collect::<Vec<_>>(), "dropped": dropped, "whole": whole, "back": back, "said": all, "ending": "done"});
         document_text(&joined(facts, own))
     } else {
         format!("{first}\n") + &places.iter().enumerate().map(|(k, again)| settled(reading, (k + 1, places.len()), again)).collect::<String>()

@@ -464,9 +464,10 @@ fn a_change_that_is_written_while_it_is_read_is_read_again() {
 }
 
 /// A change that brings a file in is refused by name where this build cannot take it, with
-/// nothing written; and the sentence that no new file comes into one is gone.
+/// nothing written, and is moved to a later state; and the sentence that no new file comes
+/// into one is gone.
 #[test]
-fn a_change_with_a_new_file_is_handed_in_and_moved_by_nothing_yet() {
+fn a_change_with_a_new_file_is_moved_and_handed_in_by_nothing_yet() {
     let made = in_the_folder(&[("new.rs", ONE.as_bytes())]);
     says(&here(&made, &["edit-text", "a.txt", "--old", "red", "--new", "blue"]), 0, &[]);
     let seal = here(&made, &["seal", "-m", "x", "--dry-run"]);
@@ -478,8 +479,9 @@ fn a_change_with_a_new_file_is_handed_in_and_moved_by_nothing_yet() {
     for args in [&["seal", "-m", "x"][..], &["seal", "-m", "x", "--dry-run"]] {
         says(&here(&made, args), 3, &["it brings in new.rs", "Nothing was written."]);
     }
-    says(&here(&made, &["change", "update"]), 3, &["the change brings new.rs in"]);
     assert_eq!(head(&made.stand), stood);
+    says(&here(&made, &["change", "update"]), 0, &["new.rs: brought in by the change, as before"]);
+    assert_eq!(made.reads(&made.change, "new.rs"), ONE);
 }
 
 /// After a hand-in the next file is told to be in no seal; and a file is brought in whatever

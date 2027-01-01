@@ -260,7 +260,8 @@ impl In {
 
     /// Returns the path of the file `document`, as it is typed here.
     pub(super) fn path_of(&self, reading: &Reading, document: &str) -> String {
-        self.named_by(document).map_or_else(|| document.to_string(), |file| named(reading.typed(&file.path).as_bytes()))
+        let left = || self.kept.document().left_whole(document).map(|left| &left.path);
+        self.named_by(document).map(|file| &file.path).or_else(left).map_or_else(|| document.to_string(), |path| named(reading.typed(path).as_bytes()))
     }
 
     /// Returns the line `skep <verb>` in this change, `path` as it is typed here.
@@ -296,20 +297,25 @@ impl In {
     }
 
     /// Returns what gets the change to the state `later`, the project's current one: the line
-    /// that moves it or, where this build cannot, the files for which that is so.
+    /// that moves it or, where this build cannot, the files for which that is so. An edit in a file
+    /// that is gone is left out by it, and said beforehand.
     pub(super) fn moves(&self, reading: &Reading, later: &Found) -> String {
         let line = self.line(reading, "change update", "", "");
+        if !self.is_own {
+            return "Its maker alone moves it to the newest state.".to_string();
+        }
         let path = |found: &Found, document: &str| found.state.names().of(document).map(|file| file.path.clone());
-        let lacks: Vec<String> = self.kept.document().files.iter().filter(|file| path(later, &file.file) != path(&self.found, &file.file)).map(|file| self.path_of(reading, &file.file)).collect();
-        if let Some(all) = paths::named_all(reading, self.kept.document()).filter(|_| self.is_own) {
-            return format!("This build cannot move the change to the newest state yet, since it {all}: `{line}` says so, and writes nothing.");
+        let document = self.kept.document();
+        let those = |files: &[&str]| files.iter().map(|file| self.path_of(reading, file)).collect::<Vec<_>>().join(", ");
+        let held = document.files.iter().map(|file| file.file.as_str());
+        let renamed: Vec<&str> = held.clone().chain(document.removed.iter().map(|removed| removed.file.as_str())).filter(|file| path(later, file).is_some_and(|now| Some(now) != path(&self.found, file))).collect();
+        if !renamed.is_empty() {
+            return format!("This build cannot move the change to the newest state, which has {} under another name: `{line}` says so, and writes nothing.", those(&renamed));
         }
-        match (self.is_own, lacks.is_empty()) {
-            (false, _) => "Its maker alone moves it to the newest state.".to_string(),
-            (true, false) => format!("This build cannot move the change to the newest state, which no longer has {}, or has it under another name: `{line}` says so, and writes nothing.", lacks.join(", ")),
-            (true, true) if self.is_whole() => format!("`{line}` moves the change to the newest state."),
-            (true, true) => format!("`{line}` moves the change to the newest state, once it is whole."),
-        }
+        let gone: Vec<&str> = held.filter(|file| path(later, file).is_none()).collect();
+        let once = if self.is_whole() { "" } else { ", once it is whole" };
+        let gone = if gone.is_empty() { String::new() } else { format!(" That state no longer has {}: what the change edited there and did not land is left out by that, and shown with the line that drops it.", those(&gone)) };
+        format!("`{line}` moves the change to the newest state{once}.{gone}")
     }
 
     /// Returns what is said of the words on the change's newest seal: nothing where there are
@@ -361,7 +367,7 @@ impl In {
         };
         let Some(left) = &self.left else { return all };
         let place = |place: &Place| json!({"path": self.found.state.names().of(&place.file).map(|file| &file.path), "document": place.file, "kind": place.kind.word(), "over": place.state, "older_draft": place.draft, "copy": place.copy.0, "copies": place.copy.1, "addresses": super::places::addresses(place)});
-        joined(all, json!({"left_out": {"places": left.places.iter().map(place).collect::<Vec<_>>(), "back": left.open().map(|back| back.line(self.change(), &reading.settings)), "a_mark_in_the_file": false}}))
+        joined(all, json!({"left_out": {"places": left.places.iter().map(place).collect::<Vec<_>>(), "files": left.whole.iter().map(super::apart::left_fact).collect::<Vec<_>>(), "back": left.open().map(|back| back.line(self.change(), &reading.settings)), "a_mark_in_the_file": false}}))
     }
 
     /// Returns the file at `path`, from the project's root, as the change has the project.

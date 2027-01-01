@@ -575,8 +575,8 @@ impl Answer {
             None => String::new(),
         };
         let line = self.typed.moves(&change.address, self.tree.as_deref().unwrap_or("<tree>"));
-        let is_named_so = |(path, now): &(String, Option<String>)| now.as_ref() == Some(path);
-        let moves = if let Some(all) = self.paths_named() { format!("This build cannot move the change there yet, since it {all}: `{line}` says so, and writes nothing.") } else if matches!(&self.behind, Some(Ok(others)) if !others.iter().all(is_named_so)) { format!("This build cannot move the change there, since a file of it is not there or has another name: `{line}` says so, and writes nothing.") } else { format!("`{line}` moves the change there.") };
+        let is_renamed = |(path, now): &(String, Option<String>)| now.as_ref().is_some_and(|now| now != path);
+        let moves = if matches!(&self.behind, Some(Ok(others)) if others.iter().any(is_renamed)) { format!("This build cannot move the change there, since a file of it has another name there: `{line}` says so, and writes nothing.") } else { format!("`{line}` moves the change there.") };
         let (which, that) = if is_older { ("a later", "the later one") } else { ("another", "that one") };
         Some(format!("The project has {which} state, {current}. The change is made over {state}, so nothing of {that} is in this folder.{others} {moves}"))
     }

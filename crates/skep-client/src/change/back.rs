@@ -21,7 +21,7 @@
 //! alone. So each draft is held to its position too, here and once more by the line itself
 //! ([`takes_back`]): the edit would else be out of the change with nobody told.
 //!
-//! **What a move left out** ([`LeftOut`]) keeps the change from being written out, moved
+//! **What a move left out** ([`LeftOut`]), a place of a file or a file whole, keeps the change from being written out, moved
 //! and sealed until it is settled (CODE-ORGANIZATION-1127). Whoever is told of it is told
 //! that, with the line that shows each place and settles it. The way back is said beside
 //! that, while it is open, for an edit closes it; and ahead of it where the project has
@@ -36,7 +36,7 @@ use crate::tree::read::{too_large, Found, Reader, Refusal};
 use crate::tree::typed::Settings;
 use crate::unsealed::values_of;
 
-use super::document::{Document, Place};
+use super::document::{Document, Left, Place, What};
 use super::doubt::{writes, MOST};
 use super::{doubts, read, Doubt, Kept, Unread};
 
@@ -223,6 +223,8 @@ pub fn takes_back(reader: &Reader<'_>, address: &str, at: u64) -> Result<Option<
 pub struct LeftOut {
     /// Each place, as the change's document names it.
     pub places: Vec<Place>,
+    /// Each file that was left out whole, likewise.
+    pub whole: Vec<Left>,
     /// The state that the change was moved to.
     pub state: String,
     /// The way back, or why there is none; the outer error is that it was not read.
@@ -239,6 +241,7 @@ impl LeftOut {
     pub fn of(reader: &Reader<'_>, kept: &Kept, later: Option<&Found>) -> Option<LeftOut> {
         kept.has_left_out().then(|| LeftOut {
             places: kept.document.places.clone(),
+            whole: kept.document.left.clone(),
             state: kept.document.state.clone(),
             back: way_back(reader, kept),
             later: later.map(|later| later.acted.snapshot.clone()),
@@ -271,27 +274,47 @@ impl LeftOut {
     /// the change, `mends` the one that shows and settles each place, `None` where that is
     /// the line that says this, and `settings` stand behind each line.
     pub fn said(&self, change: &str, path_of: impl Fn(&str) -> String, moves: &str, mends: Option<&str>, settings: &Settings) -> Vec<String> {
-        let files = self.files();
+        let (files, mut what) = (self.files(), Vec::new());
         let places = |n: usize| if n == 1 { "1 place".to_string() } else { format!("{n} places") };
         let each: Vec<String> = files.iter().map(|(file, (count, _))| format!("{} ({})", path_of(file), places(*count))).collect();
         let held: Vec<String> = files.iter().map(|(file, (_, draft))| format!("{draft} holds {}", path_of(file))).collect();
-        let what = format!(
-            "The change {change} is NOT whole: as it was moved to the state {}, edits were left out of it at {}, in {}. There the move gave the file the project's lines and not the change's, and no mark stands in it. What was left out it left in the older draft, as private as before: {}.",
-            self.state,
-            places(self.places.len()),
-            each.join(", "),
-            held.join(", ")
-        );
-        const UNTIL: &str = "Until each place is settled the change is neither written out, moved nor sealed.";
-        let settles = mends.map(|line| format!(" `{line}` shows each place with both its sides, and gives the line that settles it, once you have made the edit again in the file or mean to drop it.")).unwrap_or_default();
-        let on = match (&self.back, &self.later) {
-            (Ok(Ok(back)), None) => format!("{UNTIL}{settles} Or, only while nothing is edited in the change: `{}` takes the whole move back, and the change is then over {} again, with every edit.", back.line(change, settings), back.state),
-            (Ok(Ok(back)), Some(later)) => format!("The project has come to another state once more, {later}. So first `{}`, which takes the whole move back, while nothing is edited in the change: it is then over {} again, with every edit. And then `{moves}`, which moves it to the newest state from there. What is settled before that is settled over a state that is past. {UNTIL}{settles}", back.line(change, settings), back.state),
-            (Ok(Err(Closed::Edited)), _) => format!("{UNTIL}{settles} And the line that takes the move back is closed, since the change was written in after it. Nothing of the change is lost.{}", self.moves_later(moves)),
-            (Ok(Err(Closed::NotKept)), _) => format!("{UNTIL}{settles} The move cannot be taken back, since the board no longer keeps the change as it stood before it. Nothing of the change is lost.{}", self.moves_later(moves)),
-            (Err(why), _) => format!("{UNTIL}{settles} Whether the move can still be taken back was not read ({why}).{}", self.moves_later(moves)),
+        if !files.is_empty() {
+            what.push(format!(
+                "The change {change} is NOT whole: as it was moved to the state {}, edits were left out of it at {}, in {}. There the move gave the file the project's lines and not the change's, and no mark stands in it. What was left out it left in the older draft, as private as before: {}.",
+                self.state,
+                places(self.places.len()),
+                each.join(", "),
+                held.join(", ")
+            ));
+        }
+        if !self.whole.is_empty() {
+            let one = |left: &Left| {
+                let (path, draft) = (path_of(left.key()), left.draft.as_deref().unwrap_or_default());
+                match left.what {
+                    What::Edited => format!("the edits of {path}, which the project has no more ({draft} holds them still, as private as before)"),
+                    What::Added => format!("{path}, which the change brings in and for which the project has no room ({draft} holds it still, as private as before)"),
+                    What::Removed => format!("the removal of {path}, which was edited since, so that the change has the file as the project has it"),
+                }
+            };
+            let all = self.whole.iter().map(one).collect::<Vec<_>>().join("; ");
+            what.push(if files.is_empty() { format!("The change {change} is NOT whole: as it was moved to the state {}, this was left out of it: {all}.", self.state) } else { format!("This was left out of it as well: {all}.") });
+        }
+        let (until, settles) = if self.whole.is_empty() {
+            ("Until each place is settled", "shows each place with both its sides, and gives the line that settles it, once you have made the edit again in the file or mean to drop it")
+        } else {
+            ("Until all of it is settled", "shows each of these with both its sides, and gives the line that settles it")
         };
-        vec![what, on]
+        let until = format!("{until} the change is neither written out, moved nor sealed.");
+        let settles = mends.map(|line| format!(" `{line}` {settles}.")).unwrap_or_default();
+        let on = match (&self.back, &self.later) {
+            (Ok(Ok(back)), None) => format!("{until}{settles} Or, only while nothing is edited in the change: `{}` takes the whole move back, and the change is then over {} again, with every edit.", back.line(change, settings), back.state),
+            (Ok(Ok(back)), Some(later)) => format!("The project has come to another state once more, {later}. So first `{}`, which takes the whole move back, while nothing is edited in the change: it is then over {} again, with every edit. And then `{moves}`, which moves it to the newest state from there. What is settled before that is settled over a state that is past. {until}{settles}", back.line(change, settings), back.state),
+            (Ok(Err(Closed::Edited)), _) => format!("{until}{settles} And the line that takes the move back is closed, since the change was written in after it. Nothing of the change is lost.{}", self.moves_later(moves)),
+            (Ok(Err(Closed::NotKept)), _) => format!("{until}{settles} The move cannot be taken back, since the board no longer keeps the change as it stood before it. Nothing of the change is lost.{}", self.moves_later(moves)),
+            (Err(why), _) => format!("{until}{settles} Whether the move can still be taken back was not read ({why}).{}", self.moves_later(moves)),
+        };
+        what.push(on);
+        what
     }
 
     /// Says by what the change gets to the state that the project has by now, where the move

@@ -33,7 +33,7 @@ fn address(text: &str) -> skep_address::Address {
 /// Lands the change that was sealed as `seal`, which puts other words into one file, by the
 /// owner's hand: the file's next version, which quotes the words where they are public, the
 /// record, its link to the seal, and the new state.
-fn lands(stand: &Stand, project: &str, seal: &str) -> String {
+pub(crate) fn lands(stand: &Stand, project: &str, seal: &str) -> String {
     let hand = Hand::of(stand, &stand.store, 1, "1.0.1");
     let mut reader = Reader::new(&hand.board, None);
     let found = reader.current(project).unwrap();

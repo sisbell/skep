@@ -325,6 +325,11 @@ impl Kept {
         &self.address
     }
 
+    /// Returns the position of the board at which the document was read, or last written.
+    pub fn as_of(&self) -> u64 {
+        self.as_of
+    }
+
     /// Returns what the document says.
     pub fn document(&self) -> &Document {
         &self.document
@@ -333,7 +338,7 @@ impl Kept {
     /// Returns whether a move left something out of the change that is not settled yet: it
     /// is then not whole, however its drafts stand (CODE-ORGANIZATION-1139).
     pub fn has_left_out(&self) -> bool {
-        !self.document.places.is_empty()
+        self.document.has_left_out()
     }
 
     /// Writes `files` into the change's document: each in the place of the file's entry
@@ -392,14 +397,16 @@ impl Kept {
 
 impl Kept {
     /// Writes `next` in the place of what the document says, by one write or none, as where
-    /// files come in or go (SOURCE-CLIENT-1524). An entry that stays is not written. Returns
-    /// the change as it then stands.
+    /// files come in or go (SOURCE-CLIENT-1524), the change is moved (CODE-ORGANIZATION-1138)
+    /// or what a move left out is settled. An entry that stays is not written. Returns the
+    /// change as it then stands.
     ///
     /// **Precondition.** What `next` keeps of this document stands there in the same order.
     ///
     /// # Errors
     ///
-    /// As [`Kept::enter`]'s.
+    /// As [`Kept::enter`]'s; a board that has halted has refused nothing, and is told as one
+    /// that may have taken the write.
     pub(crate) fn replaced_by(&self, board: &Board, token: &Token, next: Document) -> Result<Kept, NotEntered> {
         let (stood, values) = (self.document.values(), next.values());
         Document::of(&values.iter().map(|value| Some(value.clone().into_bytes())).collect::<Vec<_>>()).map_err(NotEntered::Fault)?;
@@ -436,47 +443,6 @@ impl Kept {
             Unwritten::Refused(rejection, _) if rejection.code() == "arrangement_moved" => NotEntered::Moved,
             unwritten => NotEntered::Unwritten(unwritten),
         })
-    }
-
-    /// Writes `next` in the place of what the document says: the state, each file's draft
-    /// and each place that was left out go in by one write or none, as where the change is
-    /// moved (CODE-ORGANIZATION-1138) or a place is settled. Returns the change as it then
-    /// stands.
-    ///
-    /// **Precondition.** `next` has the files of this document in their order, and brings in
-    /// and takes out what this one does.
-    ///
-    /// # Errors
-    ///
-    /// As [`Kept::enter`]'s; a board that has halted has refused nothing, and is told as one
-    /// that may have taken the write.
-    fn becomes(&self, board: &Board, token: &Token, next: Document) -> Result<Kept, NotEntered> {
-        let values = next.values();
-        Document::of(&values.iter().map(|value| Some(value.clone().into_bytes())).collect::<Vec<_>>()).map_err(NotEntered::Fault)?;
-        debug_assert!(next.added == self.document.added && next.removed == self.document.removed, "what it brings in and takes out stays");
-        // The head and the places are one stretch, and so is each run of entries that change.
-        let mut stretches: Vec<(u64, u64, Vec<String>)> = vec![(1, self.document.places.len() as u64 + 1, values[..=next.places.len()].to_vec())];
-        for (k, (own, file)) in self.document.files.iter().zip(&next.files).enumerate().filter(|(_, (own, file))| own != file) {
-            debug_assert_eq!(own.file, file.file, "the files keep their order");
-            let at = self.document.position_of(k);
-            match stretches.last_mut().filter(|(from, width, _)| from + width == at) {
-                Some((_, width, values)) => {
-                    *width += 1;
-                    values.push(file.value());
-                }
-                None => stretches.push((at, 1, vec![file.value()])),
-            }
-        }
-        if stretches.len() > MAX_WIRE_LIST {
-            stretches = vec![(1, self.document.position_of(self.document.files.len()) - 1, values)];
-        }
-        let changes: Vec<Value> = stretches.iter().map(|(at, width, values)| frames::minted_atoms(*at, *width, values)).collect();
-        let answer = write(board, token, &frames::edit(&self.address, &changes, self.as_of, Some(&id()))).map_err(|unwritten| match unwritten {
-            Unwritten::Refused(rejection, _) if rejection.code() == "arrangement_moved" => NotEntered::Moved,
-            unwritten => NotEntered::Unwritten(unwritten),
-        })?;
-        let as_of = acked_at(&answer).ok_or_else(|| NotEntered::Unwritten(Unwritten::Unknown("its answer names no position".to_string())))?;
-        Ok(Kept { address: self.address.clone(), as_of, document: next })
     }
 }
 
@@ -801,7 +767,7 @@ pub struct Stopped {
 pub fn begin(board: &Board, token: &Token, reader: &Reader<'_>, plan: &Plan) -> Result<Begun, Stopped> {
     let mut left = false;
     let staged = staged_title(board, token, reader, plan, &mut left).and_then(|title| {
-        let document = Document { state: plan.state.clone(), title, edition: None, places: Vec::new(), removed: Vec::new(), added: Vec::new(), files: Vec::new() };
+        let document = Document { state: plan.state.clone(), title, edition: None, places: Vec::new(), left: Vec::new(), removed: Vec::new(), added: Vec::new(), files: Vec::new() };
         let (address, at) = mint(board, token, &plan.account, &mut left)?;
         let values = document.values();
         let head: Vec<Content<'_>> = values.iter().map(|value| Content::Atom(value)).collect();

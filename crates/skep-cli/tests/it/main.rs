@@ -144,6 +144,7 @@ mod looking_again;
 mod meanwhile;
 mod mending;
 mod merge;
+mod moving_past;
 mod new_files;
 mod publish;
 mod reading;

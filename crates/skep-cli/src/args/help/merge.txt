@@ -1,0 +1,88 @@
+Merge versions of a document.
+
+  To see what a merge of a draft would be, with nothing written:
+      skep merge --doc <document> --draft <draft> --kind <address> --board <origin>
+  To put the merged text into a new private draft:
+      skep merge --doc <document> --draft <draft> --new --kind <address> --board <origin>
+  To take a merge that landed in a draft back:
+      skep merge --undo <draft> --kind <address> --board <origin>
+
+Options:
+  --doc <document>      the document, by its address
+  --kind <address>      the type of the record of a merge (SKEP_MERGE_KIND):
+                        required
+  one side:
+  --draft <draft>       a draft of yours
+  --base <version>      beside it: the version that it was begun from; else the
+                        board's own record says it
+  --alternative <version>  another version that was made beside the newest
+  --fork <document>     another account's fork of a published version; a draft
+                        of the document's own account goes as --draft
+  --head <version>      the version merged into; else the newest
+  the choices:
+  --resolve <gap>=<choice>  settles a gap by its number in the report; it can be
+                        given again. A choice is keep:<side>, both,
+                        order:<side>,<side>..., omit, as_it_reads, or, into a
+                        draft alone, after:<address> or before:<address>. A side
+                        is its number in the report
+  --as-of <position>    the as_of of the report that the choices were read from;
+                        a line that lands needs it
+  where it lands, one of these; with none it composes and prints:
+  --into <draft>        a draft's whole text is set to the merged text
+  --new                 a new draft, or the one that your landing of this merge
+                        stands in
+  --publish             the document's next version, public for good
+  beside --publish, an answer for each part that is quoted from elsewhere:
+  --window <version>    the words are published in that version
+  --leave-out <version or origin>  the words are left out
+  --keep-private <origin>  the words stay behind a placeholder
+  to take back:
+  --undo <draft>        the draft as it stood before a merge landed in it
+  --withdrawal <position>  beside it: puts back the merge that a withdrawal took
+                        out
+  --withdraw <draft>    takes the merge out of a draft and keeps the words
+  other:
+  --journal <document>  a private document of yours that keeps the record; else
+                        the account's private journal. A published one is
+                        refused
+  --no-dedup            words that both sides added alike stay twice
+  --retype              words that a side typed again just as the base had them
+                        count as the base's
+  --retries <n>         how often another run of this merge has tried before
+
+What to know:
+  The base, the head and the side are read at one position. The merged text and
+  its gaps, the places that no rule settles, come as one JSON document on
+  standard output. A gap that nobody settled is told with every choice it has
+  and how each reads.
+  --publish lands the merged text as the next version, with its record, once
+  every gap has a choice: while one is open nothing is published, and it ends 3.
+  It asks for no yes. What it publishes is public for good: anyone who can read
+  the board can read it, and nobody can take it back, so type the line without
+  --publish first. A wrong passage leaves the page by the next version and stays
+  readable at this one. No quoted part is answered for you: the refusal lists
+  those that wait, publishes nothing and ends 3. A passage of a change of a
+  project is published by no answer: --leave-out leaves it out.
+  --into sets a draft's whole text to the merged text in one write. What the
+  draft held is replaced and named, and --undo <draft> puts it back while
+  nothing else is written there; after that `skep restore` does. A draft that
+  carries this merge already keeps what was written in it. --new may land in the
+  draft where your landing of this merge stands, over edits made there since,
+  which the answer names.
+  --undo is refused where the draft changed since; --withdraw takes the merge
+  alone out, and the draft's next version is then an ordinary one.
+  A draft of another account is refused; another account's fork goes as --fork.
+  The merged text can be given words of your own with `skep edit-text`, in the
+  draft that --new makes.
+  A newer version that was published meanwhile is told.
+
+The same line again:
+  With no landing it composes anew. Where the newest version holds the merged
+  text already, --publish writes nothing, says so and ends 0, so no second one
+  like it is made; and so does an --undo that was made already. --into and --new
+  find the draft that carries this merge.
+
+@quiet
+
+How it ends:
+@ends

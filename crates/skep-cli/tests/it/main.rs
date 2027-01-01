@@ -121,6 +121,7 @@ mod editing;
 mod ending;
 mod export;
 mod handing_in;
+mod help;
 mod hint;
 mod hire;
 mod hostile;

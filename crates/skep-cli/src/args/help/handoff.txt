@@ -1,0 +1,29 @@
+Give part of your space away.
+
+  To set the part aside, and print its address:
+      skep handoff --account <address> --board <origin>
+  To give it, at a terminal, once the other printed a record by `skep accept`:
+      skep handoff --account <address> --payload <file> --principal <number> --board <origin>
+
+Options:
+  --account <address>   the address beneath yours that is given away; required
+  --payload <file>      the other's record, a file or - for standard input
+  --anchor <file>       beside it: the file of one of your paper keys; else it
+                        is asked for, where your account has paper keys
+
+What to know:
+  Once the part is set aside this device knows its number beside yours, so your
+  own has to be named here from then on, by --principal: `skep claim` printed
+  it.
+  With --payload it says first what giving means, and how many keys the record
+  holds: one device key, or that and two paper keys. It asks for the first 8
+  digits of the fingerprint of each, as the other's screen shows them, and then
+  for a typed answer. From then on the account and all beneath it are the
+  other's: you cannot take it back, and it is public for good.
+  The first line needs no terminal, and asks nothing.
+
+The same line again:
+  What stands is read first, and nothing is made twice.
+
+How it ends:
+@ends

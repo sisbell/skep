@@ -130,7 +130,7 @@ impl Asked {
             (None, Some(d)) => ("--draft", d),
             (None, None) => return Err(Usage("<draft> is required: the address of the draft to put back, as `skep restore <draft> --at <n>`".into())),
         };
-        let draft = parse_address(draft).ok_or_else(|| Usage(format!("{named}: '{draft}' is not an address (the wire's dotted spelling)")))?;
+        let draft = parse_address(draft).ok_or_else(|| Usage(format!("{named}: '{draft}' is not an address (the wire's dotted spelling). `restore` puts a draft back in skep and never touches a file in a folder: `skep export`, typed in the project's folder, writes the files there again that were edited or deleted")))?;
         let position = |flag: &str| {
             c.value(flag)
                 .map(|n| n.parse::<u64>().map_err(|_| Usage(format!("{flag}: '{n}' is not a position (a non-negative integer, a commit's number on the change feed)"))))
@@ -146,11 +146,12 @@ impl Asked {
 }
 
 pub fn restore(c: &CommandLine) -> Result<(), Stop> {
+    // What is put back, first: git's `restore <path>` is told what does it here.
+    let asked = Asked::of(c)?;
     let board = board_of(c)?;
     let store = store_of(c)?;
     let given = c.principal()?;
     let key_file = c.key_file()?;
-    let asked = Asked::of(c)?;
     // The plaintext non-loopback warning, ahead of everything a signed
     // session needs (AUTH-4.53; §9 item 23: a warning, never a refusal).
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {

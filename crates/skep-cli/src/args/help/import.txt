@@ -1,0 +1,131 @@
+Make a tree of a folder or commit.
+
+  To look first, with nothing sent or written:
+      skep import . --published --git HEAD --dry-run --board <origin>
+  To publish a git commit as a project, which shows its plan and waits for a yes:
+      skep import . --published --git HEAD --board <origin>
+  To publish a folder as it stands, which does the same:
+      skep import . --published --board <origin>
+  To go on with one that stopped, in a clone that holds the commit, or, without
+  --git, in the folder that it was begun of:
+      skep import . --git HEAD --continue --board <origin>
+  To give one up that stopped (what is public of it stays public):
+      skep import . --git HEAD --abandon --board <origin>
+  To bring a folder in as a private tree, to look at, and publish nothing:
+      skep import . --private --board <origin>
+
+Options:
+  <folder>              the folder, or beside --git any folder of the repository
+  --published           a project that anyone who can read the board reads, for
+                        good
+  --private             a look: for reading, and not for work
+  -n, --dry-run         the plan alone; it needs no board
+  --yes=<digest>        the yes to the plan with that digest
+  --git <revision>      a branch, a tag, an id or HEAD: that commit comes in,
+                        and not the folder as it stands
+  --ref <branch>        beside --git: the branch that the project follows
+  --allow-dirty         a folder in git as it stands, with what its commit does
+                        not hold. It is no yes, and lets no secret by
+  --name <words>        the tree's label; else the folder's or the repository's
+                        name
+  --exclude <pattern>   one line of an ignore file; it can be given again, the
+                        last that matches decides, and all are read after every
+                        ignore file
+  --per-byte <path>     a file that is no text, taken a byte at a time and sent
+                        by no upload; it can be given again
+  --proof <folder>      where the folder of the proof is made
+  --continue            go on with an import that stopped; an option that is not
+                        the first start's stops it
+  --abandon             give one up that stopped
+  --tree <address>      beside --abandon, in the folder's place: any import of
+                        yours that stopped, by the address of its tree
+
+What to know:
+  A published import. It shows its whole plan and waits for a yes to exactly
+  that: the word publish typed at a terminal, or --yes=<digest>, the digest that
+  the plan gives. Off a terminal with no digest it writes nothing, answers the
+  plan with its digest and ends 3. Where anything of it has moved since, it is
+  stated again. What goes out: all of it is looked through for secrets, at the
+  plan and again before the first public write, and a match publishes nothing.
+  No word is public before every word is gathered, and a file that changes
+  meanwhile stops it, with nothing public. Before the project has its state, all
+  of it is read back as a stranger reads it, and written out into a folder of
+  its own, among the system's temporary files or where --proof says, which is
+  taken away at the end; both are held to the source.
+  A folder in git that holds what its commit does not, an edit or a new file, is
+  refused before the yes, with each named; --allow-dirty takes it as it stands.
+  The folder gets a .skep-folder, which says which project was made of it, and
+  no other file there is changed. Afterwards its files are skep's to write, by
+  `skep export`, and no edit made there is lost; where the project follows a
+  branch they stay git's to write. Nothing is published as the space of an
+  account's agents. A commit's project follows the branch that the revision goes
+  through, or the one that --ref names, and none where the commit is named by
+  its id or a tag. A folder's follows the branch that HEAD is on where the
+  folder is all of that commit and nothing else, and else none.
+  Afterwards a change of the project is begun by `skep change new` and handed in
+  by `skep seal`; this build lands none, and changes no project that follows a
+  branch. A file that should not have gone out stays readable for good: where it
+  holds a secret, make that useless where it was issued, at once.
+
+  A private import, a look. You, your agents, the accounts above and beneath
+  yours, anyone you ever grant it, anything running on the machine this board
+  runs on, where the board trusts that machine, and whoever runs this board can
+  read it; it publishes nothing. It says its plan, writes the tree, and reads it
+  back against the files. It asks nothing, but where another account holds a
+  grant of your whole account and would read the look at once: it names that
+  account then and waits for the word import, or for the plan's digest by
+  --yes=<digest>. It leaves a .skep-folder in the folder; the folder stays yours
+  to work in, and no export writes into it. What the look brings in stays on the
+  board for good. A file that changes before the first write has the plan shown
+  again, once.
+
+  One that stopped. A look, and a project of which a word is public, can be gone
+  on with: a commit's from any clone that holds the commit, a folder's at its
+  own path and with the files that it still needs as they were, under the
+  options it was started with, which the line need not give; no word goes out
+  twice. A file that is new by then is left out and named. A project of which
+  nothing was public is begun anew by the same line. To give one up says first
+  what stays for good, and of a project waits for a yes: the words give up,
+  typed at a terminal, or --yes=<digest>. A start over a source of which such an
+  import stopped, or is still at work, writes nothing, says what stands and
+  leaves the choice to you. Interrupted once it sends or writes, it makes no
+  other write and says what stands; a second interrupt ends it at once.
+
+  The plan of --dry-run is a row a file, a row a path left out with the reason,
+  what goes by upload, and what a person would not guess. Nothing is then
+  written. With neither kind it would bring files into a tree that stands, which
+  this build does not do: in the folder of a project it says what stands, and
+  writes the .skep-folder again where that is lost.
+  Your keys: no import takes a folder that a person's keys stand in, your home
+  folder mostly, nor one above it. Nothing in a folder called .skep or
+  .skep-folder comes in, nor, of a folder, a .DS_Store that no commit holds.
+  Which files: in a git repository a folder is read by git's own set, its
+  .gitignore files, its info/exclude and your own git settings: what git tracks
+  comes in, and what it neither tracks nor ignores. A .skepignore is read over
+  both, unless the repository ignores it and tracks nothing in it; where git
+  fails, or says a word beside its list, the import stops. In a folder of no
+  repository the .gitignore and .skepignore files in it are gone by, and none of
+  git's other lists. --git brings in a commit whole, as git stores it, less what
+  the .skepignore files in it leave out. No form of it starts a program that a
+  repository's settings or attributes name, a filter among them: of a file with
+  a filter it says that nobody knows whether it was edited.
+  Each secret found is told by its place and its kind: a private import goes on,
+  and a --dry-run with --published ends 3 as the act would.
+  On a board that takes no uploads an import that has a file to send is refused,
+  with the line that goes on without it.
+  The board and the account are, where the line does not say, what the
+  .skep-folder of the folder that it names says, then the variables.
+  `skep help git` sets git's words beside skep's.
+
+The same line again:
+  A published import makes a second project once the first is whole. A private
+  one writes nothing on the board where nothing has changed, and where something
+  has it makes another look beside the first. One that stopped: as above.
+
+@busy
+  So is one that could not store a write, which it says by durability, or that
+  does not look words through yet, by index_rebuilding.
+
+How it ends:
+@ends
+  Still busy after the third time it ends 3, stopped, with the way on.

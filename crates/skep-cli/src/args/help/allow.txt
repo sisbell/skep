@@ -1,0 +1,45 @@
+Let one value past the secret check.
+
+  To let one through that is no secret, or is a dead one, at a terminal:
+      skep allow <path> --board <origin>
+  To do so for a value that stands in a draft:
+      skep allow <draft> --board <origin>
+  To have the value stopped again:
+      skep allow --undo <line> --board <origin>
+
+Options:
+  <draft>               a draft that holds the value, by its address
+  <path>                in its place: a file or a folder here
+  <line>                beside --undo: the address of a line that lets a value
+                        past, or what holds the value
+  --git <revision>      the path as that commit stores it, from the repository's
+                        root
+  --lines <n>-<m>       the values that start in those lines alone, or in one,
+                        as <n>
+  --dead-since <day>    the secret was made useless, and since when, as
+                        2026-12-26
+  --undo                stop the value again from now on
+
+What to know:
+  It needs a terminal, and only a person lets a value past. You never type the
+  value: each one that is found is listed by its kind and its places, and you
+  pick one by its number. It says that every act may then give the value out,
+  from any file and in any project, and that what goes out so is public for
+  good, and you type allow. Any other value is stopped as before.
+  What is written is a public line signed by you, which names the value by a
+  fingerprint and never spells it. Every act that gives the value out names that
+  line. It counts for you and every agent of yours, so an agent's account writes
+  none.
+  --undo asks for no yes and needs no terminal but where it finds several. What
+  went out meanwhile stays public. It takes back the line that counts for the
+  value now, and names it. Nothing else is changed. The answer is one JSON
+  document on standard output.
+
+The same line again:
+  A value that is let past already is found so, and no second line is written. A
+  run that was stopped goes on from there.
+
+@quiet
+
+How it ends:
+@ends

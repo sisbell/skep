@@ -1,0 +1,37 @@
+List the paths of a tree.
+
+  To see which files a project has now:
+      skep list-tree <tree> --board <origin>
+  To do so in the folder of the project:
+      skep list-tree
+  To see which it had at an earlier position of the board:
+      skep list-tree <tree> --at <position> --board <origin>
+
+Options:
+  <tree>                the project, by its address, as `skep trees` lists it;
+                        in its folder the folder's own; else SKEP_TREE
+  --at <state>          a state's address, or a position of the board: the state
+                        that the project had then
+
+What to know:
+  The first line names the project, the state and the position that it was read
+  at. Then comes a row a path: file, runs (a file that may be run) or symlink,
+  and the path as a shell takes it, of a symlink with what it leads to.
+  In the project's folder each path is spelled from where you stand, and the
+  board and the account are the folder's. A line that names another project or
+  another board is read as outside of the folder.
+  A published project is read with no key. It writes nothing.
+
+What it reads:
+  The project, its states, the links and names of the one, and whether its owner
+  lists it, by lists of up to 4096: some ten requests for a few thousand paths,
+  and never one a path. With a key, six more that open and close a session.
+
+@busy
+
+How it ends:
+  0 the whole list is given, one of no path among them. 1 the board refuses, as
+  at a project that you may not read. 2 the line is wrong or names no project. 3
+  skep refuses, as at an import that stopped, at a state of another project or
+  at a position that the board has not reached; and 3 where the board stays busy
+  or whoever reads the output goes away. 4 no answer came.

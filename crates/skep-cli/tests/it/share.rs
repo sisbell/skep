@@ -167,7 +167,7 @@ fn the_usage_forms_are_refused_before_any_socket() {
         let r = skep(&args, &[], None);
         assert_eq!(r.code, 2, "{extra:?}: {r:?}");
         assert!(r.err.contains(words), "{extra:?}: {}", r.err);
-        assert!(r.err.contains("\n\nusage: skep share"), "the help beneath the refusal: {}", r.err);
+        assert!(r.err.contains("\n\nLet others read your drafts.\n\n") && r.err.ends_with("`skep help share` gives its options and all else.\n"), "the opening beneath the refusal: {}", r.err);
         assert!(r.out.is_empty(), "{extra:?}: {}", r.out);
     };
     refused(&[], "one form is required: a share (--doc <D> or --whole-account, with --to <account> or --privash), --revoke <grant>, or --list");

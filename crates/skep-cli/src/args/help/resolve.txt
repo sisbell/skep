@@ -1,0 +1,21 @@
+Find the board of an address.
+
+  To find it, by the line that `skep hint` printed for the registry:
+      skep resolve --address <address> --root-hint "<line>"
+
+Options:
+  --address <address>   the whole address, with its board's own number in front;
+                        a board's number alone finds the board; required
+  --root-hint <line>    the registry's line, as `skep hint` prints it
+                        (SKEP_ROOT_HINT); required
+
+What to know:
+  It prints one line: the board's address on the network, and the thing's
+  address as that board has it, which begins with 1. Where the registry knows no
+  such board, or the board was not reached, nothing is printed but the reason,
+  and it ends 3; --json prints one document each time.
+  The registry is read as a guest, afresh each time, into a copy beside the key
+  store. It writes nothing on any board.
+
+How it ends:
+@ends

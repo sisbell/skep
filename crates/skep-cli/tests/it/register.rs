@@ -99,11 +99,12 @@ fn registers_line_is_read_ahead_of_its_door_and_the_help_names_it() {
         assert!(r.out.is_empty(), "{}", r.out);
     }
     assert!(!store.exists(), "nothing generated");
-    let help = skep(&["--help"], &[], None);
+    let help = skep(&["register", "--help"], &[], None);
+    let said = help.out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert_eq!(help.code, 0);
-    assert!(help.out.contains("\n  register     ask a registry for your org's place in it (a person door):"), "{}", help.out);
-    assert!(help.out.contains("\n  register: --door <identifier> (one quoted string, as the door"), "{}", help.out);
-    assert!(help.out.contains("node a, node b; with --existing-board two, node a and node b)"), "the flags' order: {}", help.out);
+    assert!(said.starts_with("Ask for a place in a registry.") && said.contains("at a terminal"), "{}", help.out);
+    assert!(help.out.contains("\n  --door <door>         the registry's door as it publishes it, in one piece:"), "{}", help.out);
+    assert!(said.contains("in this order: organisation a, organisation b, board a, board b; with --existing-board the last two alone"), "the flags' order: {}", help.out);
 }
 
 /// THE DOOR (§2.4): without a controlling terminal `register` is exit 3, a

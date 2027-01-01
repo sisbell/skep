@@ -1,0 +1,19 @@
+Publish your registry's rules.
+
+  To do so, at a terminal, from a file:
+      skep set-policy <file> --board <origin>
+
+Options:
+  <file>                the rules, as one canonical JSON object of at most 16384
+                        bytes
+
+What to know:
+  The file is checked before anything is asked: that every reader can read it,
+  and that it holds no secret that skep knows. Then you type publish. It is
+  public for good, as the next version of the rules; earlier ones stay readable.
+
+The same line again:
+  Where the version that stands holds the file already, nothing is published.
+
+How it ends:
+@ends

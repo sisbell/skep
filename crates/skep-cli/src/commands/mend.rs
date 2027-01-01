@@ -129,7 +129,7 @@ pub(super) fn mends(c: &CommandLine) -> Result<(), Unread> {
 
 /// Returns what the line says of a file; `None` where it asks to be shown.
 fn word_of(c: &CommandLine) -> Result<Option<Word<'_>>, Usage> {
-    let of_new = ["-m", "--for", "--yes"].into_iter().find(|flag| c.value(flag).is_some()).or_else(|| c.switch("--hidden").then_some("--hidden"));
+    let of_new = ["-m", "--message", "--for", "--yes"].into_iter().find(|flag| c.value(flag).is_some()).or_else(|| c.switch("--hidden").then_some("--hidden"));
     if let Some(flag) = of_new {
         return Err(Usage(format!("`{flag}` belongs to `skep change new`, and `{FORM}` has no use for it")));
     }

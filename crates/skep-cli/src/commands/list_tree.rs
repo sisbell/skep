@@ -49,7 +49,7 @@ fn lists(c: &CommandLine) -> Result<(), Unread> {
 }
 
 fn lists_of(c: &CommandLine, reading: &Reading, at: &At) -> Result<(), Unread> {
-    let tree = reading.tree("skep list-tree <project>")?;
+    let tree = reading.tree("skep list-tree <tree>")?;
     let (found, at) = reading.asks(|reader| {
         let found = reading.found(reader, &tree, at)?;
         let at = position(reader, &found, None);

@@ -1,0 +1,20 @@
+List the keys on this device.
+
+  To see each key, and which board and account it opens:
+      skep fingerprint
+  To see one of them, with the record that lets it in elsewhere:
+      skep fingerprint --select <key> --payload
+
+Options:
+  --select <key>        one key: the first digits of its fingerprint, or its
+                        label
+  --payload             print the key's record too
+
+What to know:
+  --select and --key are never given together.
+  It reads this device alone, and no board: a key that was retired since is
+  listed all the same. `skep verify` asks the board.
+  It writes nothing.
+
+How it ends:
+@ends

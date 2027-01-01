@@ -167,9 +167,9 @@ fn hint_prints_the_origins_in_order_the_genesis_realm_and_the_fork_as_one_line_t
     let no_store = dir.path().join("no-store");
 
     // The help says what the line is for (REG-3.2).
-    let help = skep(&["--help"], &[], None);
+    let help = skep(&["hint", "--help"], &[], None);
     let said = help.out.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(said.contains("the line a reader is given to find this registry; it is a setting the reader can change"), "{}", help.out);
+    assert!(said.contains("The line is what `skep resolve --root-hint` takes") && said.contains("A reader can change it as any setting"), "{}", help.out);
 
     // The bare line: the board's origin and the realm, no fork term.
     let r = skep(&["hint", "--board", &board, "--dir", s(&no_store)], &[], None);

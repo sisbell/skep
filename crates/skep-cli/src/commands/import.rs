@@ -183,7 +183,7 @@ impl Asked {
         };
         let bytes = |values: &[String]| values.iter().map(|value| value.as_bytes().to_vec()).collect::<Vec<Vec<u8>>>();
         let rule = Rule::new(bytes(c.values("--exclude")), bytes(c.values("--per-byte")), MAX_FILE_BYTES).map_err(|fault| Usage(format!("--exclude: {fault}")))?;
-        let (published, plans) = (c.switch("--published"), c.switch("--dry-run") || c.switch("-n"));
+        let (published, plans) = (c.switch("--published"), c.is_a_dry_run());
         let yes = c.value("--yes").map(str::to_string);
         if yes.as_ref().is_some_and(|yes| yes.len() != 64 || !yes.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))) {
             return Err(Usage("--yes: the digest of a plan is 64 of the digits 0 to 9 and a to f, whole as the plan gives it".into()).into());

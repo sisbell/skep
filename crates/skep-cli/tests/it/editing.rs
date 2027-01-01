@@ -101,7 +101,7 @@ fn strings(value: &Value) -> Vec<&str> {
 }
 
 /// A published text, and drafts that were made from its version.
-fn published(rig: &Rig, words: &str) -> (String, skep_address::Address) {
+pub fn published(rig: &Rig, words: &str) -> (String, skep_address::Address) {
     let session = rig.session();
     let document = rig.document(&session);
     let version = rig.shot(&session, &document, None, &[Staged::Fresh { text: words }]);

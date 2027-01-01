@@ -1,0 +1,69 @@
+Hand a change in.
+
+  To see all that would be public, with nothing written, in the change's folder:
+      skep seal --dry-run -m "<summary>"
+  To hand in exactly that, by the digest that was given with it:
+      skep seal -m "<summary>" --yes=<digest>
+  To do both at a terminal, where it asks:
+      skep seal -m "<summary>"
+
+Options:
+  -m, --message <summary>  required: what the change does, said to everybody, in
+                        one line or several. The title goes out with it, so the
+                        summary need not say it again. skep does not know which
+                        tests you ran: say it here
+  -n, --dry-run         say what would be public, with its digest, and write
+                        nothing
+  --yes=<digest>        the yes to exactly what was said with that digest
+  --change <change>     the change, by its address, as `skep change new` gave
+                        it; else the one that the folder's record names
+  --tree <tree>         its project; the change says it itself
+
+What to know:
+  It says first all that would be public: the account, the title, the summary,
+  the project and the state beneath, each file with how many lines come in, go
+  out and move, the link by which everybody finds the change from its project,
+  and the page for your links that is made where you have none; that nobody can
+  take it back; what the check for secrets found, by its kind and its place and
+  never by its words; and last what speaks against it now: an older seal, which
+  this one ends; a later state of the project; that this build lands no change;
+  that skep itself ran no test over it; and, in the project's folder, each file
+  whose words are others than the change has, with the line that brings the
+  folder level. New files in the folder are not looked for. Then it waits for
+  your yes to exactly that: the word seal, typed at a terminal, or
+  --yes=<digest>. Where anything that would be public is another by then, or a
+  newer seal stands, nothing goes out, and it is said anew.
+  What is handed in is public for good, as a version of a public page of the
+  change's own. Your drafts stay private and as they were. What is edited later
+  is in no seal until you seal again; a newer seal takes the older one's place,
+  and the older one stays public and can never land.
+  It is refused where the change is not whole, which `skep change mend` settles,
+  has nothing in it, is another account's, needs more than one publication, has
+  a merge in it or holds something this build does not know, and where the
+  project follows a git branch.
+  It is refused too while a no that counts holds: of the person whose project it
+  is, on any seal of the change, or of a judge whom the project names, on the
+  last one. It says whose no it is. Two ways lead out: that whoever said it
+  corrects it, or asks for another seal in its place. Where such an account asks
+  for the change again with something altered, it goes out also with nothing
+  edited. What anybody else says stops nothing.
+
+The same line again:
+  Where nothing was edited and the summary is the same it finds the seal, prints
+  stands and its address, and writes nothing. After a stop, with the same yes,
+  it finds its seal or hands the change in: never twice.
+
+What it reads:
+  Six requests to open and close a session, some thirty of the project and the
+  change, and some eight for each file; and in the folder each file that skep
+  wrote there. It writes four times, the first time in a project six.
+
+@busy
+
+How it ends:
+  0 it is handed in: sealed is printed, and the seal's address; or its seal
+  stands; or a --dry-run found that a seal would take it. 1 the board refuses. 2
+  the line is wrong. 3 skep refuses, for a secret too, waits for a yes, or says
+  it anew; or it was stopped behind a write, or got no answer to one, or the
+  board has halted: it says whether the change is not handed in, or that this is
+  not known. 4 no answer came, and nothing was written.

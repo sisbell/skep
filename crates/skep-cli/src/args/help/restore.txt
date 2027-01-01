@@ -1,0 +1,39 @@
+Put a draft back as it was.
+
+  To put it back, held to what you have seen of it:
+      skep restore <draft> --at <position> --as-of <position> --board <origin>
+  To take back whatever was written since, by you or by anybody else:
+      skep restore <draft> --at <position> --board <origin>
+
+Options:
+  <draft>               the draft, by its address
+  --draft <draft>       the same, in its place
+  --at <position>       where it is put back to: a position of the board before
+                        the draft's current one, as answers and `skep diff` give
+                        them
+  --as-of <position>    the later position, at which you read the draft: where
+                        it has changed since, nothing is written, and it says
+                        how to look
+
+What to know:
+  It changes a draft in skep and never a file in your folder. `skep export`,
+  typed in a project's folder, writes the project's files there again.
+  The draft gets the whole text that it had at --at, in one write. Words that a
+  publication since made public come back as the published words they became. A
+  merge that the draft carries stands, and is said.
+  Without --as-of whatever was written since --at is taken back, seen by you or
+  not, and that is said.
+  Of the document of a change it takes a move of that change back, and writes
+  nothing where anything was edited in the change since.
+  It publishes nothing and asks for no yes. The answer is one JSON document on
+  standard output, with the line that puts the restore back.
+
+The same line again:
+  With --as-of it is refused, arrangement_moved, since the restore itself has
+  changed the draft: nothing is written. Without it the draft is put back once
+  more.
+
+@quiet
+
+How it ends:
+@ends

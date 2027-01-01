@@ -71,8 +71,8 @@ its whole plan and waits for a yes to exactly that. With `--private`
 it brings a project's files, from a folder or a commit, onto a board as a
 private tree, a look to read and not to work in. `--dry-run` shows first what
 would come in, what would be left out and who could read it; `skep trees`
-lists the trees an account holds; `skep list-tree <project>` gives a project's
-paths, and `skep read-lines <path> --tree <project>` the lines of one file, with
+lists the trees an account holds; `skep list-tree <tree>` gives a project's
+paths, and `skep read-lines <path> --tree <tree>` the lines of one file, with
 their numbers; `skep change new --hidden -m <title>` begins a private change of a
 project, `skep edit-text <path> --change <change>` edits a file in it by exact words,
 and `skep diff --change <change>` shows what it did so far; both take a private draft
@@ -83,7 +83,8 @@ judge <seal>` says yes or no to one, or asks for it again with something altered
 read and for good; and `skep export <tree> <folder>` writes a tree's files out again, for a build or
 a test, and later brings the folder up to date; `skep export --seal <seal> <folder>`
 writes a change that was handed in, for whoever judges it to build and to test. `skep help` lists every
-command, and `skep help <command>` says what one does and which flags it has.
+command by one line, with the usual path above them, and `skep help <command>` gives the
+lines to type for one, and all else about it.
 
 ## Publishing a project
 

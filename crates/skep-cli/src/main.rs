@@ -63,7 +63,7 @@
 
 // The thirty-six `Command`s and the grammar — each command's flags and
 // switches and the rules its forms hold them to, one row per command —
-// beside `HELP`, and the settings, each flag beating its environment
+// each documented by its page of the help, and the settings, each flag beating its environment
 // variable; and, in its `dev` module, the dev binary's grammar over the
 // same machinery.
 mod args;
@@ -92,9 +92,9 @@ fn main() {
         Ok(Parsed::HelpOf(help)) => exit(commands::finish(shared::data_verbatim(help.as_bytes()).map_err(Into::into))),
         Ok(Parsed::Version(line)) => exit(commands::finish(shared::data(line).map_err(Into::into))),
         Ok(Parsed::CommandLine(line)) => line,
-        // A line that names a command is refused with that command's help.
+        // A line that names a command is refused with the opening of that command's help.
         Err(u) => match std::env::args_os().nth(1).and_then(|first| args::command_of(first.to_str()?)) {
-            Some(command) => exit(commands::finish_of(command, Err(u.into()))),
+            Some(command) => exit(commands::finish_of(command, std::env::args_os().nth(2).as_deref().and_then(|act| act.to_str()), Err(u.into()))),
             None => exit(commands::finish(Err(u.into()))),
         },
     };
@@ -136,5 +136,5 @@ fn main() {
         Command::Export => commands::export(&line),
         Command::Allow => commands::allow(&line),
     };
-    exit(commands::finish_of(line.command, outcome));
+    exit(commands::finish_of(line.command, line.operand(), outcome));
 }

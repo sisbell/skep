@@ -1,0 +1,32 @@
+Ask for a place in a registry.
+
+  To make your organisation's keys, at a terminal, and print the request:
+      skep register --door "<door>"
+  To do so for an organisation that has its board already:
+      skep register --door "<door>" --existing-board
+
+Options:
+  --door <door>         the registry's door as it publishes it, in one piece:
+                        realm:<64 digits> door:<address>; required
+  --existing-board      two paper keys in the place of four, and this store's
+                        own key
+  --label <name>        the name of the device's key, where one is made
+  --anchor-label <name>  a paper key's name; one for each
+  --anchor-out <folder>  where a paper key is written; one for each
+  --paper               show the paper keys to be printed
+
+What to know:
+  It makes four paper keys, in this order: organisation a, organisation b, board
+  a, board b; with --existing-board the last two alone. Never keep both of a
+  pair in one place.
+  The request is one line on standard output: hand it to the registry as it is.
+  Each key's name and fingerprint is said beside it, to be compared with whoever
+  approves it.
+  It asks no board anything, and sends nothing. The request serves its one door,
+  and its paper keys belong to it alone.
+
+The same line again:
+  It makes new paper keys and another request; the device's key stays.
+
+How it ends:
+@ends

@@ -10,8 +10,8 @@
 //! neither a panic. The stops and §2.3's exit codes are `Stop`, and
 //! `finish`, the one place a stop's block and its code are chosen — a
 //! program's refusal of a command line it cannot parse among them, the
-//! block opening with the program's name and the help beneath a usage
-//! refusal, each the [`Program`]'s. The plumbing runs from the flags to a
+//! block opening with the program's name, and beneath a usage refusal what
+//! the program gives to stand there. The plumbing runs from the flags to a
 //! board, a store, a principal and a key — a key file refused where a walk
 //! takes none (`require_no_key_file`). A halt is one block on stderr: the
 //! state, its cause, the one act (AUTH-5.66; AUTH-5.67's key-file cell
@@ -42,17 +42,6 @@ use skep_client::store::{
 use crate::args::{CommandLine, Line, Usage};
 use crate::terminal::talk;
 
-/// One of the two programs this crate builds: its name and its help.
-///
-/// Every stop's block opens with its name (`skep: …`); a usage refusal
-/// prints its help beneath its one sentence, and `--help` prints it as
-/// data.
-#[derive(Clone, Copy, Debug)]
-pub struct Program {
-    pub name: &'static str,
-    pub help: &'static str,
-}
-
 /// Why a command stopped short of exit 0 (§2.3).
 ///
 /// A stop is a usage refusal — the flag's shape alone — or a member of the
@@ -62,7 +51,7 @@ pub struct Program {
 /// stop's stderr block and its code are chosen together.
 #[derive(Debug)]
 pub enum Stop {
-    /// A usage refusal: exit 2, the help beneath it.
+    /// A usage refusal: exit 2, what its program has to say of the line beneath it.
     Usage(Usage),
     /// A member of the halt family, with the code it carries.
     ///
@@ -164,25 +153,17 @@ impl From<StoreError> for Stop {
     }
 }
 
-/// Finishes a command's outcome under `program`, answering the exit code.
+/// Finishes a command's outcome under the program `name`, answering the exit code.
 ///
-/// A stop's one block is said on stderr, opening with the program's name,
-/// the program's help beneath a usage refusal, a halt's act beneath it
-/// where the library's rendering names none ([`act_beside`]); the exit
-/// code is 0, or the one that the stop and what the run has `sent` come to
+/// A stop's one block is said on stderr, opening with the program's name; a usage
+/// refusal has `beneath` beneath it, or stands alone where nothing is given; a halt's
+/// act stands beneath it where the library's rendering names none ([`act_beside`]).
+/// The exit code is 0, or the one that the stop and what the run has `sent` come to
 /// ([`end_of`]).
-///
-/// A usage refusal is said again beneath the help, the last line of all: a terminal
-/// shows the end of what was printed, and the help is longer than it.
-pub fn finish(program: Program, outcome: Result<(), Stop>, sent: &Sent) -> i32 {
-    finish_with(program.name, program.help, outcome, sent)
-}
-
-/// Finishes it so, a usage refusal with `help` beneath it.
-pub fn finish_with(name: &str, help: &str, outcome: Result<(), Stop>, sent: &Sent) -> i32 {
+pub fn finish(name: &str, beneath: Option<&str>, outcome: Result<(), Stop>, sent: &Sent) -> i32 {
     let (block, code) = match outcome {
         Ok(()) => return 0,
-        Err(Stop::Usage(u)) => (format!("{u}\n\n{}\n{name}: {u}", help.trim_end_matches('\n')), 2),
+        Err(Stop::Usage(u)) => (beneath.map_or_else(|| u.to_string(), |beneath| format!("{u}\n\n{beneath}")), 2),
         Err(stop) => {
             let End { said, code, .. } = end_of(stop, sent);
             (said, code)
@@ -309,18 +290,6 @@ fn transport_act(d: &DialError) -> String {
              it: read back what it did before acting again"
         ),
     }
-}
-
-/// Prints the program's help on stdout for `--help`.
-///
-/// It is the data the run asked for.
-///
-/// # Errors
-///
-/// A write stdout refuses is a halt, as every command's is.
-pub fn help(program: Program) -> Result<(), Stop> {
-    data_verbatim(program.help.as_bytes())?;
-    Ok(())
 }
 
 /// Writes one line of data to stdout, as [`c0_inert`] renders it, flushed.

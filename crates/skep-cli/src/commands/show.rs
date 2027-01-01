@@ -49,7 +49,7 @@ const FORM: &str = "skep change show <seal>";
 const UNDONE: &str = "nothing was shown";
 
 /// The flags of `skep change` that belong to its other acts.
-const OF_OTHERS: [&str; 8] = ["-m", "--for", "--yes", "--change", "--keep", "--anew", "--as-of", "--tree"];
+const OF_OTHERS: [&str; 9] = ["-m", "--message", "--for", "--yes", "--change", "--keep", "--anew", "--as-of", "--tree"];
 
 /// Shows a sealed change, or one of the caller's own that is not handed in.
 ///

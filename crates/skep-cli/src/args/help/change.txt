@@ -1,0 +1,31 @@
+Begin, show, mend or update a change.
+
+  To begin one, in private, in the project's folder:
+      skep change new --hidden -m "<title>"
+  To see one that was handed in, to judge it:
+      skep change show <seal> --board <origin>
+  To see what keeps one of yours from being whole, in its folder:
+      skep change mend
+  To move one of yours to the project's newest state, in its folder:
+      skep change update
+
+Options:
+  <new|show|mend|update>  what is done; `skep help change new`, and so for each,
+                        has its own options and what to know
+
+What to know:
+  A change is one piece of work on a project's files, and the place that the
+  edits of it go into: `skep edit-text` edits a file in it, `skep diff` shows
+  what it did, `skep read-lines` a file as it has it, `skep export` writes it
+  into a folder, and `skep seal` hands it in. It is private until it is handed
+  in.
+  In a folder of the change each of these goes by the change that the folder's
+  record names, where --change is left out.
+  This build puts no new file into a change, and takes none out: it edits the
+  files that the project has.
+  None of the four makes anything public.
+
+@busy
+
+How it ends:
+@ends

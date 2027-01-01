@@ -96,7 +96,7 @@ pub(super) fn of_the_folder(reading: &Reading) -> Result<Option<String>, Unread>
 /// Returns the refusal of a path with no change named: what is `done` in one alone, and
 /// the line that begins one.
 pub(super) fn none(reading: &Reading, done: &str) -> Usage {
-    let tree = if reading.inside.is_some() { String::new() } else { format!(" --tree {}", reading.tree_named().unwrap_or("<project>")) };
+    let tree = if reading.inside.is_some() { String::new() } else { format!(" --tree {}", reading.tree_named().unwrap_or("<tree>")) };
     Usage(format!("no change is named, and {done}. One is named by `--change <change>`, and begun by `skep change new --hidden -m <title>{tree}{}`, which gives its address", reading.settings.words()))
 }
 

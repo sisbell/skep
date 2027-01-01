@@ -276,7 +276,7 @@ mod tests {
     /// The example of the help is a list that is read as it stands.
     #[test]
     fn the_helps_example_is_a_list_that_reads() {
-        let example = crate::args::HELP.lines().skip_while(|line| !line.trim_start().starts_with("[{\"old\"")).take_while(|line| line.trim_start().starts_with(['[', '{'])).map(|line| format!("{}\n", line.trim())).collect::<String>();
+        let example = crate::args::help_of(crate::args::Command::EditText, None).lines().skip_while(|line| !line.trim_start().starts_with("[{\"old\"")).take_while(|line| line.trim_start().starts_with(['[', '{'])).map(|line| format!("{}\n", line.trim())).collect::<String>();
         let at = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(at.path(), &example).unwrap();
         let pairs = list_of(at.path().to_str().unwrap()).unwrap_or_else(|_| panic!("the example does not read: {example}"));

@@ -118,7 +118,7 @@ impl Line<'_> {
         let [verdict] = words[..] else {
             return Err(Usage(format!("one of --accept, --decline and --ask is required, and {} given: a yes, a no, or that the change is asked for again with something altered", if words.is_empty() { "none was" } else { "more were" })));
         };
-        let reason = reason(c.value("-m").ok_or_else(|| Usage(format!("a reason is required, by `-m`: `{FORM}`. Everybody reads it beside the word")))?).map_err(|fault| {
+        let reason = reason(c.message().ok_or_else(|| Usage(format!("a reason is required, by `-m`: `{FORM}`. Everybody reads it beside the word")))?).map_err(|fault| {
             Usage(match fault {
                 ReasonFault::Empty => "-m: the reason is empty: everybody reads it beside the word".to_string(),
                 ReasonFault::Control => "-m: the reason holds a control that is neither a line end nor a tab".to_string(),

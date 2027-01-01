@@ -1,0 +1,40 @@
+Let others read your drafts.
+
+  To share one draft with one account, at a terminal, where it asks first:
+      skep share --doc <draft> --to <account> --board <origin>
+  To see what is shared, by you and with you:
+      skep share --list --board <origin>
+  To end a share, at a terminal:
+      skep share --revoke <grant> --board <origin>
+
+Options:
+  --doc <draft>         one draft, by its address
+  --whole-account       every draft of yours, those written later among them
+  --to <account>        the one account that may read it
+  --privash             every account on this board may read the one draft, a
+                        guest never
+  --revoke <grant>      ends a share, by the address that it was given and that
+                        --list gives
+  --list                what you shared, what is shared with you, and what is
+                        open to every account here
+  --yes                 the answer, where no terminal is there to type it at:
+                        required there, and it opens the draft at once
+
+What to know:
+  It says first what the reader will see, what it will not take back, and who
+  can revoke it, and then asks for a typed answer. It is for reading alone. Who
+  shared what with whom is public for good. The words of the draft are not: they
+  stay private to those who may read them.
+  A reader keeps what they have fetched by the time that you revoke.
+  The draft that holds the new words of your changes of a project is shared with
+  nobody by itself: it says why, and names each file's own draft, which can be.
+  The answer is one JSON document on standard output.
+
+The same line again:
+  A share that stands already, and a revoke that was made already, are said to
+  stand: nothing is written, and it ends 0.
+
+@quiet
+
+How it ends:
+@ends

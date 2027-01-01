@@ -1,0 +1,35 @@
+Make an account for an agent.
+
+  To do so, at a terminal, with the record that `skep keygen --payload` printed
+  where the agent runs:
+      skep hire --payload <file> --board <origin>
+  To put an agent in the place of an earlier one, with a new key:
+      skep hire --payload <file> --replaces <account> --board <origin>
+
+Options:
+  --payload <file>      the record of the agent's key, a file or - for standard
+                        input
+  --replaces <account>  the earlier agent's account; a key that it held is
+                        refused
+  --anchor-out <folder>  where a paper key of the agent's account is written;
+                        one for each, twice at most
+  --paper               show the paper keys to be printed
+  --anchorless          make no paper keys; it says first what that costs, and
+                        you type a yes
+
+What to know:
+  It says first what the agent will be able to do. You compare its key's
+  fingerprint with what the agent's machine shows, and type it. The account is
+  made beneath the space for your agents, with two paper keys for you to keep,
+  and then its first page.
+  It prints the account's number last: the agent's program takes it as
+  SKEP_PRINCIPAL. An agent types no `skep bind`.
+  The account and its keys are public for good.
+  It takes this device's own key from the store, and no --key.
+
+The same line again:
+  A run that was stopped goes on, and one that is done is found so: no second
+  account is made.
+
+How it ends:
+@ends

@@ -1,0 +1,31 @@
+Make a key for this device.
+
+  To make one, which asks for the device's name:
+      skep keygen
+  To make one for a device or an agent that somebody else lets in:
+      skep keygen --label "<name>" --payload
+
+Options:
+  --label <name>        the name of the device's key: public beside whatever the
+                        key signs, and never changed again
+  --payload             print the key's record too, which the one who lets it in
+                        needs
+  --anchors             make two paper keys with it, for the signup at somebody
+                        else's board; it needs a terminal. With it:
+  --anchor-label <name>  a paper key's name; twice at most
+  --anchor-out <folder>  where a paper key is written; one for each, twice at
+                        most
+  --paper               show the paper keys to be printed
+
+What to know:
+  The key goes into the key store, a folder that only you can read. It opens
+  nothing until an account takes it in: `skep claim` does so for a new board,
+  `skep enroll` on a device that is signed in, and `skep hire --payload` for an
+  agent. The answer says which comes next. The key's fingerprint is printed
+  last. Nothing is sent to any board.
+
+The same line again:
+  It makes another key.
+
+How it ends:
+@ends

@@ -90,14 +90,19 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", link, "--clause", "1"]), "`--clause` is not a flag of `approve`");
     assert_eq!(refusal(&["review", link]), format!("unknown argument `{link}`"), "`review` takes no operand, and no flag of its own");
     assert_eq!(refusal(&["health", "word"]), "unknown argument `word`", "a command whose row names no operand takes none");
-    assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`", "a word that opens with a dash is never an operand");
+    assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`. Did you mean `--auto`?", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
         assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::Judge | Command::Restore), "`{}`", row.command);
-        if let Some(name) = row.operands.first() {
-            let opening = format!("  {}:", row.command);
-            let line = HELP.lines().find(|line| line.starts_with(&opening)).unwrap_or_else(|| panic!("HELP has a flags line for `{}`", row.command));
-            assert!(line[opening.len()..].trim_start().starts_with(name), "`{}`'s flags line opens with its operand {name}: {line}", row.command);
+        // What it takes with no flag stands first among its options, each by its name.
+        let help = help::of(row.command, None);
+        let mut options = help.lines().skip_while(|line| *line != "Options:").skip(1);
+        for name in row.operands {
+            let names = if row.command == Command::Change { vec![name.trim_matches(['[', ']'])] } else { name.trim_matches(['<', '>']).split('|').collect() };
+            for name in names {
+                let first = options.by_ref().find(|line| line.starts_with("  <"));
+                assert!(row.command == Command::Change || first.is_some_and(|line| line.starts_with(&format!("  <{name}>"))), "`{}` and its operand {name}: {help}", row.command);
+            }
         }
     }
 }
@@ -213,15 +218,35 @@ fn a_seal_takes_a_summary_and_its_change_by_a_flag() {
     }
 }
 
-/// The help of the two reads says what is asked again by the figure that the
-/// library goes by.
+/// Returns the help that `line` asks for.
+fn help_at(line: &[&str]) -> String {
+    match parse(argv(line)) {
+        Ok(Parsed::HelpOf(help)) => help,
+        other => panic!("{line:?}: {other:?}"),
+    }
+}
+
+/// Every page of the help: of each command, and of each word behind `change`.
+fn pages() -> Vec<(Command, Option<&'static str>, String)> {
+    let acts = ["new", "show", "mend", "update"].map(|act| (Command::Change, Some(act)));
+    GRAMMAR.iter().map(|row| (row.command, None)).chain(acts).map(|(command, act)| (command, act, help::of(command, act))).collect()
+}
+
+/// Returns `text` with each run of spaces and line ends as one space.
+fn collapsed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The help of each command that asks a busy board again says how often, by the figure
+/// that the library goes by.
 #[test]
-fn the_help_of_a_read_says_what_is_asked_again_by_the_figure_it_goes_by() {
+fn the_help_says_what_is_asked_again_by_the_figure_it_goes_by() {
     use skep_client::board::PAUSES;
-    let says = format!("is asked again at every request, three times, after {}, {} and {} milliseconds", PAUSES[0].as_millis(), PAUSES[1].as_millis(), PAUSES[2].as_millis());
-    for command in [Command::ListTree, Command::ReadLines, Command::EditText, Command::Diff, Command::Change, Command::Seal, Command::Judge] {
-        let help = help_of(command).split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(PAUSES.len() == 3 && help.contains(&says), "{help}");
+    assert!(PAUSES.len() == 3 && PAUSES.iter().sum::<std::time::Duration>() <= std::time::Duration::from_secs(2));
+    let says = "A board that is busy, which it says by a 503 of any name but index_failed, is asked again at every request, three times within two seconds.";
+    for (command, act, help) in pages() {
+        let asks = matches!(command, Command::Trees | Command::Export | Command::Import | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::Seal | Command::Judge);
+        assert_eq!(collapsed(&help).contains(says), asks, "`{command}` {act:?}: {help}");
     }
 }
 
@@ -280,90 +305,133 @@ fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
     assert_eq!(refusal(&["share", "-n"]), "`-n` is not a flag of `share`");
 }
 
-/// The help holds git's words beside skep's, each row by its text, and a verb
-/// that does not stand is said not to (TREE-RECORD-1284).
+/// The help of `export` says for how long a stored file is asked for, by the figures that
+/// the library goes by.
 #[test]
 fn the_help_of_export_says_what_is_asked_again_by_the_figures_it_goes_by() {
-    use skep_client::dial::longest_head;
-    use skep_client::media::fetch::{Fetcher, REFUSAL, TRIES};
+    use skep_client::media::fetch::{Fetcher, TRIES};
     use skep_client::media::Patience;
-    use skep_client::tree::read::PAUSES;
-    let help = HELP.split_once("\n  export       ").expect("its row").1.split_once("\n  allow ").expect("its end").0;
-    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
-    let patience = Patience::default();
-    // The pauses of a fetch as the library makes them.
-    let (mut left, mut next, mut times) = (patience.pauses, patience.pause, 0);
-    while !left.is_zero() {
-        let pause = next.min(left);
-        (left, next, times) = (left - pause, (pause * 2).min(patience.longest_pause), times + 1);
-    }
+    let help = collapsed(&help::of(Command::Export, None));
     let board = skep_client::board::Board::new("http://127.0.0.1:1".parse().expect("an origin"), skep_client::dial::PlainHttp::new());
     let fetcher = Fetcher::new(&board, None);
-    assert_eq!((PAUSES.len(), fetcher.longest(256 * 1024 * 60) - fetcher.longest(0)), (3, std::time::Duration::from_secs(60)));
+    assert_eq!(fetcher.longest(256 * 1024 * 60) - fetcher.longest(0), std::time::Duration::from_secs(60));
     for says in [
-        format!("three times, after {}, {} and {} milliseconds", PAUSES[0].as_millis(), PAUSES[1].as_millis(), PAUSES[2].as_millis()),
-        format!("pauses that begin at {} milliseconds and double up to {} seconds, {times} times, for {} seconds in all", patience.pause.as_millis(), patience.longest_pause.as_secs(), patience.pauses.as_secs()),
+        format!("answers fetch_busy, for {} seconds in all", Patience::default().pauses.as_secs()),
         format!("breaks or falls silent, {TRIES} times in all"),
-        format!("{} seconds and one more for each 256 KiB", fetcher.longest(0).as_secs()),
-        format!("head is not whole within {} seconds and one more for each 256 KiB, or a refusal that is not within {};", longest_head(0).as_secs(), REFUSAL.as_secs()),
-        "fetch_busy".to_string(),
+        format!("within {} seconds, and one more for each 256 KiB", fetcher.longest(0).as_secs()),
         "are asked once".to_string(),
     ] {
         assert!(help.contains(&says), "{says}: {help}");
     }
 }
 
-/// The help says at which answers a busy board is asked again under an import
-/// and how often, by the figures that the library goes by.
+/// The help of `import` says at which answers else it asks again, and who reads a look.
 #[test]
-fn the_help_of_import_says_what_is_asked_again_by_the_figures_it_goes_by() {
-    use skep_client::board::PAUSES;
+fn the_help_of_import_says_what_is_asked_again_and_who_reads_a_look() {
     use skep_client::media::Patience;
-    let help = HELP.split_once("\n  import       ").expect("its row").1.split_once("\n  trees ").expect("its end").0;
-    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (patience, millis) = (Patience::of_an_act(), PAUSES.map(|pause| pause.as_millis()));
-    assert_eq!((patience.asks, PAUSES.len()), (Some(3), 3));
-    let files: Vec<u128> = (0..3).map(|n| (patience.pause * 2u32.pow(n)).min(patience.longest_pause).as_millis()).collect();
-    for says in [
-        format!("three times, after {}, {} and {} milliseconds, and at the requests that send a file or fetch one after {}, {} and {}", millis[0], millis[1], millis[2], files[0], files[1], files[2]),
-        "a 503 of any name but index_failed".to_string(),
-        "durability".to_string(),
-        "index_rebuilding".to_string(),
-    ] {
-        assert!(help.contains(&says), "{says}: {help}");
+    let help = collapsed(&help::of(Command::Import, None));
+    assert_eq!(Patience::of_an_act().asks, Some(3));
+    for says in ["by durability", "by index_rebuilding", "after the third time it ends 3"] {
+        assert!(help.contains(says), "{says}: {help}");
     }
     // Who reads a look is said here as everywhere.
-    assert!(help.contains(&skep_client::tree::plan::said::who_reads(None)), "{help}");
+    let who = skep_client::tree::plan::said::who_reads(None);
+    assert!(help.to_lowercase().contains(&who.to_lowercase()), "{who}: {help}");
 }
 
+/// Every word of git's is answered by one line, at the command and at the help, and each
+/// line that it gives to be typed is one that the grammar takes (SOURCE-CLIENT-1175,
+/// SOURCE-CLIENT-1178). No word of git's that is a command here is among them.
 #[test]
-fn the_help_sets_gits_words_beside_skeps() {
-    let table = HELP.split_once("\ngit's words beside skep's, at an import and at an export:\n").expect("the table").1.split_once("\n\n").expect("its end").0;
-    let mut rows: Vec<String> = Vec::new();
-    for line in table.lines() {
-        match line.strip_prefix("               ") {
-            Some(more) => rows.last_mut().expect("a row goes on").extend([" ", more.trim_start()]),
-            None => rows.push(line.split_whitespace().collect::<Vec<&str>>().join(" ")),
+fn a_word_of_gits_is_answered_by_one_line_that_can_be_typed() {
+    let whole = collapsed(&help_at(&["help", "git"]));
+    for word in ["commit", "push", "add", "status", "log", "branch", "checkout", "switch", "clone", "pull", "fetch", "rebase", "stash", "reset", "revert", "tag", "init", "rm", "mv", "show", "grep", "remote", "HEAD", "Tag", "a tag", "tree object", "bisect", "worktree"] {
+        let said = help_at(&["help", word]);
+        assert!(!said.trim_end().contains('\n') && said.contains("skep"), "{word}: {said}");
+        let refused = refusal(&[word, "-m", "x"]);
+        assert_eq!(refused, said.trim_end_matches('.'), "{word}");
+        assert!(command_of(&word.to_lowercase()).is_none(), "{word} is a command");
+        for line in said.split('`').skip(1).step_by(2).filter_map(|line| line.strip_prefix("skep ")) {
+            is_typed(line);
         }
     }
-    assert_eq!(
-        rows,
-        [
-            "repository the tree",
-            "commit a snapshot and its record",
-            "tree object a piece",
-            "checkout export",
-            "pull export and sync, the two acts it covers; sync does not stand yet",
-            "revert revert, of one landed change, which keeps every later one, and beside it undo, which takes back every later state too; neither stands yet",
-            "HEAD the current snapshot",
-            "a branch the one ref a tree follows",
-            "a tag a release",
-        ]
-    );
-    // What the table says of a verb is so.
-    for verb in ["sync", "revert", "undo"] {
-        assert!(!GRAMMAR.iter().any(|row| row.command.verb() == verb), "`{verb}` stands, and the help says it does not");
+    for says in ["A repository is a tree here", "commit: skep has no commit", "HEAD its newest state"] {
+        assert!(whole.contains(says), "{says}: {whole}");
     }
+}
+
+/// Asserts that the grammar takes `line`, a line of the help behind `skep `, each `<value>`
+/// in it given.
+fn is_typed(line: &str) {
+    let mut filled = String::new();
+    let mut rest = line;
+    while let Some((ahead, behind)) = rest.split_once('<') {
+        let (name, after) = behind.split_once('>').unwrap_or_else(|| panic!("{line}"));
+        let value = match name {
+            "origin" => "http://127.0.0.1:8642",
+            "command" => "trees",
+            _ => "1",
+        };
+        filled += &format!("{ahead}{value}");
+        rest = after;
+    }
+    filled += rest;
+    let words: Vec<String> = filled.split_whitespace().map(|word| word.replace('"', "")).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    assert!(matches!(parse(argv(&words)), Ok(Parsed::CommandLine(_) | Parsed::HelpOf(_))), "`{line}`: {:?}", parse(argv(&words)));
+}
+
+/// A line that opens with no command is refused in one line that says what was most likely
+/// meant, and runs nothing of it (CLIENT-2210): the command that is spelled nearest, or that
+/// the command comes first.
+#[test]
+fn a_line_that_opens_with_no_command_is_told_what_was_most_likely_meant() {
+    for (line, says) in [
+        (&["edit"][..], "unknown command `edit`. Did you mean `skep edit-text`? `skep help` lists them"),
+        (&["tree", "--json"], "unknown command `tree`. Did you mean `skep trees`? `skep help` lists them"),
+        (&["exprot", "1.0.1.0.7"], "unknown command `exprot`. Did you mean `skep export`? `skep help` lists them"),
+        (&["HELP", "seal"], "unknown command `HELP`. Did you mean `skep help`? `skep help` lists them"),
+        (&["regis"], "unknown command `regis`. Did you mean `skep register`? `skep help` lists them"),
+        (&["frobnicate"], "unknown command `frobnicate`. `skep help` lists them"),
+        (&["test"], "unknown command `test`. `skep help` lists them"),
+        (&["x"], "unknown command `x`. `skep help` lists them"),
+        (&["help", "edit"], "no help stands for `edit`: it is no command. Did you mean `skep help edit-text`? `skep help` lists them"),
+        (&["help", "test"], "no help stands for `test`: it is no command. `skep help` lists them"),
+        (&["--board", "http://127.0.0.1:1", "trees", "1.0.1"], "the command comes first, and then its options: `skep trees --board http://127.0.0.1:1 1.0.1`"),
+        (&["--json", "change", "new", "-m", "a b"], "the command comes first, and then its options: `skep change --json new -m 'a b'`"),
+        (&["--dir", "trees"], "the command comes first, and then `--dir`: `skep <command> --dir ...`. `skep help` lists the commands"),
+        (&["--frob", "trees"], "unknown command `--frob`. The command comes first, and then its options: `skep help` lists the commands"),
+        (&[], "a command is required: `skep help` lists them"),
+    ] {
+        assert_eq!(refusal(line), says, "{line:?}");
+    }
+    // A word that holds a line end gives no line of its own.
+    assert!(!refusal(&["a\nskep: done"]).contains('\n') && !refusal(&["help", "a\nskep: done"]).contains('\n') && !refusal(&["--a\nskep: done"]).contains('\n'));
+    assert_eq!(refusal(&["seal", "--dryrun"]), "unknown argument `--dryrun`. Did you mean `--dry-run`?");
+    assert_eq!(refusal(&["import", "--dry"]), "unknown argument `--dry`. Did you mean `--dry-run`?");
+    assert_eq!(refusal(&["import", "--publish"]), "`--publish` is not a flag of `import`. Did you mean `--published`?", "another command's flag");
+    assert_eq!(refusal(&["seal", "--mesage=x"]), "unknown argument `--mesage`. Did you mean `--message`?");
+}
+
+/// The short and the long form of an option are one: `-m` and `--message` at a change, at
+/// a seal and at a judgment, `-n` and `--dry-run` at a seal as at an import (SOURCE-CLIENT-1124).
+#[test]
+fn a_message_and_a_dry_run_are_taken_by_either_name() {
+    let taken = |line: &[&str]| match parse(argv(line)) {
+        Ok(Parsed::CommandLine(line)) => line,
+        other => panic!("{line:?}: {other:?}"),
+    };
+    for verb in [&["seal"][..], &["change", "new", "--hidden"]] {
+        for words in [&["-m", "Mend it"][..], &["--message", "Mend it"], &["--message=Mend it"], &["-m=Mend it"]] {
+            assert_eq!(taken(&[verb, words].concat()).message(), Some("Mend it"), "{verb:?} {words:?}");
+        }
+        assert_eq!(refusal(&[verb, &["-m", "a", "--message", "b"]].concat()), format!("`-m` and `--message` are one option of `{}`: give it once", verb[0]));
+        assert_eq!(taken(&[verb, &["--message=--json"]].concat()).message(), Some("--json"));
+        assert!(refusal(&[verb, &["--message", "--json"]].concat()).ends_with("joined by a `=`: `--message=--json`"));
+    }
+    assert!(taken(&["seal", "-n", "-m", "x"]).is_a_dry_run() && taken(&["seal", "--dry-run", "-m", "x"]).is_a_dry_run() && !taken(&["seal", "-m", "x"]).is_a_dry_run());
+    assert!(taken(&["import", "f", "-n"]).is_a_dry_run());
+    assert_eq!(refusal(&["seal", "-n", "-m", "x", "--yes=ab"]), "`--yes` and `-n` belong to two forms of `seal`: give one");
 }
 
 /// `register`'s row (REG-4.67; REG-4.104): the door identifier once, a
@@ -458,15 +526,34 @@ fn each_command_takes_its_own_flags_and_a_flag_that_takes_one_value_takes_one() 
     assert!(c.switch("--json"), "--json is every command's");
     let Parsed::CommandLine(c) = parse(argv(&["keygen", "--label", "phone", "--dir", "/s"])).unwrap() else { panic!() };
     assert_eq!(c.value("--label"), Some("phone"), "the settings and --label are every command's");
-    // A flag named whole: `--anchor` in `--anchor <path>`, never in
-    // `--anchor-out`.
-    let documented = |flag: &str| HELP.match_indices(flag).any(|(i, _)| !HELP[i + flag.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-'));
     for row in &GRAMMAR {
-        for &flag in row.once.iter().chain(row.repeated).chain(row.switches).chain(&GLOBAL) {
-            assert!(documented(flag), "`{flag}` of `{}` is documented in HELP", row.command);
+        // Those of a word behind `change` stand on that word's page.
+        let options: String = pages().iter().filter(|(command, ..)| *command == row.command).map(|(.., help)| options_of(help)).collect();
+        for &flag in row.once.iter().chain(row.repeated).chain(row.switches) {
+            assert!(flags_in(&options).iter().any(|shown| shown == flag), "`{flag}` of `{}` is among its options: {options}", row.command);
         }
-        assert!(HELP.contains(&format!("\n  {} ", row.command)), "`{}` is listed in HELP", row.command);
+        assert!(help::list().lines().any(|line| line.get(1..).is_some_and(|line| line.starts_with(&format!(" {} ", row.command)))), "`{}` is in the list", row.command);
     }
+    // Every command takes the settings, and a page shows those that its command reads.
+    for flag in GLOBAL.iter().chain(&["--json"]).filter(|flag| **flag != "--label") {
+        let shown = pages().iter().filter(|(.., help)| options_of(help).contains(&format!("\n  {flag} "))).count();
+        assert!((10..pages().len()).contains(&shown), "{flag}: {shown}");
+    }
+}
+
+/// The options of a page, those that it shares among them.
+fn options_of(help: &str) -> String {
+    let (_, behind) = help.split_once("\nOptions:\n").expect("its options");
+    format!("\n{}\n", behind.split_once("\n\n").expect("what stands behind them").0)
+}
+
+/// Every flag that `text` names, whole, `-m` and `-n` among them. What is said of another
+/// command stands between backticks behind `skep `, and is left out.
+fn flags_in(text: &str) -> Vec<String> {
+    let own: String = text.split('`').enumerate().filter(|(n, part)| n % 2 == 0 || !(part.starts_with("skep") || part.starts_with("git"))).map(|(_, part)| format!("{part} ")).collect();
+    // A path that is spelled like a flag, as `./-n`, is one word and no flag.
+    let words = own.split(|c: char| !(c.is_ascii_alphanumeric() || "-./".contains(c)));
+    words.map(|word| word.trim_end_matches(['-', '.']).to_string()).filter(|word| (word.starts_with("--") && word.len() > 3) || word == "-m" || word == "-n").collect()
 }
 
 /// THE FORMS: a flag that belongs to one form of its command is refused
@@ -512,7 +599,7 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
     for row in &GRAMMAR {
         for form in row.forms {
             let (named, counted) = match *form {
-                Form::Within(a, b) | Form::Apart(a, b) => (vec![a, b], None),
+                Form::Within(a, b) | Form::Apart(a, b) | Form::Same(a, b) => (vec![a, b], None),
                 Form::OnceWithin(a, b) => (vec![a, b], Some(a)),
                 Form::AtMost(a, _) => (vec![a], Some(a)),
                 Form::MayBeEmpty(a) => (vec![a], None),
@@ -540,93 +627,126 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
     }
 }
 
-/// Checks that the help says what a run that the check for secrets stopped
-/// ends with, beside the exits every run has.
+/// THE LIST is one line a command, each in one group, each line the first sentence of that
+/// command's page, beneath the usual path, whose lines the grammar takes; and it is short
+/// enough that whoever is shown its first two kilobytes has seen all of it
+/// (SOURCE-CLIENT-1211, SOURCE-CLIENT-1212).
 #[test]
-fn the_help_says_that_three_is_also_the_end_of_an_act_a_secret_stopped() {
-    let exits = HELP.split_once("\nexit codes: ").expect("the exits").1.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(exits.starts_with("0 done, 1 the board refused, 2 usage, 3 halt and surface, 4 transport."), "{exits}");
-    assert!(exits.contains("3 is also the end of an act that the check for secrets stopped: it found one in what the act would publish, or could not judge all of it, and nothing was published."), "{exits}");
+fn the_list_is_one_line_a_command_and_fits_two_kilobytes() {
+    let list = help::list();
+    assert!(list.len() <= 2048, "{} bytes:\n{list}", list.len());
+    assert!(list.lines().all(|line| line.chars().count() <= 80), "{list}");
+    for row in &GRAMMAR {
+        let sentence = help::opening(row.command, None).lines().next().unwrap().trim_end_matches('.');
+        let lines: Vec<&str> = list.lines().filter(|line| line.split_whitespace().find(|word| word.len() > 1) == Some(row.command.verb())).collect();
+        assert!(matches!(lines[..], [line] if line.ends_with(&format!(" {sentence}"))), "`{}`: {lines:?}", row.command);
+    }
+    let path: Vec<&str> = list.lines().filter_map(|line| line.strip_prefix("  skep ")).collect();
+    assert_eq!(path.iter().map(|line| line.split(' ').next().unwrap()).collect::<Vec<_>>(), ["trees", "export", "change", "edit-text", "export", "seal"]);
+    for line in path {
+        is_typed(line.split("   ").next().unwrap().split("  ").next().unwrap());
+    }
+}
+
+/// A PAGE OPENS WITH ONE SENTENCE AND WHOLE LINES TO TYPE, each of which the grammar takes;
+/// then its options; and what it reads, what it asks again and how it ends come last, in
+/// that order (CLIENT-2979). A page of a command that writes says what the same line does
+/// again (CLIENT-2981), whether what it writes is public for good, and whether it asks
+/// (SOURCE-CLIENT-1731).
+#[test]
+fn every_page_opens_with_lines_to_type_and_ends_with_how_it_ends() {
+    const LAST: [&str; 3] = ["What it reads:", "What it asks again:", "How it ends:"];
+    for (command, act, help) in pages() {
+        let opening = help::opening(command, act);
+        assert!(help.starts_with(opening) && opening.lines().count() <= 21, "`{command}` {act:?}: {opening}");
+        let mut lines = opening.lines();
+        let sentence = lines.next().unwrap();
+        assert!(sentence.ends_with('.') && sentence.matches('.').count() == 1 && lines.next() == Some(""), "{sentence}");
+        let typed: Vec<&str> = lines.filter(|line| line.starts_with("      ")).map(|line| line.trim_start().strip_prefix("skep ").expect("a line to type")).collect();
+        assert!(!typed.is_empty(), "{opening}");
+        for line in typed {
+            // A judgment names the digest of a look, so its page begins with the line that gives one.
+            let is_the_look = command == Command::Judge && line.starts_with("change show <seal>");
+            assert!(line == command.verb() || line.starts_with(&format!("{command} ")) || is_the_look, "{line}");
+            assert!(act.is_none_or(|act| line.starts_with(&format!("{command} {act}"))), "{line}");
+            assert!(!(command == Command::Share && line.contains("--yes")), "a share's yes is a person's: {line}");
+            is_typed(line);
+        }
+        let headings: Vec<&str> = help.lines().filter(|line| line.starts_with(char::is_alphabetic) && line.ends_with(':')).collect();
+        assert_eq!((headings[0], headings[1], *headings.last().unwrap()), ("Options:", "What to know:", "How it ends:"), "{help}");
+        let first = headings.iter().position(|heading| LAST.contains(heading)).unwrap();
+        let expected: Vec<&str> = LAST.into_iter().filter(|last| headings.contains(last)).collect();
+        assert_eq!(headings[first..], expected, "`{command}` {act:?}");
+        let said = collapsed(&help);
+        assert!(said.contains("It writes nothing") || headings.contains(&"The same line again:") || (command, act) == (Command::Change, None), "`{command}` {act:?}: {help}");
+        for word in ["person door", "Person door", "@busy", "@ends", "@quiet", "<project>", "millisecond"] {
+            assert!(!help.contains(word), "{word}: {help}");
+        }
+        assert!(help.lines().all(|line| line.starts_with("      skep ") || line.chars().count() <= 81), "{help}");
+    }
+    let mark = |command: Command| help::list().lines().find(|line| line.get(1..).is_some_and(|line| line.starts_with(&format!(" {command} ")))).unwrap().chars().next().unwrap();
+    for row in &GRAMMAR {
+        let said = collapsed(&help::of(row.command, None));
+        let (public, asks) = (said.contains("public for good") || said.contains("public record for good") || said.contains("reads, for good"), ["yes", "terminal", "asks", "typed"].iter().any(|word| said.contains(word)));
+        match mark(row.command) {
+            '!' => assert!(public && asks, "`{}`: {said}", row.command),
+            '+' => assert!(public && (said.contains("asks for no yes") || said.contains("It asks nothing")), "`{}`: {said}", row.command),
+            '?' => assert!(asks, "`{}`: {said}", row.command),
+            ' ' => {}
+            other => panic!("{other}"),
+        }
+    }
+}
+
+/// Checks that each page says how its command ends, by all five numbers, and that `seal`'s
+/// says what a secret does.
+#[test]
+fn every_page_says_how_its_command_ends() {
+    for (command, act, help) in pages() {
+        let ends = collapsed(help.split_once("\nHow it ends:\n").expect("its end").1);
+        for number in ["0 ", "1 ", "2 ", "3 ", "4 "] {
+            assert!(ends.starts_with(number) || ends.contains(&format!(". {number}")), "`{command}` {act:?}, {number}: {ends}");
+        }
+    }
+    assert!(collapsed(&help::of(Command::Seal, None)).contains("3 skep refuses, for a secret too"));
+}
+
+/// The page of a judgment has a line for the look and for each of the three words; it says
+/// that a word is public for good and waits for a yes, what the same line does again, that
+/// the person's needs a terminal, and tells its two digests apart.
+#[test]
+fn the_page_of_a_judgment_has_a_line_for_each_word() {
+    let lines: Vec<&str> = help::opening(Command::Judge, None).lines().filter_map(|line| line.strip_prefix("      skep ")).collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert!(lines.iter().zip(["show", "--accept", "--decline", "--ask"]).all(|(line, word)| line.contains(word)), "{lines:?}");
+    let said = collapsed(&help::of(Command::Judge, None));
+    for words in ["public for good", "waits for your yes to exactly that", "finds the word where it stands, writes nothing and ends 0", "is typed by a person and needs a terminal", "which is another than the one of --read", "this build lands nothing"] {
+        assert!(said.contains(words), "`{words}`: {said}");
+    }
 }
 
 /// `skep help <command>` and `skep <command> --help` give the help of that command
-/// and of no other, the flags among it that it shares with the rest, and only those
-/// that it reads (SOURCE-CLIENT-1210). The whole help is still to be had, and says
-/// of each shared flag which commands read it.
+/// and of no other, and so at a word behind `change` (SOURCE-CLIENT-1210).
 #[test]
 fn the_help_of_a_command_is_its_own_and_no_others() {
-    let of = |line: &[&str]| match parse(argv(line)) {
-        Ok(Parsed::HelpOf(help)) => help,
-        other => panic!("{line:?}: {other:?}"),
-    };
     for row in &GRAMMAR {
         let verb = row.command.verb();
-        let help = of(&["help", verb]);
-        assert_eq!(help, of(&[verb, "--help"]));
-        assert_eq!(help, of(&[verb, "-h"]));
-        assert!(help.starts_with(&format!("usage: skep {verb}")) && help.contains(&format!("\n  {verb} ")), "{help}");
-        for other in GRAMMAR.iter().filter(|other| other.command != row.command) {
-            let other = other.command.verb();
-            assert!(!help.lines().any(|line| line.starts_with(&format!("  {other} ")) || line.starts_with(&format!("  {other}:"))), "`{other}` in the help of `{verb}`: {help}");
-        }
-        for flag in row.once.iter().chain(row.repeated).chain(row.switches) {
-            assert!(help.contains(flag), "`{flag}` in the help of `{verb}`: {help}");
-        }
-        assert!(help.lines().count() < 160, "{}", help.lines().count());
+        let help = help_at(&["help", verb]);
+        assert_eq!(help, help_at(&[verb, "--help"]));
+        assert_eq!(help, help_at(&[verb, "-h"]));
+        assert_eq!(help, help::of(row.command, None));
+    }
+    for act in ["new", "show", "mend", "update"] {
+        let help = help_at(&["help", "change", act]);
+        assert_eq!(help, help_at(&["change", act, "--help"]));
+        assert_eq!(help, help_at(&["help", &format!("change {act}")]), "the two words quoted together");
+        assert_ne!(help, help_at(&["help", "change"]));
+        assert!(usage_of(Command::Change, Some(act)).ends_with(&format!("\n\n`skep help change {act}` gives its options and all else.")));
     }
     for whole in [&["help"][..], &["--help"], &["-h"], &["help", "--json"]] {
         assert!(matches!(parse(argv(whole)), Ok(Parsed::Help)), "{whole:?}");
     }
-    let Err(Usage(said)) = parse(argv(&["help", "frobnicate"])) else { panic!("a help of nothing") };
-    assert_eq!(said, "no help stands for `frobnicate`: it is no command");
-    // What the whole help says beside a shared flag names each command that reads it.
-    let beside = |flag: &str| HELP.split_once(&format!("\n  {flag} ")).map_or("", |(_, rest)| rest.split("\n  --").next().unwrap_or_default()).split_whitespace().collect::<Vec<&str>>().join(" ");
-    let named = |said: &str, verb: &str| said.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|word| word == verb);
-    for (flag, reads) in [("--key", help::reads_a_key_file as fn(Command) -> bool), ("--principal", help::reads_the_principal)] {
-        let said = beside(flag);
-        for row in &GRAMMAR {
-            // `enroll`, `retire` and `hire` are named as refusing a key's file.
-            if reads(row.command) || flag == "--principal" {
-                assert_eq!(reads(row.command), named(&said, row.command.verb()), "`{flag}` at `{}`: {said}", row.command);
-            }
-        }
-    }
-}
-
-/// The import's help has near its top a whole line for each thing that people come
-/// for, and each is a line that the command takes.
-#[test]
-fn the_help_of_import_opens_with_lines_that_can_be_typed() {
-    let Ok(Parsed::HelpOf(help)) = parse(argv(&["import", "--help"])) else { panic!("its help") };
-    let lines: Vec<(usize, &str)> = help.lines().enumerate().filter_map(|(n, line)| Some((n, line.strip_prefix("      skep ")?))).collect();
-    assert!(lines.len() >= 5 && lines.iter().all(|(n, _)| *n < 24), "{lines:?}");
-    for (_, line) in &lines {
-        let line = line.replace("<origin>", "http://127.0.0.1:8642");
-        assert!(matches!(parse(argv(&line.split_whitespace().collect::<Vec<&str>>())), Ok(Parsed::CommandLine(_))), "{line}");
-    }
-    let has = |flags: &[&str]| lines.iter().any(|(_, line)| flags.iter().all(|flag| line.split_whitespace().any(|word| word == *flag)));
-    for flags in [&["--dry-run"][..], &["--published", "--git"], &["--continue"], &["--abandon"], &["--private"]] {
-        assert!(has(flags), "{flags:?} of {lines:?}");
-    }
-}
-
-/// The help of a judgment opens with one sentence and has near its top a whole line for each
-/// of the three words, each of which the command takes; it says that a word is public for
-/// good and waits for a yes, what the same line does again, that the person's needs a
-/// terminal, and tells its two digests apart.
-#[test]
-fn the_help_of_a_judgment_opens_with_a_line_for_each_word() {
-    let Ok(Parsed::HelpOf(help)) = parse(argv(&["judge", "--help"])) else { panic!("its help") };
-    let lines: Vec<(usize, &str)> = help.lines().enumerate().filter_map(|(n, line)| Some((n, line.strip_prefix("      skep ")?))).collect();
-    assert!(help.lines().nth(2).is_some_and(|line| line.starts_with("Say yes or no to a change")) && lines.len() == 4 && lines.iter().all(|(n, _)| *n < 16), "{lines:?}");
-    for ((_, line), word) in lines.iter().zip(["show", "--accept", "--decline", "--ask"]) {
-        let typed = line.replace("<what to alter>", "<why>").replace("<origin>", "http://127.0.0.1:8642");
-        assert!(line.contains(word) && matches!(parse(argv(&typed.split_whitespace().collect::<Vec<&str>>())), Ok(Parsed::CommandLine(_))), "{line}");
-    }
-    let said = help.split_whitespace().collect::<Vec<_>>().join(" ");
-    for words in ["public for good", "waits for your yes to exactly that", "The same line typed again finds the word where it stands, writes nothing and ends 0", "is typed by a person and needs a terminal", "That is another digest than the one of --read", "this build lands nothing"] {
-        assert!(said.contains(words), "`{words}`: {said}");
-    }
+    assert!(usage_of(Command::Seal, Some("1.0.1")).starts_with("Hand a change in"), "a word that is no act has the command's");
 }
 
 /// `judge`'s row (SOURCE-CLIENT-1145): the seal first, the reason once, a digest for each
@@ -634,27 +754,18 @@ fn the_help_of_a_judgment_opens_with_a_line_for_each_word() {
 #[test]
 fn a_judgment_takes_its_seal_and_a_digest_for_each_look() {
     let Parsed::CommandLine(c) = parse(argv(&["judge", "1.0.1.0.70.1", "--accept", "-m", "It works", "--read=ab", "--read", "cd", "--yes=ef"])).unwrap() else { panic!() };
-    assert_eq!((c.command, c.command.verb(), c.operand(), c.value("-m"), c.values("--read"), c.value("--yes"), c.switch("--accept")), (Command::Judge, "judge", Some("1.0.1.0.70.1"), Some("It works"), &["ab".to_string(), "cd".to_string()][..], Some("ef"), true));
+    assert_eq!((c.command, c.command.verb(), c.operand(), c.message(), c.values("--read"), c.value("--yes"), c.switch("--accept")), (Command::Judge, "judge", Some("1.0.1.0.70.1"), Some("It works"), &["ab".to_string(), "cd".to_string()][..], Some("ef"), true));
+    let Parsed::CommandLine(long) = parse(argv(&["judge", "1.0.1.0.70.1", "--ask", "--message", "Alter it", "--read=ab"])).unwrap() else { panic!() };
+    assert_eq!(long.message(), Some("Alter it"));
     assert!(refusal(&["judge", "1.0.1.0.70.1", "--accept", "-m", "x", "--yes"]).contains("what you looked at is named by `--read=<digest>`"));
     assert_eq!(refusal(&["judge", "1.0.1.0.70.1", "-m", "x", "-m", "y"]), "`-m` is given at most once at `judge`");
     assert_eq!(refusal(&["judge", "1.0.1.0.70.1", "--publish"]), "`--publish` is not a flag of `judge`");
 }
 
-/// A word of git's that is no command is answered by its row, whole.
-#[test]
-fn a_word_of_gits_is_answered_by_its_row() {
-    for (word, says) in [("checkout", "export"), ("Tag", "a release"), ("branch", "the one ref a tree follows"), ("pull", "sync does not"), ("head", "the current snapshot")] {
-        let Ok(Parsed::HelpOf(said)) = parse(argv(&["help", word])) else { panic!("{word}") };
-        assert!(said.contains(says) && said.lines().count() < 5, "{word}: {said}");
-    }
-}
-
-/// THE GRAMMAR from `HELP`'s side: every flag `HELP` shows at a command
-/// — in its description or its flags line — is one that command's parser
-/// takes, in the form it belongs to, and every flag it lists for all
-/// commands is one each takes, save where the help itself says beside the
-/// flag which command refuses it; so a person following `--help` never
-/// meets exit 2 for a flag it showed.
+/// THE GRAMMAR from the help's side: every flag that a page shows, in its lines, its options
+/// or its text, is one that the command's parser takes, in the form it belongs to; so a
+/// person who follows the help never meets exit 2 for a flag it showed. A setting that a
+/// command refuses is not shown at it.
 #[test]
 fn every_flag_help_shows_at_a_command_is_one_its_parser_takes() {
     let takes = |command: Command, flag: &str| {
@@ -688,40 +799,20 @@ fn every_flag_help_shows_at_a_command_is_one_its_parser_takes() {
             Err(_) => false,
         }
     };
-    let flags = |line: &str| -> Vec<String> {
-        line.match_indices("--").map(|(i, _)| line[i..].chars().take_while(|c| *c == '-' || c.is_ascii_lowercase()).collect::<String>()).filter(|f| f.len() > 2).collect()
-    };
-    let (mut shown, mut every, mut at) = (Vec::new(), Vec::new(), None);
-    for line in HELP.lines().take_while(|l| !l.starts_with("exit codes:")) {
-        if let Some(row) = GRAMMAR.iter().find(|r| line.starts_with(&format!("  {} ", r.command)) || line.starts_with(&format!("  {}:", r.command))) {
-            at = Some(row.command);
-        } else if line.starts_with("  --") {
-            at = None;
-            every.extend(flags(line));
-            continue;
-        } else if !line.starts_with("   ") {
-            at = None;
+    let mut shown = Vec::new();
+    for (command, act, help) in pages() {
+        for flag in flags_in(&help) {
+            assert!(takes(command, &flag), "the help shows `{flag}` at `{command}` {act:?}, and its parser refuses it");
+            shown.push((command, flag));
         }
-        if let Some(command) = at {
-            shown.extend(flags(line).into_iter().map(|f| (command, f)));
+        for form in GRAMMAR.iter().find(|row| row.command == command).unwrap().forms {
+            if let Form::Instead(flag, _) = form {
+                assert!(!flags_in(&help).iter().any(|shown| shown == flag), "`{command}` refuses `{flag}`, which its help shows");
+            }
         }
     }
-    assert!(
-        shown.contains(&(Command::Handoff, "--anchor".to_string())) && shown.contains(&(Command::Session, "--close".to_string())),
-        "the scan reads HELP's command sections: {shown:?}"
-    );
-    assert!(GLOBAL.iter().all(|g| every.iter().any(|e| e == g)) && every.iter().any(|e| e == "--json"), "the scan reads HELP's flags for all commands: {every:?}");
-    for (command, flag) in &shown {
-        assert!(takes(*command, flag), "HELP shows `{flag}` at `{command}`, and its parser refuses it");
-    }
-    for row in &GRAMMAR {
-        for flag in &every {
-            let refused = row.forms.iter().any(|form| matches!(form, Form::Instead(other, _) if other == flag));
-            let beside = HELP.split_once(&format!("\n  {flag} ")).map_or("", |(_, rest)| rest.split("\n  --").next().unwrap_or_default());
-            let said = beside.split_whitespace().collect::<Vec<&str>>().join(" ").contains(&format!("refused at {}", row.command));
-            assert_eq!(refused, said, "HELP says beside `{flag}` whether `{}` refuses it", row.command);
-            assert!(refused || takes(row.command, flag), "HELP lists `{flag}` for every command, and `{}` refuses it", row.command);
-        }
+    for (command, flag) in [(Command::Handoff, "--anchor"), (Command::Session, "--close"), (Command::Seal, "-n"), (Command::Seal, "--yes"), (Command::Trees, "--board")] {
+        assert!(shown.contains(&(command, flag.to_string())), "the scan reads the pages: {shown:?}");
     }
 }
 
@@ -881,7 +972,7 @@ fn a_value_joined_to_its_flag_is_the_flags_value() {
     assert!(import.switch("--published") && !import.switch("--private"));
     assert_eq!(refusal(&["import", "/f", "--published=yes"]), "`--published` takes no value");
     assert_eq!(refusal(&["share", "--list", "--yes=ab"]), "`--yes` takes no value");
-    assert_eq!(refusal(&["import", "/f", "--gti=main"]), "unknown argument `--gti`");
+    assert_eq!(refusal(&["import", "/f", "--gti=main"]), "unknown argument `--gti`. Did you mean `--git`?");
     for bare in [&["import", "/f", "--published", "--yes"][..], &["import", "/f", "--yes", "--published"], &["import", "/f", "--published", "--yes", "ab"]] {
         assert!(refusal(bare).starts_with("`--yes` needs its value joined to it: "), "{bare:?}: {}", refusal(bare));
     }
@@ -1074,16 +1165,15 @@ fn the_readmes_settings_table_is_the_grammars() {
     );
 }
 
-/// EVERY DEFAULT A HELP STATES IS ITS CONSTANT'S: each figure the two helps
+/// EVERY DEFAULT A HELP STATES IS ITS CONSTANT'S: each figure the helps
 /// print, read with their line breaks collapsed, is the constant the
 /// readers answer with — a default moved in one place and not the other
 /// fails here.
 #[test]
 fn every_default_the_helps_state_is_its_constant() {
-    let collapsed = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (help, dev_help) = (collapsed(HELP), collapsed(dev::HELP));
+    let (help, dev_help) = (collapsed(&help::of(Command::Claim, None)), collapsed(dev::HELP));
     assert!(
-        help.contains(&format!("at claim, the new account's id, {CLAIM_PRINCIPAL} where omitted")),
+        help.contains(&format!("The account's number is {CLAIM_PRINCIPAL} where --principal gives none")),
         "{help}"
     );
     for figure in [
@@ -1242,7 +1332,7 @@ fn version_is_an_answer_for_both_programs_at_both_sites() {
         "what precedes it is judged: an unknown flag"
     );
     assert!(
-        HELP.contains("\n  --version             this program's version")
+        help::list().contains("`skep --version`")
             && dev::HELP.contains("\n  --version             this program's version"),
         "both helps name the flag"
     );

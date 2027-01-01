@@ -101,7 +101,7 @@ fn help_lists_every_command_and_names_none_as_not_in_this_build_and_yes_at_a_ret
     let run = skep(&["--help"], &[], None);
     assert_eq!(run.code, 0, "{run:?}");
     for c in COMMANDS {
-        assert!(run.out.contains(&format!("\n  {c} ")), "{c} listed:\n{}", run.out);
+        assert!(run.out.lines().any(|line| line.get(1..).is_some_and(|line| line.starts_with(&format!(" {c} ")))), "{c} listed:\n{}", run.out);
     }
     assert!(!run.out.contains("not in this build"), "{}", run.out);
     for c in ["enroll", "recover", "retire", "rotate", "handoff", "accept"] {
@@ -575,7 +575,7 @@ fn a_flag_outside_its_form_is_refused_before_anything_runs() {
     ] {
         let r = skep(&args, &[], None);
         assert_eq!(r.code, 2, "{args:?}: {r:?}");
-        assert!(r.err.starts_with(&format!("skep: {refusal}\n\nusage: skep {} ", args[0])), "the refusal, the help beneath: {}", r.err);
+        assert!(r.err.starts_with(&format!("skep: {refusal}\n\n")) && r.err.ends_with(&format!("`skep help {}` gives its options and all else.\n", args[0])), "the refusal, the opening beneath: {}", r.err);
         assert!(r.out.is_empty(), "{}", r.out);
     }
     assert!(!store.exists(), "nothing generated");

@@ -80,11 +80,12 @@ fn hires_usage_refusals_are_judged_ahead_of_its_door_and_the_help_names_it() {
         assert!(r.out.is_empty(), "{}", r.out);
     }
     assert!(!store.exists(), "nothing written");
-    let help = skep(&["--help"], &[], None);
+    let help = skep(&["hire", "--help"], &[], None);
     assert_eq!(help.code, 0);
-    assert!(help.out.contains("\n  hire         hire an agent (a person door): make its account beneath"), "{}", help.out);
-    assert!(help.out.contains("\n  hire:     --payload <file|->  [--replaces <address>], and the custody"), "{}", help.out);
-    assert!(help.out.contains("decline (--anchorless)"), "{}", help.out);
+    assert!(help.out.starts_with("Make an account for an agent.\n\n  To do so, at a terminal,"), "{}", help.out);
+    for option in ["--payload <file>", "--replaces <account>", "--anchor-out <folder>", "--anchorless"] {
+        assert!(help.out.contains(&format!("\n  {option} ")), "{option}: {}", help.out);
+    }
 }
 
 /// THE DOOR (§2.4): without a controlling terminal `hire` is exit 3, a

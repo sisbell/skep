@@ -79,26 +79,33 @@ use std::process::exit;
 
 use args::dev::DevCommand;
 use args::Parsed;
-use shared::Program;
+use shared::Stop;
 
-/// This program: its name, which a stop's block opens with, and its help.
-const PROGRAM: Program = Program { name: "skep-dev", help: args::dev::HELP };
+/// This program's name, which a stop's block opens with.
+const PROGRAM: &str = "skep-dev";
+
+/// Finishes an outcome under this program: a usage refusal has the one help beneath it,
+/// and is said again as the last line of all, since a terminal shows the end of what was
+/// printed and the help is longer than it.
+fn finish(outcome: Result<(), Stop>) -> i32 {
+    let beneath = if let Err(Stop::Usage(refusal)) = &outcome { Some(format!("{}\n{PROGRAM}: {refusal}", args::dev::HELP.trim_end_matches('\n'))) } else { None };
+    // A seed keeps its own account of what it wrote, in its manifest, and ends by that.
+    shared::finish(PROGRAM, beneath.as_deref(), outcome, &skep_client::sent::Sent::default())
+}
 
 fn main() {
-    // A seed keeps its own account of what it wrote, in its manifest, and ends by that.
-    let nothing = skep_client::sent::Sent::default();
     let line = match args::dev::parse(std::env::args_os().skip(1)) {
         // This program has one help for its two verbs.
-        Ok(Parsed::Help | Parsed::HelpOf(_)) => exit(shared::finish(PROGRAM, shared::help(PROGRAM), &nothing)),
+        Ok(Parsed::Help | Parsed::HelpOf(_)) => exit(finish(shared::data_verbatim(args::dev::HELP.as_bytes()).map_err(Into::into))),
         Ok(Parsed::Version(line)) => {
-            exit(shared::finish(PROGRAM, shared::data(line).map_err(Into::into), &nothing))
+            exit(finish(shared::data(line).map_err(Into::into)))
         }
         Ok(Parsed::CommandLine(line)) => line,
-        Err(u) => exit(shared::finish(PROGRAM, Err(u.into()), &nothing)),
+        Err(u) => exit(finish(Err(u.into()))),
     };
     let outcome = match line.command {
         DevCommand::Seed => seed::seed(&line),
         DevCommand::Serve => serve::serve(&line),
     };
-    exit(shared::finish(PROGRAM, outcome, &nothing));
+    exit(finish(outcome));
 }

@@ -1,0 +1,21 @@
+Print how to find a registry.
+
+  To print it for a registry, by the board that it is on:
+      skep hint --board <origin>
+
+Options:
+  --also <origin>       a further address of the same registry, tried after
+                        those before it: printed as given, and never asked; it
+                        can be given again
+  --fork <address>      where a registry was split off another one: the address
+                        of the record that says so
+
+What to know:
+  A registry says which board an address lives on. The line is what `skep
+  resolve --root-hint` takes: the registry's address, each --also, and realm:
+  with the fingerprint of the keys that its owner began with. A reader can
+  change it as any setting.
+  It is read as a guest, with no key. It writes nothing.
+
+How it ends:
+@ends

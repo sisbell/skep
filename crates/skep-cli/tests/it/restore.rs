@@ -53,7 +53,7 @@ fn the_usage_forms_are_refused_before_any_socket() {
         let r = skep(&args, &[], None);
         assert_eq!(r.code, 2, "{extra:?}: {r:?}");
         assert!(r.err.contains(words), "{extra:?}: {}", r.err);
-        assert!(r.err.contains("\n\nusage: skep restore"), "the help beneath the refusal: {}", r.err);
+        assert!(r.err.contains("\n\nPut a draft back as it was.\n\n") && r.err.ends_with("`skep help restore` gives its options and all else.\n"), "the opening beneath the refusal: {}", r.err);
         assert!(r.out.is_empty(), "{extra:?}: {}", r.out);
     };
     refused(&["--at", "3"], "<draft> is required");

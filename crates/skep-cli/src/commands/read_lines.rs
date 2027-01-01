@@ -71,7 +71,7 @@ use super::{clipped, lines_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
 
 /// How the line is typed that names a project.
-const FORM: &str = "skep read-lines <path> --tree <project>";
+const FORM: &str = "skep read-lines <path> --tree <tree>";
 
 /// What a read that failed did not do.
 const UNDONE: &str = "the file was not read";

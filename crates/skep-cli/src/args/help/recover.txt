@@ -1,0 +1,31 @@
+Get in again with a paper key.
+
+  To do so on a new device, at a terminal, once `skep keygen` made its key:
+      skep recover --principal <number> --board <origin>
+  To do so where the lost device may be in somebody's hands:
+      skep recover --stolen --principal <number> --board <origin>
+  To make new paper keys where one was lost:
+      skep recover --anchor-lost --board <origin>
+
+Options:
+  --anchor <file>       the paper key's file; else it is asked for
+  --lost <key>          a key that is lost, by the first digits of its
+                        fingerprint; it can be given again, but beside
+                        --anchor-lost
+  --stolen              the lost device may be in somebody's hands
+  --anchor-lost         a paper key was lost, and no device; with it:
+  --anchor-out <folder>  where a new paper key is written; one for each, twice
+                        at most
+  --paper               show the new paper keys to be printed
+
+What to know:
+  It reads one paper key, lets this device's key in and retires the lost one,
+  each after you have typed the answer to what it says first. A retired key
+  opens nothing ever again, and all of this is on the public record for good.
+  --principal is the account's number, which stands on the paper.
+
+The same line again:
+  It reads what stands, and goes on from there.
+
+How it ends:
+@ends

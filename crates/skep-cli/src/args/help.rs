@@ -1,122 +1,348 @@
-//! The help of one command, cut out of the whole help (SOURCE-CLIENT-1210).
+//! What `skep help` prints: the list, and one page for each command.
 //!
-//! What a command does and which flags it has stands once, in
-//! [`HELP`](super::HELP), under the command's own name. `skep help <command>` and
-//! `skep <command> --help` print that part of it and no other command's, with the
-//! flags that every command shares and this one reads; and ahead of it, at the
-//! import and at a judgment, a whole line for each thing that people come for. A word of git's that
-//! is no command of skep's is answered by its row of the table that sets the two
-//! beside each other.
+//! A page is a text of its own under `args/help/`, and what it says of its
+//! command is said there alone (SOURCE-CLIENT-1210). It opens with one sentence
+//! and whole lines to type; then come the options, what to know, what the same
+//! line does again, and last what the command reads, what it asks again and how it
+//! ends (CLIENT-2979). The opening can be had alone ([`opening`]): it is what
+//! stands beneath a line that was refused (SOURCE-CLIENT-1213). `change` has a page
+//! for itself and one for each word that stands behind it.
+//!
+//! What the pages share is written here once: the options that every command takes,
+//! each shown where it is read; how the runs end; and what is asked again of a busy
+//! board. The list ([`list`]) is made of the pages: each command's line is its
+//! page's first sentence, so the two cannot part (SOURCE-CLIENT-1211), and they
+//! stand in groups (SOURCE-CLIENT-1212) beneath the usual path. A word of git's that
+//! is no command is answered by one line ([`of_gits`]; SOURCE-CLIENT-1175), and a
+//! word that is nobody's by the command that is spelled nearest ([`nearest`]).
 
-use super::{Command, HELP};
+use super::Command;
 
-/// The flags that every command takes, each as one command's help says it, and
-/// which commands read it.
+/// One page: what it is the help of, and its text.
+struct Page {
+    command: Command,
+    /// The word behind the command that it is of; none for the command itself.
+    act: Option<&'static str>,
+    /// The mark that the list has beside its sentence, where it has one.
+    mark: &'static str,
+    text: &'static str,
+}
+
+/// The marks: of a command that can make something public for good and waits for a yes
+/// first, of one that can and waits for none, and of one that only asks
+/// (SOURCE-CLIENT-1731).
+const PUBLIC: &str = "!";
+const UNASKED: &str = "+";
+const ASKS: &str = "?";
+
+const fn page(command: Command, mark: &'static str, text: &'static str) -> Page {
+    Page { command, act: None, mark, text }
+}
+
+const fn act(act: &'static str, text: &'static str) -> Page {
+    Page { command: Command::Change, act: Some(act), mark: "", text }
+}
+
+/// The pages in their groups, in the order of the list.
 ///
-/// The whole help says more of each, command by command; a test holds the two to
-/// one another.
-const SHARED: [(&str, &str, fn(Command) -> bool); 6] = [
-    ("--board <origin>", "the board, a canonical origin (env SKEP_BOARD)", |command| !matches!(command, Command::Keygen | Command::Fingerprint | Command::Register | Command::Resolve)),
-    ("--dir <path>", "the key store (env SKEP_KEYSTORE; default ~/.skep)", |command| !matches!(command, Command::Health | Command::Hint | Command::Review)),
-    ("--key <path>", "one key file, in the place of the store's (env SKEP_KEY)", reads_a_key_file),
-    ("--principal <n>", "the principal (env SKEP_PRINCIPAL); else the store's one at the board", reads_the_principal),
-    ("--label <text>", "a byline, the name of the device's key", |command| matches!(command, Command::Keygen | Command::Rotate | Command::Accept | Command::Register)),
-    ("--json", "one JSON document on stdout", |command| matches!(command, Command::Verify | Command::Health | Command::Fingerprint | Command::Resolve | Command::Import | Command::Trees | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::Seal | Command::Judge | Command::Export)),
+/// The groups are the design's seven, but for one that would hold nothing.
+const GROUPS: [(&str, &[Page]); 7] = [
+    (
+        "Projects",
+        &[
+            page(Command::Trees, "", include_str!("help/trees.txt")),
+            page(Command::ListTree, "", include_str!("help/list-tree.txt")),
+            page(Command::Export, "", include_str!("help/export.txt")),
+            page(Command::Import, PUBLIC, include_str!("help/import.txt")),
+        ],
+    ),
+    (
+        "Changes",
+        &[
+            page(Command::Change, ASKS, include_str!("help/change.txt")),
+            act("new", include_str!("help/change-new.txt")),
+            act("show", include_str!("help/change-show.txt")),
+            act("mend", include_str!("help/change-mend.txt")),
+            act("update", include_str!("help/change-update.txt")),
+            page(Command::Seal, PUBLIC, include_str!("help/seal.txt")),
+            page(Command::Judge, PUBLIC, include_str!("help/judge.txt")),
+        ],
+    ),
+    (
+        "Texts",
+        &[
+            page(Command::ReadLines, "", include_str!("help/read-lines.txt")),
+            page(Command::EditText, "", include_str!("help/edit-text.txt")),
+            page(Command::Merge, UNASKED, include_str!("help/merge.txt")),
+            page(Command::Share, PUBLIC, include_str!("help/share.txt")),
+            page(Command::Allow, PUBLIC, include_str!("help/allow.txt")),
+        ],
+    ),
+    ("History", &[page(Command::Diff, "", include_str!("help/diff.txt")), page(Command::Restore, "", include_str!("help/restore.txt"))]),
+    (
+        "Keys",
+        &[
+            page(Command::Keygen, ASKS, include_str!("help/keygen.txt")),
+            page(Command::Fingerprint, "", include_str!("help/fingerprint.txt")),
+            page(Command::Claim, PUBLIC, include_str!("help/claim.txt")),
+            page(Command::Verify, "", include_str!("help/verify.txt")),
+            page(Command::Session, "", include_str!("help/session.txt")),
+            page(Command::Enroll, PUBLIC, include_str!("help/enroll.txt")),
+            page(Command::Bind, PUBLIC, include_str!("help/bind.txt")),
+            page(Command::Rotate, PUBLIC, include_str!("help/rotate.txt")),
+            page(Command::Retire, PUBLIC, include_str!("help/retire.txt")),
+            page(Command::Recover, PUBLIC, include_str!("help/recover.txt")),
+            page(Command::Hire, PUBLIC, include_str!("help/hire.txt")),
+            page(Command::Handoff, PUBLIC, include_str!("help/handoff.txt")),
+            page(Command::Accept, ASKS, include_str!("help/accept.txt")),
+        ],
+    ),
+    (
+        "Registries",
+        &[
+            page(Command::Hint, "", include_str!("help/hint.txt")),
+            page(Command::Resolve, "", include_str!("help/resolve.txt")),
+            page(Command::Deposit, UNASKED, include_str!("help/deposit.txt")),
+            page(Command::Register, ASKS, include_str!("help/register.txt")),
+            page(Command::Review, "", include_str!("help/review.txt")),
+            page(Command::Approve, PUBLIC, include_str!("help/approve.txt")),
+            page(Command::Deny, PUBLIC, include_str!("help/deny.txt")),
+            page(Command::SetPolicy, PUBLIC, include_str!("help/set-policy.txt")),
+        ],
+    ),
+    ("Boards", &[page(Command::Health, "", include_str!("help/health.txt"))]),
 ];
 
-pub(super) fn reads_a_key_file(command: Command) -> bool {
-    use Command::*;
-    matches!(command, Session | Verify | Bind | Fingerprint | Merge | Share | Restore | Deposit | Register | Approve | Deny | SetPolicy | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Seal | Judge | Export | Allow | Accept)
+/// The options that every command takes, each as a page says it, and which commands
+/// read it: a page shows those that its command reads.
+const SHARED: [(&str, &str, fn(Command) -> bool); 5] = [
+    ("--board <origin>", "the board, as http://127.0.0.1:8642 (SKEP_BOARD)", reads_the_board),
+    ("--dir <folder>", "the key store (SKEP_KEYSTORE; else ~/.skep)", |command| !matches!(command, Command::Health | Command::Hint | Command::Review)),
+    ("--key <file>", "one key's file, in the place of the store's (SKEP_KEY)", reads_a_key_file),
+    ("--principal <number>", "the account's number at the board (SKEP_PRINCIPAL)", reads_the_principal),
+    ("--json", "one JSON document on standard output", reads_json),
+];
+
+fn reads_the_board(command: Command) -> bool {
+    !matches!(command, Command::Keygen | Command::Fingerprint | Command::Register | Command::Resolve)
 }
 
-pub(super) fn reads_the_principal(command: Command) -> bool {
+fn reads_a_key_file(command: Command) -> bool {
     use Command::*;
-    matches!(command, Session | Verify | Enroll | Recover | Retire | Rotate | Handoff | Hire | Merge | Share | Restore | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Seal | Judge | Allow | Export | Bind | Claim | Deposit | Approve | Deny | SetPolicy)
+    !matches!(command, Keygen | Claim | Health | Enroll | Recover | Retire | Rotate | Handoff | Hint | Resolve | Hire | Review)
 }
 
-/// What stands ahead of the import's own part: a line to type for each thing that
-/// people come for.
-const IMPORT_LEADS: &str = "  To look first, with nothing sent or written:
-      skep import . --published --git HEAD --dry-run --board <origin>
-  To publish a git commit as a project, which shows its plan and waits for a yes:
-      skep import . --published --git HEAD --board <origin>
-  To publish a folder as it stands, which does the same:
-      skep import . --published --board <origin>
-  To go on with one that stopped, in a clone that holds the commit, or, without
-  --git, in the folder that it was begun of:
-      skep import . --git HEAD --continue --board <origin>
-  To give one up that stopped (what is public of it stays public):
-      skep import . --git HEAD --abandon --board <origin>
-  To bring a folder in as a private tree, to look at, and publish nothing:
-      skep import . --private --board <origin>
+fn reads_the_principal(command: Command) -> bool {
+    use Command::*;
+    !matches!(command, Keygen | Fingerprint | Health | Accept | Hint | Resolve | Register | Review)
+}
+
+fn reads_json(command: Command) -> bool {
+    use Command::*;
+    matches!(command, Verify | Health | Fingerprint | Resolve | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Seal | Judge | Export)
+}
+
+/// What a page's line that opens with `@` stands for: words that several share.
+const BLOCKS: [(&str, &str); 3] = [
+    ("@busy", BUSY),
+    ("@quiet", "What it asks again:\n  Nothing. Where the board is busy, type the line again."),
+    ("@ends", ENDS),
+];
+
+/// What each exit says, for every command alike (`end_of` in `shared.rs`).
+const ENDS: &str = "\
+  0 done; also where nothing was left to do, and where only the session could
+  not be closed. 1 the board refused, and nothing was written. 2 the line is
+  wrong. 3 somebody has to look: skep refused, a person is needed, the board has
+  halted its writes, or something was written, or may have been, before all was
+  done; it says what stands. 4 no answer came, and nothing was written: the same
+  line can be typed again.";
+
+const BUSY: &str = "\
+What it asks again:
+  A board that is busy, which it says by a 503 of any name but index_failed, is
+  asked again at every request, three times within two seconds.";
+
+/// Where a page's opening ends.
+const OPTIONS: &str = "\nOptions:\n";
+
+/// The path that most people go, each step a line to type.
+const PATH: &str = "\
+From bug to mend:
+  skep trees --board <origin>            gives <tree>
+  skep export <tree> --board <origin>    a new folder; cd there
+  skep change new --hidden -m \"<title>\"  gives <change>
+  skep edit-text <path> --change <change> --old \"<words>\" --new \"<words>\"
+  skep export --change <change>          to test it there
+  skep seal -m \"<summary>\"
 ";
 
-/// What stands ahead of a judgment's own part: what it does, in one sentence, and a line
-/// to type for each of the three words.
-const JUDGE_LEADS: &str = "Say yes or no to a change that somebody handed in, or ask for it again with
-something altered, with your reason, for everybody to read and for good.
+/// Returns the pages of every command.
+fn pages() -> impl Iterator<Item = &'static Page> {
+    GROUPS.iter().flat_map(|(_, pages)| *pages)
+}
 
-  To look first, which gives the digest of what you were shown:
-      skep change show <seal> --board <origin>
-  To say yes:
-      skep judge <seal> --accept -m <why> --read=<digest> --board <origin>
-  To say no, that the change is not wanted:
-      skep judge <seal> --decline -m <why> --read=<digest> --board <origin>
-  To have it handed in again with something altered:
-      skep judge <seal> --ask -m <what to alter> --read=<digest> --board <origin>
-  Each of the three shows first what it would make public, and waits for a yes.
-";
+/// Returns the page of `command`, or of what `act` does beneath it.
+fn page_of(command: Command, act: Option<&str>) -> &'static Page {
+    let mut own = pages().filter(|page| page.command == command);
+    let first = own.next().expect("every command has a page");
+    own.find(|page| act.is_some() && page.act == act).unwrap_or(first)
+}
 
-/// Returns the help of `command`.
-pub(super) fn of(command: Command) -> String {
-    let verb = command.verb();
-    let mut help = format!("usage: skep {verb}{} [flags]\n\n", super::GRAMMAR.iter().filter(|row| row.command == command).flat_map(|row| row.operands).map(|operand| format!(" {operand}")).collect::<String>());
-    let leads = match command {
-        Command::Import => IMPORT_LEADS,
-        Command::Judge => JUDGE_LEADS,
-        _ => "",
-    };
-    if !leads.is_empty() {
-        help += leads;
+/// Returns the first sentence of a page.
+fn sentence(page: &Page) -> &'static str {
+    page.text.lines().next().unwrap_or_default()
+}
+
+/// Returns what `skep help` prints: the usual path, and every command by one line.
+pub(super) fn list() -> String {
+    let mut list = format!("`skep help <command>` says more. `skep --version`: the build.\n\n{PATH}\n{PUBLIC} public for good, asks first; {UNASKED} public for good; {ASKS} may ask\n");
+    for (group, pages) in &GROUPS {
+        list += &format!("{group}:\n");
+        for page in pages.iter().filter(|page| page.act.is_none()) {
+            list += &format!("{:1} {:<10} {}\n", page.mark, page.command.verb(), sentence(page).trim_end_matches('.'));
+        }
+    }
+    list
+}
+
+/// Returns the help of `command`, or of what `act` does beneath it, whole.
+pub(super) fn of(command: Command, act: Option<&str>) -> String {
+    let (opening, rest) = page_of(command, act).text.split_once(OPTIONS).expect("a page has its options");
+    // A command may have no option of its own.
+    let (own, rest) = rest.strip_prefix('\n').map(|rest| ("", rest)).or_else(|| rest.split_once("\n\n")).expect("something stands behind the options");
+    let mut help = format!("{opening}{OPTIONS}");
+    if !own.is_empty() {
+        help += &format!("{own}\n");
+    }
+    for (option, says, reads) in SHARED {
+        if reads(command) {
+            help += &format!("  {option:<20}  {says}\n");
+        }
+    }
+    help.push('\n');
+    for line in rest.lines() {
+        help += BLOCKS.iter().find(|(name, _)| *name == line).map_or(line, |(_, words)| words);
         help.push('\n');
     }
-    help += &part(HELP, &format!("  {verb} "));
-    help += "\nflags:\n";
-    help += &part(HELP, &format!("  {verb}:"));
-    for (flag, says, reads) in SHARED {
-        if reads(command) {
-            help += &format!("  {flag:<20}  {says}\n");
-        }
-    }
-    help + "\n`skep help` lists every command, with the flags of each and the exit codes.\n"
+    help
 }
 
-/// Returns the rows of git's words beside skep's that open with `word`, whole, in
-/// whichever case it was typed; `None` where it opens none.
-pub(super) fn of_gits(word: &str) -> Option<String> {
-    let (_, table) = HELP.split_once(GITS_WORDS)?;
-    let table = table.split_once("\n\n")?.0;
-    let same = |line: &str| {
-        let named = line.trim_start().split("  ").next().unwrap_or_default();
-        [named, named.trim_start_matches("a ").trim_start_matches("an ")].iter().any(|named| named.eq_ignore_ascii_case(word))
+/// Returns the opening of that help: its sentence and its lines to type.
+pub(super) fn opening(command: Command, act: Option<&str>) -> &'static str {
+    page_of(command, act).text.split_once(OPTIONS).map_or("", |(opening, _)| opening)
+}
+
+/// Returns whether `word` is something that is done beneath `command`.
+pub(super) fn is_an_act(command: Command, word: &str) -> bool {
+    pages().any(|page| page.command == command && page.act == Some(word))
+}
+
+/// Returns the one of `names` that is spelled nearest to `word`, where one is near:
+/// a letter or two apart, by the word's length, or the one of whose parts it is, or
+/// that begins with it.
+pub(super) fn nearest<'a>(word: &str, names: impl Iterator<Item = &'a str> + Clone) -> Option<&'a str> {
+    let word = word.to_ascii_lowercase();
+    let most = match word.trim_start_matches('-').chars().count() {
+        0 | 1 => 0,
+        2..=5 => 1,
+        _ => 2,
     };
-    let (mut rows, mut within) = (String::new(), false);
-    for line in table.lines() {
-        within = if line.starts_with("   ") { within } else { same(line) };
-        if within {
-            rows += &format!("{line}\n");
-        }
-    }
-    (!rows.is_empty()).then(|| format!("git's word beside skep's:\n{rows}"))
+    let near = names.clone().map(|name| (apart(&word, name), name)).filter(|(far, _)| *far <= most).min_by_key(|(far, _)| *far);
+    let begins = |name: &str| word.trim_start_matches('-').len() > 2 && name.starts_with(&word);
+    let has = |name: &&str| begins(name) || (!word.starts_with('-') && name.split('-').any(|part| part == word));
+    near.map(|(_, name)| name).or_else(|| names.clone().find(has))
 }
 
-/// What the table of git's words stands under.
-const GITS_WORDS: &str = "\ngit's words beside skep's, at an import and at an export:\n";
+/// Returns how many letters have to be put in, taken out, changed or swapped with the
+/// next one to make `one` of `other`.
+fn apart(one: &str, other: &str) -> usize {
+    let (one, other): (Vec<char>, Vec<char>) = (one.chars().take(64).collect(), other.chars().collect());
+    let mut rows = vec![(0..=other.len()).collect::<Vec<usize>>()];
+    for i in 1..=one.len() {
+        let mut row = vec![i];
+        for j in 1..=other.len() {
+            let same = usize::from(one[i - 1] != other[j - 1]);
+            let mut least = (rows[i - 1][j] + 1).min(row[j - 1] + 1).min(rows[i - 1][j - 1] + same);
+            if i > 1 && j > 1 && one[i - 1] == other[j - 2] && one[i - 2] == other[j - 1] {
+                least = least.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(least);
+        }
+        rows.push(row);
+    }
+    rows[one.len()][other.len()]
+}
 
-/// Returns the lines of `help` from the one that opens with `opening` to the next
-/// that stands as far out as it does; nothing where none opens so.
-fn part(help: &str, opening: &str) -> String {
-    let mut lines = help.lines().skip_while(|line| !line.starts_with(opening));
-    let first = lines.next().into_iter();
-    first.chain(lines.take_while(|line| line.starts_with("   "))).map(|line| format!("{line}\n")).collect()
+/// The words of git's that are no command of skep's, and what each comes to here:
+/// what can be typed in its place, or that this build has nothing for it.
+const GITS: [(&[&str], &str); 23] = [
+    (&["commit"], "skep has no commit: `skep edit-text` keeps each edit in a change of yours at once, in private, and `skep seal -m \"<summary>\"` hands the change in, public for good. An edit made by hand in a folder is in neither"),
+    (&["push"], "`skep seal -m \"<summary>\"` hands a change in, public for good. An edit made by hand in a folder is not in it"),
+    (&["add"], "nothing is staged here: `skep edit-text` edits a file in a change of yours, and `skep import` makes a project of a folder. This build puts no new file into a project"),
+    (&["status"], "`skep diff` shows what your change did, `skep change mend` what keeps it from being whole, and `skep seal --dry-run -m \"<summary>\"` what it would make public"),
+    (&["log", "reflog", "shortlog"], "this build lists no history: `skep list-tree <tree> --at <position>` shows a project as it stood at a position of the board, and `skep diff` what a change did"),
+    (&["show"], "`skep change show <seal>` shows a change that was handed in, and `skep read-lines <path>` a file"),
+    (&["branch"], "skep has changes, and no branches of its own: `skep change new --hidden -m \"<title>\"` begins one. A branch is the one that a project follows where it was made of a git commit"),
+    (&["checkout", "switch"], "`skep export <tree>` writes a project into a folder, and `skep export --change <change>` a change of yours. `skep export` alone, in that folder, writes the files there again that were edited or deleted"),
+    (&["clone"], "`skep export <tree> --board <origin>` writes a project into a new folder, and `skep trees <account>` gives its address"),
+    (&["pull", "fetch"], "`skep export`, in the project's folder, brings it up to date, and `skep change update` moves a change of yours to the project's newest state"),
+    (&["rebase", "cherry-pick"], "`skep change update` moves a change of yours to the project's newest state"),
+    (&["stash"], "nothing has to be put aside: a change keeps its edits by itself. `skep export` moves a file that was edited by hand to .skep-folder/aside, and writes the project's there"),
+    (&["reset"], "nothing is staged here, and there is no commit to go back to: `skep restore <draft> --at <position>` puts a draft back, and `skep export` the files of a folder"),
+    (&["revert"], "this build takes no landed change back, since it lands none. `skep restore <draft> --at <position>` puts a draft back"),
+    (&["tag", "describe"], "a release needs no tag: each state of a project has an address, which is its name for good, and `skep list-tree <tree>` gives the newest"),
+    (&["init"], "`skep import . --private` makes a tree of a folder that you alone and those near you read, and `skep import . --published` one that is public for good"),
+    (&["rm", "mv"], "this build takes no file out of a project and gives none another name: `skep edit-text` edits those that it has"),
+    (&["ls-files", "ls-tree"], "`skep list-tree <tree>` lists the paths of a project"),
+    (&["grep", "blame"], "this build has nothing for it: `skep export <tree>` writes the files into a folder, to be searched there"),
+    (&["remote"], "`--board <origin>` names the board on each line, and SKEP_BOARD for all of them: `skep health --board <origin>` shows it"),
+    (&["repository", "repo"], "a repository is a tree here: `skep trees` lists yours"),
+    (&["tree object"], "a tree object is a piece of a tree here, which nobody has to name: `skep list-tree <tree>` lists the paths"),
+    (&["head"], "HEAD is the newest state of a project here: `skep list-tree <tree>` shows it"),
+];
+
+/// Git's other commands, which have one line together.
+const GITS_OTHERS: [&str; 18] = ["am", "apply", "archive", "bisect", "bundle", "clean", "config", "format-patch", "gc", "gitk", "gui", "notes", "prune", "range-diff", "send-email", "sparse-checkout", "submodule", "worktree"];
+
+/// Returns what skep says of a word of git's that is no command here, in whichever
+/// case it was typed; `None` where it is none of git's.
+pub(super) fn of_gits(word: &str) -> Option<String> {
+    let word = word.to_ascii_lowercase();
+    let word = word.trim_start_matches("a ");
+    if let Some((_, says)) = GITS.iter().find(|(words, _)| words.contains(&word)) {
+        return Some(format!("`{word}` is git's: {says}."));
+    }
+    GITS_OTHERS.contains(&word).then(|| format!("`{word}` is git's, and this build of skep has nothing for it. `skep help git` lists what stands for git's words."))
+}
+
+/// Returns what `skep help git` prints: each word of git's beside what stands for it.
+pub(super) fn git() -> String {
+    let mut help = "\
+What to type in skep in the place of git's words.
+
+  A repository is a tree here, HEAD its newest state, a commit a state with its
+  record, and a tree object a piece. What bears git's name and does another thing:
+  `skep restore` puts a draft back and touches no folder, `skep merge` joins the
+  versions of one document, and `skep diff` prints no patch.
+
+"
+    .to_string();
+    for (words, says) in GITS {
+        help += &wrapped(&format!("{}: {says}.", words.join(", ")));
+    }
+    help
+}
+
+/// Returns `text` in lines of 80 signs at most, those behind the first further in.
+fn wrapped(text: &str) -> String {
+    let (mut lines, mut line) = (String::new(), " ".to_string());
+    for word in text.split(' ') {
+        if line.chars().count() + 1 + word.chars().count() > 80 {
+            lines += &format!("{line}\n");
+            line = "     ".to_string();
+        }
+        line += &format!(" {word}");
+    }
+    lines + &line + "\n"
 }

@@ -1,0 +1,28 @@
+Finish setup on a new device.
+
+  To take in what `skep enroll` printed on the other device:
+      skep bind --payload <file> --board <origin>
+  To name the account by hand:
+      skep bind --account <account> --principal <number> --board <origin>
+
+Options:
+  --payload <file>      the lines that the other device, the signup or the giver
+                        printed, a file or - for standard input
+  --account <account>   the account, by its address, where no file says it
+  --anchor <file>       a paper key's file, where somebody else set the account
+                        up; given once for each
+
+What to know:
+  It notes on this device which key opens which account at which board; from
+  then on the other commands find the account by themselves.
+  Where somebody else set the account up it compares all of its keys with those
+  you hold. The account's first session then makes its first pages, which are
+  public for good.
+  It asks how the account came to be, where it cannot see it: answer hop where
+  you let this device in yourself, and alone where a host set the account up.
+
+The same line again:
+  What is noted already stays, and what stands on the board is not made again.
+
+How it ends:
+@ends

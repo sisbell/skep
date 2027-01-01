@@ -632,11 +632,11 @@ gives no answer with exit 4.
 
 `list-tree` gives every path of a project (SOURCE-CLIENT-1159), and `read-lines`
 the lines of one file with their numbers (SOURCE-CLIENT-1155); neither writes
-anything, on the board or here. `skep list-tree <project>` reads the state that
+anything, on the board or here. `skep list-tree <tree>` reads the state that
 stands now, or the one that `--at` names, by its address or by a position of the
 board. Stdout opens with a line that names the project, the state and the
 position it was read at, and has a row a path beneath it: `file`, `runs` or
-`symlink`, and the path. `skep read-lines <path> --tree <project>` opens so too,
+`symlink`, and the path. `skep read-lines <path> --tree <tree>` opens so too,
 with the file and its version, and gives a row a line: the number, a tab, and the
 words. `--lines 12` or `12-14` gives those alone. A line ends at a line feed and
 at nothing else, so the lines put together are the file, byte for byte. In the
@@ -883,7 +883,7 @@ the change, and which draft holds it. With `--json` it is one document, whose `o
 
 `change new` begins a change of a project, in private (SOURCE-CLIENT-1139). `skep
 change new --hidden -m <title>` is typed in the project's folder, or with `--tree
-<project>`; the title is one line. `--hidden` is required: a change that everybody
+<tree>`; the title is one line, by `-m` or `--message`. `--hidden` is required: a change that everybody
 sees from its start is not built yet, nor one that names its issue by `--for`, and
 each is refused with the line that works. The change is over the project's current
 state, also where the folder shows an older one, and the folder is left as it is:
@@ -939,7 +939,7 @@ looked for, which is said.
 **The yes** is given to that very statement: the word `seal`, typed at a terminal, or
 `--yes=<digest>`. Off a terminal with neither the statement is printed on stdout and the
 line ends 3. Where anything that would be public is another by the yes, or a newer seal
-stands, nothing goes out and the statement is said anew. `--dry-run` says it, asks
+stands, nothing goes out and the statement is said anew. `--dry-run`, or `-n`, says it, asks
 nothing and writes nothing.
 
 **What it prints** once the change is handed in is `sealed` and the address of the seal,
@@ -1131,8 +1131,18 @@ no proof that it did not land: the board carries out a request that it has read,
 becomes of the connection. One function decides the exit, `end_of` in `src/shared.rs`,
 from what the run has sent (`skep_client::sent`), and every command ends by it.
 
-`skep --help` lists each command's flags, `skep help <command>` and `skep <command>
---help` give those of one command alone, and Settings, below, every
+`skep help` is a list of two kilobytes: the usual path from finding a bug to
+handing its mend in, and one line a command, in groups, with a mark at those that
+can make something public for good and at those that ask for a yes. `skep help
+<command>`, or `skep <command> --help`, is one command's page: a sentence, whole
+lines to type, the options, what to know, what the same line does again, and last
+what the command reads, what it asks a busy board again and how it ends. `change`
+has a page for each of its four words too, as `skep help change new`. `skep help
+git` gives what to type in the place of git's words, and such a word typed as a
+command is answered with its line. A line that is refused as usage is said first and
+once: beneath it stands the opening of the command's page alone, and at a word that is
+no command one line, with the command that is spelled nearest. The pages are texts of
+their own under `src/args/help/`. Settings, below, has every
 value the two programs run with — its variable, its default and where it
 is read. The person doors, which refuse without a controlling terminal,
 are the commands marked so above; how the files fit is in the crate root,

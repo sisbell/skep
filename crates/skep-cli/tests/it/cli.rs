@@ -63,30 +63,40 @@ fn hosted_and_bound(dir: &Path) -> Bound {
 }
 
 /// `--help` is DATA on stdout and says nothing on stderr; a command line
-/// refused is exit 2, its one sentence on stderr with the help beneath it
-/// (`Stop`'s usage arm) and nothing on stdout; and every flag shape
-/// refused is exit 2.
+/// refused is exit 2, its one sentence first on stderr and nothing on stdout: alone
+/// where the line names no command, and with the opening of the command's help beneath
+/// it where it names one, never the whole of any help (SOURCE-CLIENT-1213); and every
+/// flag shape refused is exit 2.
 #[test]
-fn help_is_data_and_a_refused_command_line_is_exit_2_with_the_help_beneath_on_stderr() {
+fn help_is_data_and_a_refused_command_line_is_exit_2_with_the_opening_beneath_on_stderr() {
     let run = skep(&["--help"], &[], None);
     assert_eq!(run.code, 0, "{run:?}");
     assert!(run.err.is_empty(), "the help is data: {}", run.err);
     for c in SEVEN {
-        assert!(run.out.contains(&format!("\n  {c} ")), "{c} listed:\n{}", run.out);
+        assert!(run.out.lines().any(|line| line.get(1..).is_some_and(|line| line.starts_with(&format!(" {c} ")))), "{c} listed:\n{}", run.out);
     }
+    assert!(run.out.len() <= 2048, "it is short: {}", run.out.len());
     let r = skep(&["frobnicate"], &[], None);
     assert_eq!(r.code, 2);
     assert!(r.err.contains("unknown command"));
     assert!(r.out.is_empty(), "a refusal is talk: {}", r.out);
-    assert!(r.err.starts_with("skep: unknown command `frobnicate`\n\nusage: skep <command> [flags]\n"), "the refusal, then the help beneath it: {}", r.err);
-    assert!(r.err.ends_with("\nskep: unknown command `frobnicate`\n"), "and the refusal again, where a terminal shows it: {}", r.err);
-    let r = skep(&[], &[], None);
-    assert_eq!(r.code, 2);
+    assert_eq!(r.err, "skep: unknown command `frobnicate`. `skep help` lists them\n", "one line");
+    for (line, says) in [(&["commit", "-m", "x"][..], "`skep seal -m"), (&["help", "edit"], "`skep help edit-text`"), (&["--board", "http://127.0.0.1:1", "trees"], "`skep trees --board http://127.0.0.1:1`"), (&[], "`skep help`")] {
+        let r = skep(line, &[], None);
+        assert!(r.code == 2 && r.out.is_empty() && r.err.lines().count() == 1 && r.err.contains(says), "{line:?}: {r:?}");
+    }
+    let r = skep(&["help", "commit"], &[], None);
+    assert!(r.code == 0 && r.err.is_empty() && r.out.lines().count() == 1, "{r:?}");
     let r = skep(&["health", "--board"], &[], None);
     assert_eq!(r.code, 2, "a flag without its value");
     let r = skep(&["health", "--frob"], &[], None);
     assert_eq!(r.code, 2, "an unknown flag");
-    assert!(r.err.contains("\n\nusage: skep health [flags]\n") && !r.err.contains("\n  import "), "a command's own help, and no other's: {}", r.err);
+    assert_eq!(r.err, "skep: unknown argument `--frob`\n\nShow how a board is doing.\n\n  To see whether a board answers, and whose it is:\n      skep health --board <origin>\n\n`skep help health` gives its options and all else.\n", "the refusal, and the command's own opening");
+    // A word behind `change` has an opening of its own, wherever its line is refused.
+    for line in [&["change", "mend", "--frob"][..], &["change", "mend", "--hidden", "--board", "http://127.0.0.1:1"]] {
+        let r = skep(line, &[], None);
+        assert!(r.code == 2 && r.err.contains("\n\nShow what keeps a change from being whole.\n") && r.err.ends_with("`skep help change mend` gives its options and all else.\n"), "{line:?}: {r:?}");
+    }
 }
 
 /// `--version` IS DATA on stdout — ONE line, `skep <crate version>
@@ -1224,7 +1234,7 @@ fn a_variable_set_empty_is_a_setting_not_given_and_a_flag_given_empty_is_refused
     ] {
         let r = skep_in(&cwd, &args, &[("HOME", s(&home))], None);
         assert_eq!(r.code, 2, "{args:?}: {r:?}");
-        assert!(r.err.starts_with(&format!("skep: {refusal}\n\nusage: skep {} ", args[0])), "{args:?}: {}", r.err);
+        assert!(r.err.starts_with(&format!("skep: {refusal}\n\n")) && r.err.ends_with(&format!("`skep help {}` gives its options and all else.\n", args[0])), "{args:?}: {}", r.err);
         assert!(r.out.is_empty(), "{}", r.out);
         assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 0, "nothing written in the working directory: {args:?}");
     }

@@ -56,7 +56,7 @@
 //! `shared.rs`'s, taken here and handed down to the command files — the one
 //! spelling of a key on an operator's line (`key_named`) and the one bound
 //! on a third party's text a halt echoes (`clipped`) among it; `finish` and
-//! `help` are the `skep` [`Program`]'s own.
+//! `help` are the `skep` program's own.
 
 mod accept;
 mod allow;
@@ -157,31 +157,29 @@ use skep_client::sheet::{render_inert, shell_word, Facts};
 use skep_client::store::{Binding, FileStore, KeyFacts, KeySelector, Purpose};
 use skep_identity::{Fingerprint, LabelError, PublicKey, MAX_RECORD_BYTES};
 
-use crate::args::{help_of, Command, CommandLine, HELP};
+use crate::args::{self, Command, CommandLine};
 use crate::shared::{
     self, act_beside, board_of, clipped, data, data_verbatim, dialer, end_of, key_named, principal_or_bound,
-    require_no_key_file, select_key, sent, store_of, End, Program, Stop,
+    require_no_key_file, select_key, sent, store_of, End, Stop,
 };
 use crate::terminal::{has_terminal, talk};
 
-/// The `skep` program: its name and its help.
-///
-/// Every stop's block opens with its name, and a usage refusal prints its
-/// help beneath it.
-const SKEP: Program = Program { name: "skep", help: HELP };
+/// The `skep` program's name, with which every stop's block opens.
+const SKEP: &str = "skep";
 
-/// Finishes a command's outcome under the `skep` program (`shared::finish`).
+/// Finishes an outcome under the `skep` program (`shared::finish`).
 ///
 /// A stop's one block is said on stderr, and the exit code answered — 0,
-/// or the stop's.
+/// or the stop's. A line that names no command is refused in one line, which says where
+/// the commands are listed (SOURCE-CLIENT-1213).
 pub fn finish(outcome: Result<(), Stop>) -> i32 {
-    shared::finish(SKEP, outcome, shared::sent())
+    shared::finish(SKEP, None, outcome, shared::sent())
 }
 
-/// Finishes the outcome of `command` so: a usage refusal has that command's own help
-/// beneath it, and no other's.
-pub fn finish_of(command: Command, outcome: Result<(), Stop>) -> i32 {
-    shared::finish_with(SKEP.name, &help_of(command), outcome, shared::sent())
+/// Finishes the outcome of `command` so, `act` being the first word behind it: a usage
+/// refusal has the opening of that command's help beneath it, and no more.
+pub fn finish_of(command: Command, act: Option<&str>, outcome: Result<(), Stop>) -> i32 {
+    shared::finish(SKEP, Some(&args::usage_of(command, act)), outcome, shared::sent())
 }
 
 /// Closes the session that a command opened for its act, and returns the act's outcome.
@@ -210,13 +208,14 @@ fn refused_under(code: &str, detail: String) -> Stop {
     Stop::Ended { said: format!("refused: {code}:{detail}{and_what_stands}"), code: 3 }
 }
 
-/// Prints `HELP` on stdout for `--help`, the data the run asked for.
+/// Prints the list of the commands on stdout for `help`, the data the run asked for.
 ///
 /// # Errors
 ///
 /// A write stdout refuses is a halt.
 pub fn help() -> Result<(), Stop> {
-    shared::help(SKEP)
+    data_verbatim(args::list().as_bytes())?;
+    Ok(())
 }
 
 /// A person door: its `form` and the `moments` a person answers there.

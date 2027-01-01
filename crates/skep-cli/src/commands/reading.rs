@@ -459,7 +459,7 @@ impl Reading {
     /// What the folder holds, and where the project is worked on.
     pub(super) fn is_no_seals_folder(&self) -> Result<(), Unread> {
         let Some(holds) = self.holds_a_seal() else { return Ok(()) };
-        Err(Unread::refused(format!("{}: {holds} Nothing was written. A change of the project is named by `--change <change>`; for a folder to work in: `skep export {} <a new folder>{}`.", self.undone, self.tree_named().unwrap_or("<project>"), self.settings.words())).knowing(json!({"is": "a_sealed_changes_folder"})))
+        Err(Unread::refused(format!("{}: {holds} Nothing was written. A change of the project is named by `--change <change>`; for a folder to work in: `skep export {} <a new folder>{}`.", self.undone, self.tree_named().unwrap_or("<tree>"), self.settings.words())).knowing(json!({"is": "a_sealed_changes_folder"})))
     }
 
     /// Returns the project that the line is on, where anything names one.

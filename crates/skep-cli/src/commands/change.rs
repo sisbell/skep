@@ -95,7 +95,7 @@ fn begins(c: &CommandLine) -> Result<(), Unread> {
     if !is_named {
         reading.is_no_seals_folder()?;
     }
-    let tree = reading.tree(&format!("{FORM} --tree <project>"))?;
+    let tree = reading.tree(&format!("{FORM} --tree <tree>"))?;
     let _patiently = reading.board().patiently();
     let session = reading.signed_in()?;
     let whose = Whose { account: session.account(), principal: session.principal(), by_the_folder: by_the_folder(c, &reading, session.principal()) };
@@ -118,7 +118,7 @@ fn asked(c: &CommandLine) -> Result<&str, Unread> {
         let of = if flag == "--change" { "names a change that stands already" } else { "belongs to `skep change mend`" };
         return Err(Usage(format!("`{flag}` {of}, and `skep change new` begins another change")).into());
     }
-    let title = c.value("-m").ok_or_else(|| Usage(format!("a title is required, by `-m`: `{FORM}`. It says what the change is for")))?;
+    let title = c.message().ok_or_else(|| Usage(format!("a title is required, by `-m`: `{FORM}`. It says what the change is for")))?;
     let title = change::title(title).map_err(|fault| {
         Usage(match fault {
             TitleFault::Empty => "-m: the title is empty: it says what the change is for".to_string(),

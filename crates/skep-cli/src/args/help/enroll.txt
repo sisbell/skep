@@ -1,0 +1,26 @@
+Let in another device of yours.
+
+  To do so, at a terminal of a signed-in device, with the new one's record:
+      skep enroll --payload <file> --board <origin>
+  To print the answer for the new device again:
+      skep enroll --reply <key> --board <origin>
+
+Options:
+  --payload <file>      what `skep keygen --payload` printed on the new device,
+                        a file or - for standard input
+  --reply <key>         print the answer again for a key that was let in, by the
+                        first digits of its fingerprint; nothing is written
+
+What to know:
+  It takes a record of one key, and refuses any other. It has you compare that
+  key's fingerprint with what the new device shows, and type it. Then it prints
+  three lines, the account, its principal and the board, for `skep bind` on the
+  new device.
+  The key that it lets in is on the public record for good; `skep retire` ends
+  what it opens. It takes this device's own key from the store, and no --key.
+
+The same line again:
+  A key that is in already is found so, and nothing is written.
+
+How it ends:
+@ends

@@ -104,7 +104,7 @@ fn seals(c: &CommandLine) -> Result<(), Unread> {
     let summary = summary_of(c)?;
     let tree = c.value("--tree").map(a_tree).transpose()?;
     let change = asked(c)?;
-    let reading = Reading::of(c, On::Project(tree), if c.switch("--dry-run") { UNTOLD } else { UNDONE })?;
+    let reading = Reading::of(c, On::Project(tree), if c.is_a_dry_run() { UNTOLD } else { UNDONE })?;
     let change = change.map_or_else(|| of_the_folder(&reading), |change| Ok(Some(change)))?.ok_or_else(|| none(&reading, "what is sealed is one"))?;
     let _patiently = reading.board().patiently();
     let (session, signer) = reading.signed_in_with_its_key()?;
@@ -118,7 +118,7 @@ fn seals(c: &CommandLine) -> Result<(), Unread> {
 
 /// Returns the summary of the line.
 fn summary_of(c: &CommandLine) -> Result<&str, Usage> {
-    let text = c.value("-m").ok_or_else(|| Usage(format!("a summary is required, by `-m`: `{FORM}`. It says to everybody what the change does")))?;
+    let text = c.message().ok_or_else(|| Usage(format!("a summary is required, by `-m`: `{FORM}`. It says to everybody what the change does")))?;
     summary(text).map_err(|fault| {
         Usage(match fault {
             SummaryFault::Empty => "-m: the summary is empty: it says to everybody what the change does".to_string(),
@@ -175,7 +175,7 @@ impl Run<'_> {
                 prints_it(self.c, reading, &shown, Owed::Refused)?;
                 return Err(Unread::in_part(format!("a seal would refuse the change {change}: the check for secrets stops it, as the statement says. {NOTHING}")));
             };
-            if self.c.switch("--dry-run") {
+            if self.c.is_a_dry_run() {
                 return prints_it(self.c, reading, &shown, Owed::Nothing);
             }
             if agreed.as_ref() != Some(&digest) {

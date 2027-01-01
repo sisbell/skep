@@ -157,7 +157,7 @@ fn a_line_that_does_not_say_what_it_must_reads_nothing() {
     let refused = |extra: &[&str], words: &[&str]| {
         let r = run(extra);
         assert_eq!(r.code, 2, "{extra:?}: {r:?}");
-        let said = r.err.split("\n\nusage: skep import <folder> [flags]\n").next().unwrap();
+        let said = r.err.split("\n\nMake a tree of a folder or commit.\n").next().unwrap();
         assert!(words.iter().all(|word| said.contains(word)), "{extra:?}: {said}");
         assert!(r.out.is_empty() && !said.contains("nowhere"), "{extra:?}: {r:?}");
     };
@@ -1030,7 +1030,7 @@ fn the_line_for_a_reader_works_in_an_empty_home() {
 /// `import` says that what comes in is looked through, and how it ends.
 #[test]
 fn the_help_of_an_import_says_that_what_comes_in_is_looked_through() {
-    let help = skep(&["--help"], &[], None).out.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let help = skep(&["import", "--help"], &[], None).out.split_whitespace().collect::<Vec<&str>>().join(" ");
     assert!(help.contains("all of it is looked through for secrets, at the plan and again before the first public write, and a match publishes nothing."), "{help}");
     assert!(help.contains("Each secret found is told by its place and its kind: a private import goes on, and a --dry-run with --published ends 3 as the act would."), "{help}");
     for gone in ["until a check for secrets stands", "no check for secrets is made"] {

@@ -1,0 +1,69 @@
+Replace exact words in a text.
+
+  To edit a file of a project, in a change of yours, in the project's folder:
+      skep edit-text <path> --change <change> --old "<words>" --new "<words>"
+  To edit a private draft:
+      skep edit-text <draft> --old "<words>" --new "<words>" --board <origin>
+  To make several edits at once, all of them or none:
+      skep edit-text <path> --change <change> --edits <file>
+
+Options:
+  <path>                a file, from where you stand in the project's folder, or
+                        with --tree from its root
+  <draft>               in its place: a private draft of yours, by its address
+  --old <words>         words that stand exactly once in it, over several lines
+                        too; give enough of the words around them
+  --new <words>         what takes their place; an empty one takes them out
+  --edits <file>        a list of such edits, or - for one from standard input
+  --change <change>     the change, by its address, as `skep change new` gave
+                        it; else the one that the folder's record names
+  --tree <tree>         its project, by its address; in its folder the folder's
+                        own
+
+What to know:
+  Where the old words do not stand exactly once nothing is written, and how
+  often they stand is said. Words that are spelled as an option of skep's are
+  joined by a =, as --old=--json.
+  The edits of a list are made in their order, each on what those before it
+  leave, and all of them in one write or none. A list is JSON in UTF-8, a line
+  end within words as \n and a double quote as \":
+      [{"old": "a red door", "new": "a green door"},
+       {"old": " and a bell", "new": ""}]
+  A file of a project is edited in a change alone, one of yours that `skep
+  change new` began. The project stays as it is, for everybody, nothing of the
+  edit is public, and the file in your folder is not touched: `skep export`
+  writes the change there. This build puts no new file into a change: the edit
+  is of a file that the project has. The file is the one of the state that the
+  change is over, also where your folder shows another, and a second edit goes
+  on from the first.
+  What nobody changed keeps its place and its address, and each link on it leads
+  there still.
+  It shows the lines that changed as `skep diff` does, and the line that puts a
+  draft back, or takes an edit out of a change. Nothing is written into what is
+  published, into another account's draft, into a private look, into a change
+  that holds something this build does not know, or where the draft changed
+  between the read and the write. Where a line was stopped half way the change
+  is not whole: it says so, with the file. It publishes nothing and asks for no
+  yes.
+
+The same line again:
+  Where its edit is in, nothing is written: it says so and ends 3. Where it was
+  stopped half way it is finished.
+
+What it reads:
+  Six requests to open and close a session, some five that tell whether the
+  draft is a look's, and the draft, 131072 bytes a request; it writes once. In a
+  change it reads the project's state and the change's document too, some twenty
+  requests, and writes three times, at a file's first edit five.
+
+@busy
+  Where no answer comes to the write, the same request goes out once more, which
+  is said: the board takes it once at most.
+
+How it ends:
+  0 the edit is in, or the new words are the old ones. 1 the board refuses, as
+  another account's draft or one that changed meanwhile. 2 the line is wrong. 3
+  skep refuses; or the edit is in and whoever reads the output went away; or it
+  is in a file's draft and the change does not count it yet; or something was
+  written, or may have been, and no answer says that the edit is in: it says
+  what is not known. 4 no answer came, and nothing was written.

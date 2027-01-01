@@ -1,0 +1,15 @@
+Show how a board is doing.
+
+  To see whether a board answers, and whose it is:
+      skep health --board <origin>
+
+Options:
+
+What to know:
+  It prints the board's own document, as it came, and says beside it whether the
+  board is claimed, whether it trusts the machine that it runs on, and whether
+  its writes are halted. It needs no key. It writes nothing.
+
+How it ends:
+@ends
+  0 says that the board answered, and not that all is well.

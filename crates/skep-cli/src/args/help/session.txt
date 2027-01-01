@@ -1,0 +1,24 @@
+Print a token for a script.
+
+  To open a session as your account, and print its token:
+      skep session --board <origin>
+  To end the one that SKEP_SESSION holds, or else the one on standard input:
+      skep session --close - --board <origin>
+
+Options:
+  --close -             end the session of the token in SKEP_SESSION, where that
+                        is set, else of the one read from standard input. A
+                        token is never typed on the line, where other users of
+                        the machine would see it
+
+What to know:
+  Whoever holds the token reads and writes as the account until the session
+  ends. It can change no key of the account.
+  Every other command opens and closes a session of its own: only a script needs
+  this.
+
+The same line again:
+  It opens another session.
+
+How it ends:
+@ends

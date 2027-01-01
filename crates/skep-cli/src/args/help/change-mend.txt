@@ -1,0 +1,54 @@
+Show what keeps a change from being whole.
+
+  To see it, in the folder of the change:
+      skep change mend
+  To see it from anywhere:
+      skep change mend --change <change> --tree <tree> --board <origin>
+  To keep a file as it stands, at the position at which you were shown it:
+      skep change mend --keep <path> --as-of <position>
+
+Options:
+  --change <change>     the change, by its address, as `skep change new` gave
+                        it; else the one that the folder's record names
+  --tree <tree>         its project, by its address; in its folder the folder's
+                        own
+  --keep <path>         the file stays as it stands, and the change counts that
+  --anew <path>         the file is made again as the project has it, with no
+                        edit of the change's
+  --as-of <position>    beside either: the position at which you were shown the
+                        file
+
+What to know:
+  A change is not whole where a file of it was written in and the change does
+  not count that: an edit was stopped, or another run is still at work. It is
+  then neither written out, moved nor sealed.
+  It shows each such file, what was written there, when, and the lines that
+  settle it. One is the line above. The other is a `skep restore`, which puts
+  the file's draft back as the change had it; `skep change mend` then gives the
+  line that counts that. Each line settles one file, and writes nothing where
+  the file has changed since: it is then shown again.
+  Where the board no longer keeps the file as the change had it, it says so and
+  shows all that the change did there, and --anew stands in the place of the
+  restore. What was edited stays in a private draft, which is named. Where the
+  board still keeps it, --anew is refused.
+  Where `skep change update` left something out it shows each place again, with
+  what the file has there now. Make the edit again by `skep edit-text`, or drop
+  it: --keep settles each place of the file, says which edits it drops, and
+  gives the line that takes that word back.
+  With neither --keep nor --anew it writes nothing. Nothing of it becomes
+  public.
+
+The same line again:
+  A file that is settled is found so, and nothing is written.
+
+What it reads:
+  Six requests to open and close a session, some thirty of the project and the
+  change, and some for each file that is not settled.
+
+@busy
+
+How it ends:
+  0 it is shown, whole or not, or the file is settled. 1 the board refuses. 2
+  the line is wrong. 3 skep refuses, as where the file has changed since; or a
+  write stands, or may stand, and the file is not settled: it says which. 4 no
+  answer came, and nothing was written.

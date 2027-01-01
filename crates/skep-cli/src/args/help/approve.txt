@@ -1,0 +1,28 @@
+Grant a registry's request.
+
+  To grant one, at a terminal, by the address that `skep review` gives:
+      skep approve <request> --board <origin>
+  To have every request answered by itself, until it is stopped:
+      skep approve --auto --key <file> --board <origin>
+
+Options:
+  <request>             the request, by its address
+  --auto                answer each request that waits, every 10 seconds, by the
+                        key that is named for it. It needs no terminal, and
+                        begins only where the rules say that everybody is let in
+                        by auto. An interrupt stops it between two requests
+
+What to know:
+  It checks the request again. Where the check fails, the request is refused at
+  once, in public and for good, with the reason, and nothing else is written.
+  Where it passes you compare the request's keys, and type the first 8 digits of
+  the fingerprint of its device's key. Then the account is made with the
+  request's keys, the next number is given to it, and the answer is written
+  beneath the request, public for good. It is refused where the rules let in by
+  invitation or by others' word.
+
+The same line again:
+  A run that was stopped goes on: no second account, number or answer is made.
+
+How it ends:
+@ends

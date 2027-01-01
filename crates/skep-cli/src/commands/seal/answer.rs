@@ -183,7 +183,7 @@ pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: 
         said.extend(within.left_out(run.reading));
         said.extend(behind(run.reading, within, within.later.as_ref().filter(|_| !has_left_out), false));
     }
-    let unnamed = if run.c.switch("--dry-run") { None } else { run.names(edition) };
+    let unnamed = if run.c.is_a_dry_run() { None } else { run.names(edition) };
     let before = judges::of_the_seal(run, sealed);
     said.push(waits(sealed.project().unwrap_or_default(), run.account, before.as_ref()).replacen("Once it is handed in, the", "The", 1));
     said.extend(before.as_ref().map(judges::last_acted));

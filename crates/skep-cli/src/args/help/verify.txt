@@ -1,0 +1,22 @@
+Check your key opens your account.
+
+  To check this device's key at a board:
+      skep verify --board <origin>
+  To check too that the board holds the keys that you sent, and no other:
+      skep verify --payload <file> --board <origin>
+
+Options:
+  --payload <file>      the record that `skep keygen --payload` printed here, a
+                        file or - for standard input
+  --anchor <file>       a paper key's file; given once for each
+
+What to know:
+  It checks no file and no signature of a file: it is about your key alone. It
+  asks whether the board takes signatures for this address, and whether the key
+  stands among the account's keys. With --payload or --anchor it compares the
+  whole first set of keys with what you hold. It opens no session: a board that
+  has blocked the account is not seen. It writes nothing.
+
+How it ends:
+  0 the key opens the account. 1 the board refused. 2 the line is wrong. 3 it
+  does not, and it says why and what to do. 4 no answer came.

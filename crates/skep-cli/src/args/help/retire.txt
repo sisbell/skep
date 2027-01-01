@@ -1,0 +1,21 @@
+End a device's key for good.
+
+  To end one, at a terminal of a device that stays signed in:
+      skep retire --fingerprint <key> --board <origin>
+
+Options:
+  --fingerprint <key>   the key, by the first digits of its fingerprint;
+                        required
+
+What to know:
+  It says first what the key opens and what ends with it, and has you type an
+  answer. A retired key opens nothing ever again, and that is on the public
+  record for good. What it signed stays.
+  It takes this device's own key from the store, and no --key.
+
+The same line again:
+  A key that is retired already is not found among the account's keys any more:
+  nothing is written, and it ends 3.
+
+How it ends:
+@ends

@@ -56,7 +56,7 @@ const NOT_LOOKED: &str = "This build did not look whether lines were moved to an
 /// gives; no change named, exit 2, and no key; what [`find`] gives; one that is not whole;
 /// what stops the move; what became of the writes; and, where something was left out, that.
 pub(super) fn updates(c: &CommandLine) -> Result<(), Unread> {
-    let of_others = ["-m", "--for", "--yes", "--keep", "--anew", "--as-of"].into_iter().find(|flag| c.value(flag).is_some()).or_else(|| c.switch("--hidden").then_some("--hidden"));
+    let of_others = ["-m", "--message", "--for", "--yes", "--keep", "--anew", "--as-of"].into_iter().find(|flag| c.value(flag).is_some()).or_else(|| c.switch("--hidden").then_some("--hidden"));
     if let Some(flag) = of_others {
         return Err(Usage(format!("`{flag}` is nothing that `{FORM}` has a use for: it moves the whole change to the project's newest state, and takes `--change <change>`, and no more in a folder of it")).into());
     }

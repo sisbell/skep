@@ -1,14 +1,14 @@
 use super::*;
 
 /// A program with no help, for the codes alone.
-const PROGRAM: Program = Program { name: "skep", help: "" };
+const PROGRAM: &str = "skep";
 
 /// Every stop answers §2.3's code from the one renderer: a usage refusal
 /// 2, a halt the code its family carries, a store refusal faced as a
 /// halt, and a DATA write stdout refused a halt, 3.
 #[test]
 fn every_stop_finishes_with_its_exit_code() {
-    let ends = |outcome| finish(PROGRAM, outcome, &Sent::default());
+    let ends = |outcome| finish(PROGRAM, None, outcome, &Sent::default());
     assert_eq!(ends(Ok(())), 0);
     assert_eq!(ends(Err(Usage("a command is required".into()).into())), 2);
     assert_eq!(ends(Err(Stop::NotKnown("an act with no answer".into()))), 3);

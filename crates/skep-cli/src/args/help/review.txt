@@ -1,0 +1,20 @@
+List a registry's requests.
+
+  To see who waits for a place in the registry that you run:
+      skep review --board <origin>
+
+Options:
+
+What to know:
+  It is about requests for an account at a registry, and shows no change of a
+  project: `skep change show` does.
+  There are three parts: those that wait, those that were approved and not
+  collected, and those that are closed. Each request is named by the address
+  that `skep approve` and `skep deny` take, with its kind, its time, what the
+  check says of it or its answer, and its keys. It says too which rules stand.
+  Where there are none the door is shut and nobody is listed. It is read as a
+  guest, with no key. It writes nothing.
+
+How it ends:
+@ends
+  0 does not say that all is well: read what it says of the door.

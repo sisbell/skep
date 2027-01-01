@@ -1,0 +1,52 @@
+Move a change to its project's newest state.
+
+  To move it, in the folder of the change:
+      skep change update
+  To move it from anywhere:
+      skep change update --change <change> --tree <tree> --board <origin>
+
+Options:
+  --change <change>     the change, by its address, as `skep change new` gave
+                        it; else the one that the folder's record names
+  --tree <tree>         its project, by its address; in its folder the folder's
+                        own
+
+What to know:
+  Your edits are laid over the files as they are there, each word at the address
+  that it has. Nothing goes into the project by it, and nothing becomes public.
+  An edit goes along where the lines that it changed, and the line on either
+  side, still stand together in the newest state, at one place, wherever in the
+  file that is. Else both sides met, and that edit alone is left out: the file
+  has the project's lines there, and no mark. Each such place is shown, with the
+  lines as they were, as the change has them and as the project has them. The
+  change is then not whole: it is neither written out, moved nor sealed. `skep
+  change mend` shows each place again, and settles it. The way back is the line
+  that the move gives.
+  That line, a `skep restore` of the change's own document, takes the whole move
+  back. It writes nothing where anything was edited in the change since, and
+  works as long as the board keeps the older state.
+  An older seal stays as it was, a folder shows the change over the older state
+  until the next `skep export` there, and lines that were moved to another file
+  are not looked for.
+  What it cannot move it names, all of it, and writes nothing: a file of the
+  change that the project no longer has, or has under another name; one that is
+  no text, or too large; a change of which a seal has landed; a project that
+  follows a git branch.
+
+The same line again:
+  A change that is over the newest state is found so, and nothing is written. A
+  stop before the last write leaves the change where it was, and the same line
+  ends with one move.
+
+What it reads:
+  Six requests to open and close a session, some thirty of the project and the
+  change, and some twelve for each file that the project has altered. It writes
+  twice for each of those, and once last, by which the change is moved.
+
+@busy
+
+How it ends:
+  0 it is moved, or stands there already. 1 the board refuses. 2 the line is
+  wrong. 3 skep refuses, or an edit was left out; or a write stands, or may
+  stand, and the change is not moved: it says which. 4 no answer came, and
+  nothing was written.

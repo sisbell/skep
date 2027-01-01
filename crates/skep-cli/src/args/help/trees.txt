@@ -1,0 +1,25 @@
+List an account's trees.
+
+  To find a project of yours, with the address that other commands take:
+      skep trees --board <origin>
+  To see what somebody else has published:
+      skep trees <account> --board <origin>
+
+Options:
+  <account>             the account, by its address; else your own
+
+What to know:
+  A tree is a project's files as skep holds them. It is named by its address, as
+  1.0.1.0.64, and never by its label.
+  First comes the position it was read at, then a row a tree: its address,
+  whether it is published, whether its import is finished, the day it was made
+  and its label. A private tree is listed to whoever may read it. One of yours
+  whose import stopped stands with the line that goes on with it and the one
+  that gives it up. In a folder that skep wrote, the board and the account are
+  that folder's, where the line names none.
+  It writes nothing.
+
+@busy
+
+How it ends:
+@ends

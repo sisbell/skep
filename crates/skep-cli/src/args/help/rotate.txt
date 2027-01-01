@@ -1,0 +1,26 @@
+Replace this device's key.
+
+  To make a new key here and end the old one, at a terminal:
+      skep rotate --board <origin>
+  To move to another device, by the record that it printed:
+      skep rotate --payload <file> --board <origin>
+
+Options:
+  --label <name>        the new key's name; else it is asked for
+  --payload <file>      what `skep keygen --payload` printed on the new device,
+                        a file or - for standard input
+
+What to know:
+  With --payload it takes a record of one key, and has you compare that key's
+  fingerprint with what the new device shows, but where the key is a device of
+  the account already. It lets the new key in, writes publicly that the one
+  follows the other, and retires the old one, once you have typed the answer to
+  what it says first. A retired key opens nothing ever again, and all of this is
+  on the public record for good.
+
+The same line again:
+  A run that was stopped goes on where it was; one that is done would replace
+  the new key too.
+
+How it ends:
+@ends

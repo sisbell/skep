@@ -1,0 +1,30 @@
+Tell a registry of your board.
+
+  To do so, on the registry's board, for the account that it gave your board:
+      skep deposit --account <account> --origin <origin> --board <origin>
+
+Options:
+  --account <account>   the account that the registry made for your board;
+                        required
+  --origin <origin>     the address that your board answers at, as
+                        https://board.example; it can be given again, in the
+                        order that a reader tries them; required
+
+What to know:
+  --board is the registry's board, and --origin is your own: neither is asked
+  whether it answers there.
+  What is written is public for good, and signed by your key of that account. It
+  asks nothing. A later deposit names the one that it replaces, and nothing is
+  erased.
+  It prints the address of what it wrote, and beneath it that of what it
+  replaces.
+
+The same line again:
+  It writes another deposit, which replaces the first. Where an answer was lost,
+  `skep resolve` shows where readers are sent now; not finding it there is no
+  proof yet that the first did not land.
+
+@quiet
+
+How it ends:
+@ends

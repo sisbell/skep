@@ -1,0 +1,30 @@
+Make an unclaimed board yours.
+
+  To claim a board that you run, at a terminal, once `skep keygen` made a key:
+      skep claim --board <origin>
+  To claim one for a customer of a hosted board, by the record of their keys:
+      skep claim --hosted <file> --board <origin>
+
+Options:
+  --name <words>        the name that others see; else it is asked for
+  --anchor-out <folder>  where a paper key is written; one for each, twice at
+                        most
+  --paper               show the paper keys to be printed
+  --hosted <file>       the customer's record, a file or - for standard input.
+                        It asks nothing, needs no terminal and signs nothing
+
+What to know:
+  It says what is for good before anything is sent. A board is claimed once. It
+  makes two paper keys, shows each and has you prove that you hold it: with one
+  of them `skep recover` lets you in again where the device is lost. The
+  account's number is 1 where --principal gives none.
+  What it writes is public for good: the account, its keys, and its first pages.
+
+The same line again:
+  A board that is claimed already is said to be so, with the account that did
+  it, and nothing is written.
+
+How it ends:
+@ends
+  0 also where the board was claimed already, by whomever: the answer names the
+  account.

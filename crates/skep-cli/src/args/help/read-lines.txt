@@ -1,0 +1,56 @@
+Give the lines of a file.
+
+  To read a file of a project:
+      skep read-lines <path> --tree <tree> --board <origin>
+  To do so in the project's folder, from where you stand:
+      skep read-lines <path>
+  To read some lines of a file as a change of yours has it:
+      skep read-lines <path> --lines <n>-<m> --change <change>
+  To read a version or a draft by its address:
+      skep read-lines <address> --board <origin>
+
+Options:
+  <path>                a file, from the project's root, or in its folder from
+                        where you stand. What reads as an address is taken for
+                        one, and what opens with a dash for an option: a file
+                        called so is typed with ./ before it, as ./1.0.1.0.9 or
+                        ./-n
+  <address>             in its place: a version, or a draft, with no project
+                        named
+  --tree <tree>         the project, by its address, as `skep trees` lists it;
+                        in its folder the folder's own; else SKEP_TREE
+  --lines <n>-<m>       those lines alone, or one as <n>, counted from 1
+  --change <change>     the file as that change of yours has it, edited or not;
+                        else the change that the folder's record names. It needs
+                        a key
+  --at <state>          the file as it stood: a state's address, or a position
+                        of the board. It reads the project, and not a change
+
+What to know:
+  First comes a line that names the file, the project, the state, the version
+  and the position that it was read at; then a row a line, its number, a tab and
+  its words. A line ends at a line feed alone. A sign that a terminal acts on or
+  does not show is written by its number, as <U+001B>, with * before the line's
+  number; --json has the words themselves, in text, or in text_hex where they
+  are no UTF-8.
+  It says where the change is not whole, where the project has a later state
+  than the change is over, and where the file in your folder is not what is
+  given.
+  A published project is read with no key. It writes nothing.
+
+What it reads:
+  What `skep list-tree` does, of which an address needs nothing; and of the one
+  file how long it is, and its words, 131072 bytes a request. The words of a
+  private look are read as they stand now, and again where they changed
+  meanwhile, five times at most.
+
+@busy
+
+How it ends:
+  0 all that was asked for is given. 1 the board refuses, what you may not read
+  among it. 2 the line is wrong or names no project. 3 skep refuses: a path with
+  nothing at it, a folder, a symlink, a file that is no text, a project's own
+  address, lines that the file does not have (those that it has are given
+  first), a state of another project or a position that the board has not
+  reached; and 3 where the board stays busy or whoever reads the output goes
+  away. 4 no answer came.

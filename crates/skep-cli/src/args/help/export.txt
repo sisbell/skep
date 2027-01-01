@@ -1,0 +1,58 @@
+Write a tree or change to a folder.
+
+  To get a project's files, in a new folder here that is called what it is:
+      skep export <tree> --board <origin>
+  To bring the project's folder that you stand in up to date:
+      skep export
+  To write a change of yours into that folder, to build and to test it there:
+      skep export --change <change>
+  To write a change that was handed in into a new folder, to judge it:
+      skep export --seal <seal> <folder> --board <origin>
+
+Options:
+  <tree>                the project, by its address, as `skep trees` lists it;
+                        in its folder the folder's own; else SKEP_TREE
+  <folder>              a new or an empty folder; else the one you stand in,
+                        where it is the project's, or a new one here
+  --change <change>     the change, by its address, as `skep change new` gave
+                        it; else the one that the folder is in. Typed in a
+                        folder of its project
+  --seal <seal>         a change that was handed in, by its seal's address, as
+                        `skep seal` gave it; the folder is always named
+  --at <state>          an older state: its address, or a position of the board
+  --commit <id>         the state that came from that git commit, by its id or
+                        the first digits of it
+
+What to know:
+  The folder is output, for a build or a test to run on. An edit made in it is
+  not kept in skep: a published project is changed by a change of it, `skep
+  change new`. It says which kind the tree is, and what changes it.
+  A .skep-folder in it says what it is a copy of. So `skep export` alone, typed
+  there or beneath it, writes only what differs, takes out a file that the tree
+  no longer has, and writes one again that was deleted there. A file that
+  somebody edited or made there is never deleted. In the way of the tree's it is
+  moved whole under .skep-folder/aside and named first; else it is left, and
+  named. What keeps the folder from being brought up to date is said before any
+  of it is touched. With a change in it, the folder is in that change from then
+  on, so that `skep export` alone writes what the change has by then, over the
+  state that the change is over. A change of which an edit was stopped is not
+  written, and the file is named. A folder is in one change: another one goes
+  into a new folder.
+  A sealed change is written as it was handed in, for anybody, with no account
+  too, and no later export brings that folder on. It says first whose the change
+  is, the digest of what was read, and that every other file is there on the
+  board's word. Run another's code only where it can read no key.
+  A published tree is read with no key. It writes nothing on the board. `skep
+  help git` sets git's words beside skep's.
+
+The same line again:
+  It finishes what a stop left undone, and else writes only what differs.
+
+@busy
+  A stored file is asked for again where the board answers fetch_busy, for 120
+  seconds in all, and where its line breaks or falls silent, 3 times in all. One
+  that is not over within 775 seconds, and one more for each 256 KiB, stops the
+  run. The requests that open the session and the first read are asked once.
+
+How it ends:
+@ends

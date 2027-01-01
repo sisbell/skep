@@ -589,7 +589,7 @@ fn the_usage_forms_are_refused_before_any_socket() {
         let r = skep(&args, &[], None);
         assert_eq!(r.code, 2, "{extra:?}: {r:?}");
         assert!(r.err.contains(words), "{extra:?}: {}", r.err);
-        assert!(r.err.contains("\n\nusage: skep merge"), "the help beneath the refusal: {}", r.err);
+        assert!(r.err.contains("\n\nMerge versions of a document.\n\n") && r.err.ends_with("`skep help merge` gives its options and all else.\n"), "the opening beneath the refusal: {}", r.err);
         assert!(r.out.is_empty(), "{extra:?}: {}", r.out);
     };
     refused(&["--alternative", alt, "--kind", kind], "--doc <D> is required");

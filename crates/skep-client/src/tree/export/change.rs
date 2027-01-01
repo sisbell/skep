@@ -210,7 +210,7 @@ impl Run<'_> {
             said: format!(
                 "{} was edited while this run read it, so nothing of it was written. The same line writes it once that edit is done; where the edit was stopped, its own line, typed again, finishes it first. Without that line, `{}` shows what is in doubt, and how it is settled.",
                 capital(&named),
-                self.answer.typed.mends(self.answer.change.as_ref().map_or("", |change| &change.address), self.answer.tree.as_deref().unwrap_or("<project>"))
+                self.answer.typed.mends(self.answer.change.as_ref().map_or("", |change| &change.address), self.answer.tree.as_deref().unwrap_or("<tree>"))
             ),
             paths,
             lost: false,

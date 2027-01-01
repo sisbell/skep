@@ -1,0 +1,50 @@
+Show what a change or draft did.
+
+  To see all that a change of yours did, in the project's folder:
+      skep diff --change <change>
+  To see what it did to one file:
+      skep diff <path> --change <change>
+  To see what a draft changed since the version that it was made from:
+      skep diff <draft> --board <origin>
+
+Options:
+  <path>                one file, from where you stand in the project's folder,
+                        or with --tree from its root
+  <draft>               in its place: a draft, by its address
+  --change <change>     the change, by its address, as `skep change new` gave
+                        it; else the one that the folder's record names
+  --tree <tree>         its project, by its address; in its folder the folder's
+                        own
+  --since <address>     beside a draft: another version, a mark or a draft to
+                        compare it with. A draft that was made from nothing
+                        needs it
+
+What to know:
+  A change is compared with the state that it is over. Files that were edited in
+  a folder by hand are not looked at.
+  First comes a line that names the two, the position and how many lines are
+  new, gone and moved. Beneath it each part that changed stands under a line
+  that opens with @@, with two lines around it: + is a line that is new, - one
+  that is gone, > one that was moved here with its words the same, < says where
+  lines went that were moved, and a line that opens with a space is unchanged.
+  Behind the sign is the line's number, in the draft or, at -, in the other;
+  then a tab and the words. It is no patch: `git apply` takes none of it. `skep
+  export` writes the change itself into a folder.
+  Every line is shown. Where the two share no word none is, and it says how each
+  is read. A sign that a terminal acts on is written by its number, as <U+001B>,
+  with * before the line's number; --json has the words themselves.
+  It says too which lines were typed again word for word, on whose old words a
+  link does not lead here; where the change is not whole; and where the project
+  has a later state, with the line that moves the change.
+  It writes nothing.
+
+What it reads:
+  Six requests to open and close a session, some ten for the two texts and what
+  was published of them, and the words, 131072 bytes a request.
+
+@busy
+
+How it ends:
+  0 all is shown, or nothing changed. 1 the board refuses. 2 the line is wrong.
+  3 skep refuses, as where no version is known to compare with, or whoever reads
+  the output went away. 4 no answer came.

@@ -1,0 +1,32 @@
+Take an account given to you.
+
+  To make its keys, at a terminal, and print the record for the giver:
+      skep accept --account <address> --board <origin>
+  To print the record again:
+      skep accept --account <address> --reprint --anchor <file> --anchor <file>
+
+Options:
+  --account <address>   the address that the giver told you; required
+  --label <name>        the name of this device's key; else it is asked for
+  --anchor-out <folder>  where a paper key is written; one for each, twice at
+                        most
+  --paper               show the paper keys to be printed
+  --no-anchors          make no paper keys; it says first what that costs
+  --reprint             print the record again, and write nothing; with it:
+  --anchor <file>       a paper key's file; both are given, or none where none
+                        was made
+
+What to know:
+  The record goes to the giver, who types `skep handoff` with it. Each key of it
+  is listed beside it, in the order in which the giver is asked for it: read
+  them out, with their number. Then `skep bind` finishes here, with what that
+  printed.
+  It writes nothing on the board. The keys that it makes become public for good
+  once the giver has used the record.
+
+The same line again:
+  This device's key is taken again, and new paper keys are made; --reprint makes
+  none. Once the account is given it is refused, and nothing is made.
+
+How it ends:
+@ends

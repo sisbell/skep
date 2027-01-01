@@ -1,0 +1,58 @@
+Begin a change of a project, in private.
+
+  To begin one, in the project's folder:
+      skep change new --hidden -m "<title>"
+  To begin one from anywhere:
+      skep change new --hidden -m "<title>" --tree <tree> --board <origin>
+
+Options:
+  -m, --message <title>  what the change is for, in one line
+  --hidden              required: nobody else is told of the change. One that
+                        everybody sees from its start is not built yet
+  --tree <tree>         the project, by its address, as `skep trees` lists it;
+                        in its folder the folder's own; else SKEP_TREE
+  --yes=<digest>        the yes to what is said, where another account would
+                        read the change at once
+  --for <issue>         the issue that it is for: not built yet, and refused
+
+What to know:
+  Its files are edited by `skep edit-text`, each line given the address that
+  this prints; the answer has the line for a first edit. This build puts no new
+  file into a change, and takes none out: it edits the files that the project
+  has.
+  It is over the project's current state, also where your folder shows an older
+  one. The folder is not touched, and is not in the change until `skep export
+  --change` writes it there; the answer gives that line.
+  Before it writes it says the title, the project and the account whose name the
+  change bears; the changes that you have open there already, of which the new
+  one holds nothing; and who can read it all the same: the accounts above and
+  beneath yours, every agent of yours among them, whoever runs the board, and
+  each account that you shared your whole account with. Only where an account
+  that is neither above nor beneath yours holds such a share does it wait: for
+  the word begin, typed at a terminal, or for --yes=<digest>, the digest that it
+  gives.
+  It stays private until you hand it in, by `skep seal`: no publication, no
+  merge, no public link and no share by itself lets out its title or its new
+  words. From its seal on everybody can read it, whether it lands or not: so a
+  change that closes a hole is public while the project still has the hole. This
+  build lands no change. It is refused in a private look, where the project
+  follows a git branch, and where its import has not ended.
+
+The same line again:
+  It begins another change. Those that you have open in the project are said
+  first, so one whose answer was lost is named there.
+
+What it reads:
+  Six requests to open and close a session, some twenty of the project, its
+  state and your account, and three for each change that you have open there. It
+  writes four times, the first time in a project six.
+
+@busy
+  Where no answer comes to a write, the same request goes out once more: the
+  board takes it once at most.
+
+How it ends:
+  0 it is begun: begun is printed, and the address of the change. 1 the board
+  refuses. 2 the line is wrong or names no project. 3 skep refuses, or waits for
+  a yes; or a write stands, or may stand, and the change is not begun: it says
+  which. 4 no answer came, and nothing was written.

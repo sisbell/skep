@@ -1,0 +1,20 @@
+Refuse a registry's request.
+
+  To refuse one, at a terminal, by the ground that your rules give:
+      skep deny <request> --clause <number> --board <origin>
+
+Options:
+  <request>             the request, by the address that `skep review` gives
+  --clause <number>     which ground of the rules that stand, counted from 1;
+                        required
+
+What to know:
+  The answer is public for good. It names the rules' version and the ground, and
+  says nothing of who asked. You type the first 8 digits of the fingerprint of
+  the request's device's key.
+
+The same line again:
+  A request that is answered already is said to be so, and nothing is written.
+
+How it ends:
+@ends

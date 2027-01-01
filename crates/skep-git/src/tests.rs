@@ -803,3 +803,54 @@ fn stderr_is_read_to_its_end_and_its_opening_kept() {
     assert_eq!(drained(&mut stderr).len() as u64, SAID_KEPT);
     assert_eq!(stderr.position(), 200 << 10, "nothing is left in the pipe");
 }
+
+// ── THE START THAT RUNS NO HOOK ─────────────────────────────────────────
+
+/// Checks that no hook runs under [`Hookless`]: one that stands as a file, and
+/// ones that settings name, whatever the name is. Under the other start each
+/// kind that this git knows does run, so the test sees what it guards against.
+#[test]
+fn no_hook_runs_whether_a_file_or_a_setting_gives_it() {
+    let tmp = repository();
+    let repo = tmp.path();
+    let commit = commit(repo, &[("100644", &blob(repo, b"a"), b"a")]);
+    let ran = |name: &str| repo.join(name);
+    std::fs::create_dir_all(repo.join(".git/hooks")).expect("the folder of hooks");
+    let file = repo.join(".git/hooks/reference-transaction");
+    std::fs::write(&file, format!("#!/bin/sh\necho ran >> '{}'\n", ran("by-file").display())).expect("the hook");
+    #[cfg(unix)]
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("it may run");
+    for (k, name) in ["plain", "a.b c", "with=sign", "Große"].iter().enumerate() {
+        git(repo, &["config", &format!("hook.{name}.command"), &format!("echo ran >> '{}' #", ran(&format!("by-setting-{k}")).display())]);
+        git(repo, &["config", &format!("hook.{name}.event"), "reference-transaction"]);
+    }
+    let hooks = Repository::at(repo).hookless().expect("the settings read");
+    hooks.run(["update-ref", "refs/heads/quiet", &commit]).expect("the branch is made");
+    let met = || -> Vec<String> { std::fs::read_dir(repo).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).filter(|name| name.starts_with("by-")).collect() };
+    assert_eq!(met(), Vec::<String>::new(), "a hook ran");
+    Repository::at(repo).run(["update-ref", "refs/heads/loud", &commit]).expect("the branch is made");
+    let version = git(repo, &["version"]);
+    let numbers: Vec<u32> = version.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).take(2).collect();
+    assert_eq!(met().len(), if numbers >= vec![2, 54] { 5 } else { 1 }, "{version}: {:?}", met());
+    assert_eq!(git(repo, &["rev-parse", "refs/heads/quiet"]), commit);
+}
+
+/// Checks that what the environment says of a commit's author, its committer
+/// and its dates reaches no git of [`Hookless`], and what its caller sets does.
+#[test]
+fn no_author_comes_from_the_environment() {
+    const NAME: &str = "no_author_comes_from_the_environment";
+    if given().is_some() {
+        let tmp = repository();
+        let hooks = Repository::at(tmp.path()).hookless().expect("the settings read");
+        let set: Vec<_> = hooks.git().get_envs().filter(|(name, value)| IDENTITY_VARIABLES.iter().any(|own| name == own) && value.is_none()).map(|(name, _)| name.to_os_string()).collect();
+        assert_eq!(set.len(), IDENTITY_VARIABLES.len());
+        let mut git = hooks.git();
+        git.args(["var", "GIT_AUTHOR_IDENT"]).env("GIT_AUTHOR_NAME", "Own").env("GIT_AUTHOR_EMAIL", "own@example.invalid");
+        let said = super::fed(git, b"").expect("git answers").stdout;
+        assert!(said.starts_with(b"Own <own@example.invalid> ") && !said.ends_with(b"86399 +0000\n"), "{}", shown(&said));
+        println!("{HELD}");
+        return;
+    }
+    in_a_child(NAME, &[], &[("GIT_AUTHOR_NAME", "Other".into()), ("GIT_AUTHOR_EMAIL", "other@example.invalid".into()), ("GIT_AUTHOR_DATE", "@86399 +0000".into())]);
+}

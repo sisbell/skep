@@ -43,7 +43,19 @@
 //! it to every process of the group that stands in front, so git would end by
 //! it while its caller goes on to put itself in order, and that caller would
 //! read of a failure of git's. So the start gives git a process group of its
-//! own. A caller that ends leaves none at work: git ends once nobody reads it.
+//! own. A caller that ends leaves none at work that writes for it to read: such
+//! a git ends once nobody reads it. One that writes nothing to anybody, as
+//! where it moves a branch or brings a folder along, goes on to its end.
+//!
+//! **A start that runs no hook**, [`Hookless::git`], is the same start for a
+//! caller whose git writes. Git runs a hook at many a write, at the move of a
+//! branch by `git update-ref` too. A hook is a file in the folder of hooks or,
+//! from git 2.54 on, a command that a setting names, `hook.<name>.command`, and
+//! to set that folder aside keeps none of the second kind off. So this start
+//! sets the folder aside and turns each hook that a setting names off by its
+//! name; [`Repository::hookless`] asks git which those are. It is started
+//! without the variables of [`IDENTITY_VARIABLES`] as well, by which a caller's
+//! environment would give a commit its author, its committer and its dates.
 //!
 //! **The reader of a listing**, [`Repository::listing`], answers every file
 //! of a tree as an [`Entry`]. It asks for names ended by NUL, since git
@@ -61,7 +73,7 @@
 //! nowhere; one the repository lacks is an answer too, [`Answer::Missing`];
 //! and those after either are still read.
 //!
-//! **What belongs here.** The start and the readers, and no other call of
+//! **What belongs here.** The starts and the readers, and no other call of
 //! git by name: which commits, refs or differences a caller asks for is the
 //! caller's, given to the start. The crate names nothing of skep, depends
 //! on `std` alone and writes no stream. Every failure is an [`Error`] a
@@ -120,6 +132,28 @@ pub const CLEARED_VARIABLES: [&str; 18] = [
     "GIT_NOGLOB_PATHSPECS",
     "GIT_ICASE_PATHSPECS",
 ];
+
+/// The environment variables that a [`Hookless`] start clears besides: who made
+/// a commit, who committed it, and when.
+///
+/// Each wins over git's settings, and a hook is run with those of another
+/// commit exported. A caller that makes a commit sets them on its own call.
+pub const IDENTITY_VARIABLES: [&str; 7] = [
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_DATE",
+    "EMAIL",
+];
+
+/// The setting that puts the folder of hooks where none stands.
+const NO_HOOKS_FOLDER: &str = "core.hooksPath=/dev/null";
+
+/// The variable through which a hook is turned off whose name holds a `=`,
+/// where `-c` would end that name.
+const OFF: &str = "SKEP_GIT_OFF";
 
 /// The variable the start sets, so that no read fetches an object.
 const NO_LAZY_FETCH: &str = "GIT_NO_LAZY_FETCH";
@@ -468,6 +502,136 @@ impl Repository {
         }
         Ok(objects)
     }
+}
+
+/// The start of git in a repository, with every hook of it kept off.
+///
+/// It knows the hooks that the settings named when it was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hookless {
+    repository: Repository,
+    /// The name of each hook that a setting names.
+    named: Vec<Vec<u8>>,
+}
+
+impl Repository {
+    /// Returns the start of git here that runs no hook, neither one that stands
+    /// as a file nor one that a setting names.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotRun`], and [`Error::Failed`] where the settings do not read:
+    /// a hook that could not be told is never taken for none.
+    pub fn hookless(&self) -> Result<Hookless, Error> {
+        let mut git = self.git();
+        git.args(["config", "-z", "--name-only", "--get-regexp", "^hook\\."]);
+        let command = line_of(&git);
+        let output = match git.output() {
+            Err(e) => return Err(Error::NotRun { command, said: e.to_string() }),
+            Ok(output) => output,
+        };
+        // It ends with 1 where no setting is called so.
+        let none = output.status.code() == Some(1) && output.stderr.trim_ascii().is_empty();
+        if !output.status.success() && !none {
+            return Err(failed(command, &output.stderr, output.status));
+        }
+        let mut named: Vec<Vec<u8>> = records(&output.stdout)?.into_iter().filter_map(hook_of).map(<[u8]>::to_vec).collect();
+        named.sort();
+        named.dedup();
+        Ok(Hookless { repository: self.clone(), named })
+    }
+}
+
+impl Hookless {
+    /// Returns the repository.
+    pub fn repository(&self) -> &Repository {
+        &self.repository
+    }
+
+    /// Returns the start of git, to be given its arguments.
+    ///
+    /// It is [`Repository::git`]'s with the folder of hooks set aside, with
+    /// each hook that a setting names turned off, and without the variables of
+    /// [`IDENTITY_VARIABLES`].
+    pub fn git(&self) -> Command {
+        let mut command = self.repository.git();
+        command.args(["-c", NO_HOOKS_FOLDER]);
+        for name in &self.named {
+            let key = [b"hook.", &name[..], b".enabled="].concat();
+            if name.contains(&b'=') {
+                // Git reads what stands behind the last `=` as the variable.
+                command.arg(os(&[b"--config-env=", &key[..], OFF.as_bytes()].concat()));
+                command.env(OFF, "false");
+            } else {
+                command.arg("-c").arg(os(&[&key[..], b"false"].concat()));
+            }
+        }
+        for name in IDENTITY_VARIABLES {
+            command.env_remove(name);
+        }
+        command
+    }
+
+    /// Runs git with `args` to its end, as [`Repository::run`] does.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Repository::run`].
+    pub fn run<I, A>(&self, args: I) -> Result<Output, Error>
+    where
+        I: IntoIterator<Item = A>,
+        A: AsRef<OsStr>,
+    {
+        let mut git = self.git();
+        git.args(args);
+        fed(git, &[])
+    }
+}
+
+/// Runs the start `git`, given its arguments, to its end with `input` on its
+/// standard input, and returns what it wrote.
+///
+/// # Errors
+///
+/// Those of [`Repository::run`].
+pub fn fed(mut git: Command, input: &[u8]) -> Result<Output, Error> {
+    let command = line_of(&git);
+    let not_run = |e: io::Error| Error::NotRun { command: command.clone(), said: e.to_string() };
+    let mut child = git
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(not_run)?;
+    let stdin = child.stdin.take();
+    // Written beside the read of the answer, so neither waits on the other. A
+    // git that ends before it has read all of it says why itself.
+    let output = thread::scope(|scope| {
+        scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input)));
+        child.wait_with_output()
+    });
+    let output = output.map_err(not_run)?;
+    if output.status.success() {
+        return Ok(output);
+    }
+    Err(failed(command, &output.stderr, output.status))
+}
+
+/// Returns the name of the hook that the setting `key` is of, `hook.<name>.<what>`:
+/// the name alone keeps its case, and may hold any sign.
+fn hook_of(key: &[u8]) -> Option<&[u8]> {
+    let rest = key.strip_prefix(b"hook.")?;
+    let end = rest.iter().rposition(|&b| b == b'.')?;
+    Some(&rest[..end])
+}
+
+/// Returns `bytes` as an argument, byte for byte where the system takes them so.
+fn os(bytes: &[u8]) -> std::ffi::OsString {
+    #[cfg(unix)]
+    let arg = <OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes).to_os_string();
+    #[cfg(not(unix))]
+    let arg = String::from_utf8_lossy(bytes).into_owned().into();
+    arg
 }
 
 /// Objects as git answers them, one for each ask, in order.

@@ -23,6 +23,14 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   2.45.0 or later then answers that one is missing, where it would else
   fetch it. An older git reads past the variable.
   `Repository::run` runs a call to its end and answers its `Output`.
+- **The start that runs no hook**, `Hookless::git`, for a caller whose git
+  writes: the same start with the folder of hooks set aside and each hook
+  that a setting names, `hook.<name>.command`, turned off by its name, and
+  without the variables of `IDENTITY_VARIABLES`, by which the environment
+  would give a commit its author, its committer and its dates.
+  `Repository::hookless` makes it, and asks git which hooks the settings
+  name. `Hookless::run` runs a call to its end, and `fed` runs one with
+  words on its standard input.
 - **The listing**, `Repository::listing` — every file of a tree as an
   `Entry`: its mode, its `Kind`, its object's id and its path as bytes,
   never quoted and never decoded, from the tree's root whichever folder of
@@ -44,7 +52,8 @@ own words, the record, or the ask. The crate writes no stream, and nothing
 a repository holds makes it panic.
 
 The prose corpus, `skep-corpus`, reads through it, and so does the client,
-`skep-client`, where it plans an import of a project. An item lives here
+`skep-client`, where it plans an import of a project and where it puts
+landings into git. An item lives here
 if and only if it is the start or a reader any caller needs; which commits,
 refs or differences a caller asks git for is the caller's own. The crate
 names nothing of skep and depends on `std` alone, and on a `git` on the

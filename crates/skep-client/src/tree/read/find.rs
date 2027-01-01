@@ -1530,6 +1530,25 @@ impl Reader<'_> {
         Ok(snapshots.iter().map(|snapshot| told.get(snapshot).or_else(|| kept.statements.get(snapshot).map(|stated| &stated.says)).cloned()).collect())
     }
 
+    /// Returns the statement of the record of each of `snapshots`, honored ones of the tree at
+    /// `tree`, as the board stores it, byte for byte; `None` for one that leads from no
+    /// record.
+    ///
+    /// **Cost.** One `retrieve_i` for each 4,096 of them, each time.
+    ///
+    /// # Errors
+    ///
+    /// What fails of a read, a record that is withheld among it.
+    pub(crate) fn statements_as_stored(&mut self, tree: &str, snapshots: &[String]) -> Result<Vec<Option<Vec<u8>>>, Refusal> {
+        let most = self.most;
+        let kept = self.kept(tree)?;
+        let first = |snapshot: &String| kept.links.get(snapshot).and_then(|value| content(&value.from)).and_then(|words| words.into_iter().next());
+        let wanted: Vec<Option<StoredIspan>> = snapshots.iter().map(|snapshot| first(snapshot).map(|span| StoredIspan { width: 1, ..span })).collect();
+        let slots: Vec<&[StoredIspan]> = wanted.iter().flatten().map(std::slice::from_ref).collect();
+        let mut values = meta::words(&slots, most, |frame| self.op(frame), too_large).map_err(|fault| Refusal::of_words(fault, tree, most))?.into_iter();
+        Ok(wanted.iter().map(|span| span.as_ref().and_then(|_| values.next())).collect())
+    }
+
     /// Returns the tree at `tree` with all its honored snapshots, the first one first: the
     /// last is its current one.
     ///

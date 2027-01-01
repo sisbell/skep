@@ -61,8 +61,8 @@ use std::fmt;
 use super::judged::{holding, is_a_link, Holding, NotTold, Of, Signed, Verdict};
 use super::judges::{Judges, Met, PATH};
 use crate::address::{account_of, parent_account, parse_address};
-use crate::board::frames::T_SEALED_FOR;
-use crate::board::{Board, KeySetAnswer};
+use crate::board::frames::{self, T_SEALED_FOR};
+use crate::board::{AtAnswer, Board, KeySetAnswer};
 use crate::halt::Halt;
 use crate::share;
 use crate::tree::names::Entry;
@@ -187,6 +187,9 @@ pub struct Change {
     /// person's yes alone, and no judge's word is asked for or holds it
     /// (CHANGE-SETS-1204).
     pub is_of_the_record_alone: bool,
+    /// The position of a landing of it, as of which the keys are read that tell whether an
+    /// account was given to another party; `None` for now.
+    pub before: Option<u64>,
 }
 
 /// What an account's word is on a change.
@@ -352,10 +355,10 @@ impl Whose {
         for (other, own, beneath, above, one_agent) in parts {
             if account == other {
                 why.push(own);
-            } else if other != self.person && stands_beneath(board, account, other)? {
+            } else if other != self.person && stands_beneath(board, account, other, change.before)? {
                 // Whoever stands beneath the person may judge the person's own.
                 why.push(beneath);
-            } else if stands_beneath(board, other, account)? {
+            } else if stands_beneath(board, other, account, change.before)? {
                 why.push(above);
             } else if one_agent_above_both(account, other) {
                 why.push(one_agent);
@@ -373,21 +376,50 @@ impl Whose {
 /// (CHANGE-SETS-1200).
 ///
 /// One was given where keys of its own open it, but for one at or beneath a space for
-/// agents: whoever made that made its keys too.
-fn stands_beneath(board: &Board, lower: &str, upper: &str) -> Result<bool, Halt> {
+/// agents: whoever made that made its keys too. With `before` those count that it had just
+/// before that position, and where the board keeps nothing of then any more, those of now.
+pub(crate) fn stands_beneath(board: &Board, lower: &str, upper: &str, before: Option<u64>) -> Result<bool, Halt> {
     if !lower.strip_prefix(upper).is_some_and(|rest| rest.starts_with('.')) {
         return Ok(false);
     }
     let mut at = lower.to_string();
     while at != upper {
         let is_an_agents = parse_address(&at).is_some_and(|account| share::agent_space_of(&account).is_some());
-        if !is_an_agents && matches!(board.key_set(&at)?, KeySetAnswer::Set(keys) if !keys.is_empty()) {
+        if !is_an_agents && has_keys(board, &at, before)? {
             return Ok(false);
         }
         let Some(parent) = parent_account(&at) else { return Ok(false) };
         at = parent;
     }
     Ok(true)
+}
+
+/// Returns whether keys of its own open `account`, or opened it just before the position
+/// `before`.
+pub(crate) fn has_keys(board: &Board, account: &str, before: Option<u64>) -> Result<bool, Halt> {
+    let then = match before.and_then(|before| before.checked_sub(1)) {
+        Some(then) => key_set_then(board, account, then)?,
+        None => None,
+    };
+    let set = match then {
+        Some(set) => set,
+        None => board.key_set(account)?,
+    };
+    Ok(matches!(set, KeySetAnswer::Set(keys) if !keys.is_empty()))
+}
+
+/// Reads the keys of `account` as they stood at the position `at`, or at the last one
+/// before it that is one; `None` where the board keeps nothing of then any more.
+fn key_set_then(board: &Board, account: &str, at: u64) -> Result<Option<KeySetAnswer>, Halt> {
+    let asked = |at| board.op_at(None, at, &frames::key_set(account));
+    let at = match asked(at)? {
+        AtAnswer::NotAPosition { nearest: Some(nearest) } if nearest < at => nearest,
+        AtAnswer::Document(_) => at,
+        // A board that is busy has said nothing of its past.
+        AtAnswer::Busy => return Err(Halt::face(format!("whether {account} had keys of its own at position {at} was not read"), "the board was busy with reads of its past", "type the same line again")),
+        _ => return Ok(None),
+    };
+    board.key_set_at(account, at)
 }
 
 /// Returns whether one agent stands above both accounts: whether the nearest account
@@ -507,29 +539,50 @@ enum Landing {
     Unknown(String),
 }
 
-/// Reads whether the landing that made `state` went by the person's yes, and whether
-/// that yes still held at `until`, when the state asked about was followed by another.
-fn yes_to(reader: &mut Reader<'_>, state: &Passed, owner: &str, person: &str, until: Option<u64>) -> Result<Landing, Refusal> {
-    let Some(record) = reader.made(&state.snapshot)?.record else { return Ok(Landing::Without) };
+/// What the record of a landing says was sealed for it.
+pub(crate) enum SealedFor {
+    /// This version.
+    One(String),
+    /// Nothing.
+    Nothing,
+    /// It is not known: why.
+    Unknown(String),
+}
+
+/// Reads what was sealed for the landing whose record is `record`, in a project of
+/// `owner`'s, and which made its state at the position `at`.
+pub(crate) fn sealed_for(reader: &Reader<'_>, record: &str, owner: &str, at: u64) -> Result<SealedFor, Refusal> {
     let first = format!("{record}.0.1.1");
     let mut sealed = Vec::new();
     let links = reader.every_of(owner, Asked { from: Some(&first), ty: &[T_SEALED_FOR], ..Asked::default() }, |_, value| {
         // One that was written later was no part of the landing.
-        value.typed_exactly(T_SEALED_FOR) && value.from.iter().any(|span| span.start == first) && value.at.is_some_and(|at| at <= state.at)
+        value.typed_exactly(T_SEALED_FOR) && value.from.iter().any(|span| span.start == first) && value.at.is_some_and(|own| own <= at)
     })?;
     for (link, value) in links {
         match value.to.as_slice() {
             [seal] if seal.is_unit() && !is_a_link(&seal.start) => sealed.push(seal.start.clone()),
-            _ => return Ok(Landing::Unknown(format!("the link {link} does not name one version that was sealed"))),
+            _ => return Ok(SealedFor::Unknown(format!("the link {link} does not name one version that was sealed"))),
         }
     }
     sealed.sort();
     sealed.dedup();
-    let seal = match sealed.as_slice() {
-        [] => return Ok(Landing::Without),
-        [seal] => seal,
-        several => return Ok(Landing::Unknown(format!("its record names {} versions as what was sealed for it", several.len()))),
+    Ok(match sealed.len() {
+        0 => SealedFor::Nothing,
+        1 => SealedFor::One(sealed.remove(0)),
+        several => SealedFor::Unknown(format!("its record names {several} versions as what was sealed for it")),
+    })
+}
+
+/// Reads whether the landing that made `state` went by the person's yes, and whether
+/// that yes still held at `until`, when the state asked about was followed by another.
+fn yes_to(reader: &mut Reader<'_>, state: &Passed, owner: &str, person: &str, until: Option<u64>) -> Result<Landing, Refusal> {
+    let Some(record) = reader.made(&state.snapshot)?.record else { return Ok(Landing::Without) };
+    let seal = match sealed_for(reader, &record, owner, state.at)? {
+        SealedFor::One(seal) => seal,
+        SealedFor::Nothing => return Ok(Landing::Without),
+        SealedFor::Unknown(why) => return Ok(Landing::Unknown(why)),
     };
+    let seal = &seal;
     let said = |before| holding(reader, &Of { seal, account: person, is_the_person: true, before });
     let mut yes = None;
     // As it stood when the change landed, and as it stands since.

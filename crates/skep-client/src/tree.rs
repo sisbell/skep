@@ -12,7 +12,7 @@
 //! whoever wants a tree's files on a disk has a state of it written into a
 //! folder, and that folder brought up to date.
 //!
-//! Its fourteen parts, each knowing the ones before it alone, but for one leaf of
+//! Its fifteen parts, each knowing the ones before it alone, but for one leaf of
 //! the tenth that the fourth uses:
 //!
 //! - [`names`]: the names of a state as a value, by path, by document and by
@@ -43,6 +43,8 @@
 //!   beside their keys, and what the board shows beside it.
 //! - [`import`]: the import itself, of a folder or a commit, as a private tree
 //!   or a published one; the going on with one that stopped, and the giving up.
+//! - [`to_git`]: the landings of a published project put into a git repository, each as
+//!   one commit on a branch that is checked out nowhere.
 //!
 //! Beneath [`import`] stands `signed`, the signed publication of a draft's words, by
 //! which a change is handed in too.
@@ -82,6 +84,7 @@ pub(crate) mod signed;
 pub mod snapshot;
 pub mod source;
 pub mod state;
+pub mod to_git;
 pub mod typed;
 
 /// The members of a record's statement, and their values.

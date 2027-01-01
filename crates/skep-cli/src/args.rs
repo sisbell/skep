@@ -159,7 +159,7 @@ fn clipped(text: &str) -> &str {
 /// One of the thirty-six commands, or a verb of two words beneath one: what a
 /// command line opens with.
 ///
-/// The thirty-six are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The thirty-seven are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -188,8 +188,9 @@ fn clipped(text: &str) -> &str {
 /// a project's file in a change, put in the place of others), `diff`, the
 /// thirty-third (SOURCE-CLIENT-1154: what a draft or a change changed), `change`, the
 /// thirty-fourth (SOURCE-CLIENT-1139: a change of a project begun), `seal`, the
-/// thirty-fifth (SOURCE-CLIENT-1144: a change handed in, for good), and `judge`, the
-/// thirty-sixth (SOURCE-CLIENT-1145: a word on a change that was handed in).
+/// thirty-fifth (SOURCE-CLIENT-1144: a change handed in, for good), `judge`, the
+/// thirty-sixth (SOURCE-CLIENT-1145: a word on a change that was handed in), and `to-git`,
+/// the thirty-seventh (TREE-RECORD-2045: landings put into git, each as one commit).
 /// Beneath `change` stand four verbs of two words (SOURCE-CLIENT-1123): `change new`,
 /// `change show` (SOURCE-CLIENT-1142), `change mend` (SOURCE-CLIENT-1588) and
 /// `change update` (SOURCE-CLIENT-1601). `Change` itself is the first word with none of
@@ -227,6 +228,7 @@ pub enum Command {
     Import,
     Trees,
     Export,
+    ToGit,
     Allow,
     ListTree,
     ReadLines,
@@ -273,6 +275,7 @@ impl Command {
             Command::Import => "import",
             Command::Trees => "trees",
             Command::Export => "export",
+            Command::ToGit => "to-git",
             Command::Allow => "allow",
             Command::ListTree => "list-tree",
             Command::ReadLines => "read-lines",
@@ -480,13 +483,13 @@ pub const GIVEN_WITH_IT: &str = "it names the statement that it answers, as `--y
 /// What a label is, where nothing takes one.
 const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
 
-/// The grammar: the thirty-six commands, and the four verbs of two words beneath
+/// The grammar: the thirty-seven commands, and the four verbs of two words beneath
 /// `change`, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
 /// `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `list-tree`,
-/// `read-lines`, `edit-text`, `diff`, `change`, `seal` and `judge`, each with the flags
+/// `read-lines`, `edit-text`, `diff`, `change`, `seal`, `judge` and `to-git`, each with the flags
 /// §2.2 gives it and its page of the help documents, and the rules its forms hold them to —
 /// the forms the record's synopses draw: `keygen --anchors` (§2.2), `claim`'s
 /// notebook walk or `--hosted` (§4.5), `enroll`'s walk or `--reply`,
@@ -541,7 +544,8 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// `--abandon`, which takes none of them and, inside it, `--tree`, an address
 /// in the place of the folder; `trees`' is its operand, the account; `export`'s
 /// is its two operands, the tree and the folder, and `--at` and `--commit`,
-/// once each and apart: which state is written; `list-tree`'s is its operand,
+/// once each and apart: which state is written; `to-git`'s is its operand, the project or a
+/// landing of it, `--branch`, once, and `--dry-run`, whose short form is `-n`; `list-tree`'s is its operand,
 /// the project, and `--at`; and `read-lines`' is its operand, the path or an
 /// address, and `--tree`, `--at` and `--lines`, once each, with `--change`, apart from
 /// `--at`; `edit-text`'s is its operand, a path or a draft, and
@@ -563,7 +567,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// file at `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's judgment, as `retire` judges its `--fingerprint`: no form says
 /// "one of".
-const GRAMMAR: [Row<Command>; 40] = [
+const GRAMMAR: [Row<Command>; 41] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -792,6 +796,18 @@ const GRAMMAR: [Row<Command>; 40] = [
             Form::Instead("--git", "`--commit <id>` names a state by the commit it came from"),
             Form::Instead("--tree", "the tree is typed as the first argument"),
             Form::Instead("--label", "a label is a key's byline, and the folder's name is typed as the second argument"),
+        ],
+    },
+    Row {
+        command: Command::ToGit,
+        operands: &["<tree|landing>"],
+        once: &["--branch"],
+        repeated: &[],
+        switches: &["--dry-run", "-n"],
+        forms: &[
+            Form::Instead("--tree", "the project, or one landing of it, is typed as the first argument"),
+            Form::Instead("--at", "a landing is typed as the first argument, by the address of the state that it made"),
+            Form::Instead("--label", NO_LABEL),
         ],
     },
     Row {

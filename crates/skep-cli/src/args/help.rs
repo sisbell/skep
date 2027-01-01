@@ -48,6 +48,7 @@ const GROUPS: [(&str, &[Page]); 7] = [
             page(Command::ListTree, "", include_str!("help/list-tree.txt")),
             page(Command::Export, "", include_str!("help/export.txt")),
             page(Command::Import, PUBLIC, include_str!("help/import.txt")),
+            page(Command::ToGit, "", include_str!("help/to-git.txt")),
         ],
     ),
     (
@@ -133,7 +134,7 @@ fn reads_the_principal(command: Command) -> bool {
 
 fn reads_json(command: Command) -> bool {
     use Command::*;
-    matches!(command, Verify | Health | Fingerprint | Resolve | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | ChangeNew | ChangeShow | ChangeMend | ChangeUpdate | Seal | Judge | Export)
+    matches!(command, Verify | Health | Fingerprint | Resolve | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | ChangeNew | ChangeShow | ChangeMend | ChangeUpdate | Seal | Judge | Export | ToGit)
 }
 
 /// What a page's line that opens with `@` stands for: words that several share.
@@ -164,10 +165,10 @@ const OPTIONS: &str = "\nOptions:\n";
 const PATH: &str = "\
 From bug to mend:
   skep trees --board <origin>            gives <tree>
-  skep export <tree> --board <origin>    a new folder; cd there
+  skep export <tree> --board <origin>    then cd there
   skep change new --hidden -m \"<title>\"  gives <change>
   skep edit-text <path> --change <change> --old \"<words>\" --new \"<words>\"
-  skep export --change <change>          to test it there
+  skep export --change <change>
   skep seal -m \"<summary>\"
 ";
 
@@ -265,7 +266,7 @@ fn apart(one: &str, other: &str) -> usize {
 /// The words of git's that are no command of skep's, and what each comes to here:
 /// what can be typed in its place, or that this build has nothing for it.
 const GITS: [(&[&str], &str); 23] = [
-    (&["commit"], "skep has no commit: `skep edit-text` keeps each edit in a change of yours at once, in private, and `skep seal -m \"<summary>\"` hands the change in, public for good. An edit made by hand in a folder is in neither"),
+    (&["commit"], "skep has no commit: `skep edit-text` keeps each edit in a change of yours at once, in private, and `skep seal -m \"<summary>\"` hands the change in, public for good. An edit made by hand in a folder is in neither. `skep to-git <tree> --branch <name>` puts what has landed into git, as commits"),
     (&["push"], "`skep seal -m \"<summary>\"` hands a change in, public for good. An edit made by hand in a folder is not in it"),
     (&["add"], "nothing is staged here: `skep import <file>` brings a new file of a project's folder into a change of yours, `skep edit-text` edits a file in it, and `skep import . --published` makes a project of a folder"),
     (&["status"], "`skep diff` shows what your change did, `skep change mend` what keeps it from being whole, and `skep seal --dry-run -m \"<summary>\"` what it would make public"),

@@ -1,6 +1,6 @@
 # skep-cli — the `skep` command, and the dev binary `skep-dev`
 
-The command over `skep-client` (`client.md` §1.2, §2), thirty-six commands:
+The command over `skep-client` (`client.md` §1.2, §2), thirty-seven commands:
 `keygen`, `claim`, `session`, `fingerprint`, `verify`, `health`, `bind`,
 the ceremonies `enroll`, `recover`, `retire`, `rotate`, `handoff`,
 `accept`, `merge` — the editor's act on a daughter over the library's
@@ -639,6 +639,52 @@ board's own refusal, exit 1, and a board out of reach before the folder was
 touched, one whose fetch ran out of time among them, exit 4. `--json` prints one document at every ending, its paths from
 the folder's root. A published tree is read with no key: so is one whose folder
 an account wrote, where that account's key is not here, and that is said.
+
+`to-git` puts the landings of a project into a git repository, each as one commit
+(TREE-RECORD-2044 to TREE-RECORD-2080). `skep to-git <tree> --branch <name>` is typed in
+a folder of the repository that the project was brought in from, by `skep import --git`,
+or of a clone of it. Each landing that the branch lacks goes in, the oldest first; with
+the address of one landing in the project's place, each up to that one. `--dry-run` says
+which commits would come, by the ids that they will have, and writes nothing.
+
+- **What a commit holds**: every file of the landed state, byte for byte and with its mode,
+  and beside them what the import left out, a submodule or a file past the cap say, as the
+  commit that the project came from has it. Git lists each commit before the branch moves,
+  and the list has to be just that. Each file that the landing changed is held to the
+  SHA-256 in its record, and no other path may differ.
+- **Who stands in it**: you, by `user.name` and `user.email` in git's files of settings,
+  and never by the environment. An agent of yours that made the change stands in a
+  `Co-Authored-By` line, by its first key's label and its address; `skep.coAuthorEmail`
+  gives one e-mail address for all such lines. Somebody else who made the change is its
+  author, and you committed it: their address comes from the setting
+  `skep.<chain>.<account>.authorEmail`, where `<chain>` names the board, and where that is
+  lacking the line stops and gives the `git config` that sets it. No address comes from the
+  board, and each that stands in a title, a summary or a label is taken out.
+- **What it says**: the change's title and summary; a `Skep-Accepted-By` line for each
+  accept that the change needed, or that one was not found; and last `Skep-State`, with the
+  board's first chain value, the state's address and the SHA-256 of its record's statement.
+  Both dates are the landing's. So two clones make one and the same commit.
+- **Typed again** it finds the commits by their last lines, writes nothing and says
+  `unchanged`. The branch moves last, once, under git's own lock, so a run that was stopped
+  left it where it stood, and the same line does the rest.
+- **The branch** has to be checked out nowhere: the folder that the line is typed in is not
+  touched, and `git merge --ff-only <name>` brings your own branch on. It has to stand at
+  the commit that the project came from or at one that this command made.
+- **It is refused**, with the repository as it was, where somebody committed to the branch
+  by hand, where it is checked out, held by a rebase or locked, where a landing has its
+  commit on another branch, where a later state was brought in from git, in a repository that
+  lacks the project's commit, and where a name or an address is not set. Each refusal says
+  what gets past it.
+- **A state that no commit can be made of**, since it is broken, lost a file or is not what
+  its record says, is passed over only beneath a later landing, whose commit names it.
+- It pushes nothing and merges nothing, moves no other branch, signs no commit, and runs no
+  hook, neither a file's nor one that `hook.<name>.command` names, and no filter.
+
+It writes nothing on the board and needs no key. With `--json` it is one document: `commits`,
+each with its `commit`, `landing`, `title`, `signature` and `author`; `before` and `after`,
+where the branch stood and stands; `notes`, what may want an act of yours; `you`, with the
+files that name you; `next`, the line that brings your own branch on; and `outcome`, `done`,
+`unchanged`, `refused` or `stopped`, with `is` and `ways` beside a refusal.
 
 `trees` lists the trees of the caller's account, or of the one that is typed
 behind it (SOURCE-CLIENT-1129): the position it was read at, and a row a tree,
@@ -1407,7 +1453,7 @@ each kind is met, with the route it was met at, since a browser shows the
 page an origin refusal only as a CORS failure, and every one is counted
 to the stop.
 
-The thirty-six commands stand: the dev binary is no command of `skep`, and
+The thirty-seven commands stand: the dev binary is no command of `skep`, and
 the sidecar image, built `--no-default-features --bin skep`, holds none of
 it and no `skepd` (the default build neither: `dev-hooks` alone links the
 daemon, which `scripts/gate-full.sh`'s isolation line and

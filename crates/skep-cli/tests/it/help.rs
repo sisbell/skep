@@ -26,7 +26,7 @@ use crate::merge::Rig;
 
 /// The pages of each test.
 const PROJECTS: &[&str] = &[
-    "health", "import", "trees", "list-tree", "export", "change", "change new", "change show", "change mend", "change update", "seal", "judge", "read-lines", "edit-text", "diff", "restore", "merge", "share", "allow",
+    "health", "import", "trees", "list-tree", "export", "to-git", "change", "change new", "change show", "change mend", "change update", "seal", "judge", "read-lines", "edit-text", "diff", "restore", "merge", "share", "allow",
 ];
 const KEYS: &[&str] = &["keygen", "fingerprint", "claim", "verify", "session", "enroll", "bind", "rotate", "retire", "recover", "hire", "handoff", "accept"];
 const REGISTRIES: &[&str] = &["hint", "resolve", "deposit", "register", "review", "approve", "deny", "set-policy"];
@@ -331,6 +331,17 @@ fn every_line_on_a_project_does_what_the_help_says() {
     lines.answered("skep allow <draft> --board <origin>", &home, &root, "allow\n");
     lines.fill("line", let_past["line"].as_str().unwrap_or_else(|| panic!("{let_past}")));
     lines.ends(0, "skep allow --undo <line> --board <origin>", &home, &root);
+
+    // Landings put into the repository that a project came from, on a board of its own.
+    let both = crate::to_git::Both::new();
+    let landing = both.lands_one("Paint the door", "red", "blue");
+    let home = home_with(both.stand.dir.path().join("home"), &both.stand.store);
+    for (name, value) in [("origin", both.stand.at.as_str()), ("tree", &both.project), ("landing", &landing), ("name", "landings")] {
+        lines.fill(name, value);
+    }
+    assert!(lines.ends(0, "skep to-git <tree> --branch <name> --dry-run --board <origin>", &home, &both.repo).out.starts_with("done: 1 commit would go"));
+    assert!(lines.ends(0, "skep to-git <landing> --branch <name> --board <origin>", &home, &both.repo).out.starts_with("done: 1 commit went"));
+    assert!(lines.ends(0, "skep to-git <tree> --branch <name> --board <origin>", &home, &both.repo).out.starts_with("unchanged: "));
     lines.done();
 }
 

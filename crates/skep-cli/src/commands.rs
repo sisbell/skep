@@ -1,4 +1,4 @@
-//! The thirty-six commands, one file each beneath this one, and what they
+//! The thirty-seven commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -30,8 +30,9 @@
 //! begun (SOURCE-CLIENT-1139), shown to whoever judges it (`show`, SOURCE-CLIENT-1142),
 //! made whole (`mend`, SOURCE-CLIENT-1588), or moved to the project's newest state
 //! (`update`, SOURCE-CLIENT-1601), `seal`,
-//! the thirty-fifth, a change handed in, for good (SOURCE-CLIENT-1144), and `judge`, the
-//! thirty-sixth, a word on a change that was handed in (SOURCE-CLIENT-1145) — each a `pub fn` that
+//! the thirty-fifth, a change handed in, for good (SOURCE-CLIENT-1144), `judge`, the
+//! thirty-sixth, a word on a change that was handed in (SOURCE-CLIENT-1145), and `to-git`, the
+//! thirty-seventh, landings put into git, each as one commit (TREE-RECORD-2045) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person
@@ -100,6 +101,7 @@ mod set_policy;
 mod share;
 mod show;
 mod texting;
+mod to_git;
 mod trees;
 mod update;
 mod verify;
@@ -139,6 +141,7 @@ pub use session::session;
 pub use set_policy::set_policy;
 pub use share::share;
 pub use show::change_show;
+pub use to_git::to_git;
 pub use trees::trees;
 pub use update::change_update;
 pub use verify::verify;

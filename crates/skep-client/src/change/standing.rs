@@ -345,7 +345,7 @@ pub fn new_record(bytes: &[u8]) -> Result<Judges, String> {
 
 /// The record of the judges waits for the person whatever it says; and so does what a
 /// record that counts lists (CHANGE-SETS-1204, CHANGE-SETS-1230).
-fn waits_for_the_person(whose: &Whose, path: &str, document: &str) -> bool {
+pub(crate) fn waits_for_the_person(whose: &Whose, path: &str, document: &str) -> bool {
     let beneath = |folder: &String| path.strip_prefix(folder.as_str()).is_some_and(|rest| rest.starts_with('/'));
     path == PATH || whose.judges().is_ok_and(|says| says.person_files.iter().any(|file| file.path == path || file.document == document) || says.person_folders.iter().any(beneath))
 }

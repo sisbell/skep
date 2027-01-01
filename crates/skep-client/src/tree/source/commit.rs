@@ -324,6 +324,28 @@ pub(in crate::tree) fn root_of(folder: &Path) -> Result<PathBuf, Refused> {
     }
 }
 
+/// A repository that a caller writes into: git started at the folder that was named, its
+/// root, and the format of its ids.
+pub(in crate::tree) struct Found {
+    /// The start of git in it.
+    pub(in crate::tree) repository: Repository,
+    /// Its root, as [`root_of`] gives it.
+    pub(in crate::tree) root: PathBuf,
+    /// The format of its ids.
+    pub(in crate::tree) format: Format,
+}
+
+/// Finds the repository that `folder` stands in, with git held to fetching nothing.
+///
+/// # Errors
+///
+/// Those of the look for the repository, [`Refused::NoRepository`], and
+/// [`Refused::MayFetch`].
+pub(in crate::tree) fn found(folder: &Path) -> Result<Found, Refused> {
+    let Opened { git, root, format, .. } = opened(folder)?;
+    Ok(Found { repository: git.repository, root, format })
+}
+
 /// Returns the full id of the commit `revision` names in the repository that
 /// `folder` stands in, and reads none of it.
 ///

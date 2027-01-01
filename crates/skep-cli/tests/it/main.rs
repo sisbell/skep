@@ -111,7 +111,8 @@
 //! of its writes, or that a second program edits into; `ending` breaks the connection at
 //! every request of each command that writes, one after the other, and halts the board at
 //! every write: how the run then ends is held to what the board has; `signed` reads what the
-//! commands wrote by the library's reader of signatures; `secure` dials servers of `https`
+//! commands wrote by the library's reader of signatures; `to_git` puts landings into a git repository
+//! and holds each commit to what git lists and to an export; `secure` dials servers of `https`
 //! that cannot be reached safely, and holds each refusal apart from the others; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
@@ -156,6 +157,7 @@ mod share;
 mod showing;
 mod signed;
 mod tidy;
+mod to_git;
 mod trees;
 mod unsealed;
 mod unanswered;

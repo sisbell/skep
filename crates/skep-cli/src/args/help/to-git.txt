@@ -1,0 +1,61 @@
+Put landings into git.
+
+  To see which commits would come, with nothing written, in your git repository:
+      skep to-git <tree> --branch <name> --dry-run --board <origin>
+  To put in each landing that the branch lacks, each as one commit:
+      skep to-git <tree> --branch <name> --board <origin>
+  To put them in up to one landing:
+      skep to-git <landing> --branch <name> --board <origin>
+
+Options:
+  <tree>                the project, by its address, as `skep trees` lists it
+  <landing>             one landing of it, by the address of the state that it
+                        made, as 1.0.1.0.64.0.2.7
+  --branch <name>       required: the branch of this repository that the commits
+                        go on. It has to be checked out nowhere
+  -n, --dry-run         say what would come, and write nothing
+
+What to know:
+  Type it in a folder of the repository that the project was brought in from, by
+  `skep import --git`, or in a clone of it. The branch stands at the commit that
+  the project came from, or at one that this command made. Each landing since
+  then becomes a commit of its own, the oldest first. It holds the files of the
+  landed state, with what the import left out beside them, and nothing else.
+  To begin such a branch: `git branch <name> <commit>`. Afterwards `git merge
+  --ff-only <name>` brings your own branch and your folder on.
+  You stand as the author, by user.name and user.email in git's files of
+  settings. What the environment says is not gone by. An agent of yours that
+  made the change stands in a Co-Authored-By line, by the label of its key and
+  its address on the board. skep.coAuthorEmail gives one e-mail address for all
+  such lines. Where somebody else made the change, they are the author, and you
+  committed it. Their e-mail address comes from a setting, which the answer
+  names where it is lacking. No address is ever taken from the board.
+  A commit's message is the change's title and summary, with each e-mail address
+  taken out. A Skep-Accepted-By line names each judge whose yes let it in, and
+  you where it waited for yours. The last line, Skep-State, gives the board's
+  first chain value, the landing's address and the SHA-256 of its record. With
+  that address `skep export <tree> --at <landing>` writes the same files. Each
+  address in a message holds on that one board.
+  Both dates of a commit are those of the landing, and not of its going into git.
+  Links, judgments and talk stay in skep: git has no place for them.
+  Each changed file is held to its SHA-256 in the landing's record. The answer
+  says by which word each landing's signature reads, and refuses none for it.
+  It pushes nothing, merges nothing and moves no other branch. It runs no hook
+  and no filter, and signs no commit.
+  What this build goes without: a branch that is checked out, in your own folder
+  too; a state that an undo made, or anything else but a landing; a display name
+  of an account; the title of a change that was not started hidden; and a commit
+  made by hand, brought into the project.
+  It is refused, with nothing written, where the branch holds a commit by hand,
+  where it is checked out or locked, where a landing has its commit on another
+  branch, in another project's repository, and where your name or an address is
+  lacking. It says what gets past it.
+
+The same line again:
+  It finds the commits, writes nothing and says unchanged. After a stop it does
+  what is left, and no landing goes in twice.
+
+@busy
+
+How it ends:
+@ends

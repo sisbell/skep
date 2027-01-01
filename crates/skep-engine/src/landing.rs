@@ -28,6 +28,14 @@
 //! has moved, all that moved is told ([`Moved`]), ahead of whatever else is
 //! wrong with a part (CHANGE-SETS-1347, CHANGE-SETS-1348).
 //!
+//! **Of the three, one can be let go.** A request may say that the seal need
+//! not be the newest ([`Landing::allow_older_seal`], CHANGE-SETS-1561). The
+//! landing then goes on where a newer version of the sealed edition stands,
+//! and what it would make names that one ([`Foretold::newer_seal`]). The seal
+//! has to be a version that stands all the same. When to ask for this is the
+//! lander's to know: nothing here reads whose yes a change has, or which file
+//! it is of.
+//!
 //! **What everybody can check afterwards.** One signature covers a landing,
 //! and whoever reads the tree has to be able to put together what was signed.
 //! So everything that a landing writes stands where every reader of the tree
@@ -114,6 +122,10 @@ pub struct Landing {
     pub tree: Address,
     /// What is made, in order.
     pub parts: Vec<Part>,
+    /// Whether what was sealed may have a newer version than the one named
+    /// (CHANGE-SETS-1561). Where this is false, it has to be the newest
+    /// (CHANGE-SETS-1220).
+    pub allow_older_seal: bool,
 }
 
 /// One thing that a landing makes.
@@ -356,7 +368,8 @@ pub struct Moved {
     /// Each file with a newer version than the one built on: its part, its
     /// document, and its newest version where it has one.
     pub files: Vec<(usize, Address, Option<Address>)>,
-    /// The newest version of what was sealed, where that is another.
+    /// The newest version of what was sealed, where that is another and the
+    /// landing is held to it.
     pub sealed: Option<Option<Address>>,
 }
 
@@ -419,6 +432,8 @@ struct HeldTo<'l> {
     files: Vec<(usize, &'l Address, &'l Address)>,
     /// The version that was sealed.
     sealed: &'l Address,
+    /// Whether that may be an older one than the newest.
+    allow_older_seal: bool,
 }
 
 /// What a landing makes, or would.
@@ -442,6 +457,10 @@ pub struct Foretold {
     /// How many links the landing writes into that draft, one for each piece
     /// of its words. They are private, and only counted.
     pub draft_links: usize,
+    /// The newest version of what was sealed, where that is another than the
+    /// one landed: only where the request allows it
+    /// ([`Landing::allow_older_seal`]).
+    pub newer_seal: Option<Address>,
 }
 
 impl Foretold {
@@ -527,6 +546,10 @@ impl Landing {
     /// over: reads off its writes what it was planned over, and finds that
     /// none of it has moved.
     ///
+    /// Where the request allows an older seal, a newer version of what was
+    /// sealed has not moved it, and is kept to be told. A seal at which no
+    /// version stands is refused as moved all the same.
+    ///
     /// **Cost.** One walk of the tree's own links for the newest state
     /// ([`World::current_snapshot`]), and one look for each file.
     ///
@@ -539,10 +562,12 @@ impl Landing {
     /// may read what was sealed, has been asked already (CHANGE-SETS-1348): a
     /// refusal names what is newest there.
     pub fn hold(&self, world: &World) -> Result<Held<'_>, LandingError> {
-        match self.held_to()?.moved(&self.tree, world) {
-            Some(moved) => Err(LandingError::Moved(moved)),
-            None => Ok(Held { landing: self }),
+        let held_to = self.held_to()?;
+        if let Some(moved) = held_to.moved(&self.tree, world) {
+            return Err(LandingError::Moved(moved));
         }
+        let newest = trunk_head(world.m3(), held_to.sealed);
+        Ok(Held { landing: self, newer_seal: newest.filter(|newest| newest != held_to.sealed) })
     }
 
     /// Returns the snapshot links, with their places.
@@ -622,7 +647,7 @@ impl Landing {
             }
         }
         let (_, sealed) = self.sealed()?;
-        Ok(HeldTo { state, files, sealed })
+        Ok(HeldTo { state, files, sealed, allow_older_seal: self.allow_older_seal })
     }
 
     /// Checks each part by itself and against the others, reading no world.
@@ -994,8 +1019,8 @@ impl Landing {
     }
 
     /// Reads what was made off the staged records, `ends` saying up to which
-    /// of them each part's own go.
-    fn foretold(&self, stg: &Staging<World>, ends: &[usize]) -> Foretold {
+    /// of them each part's own go. `newer_seal` is told as it is.
+    fn foretold(&self, stg: &Staging<World>, ends: &[usize], newer_seal: Option<Address>) -> Foretold {
         let world = stg.working();
         let draft = self
             .parts
@@ -1051,7 +1076,7 @@ impl Landing {
             (ispan, words.collect())
         });
         let record = ForetoldRecord { part, doc: trunk_of(&version), words: words.collect(), version };
-        Foretold { documents, versions, record, links, draft, draft_links }
+        Foretold { documents, versions, record, links, draft, draft_links, newer_seal }
     }
 }
 
@@ -1060,6 +1085,7 @@ impl Landing {
 #[derive(Debug)]
 pub struct Held<'l> {
     landing: &'l Landing,
+    newer_seal: Option<Address>,
 }
 
 impl<'l> Held<'l> {
@@ -1087,7 +1113,7 @@ impl<'l> Held<'l> {
         self.landing.check_parts(gated)?;
         self.landing.check_public(world)?;
         self.landing.check_links_document(world, caller)?;
-        Ok(Checked { landing: self.landing, caller })
+        Ok(Checked { landing: self.landing, newer_seal: self.newer_seal, caller })
     }
 }
 
@@ -1095,6 +1121,7 @@ impl<'l> Held<'l> {
 #[derive(Debug)]
 pub struct Checked<'l> {
     landing: &'l Landing,
+    newer_seal: Option<Address>,
     caller: Caller,
 }
 
@@ -1116,7 +1143,7 @@ impl Checked<'_> {
     pub fn stage(self, stg: &mut Staging<World>) -> Result<Foretold, LandingError> {
         let ends = self.landing.stage_parts(stg, self.caller)?;
         self.landing.check_given(stg.records())?;
-        let made = self.landing.foretold(stg, &ends);
+        let made = self.landing.foretold(stg, &ends, self.newer_seal);
         self.landing.check_new_files(stg.working(), self.caller, &made)?;
         Ok(made)
     }
@@ -1136,10 +1163,12 @@ impl HeldTo<'_> {
             (newest.as_ref() != Some(base)).then(|| (at, trunk_of(doc), newest))
         });
         let sealed = head(self.sealed);
+        // A version that stands and is not the newest is an older one.
+        let allowed = self.allow_older_seal && world.m3().is_registered_document(self.sealed);
         let moved = Moved {
             state: (newest.as_ref() != Some(self.state)).then_some(newest),
             files: files.collect(),
-            sealed: (sealed.as_ref() != Some(self.sealed)).then_some(sealed),
+            sealed: (sealed.as_ref() != Some(self.sealed) && !allowed).then_some(sealed),
         };
         (moved != Moved::default()).then_some(moved)
     }

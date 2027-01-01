@@ -6326,14 +6326,30 @@ request as `land`. What it writes is public for good.
 **`land_preview`** — WHAT A LANDING WOULD MAKE, asked before the act.
 → `land_preview` (§The response envelope).
 
-It carries two members, and an `id`, accepted and ignored:
+It carries two members, a flag that few landings need, and an `id`,
+accepted and ignored:
 
 - `tree`: the project's own document;
 - `parts`: what the landing makes, a list in the order in which it is
-  made. A part is known by its PLACE in the list, counted from 0.
+  made. A part is known by its PLACE in the list, counted from 0;
+- `allow_older_seal`, optional: `true` asks that what you land need not be
+  the newest version of what was sealed (below). Absent, `null` and `false`
+  are one: it has to be the newest.
 
 An `attest` is an unknown field here. The answer says nothing of a
 signature: whether one would be taken is not foretold.
+
+**`allow_older_seal`.** Ask for it only to land a change of the list of
+judges, and nothing else, to which the person whose project it is has said
+yes. Its maker can have sealed a newer version since. At every other change a
+newer version says that its maker no longer stands behind the one that you
+land: leave the flag out. This board does not look for the yes, nor at which
+file the change is of: you have to.
+
+- Where a newer version stands, the answer names the newest under
+  `newer_seal`, and the landing goes on.
+- All else holds as without it. The project's state and each file's version
+  have to be the newest, and the version that you land has to stand.
 
 **The parts.** Each says by `make` what it is.
 
@@ -6483,6 +6499,9 @@ comes of.
   landing would write into it, one for each piece of the record's words.
   They stay private. Where you staged the record in a public document, it is
   `0`, and they are told whole under `links` of the answer.
+- `newer_seal`: the newest version of what was sealed. It is there only where
+  you asked with `allow_older_seal` and that version is another than the one
+  that you land. A version sealed after this answer is not told by `land`.
 - `as_of`: the position that all of it holds for. Once you have made
   anything else, the addresses can be others.
 
@@ -6536,7 +6555,9 @@ has not:
   `doc` and `newest`. A file can move though the project did not: a run
   stopped half-way leaves a version that no state names;
 - `sealed`: the newest version of what was sealed. Its maker no longer
-  stands behind the one that you named, so land that one no more.
+  stands behind the one that you named, so land that one no more. Asked with
+  `allow_older_seal`, it is there only where the version that you named does
+  not stand.
 
 ```json
 {"code":"landing_moved","disposition":"permanent","moved":{"files":[{"doc":"1.0.1.0.65","newest":"1.0.1.0.65.4","part":3}],"state":"1.0.1.0.64.0.2.8"},"op":"land_preview","resp":"rejected"}
@@ -6606,12 +6627,15 @@ refused before any of it is read, `413 payload_too_large`.
 ```
 
 A board that does not know the question answers `malformed`, `detail`
-`unknown op 'land_preview'`. Take that for no word on the landing.
+`unknown op 'land_preview'`. Take that for no word on the landing. One that
+does not know `allow_older_seal` answers `malformed`, `detail` `unknown field
+'allow_older_seal'`, to the question and to the write. It lands nothing but
+the newest version.
 
 **`land`** — THE LANDING WRITTEN, whole or not at all. → `ack_addr`.
 
-The frame is the one that you asked about, with `op` `land` and two members
-more:
+The frame is the one that you asked about, `allow_older_seal` with it where you
+sent that, with `op` `land` and two members more:
 
 - `attest`: the owner's signature (below), as `{"alg": …, "sig": …}`;
 - `id`, optional: your idempotency key (§Correlation and idempotency).
@@ -6847,8 +6871,8 @@ A file that is taken out is nowhere in the body. What is signed is the piece
 without it.
 
 **What is not signed:** the staging draft and where the words stood in it,
-how you mixed the files and the links of different homes in `parts`, and
-`id`.
+how you mixed the files and the links of different homes in `parts`,
+`allow_older_seal`, and `id`.
 
 **How a landing is checked later.** Whoever may read the project can put the
 same bytes together from what stands. No account is needed for a public one.

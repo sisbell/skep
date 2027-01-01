@@ -235,6 +235,42 @@ fn what_the_word_says_is_what_the_commit_makes() {
     }
 }
 
+/// Checks that the answer's figure counts the newer seal that the word can
+/// name, and that whoever does not ask for an older seal is priced as ever.
+#[test]
+fn the_answers_figure_counts_the_newer_seal() {
+    let board = Board::new(1);
+    // What is sealed is no file of the landing, and has thirteen versions.
+    let edition = exec(&board.febe, board.sid, json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let words = json!([{"origin": board.files[0], "i_start": format!("{}.0.1.1", board.files[0]), "width": "10"}]);
+    for n in 0..13 {
+        let mut frame = json!({"op": "publish", "doc": edition, "ispans": words});
+        if n > 0 {
+            frame["base"] = json!(format!("{edition}.{n}"));
+            frame["base_extent"] = json!("10");
+        }
+        exec(&board.febe, board.sid, frame);
+    }
+    let sealed = format!("{edition}.1");
+    let mut parts = board.parts();
+    parts.last_mut().expect("the link to the seal")["to"] = json!({"addrs": [sealed]});
+    let (held, length) = board.landing(&parts);
+    assert_eq!(held.sealed().expect("a seal").1.to_string(), sealed);
+    let free = Landing { allow_older_seal: true, ..held.clone() };
+    let world = board.snapshot();
+    let answer = |landing: &Landing| {
+        landing_price(world.world(), landing, LANDER, length).into_iter().find(|m| m.figure == "answer_bytes").expect("a figure").value
+    };
+    let word = board.foretell(&free).expect("a sound landing");
+    assert_eq!(word.newer_seal.as_ref().map(ToString::to_string), Some(format!("{edition}.13")));
+    let told = landing_reply(world.seq(), &word).len() as u64;
+    let untold = landing_reply(world.seq(), &Foretold { newer_seal: None, ..word }).len() as u64;
+    assert!(answer(&free) >= told);
+    let more = answer(&free) - answer(&held);
+    assert!(more >= told - untold && more < told - untold + 32, "{more} reckoned, {} came", told - untold);
+    assert!(matches!(board.foretell(&held), Err(TxnError::Rejected(LandingStop::Landing(LandingError::Moved(_))))));
+}
+
 /// Checks that every figure of a landing of new files is at or above what it
 /// bounds, and near it: for few and for more than 4,096, each of many runs or
 /// of one or of none (CHANGE-SETS-1353). The record stands behind them, so its

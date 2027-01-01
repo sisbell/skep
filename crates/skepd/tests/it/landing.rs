@@ -21,6 +21,7 @@ use skepd::{Daemon, Skepd};
 use crate::common::*;
 
 mod files;
+mod older_seal;
 mod read;
 pub mod signed;
 mod written;

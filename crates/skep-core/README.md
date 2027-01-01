@@ -139,7 +139,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   when a past position's load is refused, `wire_address` and
   `wire_tumbler`. `DaemonOp::LandPreview` is the question what a landing
   would make and `DaemonOp::Land` the write that makes it, whose forms are
-  `codec::land`'s: `landing_reply`, and the
+  `codec::land`'s, the flag `allow_older_seal` among them: `landing_reply`,
+  which names the newer seal to whoever asked with that flag, and the
   refusals `landing_refused_reply`, `landing_moved_reply`,
   `landing_over_budget_reply` (`Measured`) and
   `landing_part_refused_reply`.

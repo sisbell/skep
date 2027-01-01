@@ -765,6 +765,7 @@ fn landing_word() -> Vec<u8> {
             }],
             draft: a(&[1, 0, 1, 0, 69]),
             draft_links: 1,
+            newer_seal: None,
         },
     )
 }
@@ -1884,6 +1885,7 @@ fn doc_states_the_word_on_a_landing_its_refusals_and_its_limits() {
     for said in [
         "**A new file is public for good**", "**To take a file out**", "**What this board does not look at",
         "`{\"document\": n}`", "whether the project is private", "a next version of a standing file that is sent whole",
+        "`allow_older_seal`, optional", "- `newer_seal`:", "`unknown field 'allow_older_seal'`",
     ] {
         assert!(text.contains(said), "§Landings says {said:?}");
     }

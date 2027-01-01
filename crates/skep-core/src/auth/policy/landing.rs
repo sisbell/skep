@@ -558,6 +558,11 @@ impl<'a> Sum<'a> {
             }
         }
         self.answer = self.answer.saturating_add(answer_bytes::frame(longest + 11));
+        // The newest version's number can be longer than the sealed one's. A
+        // request that names no one seal is refused by the steps, for that.
+        if let (true, Ok((_, sealed))) = (self.landing.allow_older_seal, self.landing.sealed()) {
+            self.answer = self.answer.saturating_add(answer_bytes::newer_seal(text(sealed) + 10));
+        }
     }
 
     fn sign(&mut self, bytes: u64) {

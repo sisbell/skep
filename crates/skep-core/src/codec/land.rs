@@ -1,10 +1,15 @@
 //! A landing's request and the board's word on it, as JSON.
 //!
-//! The request is one frame: the tree, and `parts`, the list of what the
-//! landing makes, in order. A part says by `make` what it is. Where it leads
-//! to what an earlier part makes, it names that part by its place in the
-//! list, `{"part": n}`, counted from 0 (CHANGE-SETS-1331). Of a new file that
-//! is its first version, and `{"document": n}` is its document. The question
+//! The request is one frame: the tree, `parts`, the list of what the landing
+//! makes, in order, and the flag `allow_older_seal`, by which the lander asks
+//! not to be held to the newest version of what was sealed (CHANGE-SETS-1561).
+//! Only a request with that flag can get the member `newer_seal` in its
+//! answer, so a client that knows neither meets nothing new.
+//!
+//! A part says by `make` what it is. Where it leads to what an earlier part
+//! makes, it names that part by its place in the list, `{"part": n}`, counted
+//! from 0 (CHANGE-SETS-1331). Of a new file that is its first version, and
+//! `{"document": n}` is its document. The question
 //! what a landing would make and the write that makes it are one frame under
 //! two names, `land_preview` and `land`; the write carries its signature beside
 //! it. So [`p_landing`] is the one parse for both.
@@ -84,11 +89,13 @@ pub(super) fn parse_land(v: Value) -> Result<DaemonOp, Refusal> {
     Ok(DaemonOp::Land { landing, id, presented })
 }
 
-/// Takes a landing's own members, `tree` and `parts`.
+/// Takes a landing's own members: `tree`, `parts`, and the flag
+/// `allow_older_seal`, which is unset where it is absent, `null` or `false`.
 fn p_landing(fields: &mut Fields) -> Result<Landing, Refusal> {
     let tree = fields.addr("tree")?;
     let parts = fields.take("parts")?;
-    Ok(Landing { tree, parts: indexed(&parts, "parts", p_part)? })
+    let allow_older_seal = fields.flag("allow_older_seal")?;
+    Ok(Landing { tree, parts: indexed(&parts, "parts", p_part)?, allow_older_seal })
 }
 
 /// Parses one part by its `make`.
@@ -210,7 +217,7 @@ fn p_stood(v: &Value) -> PResult<Vec<Span>> {
 }
 
 /// Marshals the board's word on a landing: all that it would make, as of the
-/// position that it was worked out over.
+/// position that it was worked out over, and the newer seal where one stands.
 pub fn landing_reply(as_of: Seq, word: &Foretold) -> Vec<u8> {
     let list = |items: Vec<Value>| Value::Array(items);
     let ispans = |ispans: &[skep_arrangement::Ispan]| {
@@ -256,7 +263,7 @@ pub fn landing_reply(as_of: Seq, word: &Foretold) -> Vec<u8> {
             ("ty", j_endset(l.link.type_slot())),
         ])
     });
-    to_bytes(&obj(vec![
+    let mut pairs = vec![
         ("resp", Value::String(LAND_PREVIEW.into())),
         ("as_of", j_seq(as_of)),
         ("documents", list(documents.collect())),
@@ -275,7 +282,9 @@ pub fn landing_reply(as_of: Seq, word: &Foretold) -> Vec<u8> {
             "draft",
             obj(vec![("doc", j_addr(&word.draft)), ("links", j_usize(word.draft_links))]),
         ),
-    ]))
+    ];
+    pairs.extend(word.newer_seal.as_ref().map(|newer| ("newer_seal", j_addr(newer))));
+    to_bytes(&obj(pairs))
 }
 
 /// The most bytes that each thing takes in [`landing_reply`]'s answer.
@@ -291,6 +300,11 @@ pub(crate) mod answer_bytes {
     /// each address at `longest`.
     pub(crate) const fn frame(longest: u64) -> u64 {
         220 + 4 * DIGITS + 3 * longest
+    }
+
+    /// The member `newer_seal`, its address `longest` long.
+    pub(crate) const fn newer_seal(longest: u64) -> u64 {
+        18 + longest
     }
 
     /// An entry of `documents`.

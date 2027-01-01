@@ -12,6 +12,33 @@ fn parse(parts: Value) -> Result<Landing, (Option<String>, Option<usize>)> {
     }
 }
 
+/// Checks the flag by which a lander asks not to be held to the newest seal:
+/// both frames take it, a client that does not know it asks as with `false`,
+/// and nothing but a flag is taken for one, nor is it a part's.
+#[test]
+fn an_older_seal_is_asked_for_by_one_flag() {
+    let asked = |op: &str, more: Value| {
+        let mut frame = json!({"op": op, "tree": "1.0.1.0.64", "parts": []});
+        frame.as_object_mut().expect("a frame").extend(more.as_object().expect("members").clone());
+        match JsonCodec.parse_daemon_value(frame) {
+            Ok(DaemonOp::LandPreview { landing } | DaemonOp::Land { landing, .. }) => Ok(landing.allow_older_seal),
+            Ok(_) => panic!("another frame"),
+            Err(e) => Err(e.detail.expect("a detail")),
+        }
+    };
+    for op in [LAND_PREVIEW, LAND] {
+        assert_eq!(asked(op, json!({})), Ok(false));
+        assert_eq!(asked(op, json!({"allow_older_seal": null})), Ok(false));
+        assert_eq!(asked(op, json!({"allow_older_seal": false})), Ok(false));
+        assert_eq!(asked(op, json!({"allow_older_seal": true})), Ok(true));
+        for none in [json!("true"), json!(1), json!([true]), json!({})] {
+            assert!(asked(op, json!({"allow_older_seal": none})).is_err_and(|e| e.contains("allow_older_seal")), "{op}: {none}");
+        }
+    }
+    let (detail, part) = parse(json!([{"make": "links_document", "allow_older_seal": true}])).expect_err("a part has no such member");
+    assert!(part == Some(0) && detail.is_some_and(|detail| detail.contains("allow_older_seal")));
+}
+
 /// Checks each form that a part takes, and that a part of a wrong one is
 /// refused by its place and with what is wrong.
 #[test]

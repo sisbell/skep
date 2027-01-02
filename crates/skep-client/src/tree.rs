@@ -12,8 +12,8 @@
 //! whoever wants a tree's files on a disk has a state of it written into a
 //! folder, and that folder brought up to date.
 //!
-//! Its fifteen parts, each knowing the ones before it alone, but for one leaf of
-//! the tenth that the fourth uses:
+//! Its sixteen parts, each knowing the ones before it alone, but for one leaf of
+//! the eleventh that the fourth uses:
 //!
 //! - [`names`]: the names of a state as a value, by path, by document and by
 //!   link, and which published words a later act may name again.
@@ -27,6 +27,8 @@
 //! - [`typed`]: the lines that an answer gives a person to type.
 //! - [`record`]: what skep keeps in a working folder, its lock, and the
 //!   exchange of two files.
+//! - [`folders_board`]: whether a working folder is that of the board that answers, and
+//!   the refusal of one that is another's.
 //! - [`read`]: the reader over a board: the finds, a file's bytes, and what
 //!   is kept between reads.
 //! - [`home`]: whose a tree is and what it is called, as links, and the list
@@ -72,6 +74,7 @@
 mod dir;
 pub mod allow;
 pub mod export;
+pub mod folders_board;
 pub mod home;
 pub mod import;
 pub mod known;

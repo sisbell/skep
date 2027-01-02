@@ -117,6 +117,7 @@ use crate::hex;
 use crate::media::fetch::{FetchFault, Fetcher, TRIES};
 use crate::sheet::shell_word;
 use crate::tree::dir::{Dir, Id};
+use crate::tree::folders_board::{whose, Whose};
 use crate::tree::names::{Entry, File as Named, Names};
 use crate::tree::plan::said::{bytes, lasted, sentence};
 use crate::tree::read::{Came, FileRead, Found, Lacks, LeftOutOf, Reached, Reader, Refusal};
@@ -939,15 +940,18 @@ impl Run<'_> {
         match (&standing, chain) {
             (Standing::Others { holds }, _) => Err(Stop::refused(format!("The `{FOLDER}` in {at} is no record of a working folder: it holds {holds}. It is left as it is. Export into a new folder, or an empty one."))),
             (Standing::Record(record), Some(chain)) => {
-                let Config { origin, chain: theirs, tree: own, base, going, .. } = &record.config;
+                let Config { tree: own, base, going, .. } = &record.config;
                 if let Some(seal) = &self.answer.seal {
                     self.goes_on_with(&seal.address, &record.config, chain, folder, &at)?;
                     return Ok(standing);
                 }
+                if let Whose::Anothers(anothers) = whose(folder, &record.config, &self.board.dialed().to_string(), chain) {
+                    return Err(Stop::refused(anothers.said(&self.answer.typed.settings)));
+                }
                 // A folder whose files git writes: a project that follows a branch was
                 // made of it, and that is what the record of no state says here too
                 // (TREE-RECORD-1948).
-                if base.is_none() && going.is_none() && theirs == chain && self.is_published(own)? {
+                if base.is_none() && going.is_none() && self.is_published(own)? {
                     return Err(Stop::refused(format!(
                         "{at} is the folder that your project {own} was made of, which follows a branch: git writes the files there, and no export writes among them. What brings a change in is a commit on that branch, and then an act that this build does not have yet. For the project's own files, name a new folder: `{}`.",
                         self.answer.typed.exports_anew(own, "")
@@ -959,16 +963,6 @@ impl Run<'_> {
                     return Err(Stop::refused(format!(
                         "{at} is the folder that the look {own} was made of, and its files are a person's own to work in: no export writes among them. Export the look into a new folder; or, to see this folder as it now is, make another look of it: `{}`.",
                         self.answer.typed.looks_at(&whole)
-                    )));
-                }
-                if theirs != chain {
-                    let made_again = if *origin == self.board.dialed().to_string() { ", made at the same address before this one was" } else { "" };
-                    return Err(Stop::refused(format!(
-                        "{at} is the working folder of {own} on another board, {} (chain {}…){made_again}; this one is {} (chain {}…). Nothing of that board's can be given back by this one, so its files are left alone. Export into a new folder.",
-                        shown(origin.as_bytes()),
-                        opening(theirs),
-                        self.board.dialed(),
-                        opening(chain)
                     )));
                 }
                 if let Some(holds) = what_it_holds(&whole, &record.config, &self.answer.typed.settings) {
@@ -1985,11 +1979,6 @@ fn ended(mut answer: Answer, ended: Result<Ending, Stop>, began: bool) -> Answer
         .to_string(),
     );
     answer
-}
-
-/// Returns the opening of a chain's value, as many digits as tell two apart.
-fn opening(chain: &str) -> String {
-    chain.chars().take(12).collect()
 }
 
 /// Returns why the folder at `path` was not taken: one that lets nothing be made

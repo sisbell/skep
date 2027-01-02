@@ -55,17 +55,18 @@ use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::sheet::{shell_path, shell_word};
 use skep_client::tree::export::{export as write_out, halted, record_refused, turned_away, Answer, At, Next, Reads, Seat, Wanted, Where};
+use skep_client::tree::folders_board::{hold, not_told, Untold, Whose, NO_CHAIN};
 use skep_client::tree::home::trees;
 use skep_client::tree::plan::said;
 use skep_client::change::standing::on_it;
 use skep_client::tree::read::Reader;
-use skep_client::tree::record::{self, Config, Standing, System};
+use skep_client::tree::record::{self, Standing, System};
 use skep_client::tree::source::shown;
-use skep_client::Origin;
+use skep_client::tree::typed::Settings;
 
 use super::import::{Asking, EVERY};
 use super::in_change::heard_or_not;
-use super::settled::{behind, told_apart};
+use super::settled::{behind, of_the_record, told_apart};
 use super::{clipped, data, data_verbatim, dialer, has_terminal, talk, Stop};
 use crate::args::{as_a_path, CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE, TREE_VARIABLE};
 
@@ -137,7 +138,7 @@ impl Asked {
     ///
     /// A record that does not read, and a board that the line names and that did
     /// not say whether it is the folder's, end the act with an answer like any
-    /// other's.
+    /// other's. So does a folder of another board's.
     ///
     /// # Errors
     ///
@@ -169,19 +170,32 @@ impl Asked {
                 Err(fault) => return ends(fault.folder().map_or_else(|| here.clone(), Path::to_path_buf), &|wanted| turned_away(vec![record_refused(&fault)], wanted)),
             },
         };
-        // Another board named on the line leaves the folder one stands in.
-        if let (Some((at, config)), None, Some(_), Some(origin)) = (&own, &folder, c.value("--board"), &given) {
-            let same = match config.origin == origin.to_string() {
-                true => Ok(true),
-                false => same_board(&Board::new(origin.clone(), dialer()), config),
-            };
-            let same = match same {
-                Ok(same) => same,
-                Err(halt) => return ends(at.clone(), &|wanted| halted(halt.clone(), wanted)),
-            };
-            if !same {
-                talk(format!("{} is the working folder of {} on another board, {}, so this line is run as outside of it.", at.display(), config.tree, shown(config.origin.as_bytes())));
-                own = None;
+        // The folder is held against the board before anything of its record is gone by, its
+        // person among it (TREE-RECORD-1584).
+        let mut board = None;
+        if let Some((at, config)) = &own {
+            let named = given.as_ref().filter(|_| c.value("--board").is_some());
+            let origin = named.cloned().map_or_else(|| of_the_record(config), Ok)?;
+            let elsewhere = config.origin != origin.to_string();
+            match hold(board.insert(Board::new(origin.clone(), dialer())), at, config) {
+                Ok(Whose::ThisBoards) => {}
+                // Another board named on the line leaves the folder one stands in.
+                Ok(Whose::Anothers(_)) if elsewhere && folder.is_none() => {
+                    talk(format!("{} is the working folder of {} on another board, {}, so this line is run as outside of it.", at.display(), config.tree, shown(config.origin.as_bytes())));
+                    own = None;
+                }
+                Ok(Whose::Anothers(anothers)) => return ends(at.clone(), &|wanted| turned_away(vec![anothers.said(&Settings { board: Some(origin.to_string()), ..wanted.settings.clone() })], wanted)),
+                Err(untold) => {
+                    let which = not_told(at);
+                    return ends(at.clone(), &|wanted| match &untold {
+                        Untold::NoChain => turned_away(vec![format!("{which}: the board {origin} {NO_CHAIN}. Its files are left alone.")], wanted),
+                        Untold::Halt(halt) => {
+                            let mut answer = halted(halt.clone(), wanted);
+                            answer.said.push(format!("{which}."));
+                            answer
+                        }
+                    });
+                }
             }
         }
 
@@ -193,7 +207,7 @@ impl Asked {
                 if origin.as_ref().is_some_and(|origin| origin.to_string() != config.origin) {
                     told_apart(BOARD_VARIABLE, "board", &shown(config.origin.as_bytes()));
                 }
-                origin = Some(config.origin.parse::<Origin>().map_err(|e| Usage(format!("the folder's record names the board '{}', which is {e}", clipped(&shown(config.origin.as_bytes())))))?);
+                origin = Some(of_the_record(config)?);
                 settings.board = Some(config.origin.clone());
             }
             if let (None, Some(theirs)) = (c.value("--principal"), config.principal) {
@@ -227,16 +241,10 @@ impl Asked {
             (None, Some((at, _))) => Where::Folder(at.clone()),
             (None, None) => Where::NamedIn(here),
         };
-        let asking = Asking::at(c, Board::new(origin, dialer()), who)?;
+        let board = board.filter(|board| *board.dialed() == origin).unwrap_or_else(|| Board::new(origin, dialer()));
+        let asking = Asking::at(c, board, who)?;
         Ok(Line::Asks(Box::new(Asked { wanted: Wanted { tree: named, at, change, into, settings }, asking, recorded })))
     }
-}
-
-/// Returns whether `board` is the one that a folder's record
-/// names, by the first value of its chain.
-pub(super) fn same_board(board: &Board, config: &Config) -> Result<bool, Halt> {
-    let term = board.board_term()?;
-    Ok(term.is_some_and(|term| term.chain.iter().map(|b| format!("{b:02x}")).collect::<String>() == config.chain))
 }
 
 /// Writes a state of a tree into a folder.

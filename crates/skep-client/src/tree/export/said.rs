@@ -46,6 +46,7 @@ use crate::hex;
 use crate::sheet::shell_word;
 use crate::store::STORE_NAME;
 use crate::text::MAX_DRAFT_POSITIONS;
+use crate::tree::folders_board::opening;
 use crate::tree::names::{Entry, Names};
 use crate::tree::plan::arm_word;
 use crate::tree::plan::said::{bytes, sentence};
@@ -278,7 +279,7 @@ impl Row {
 /// Returns the board that a copy's base is of, by its address and the opening
 /// of its chain.
 fn board_of(made: &Made) -> String {
-    format!("{} (chain {}…)", shown(made.board.0.as_bytes()), shown(super::opening(&made.board.1).as_bytes()))
+    format!("{} (chain {}…)", shown(made.board.0.as_bytes()), shown(opening(&made.board.1).as_bytes()))
 }
 
 /// Returns whether the file at `at` opens as a text (TREE-RECORD-1077).

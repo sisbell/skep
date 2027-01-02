@@ -11,7 +11,8 @@
 //! folder says that the line is typed in, or of the nearest above it, then a
 //! variable (`settled`). A board that the record alone names, and that the
 //! store knows nothing of, is read as a guest (SOURCE-CLIENT-1745): with no
-//! account on the line, the one that holds the folder's tree is then listed.
+//! account on the line, the one that holds the folder's tree is then listed. The folder of
+//! another board than the one that answers there says neither whose nor as whom.
 //!
 //! **What it prints.** On stdout the position it was read at, `as of N`, and a
 //! row a tree beneath it, in the order the board gives their designations; or
@@ -36,6 +37,8 @@
 //! first, as at an import, and where it stays so the list ends 3
 //! (SOURCE-CLIENT-1640). It ends 4 where no answer of the board's came.
 
+use std::path::PathBuf;
+
 use serde_json::{json, Value};
 use skep_client::address::account_of;
 use skep_client::board::{Board, PAUSES};
@@ -46,12 +49,13 @@ use skep_client::store::FileStore;
 use skep_client::tree::home::{self, stated, ways_on, with_their_folders, Listed, TypedIn, WaysOn};
 use skep_client::tree::plan::said::{self, document_without_secrets, without_secrets};
 use skep_client::tree::read::{Reached, Reader, Refusal};
-use skep_client::tree::record;
+use skep_client::tree::record::{self, Config};
 use skep_client::tree::source::shown;
 use skep_client::tree::typed::Settings;
 
 use super::import::Asking;
-use super::settled::Settled;
+use super::reading::{held, By, Unread};
+use super::settled::{of_the_record, Settled};
 use super::{clipped, data, data_verbatim, dialer, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
 
@@ -84,16 +88,17 @@ pub fn trees(c: &CommandLine) -> Result<(), Stop> {
     let named = account(c)?;
     let here = std::env::current_dir().map_err(|e| Halt::face("where this runs is not known", e.to_string(), "run it in a folder that stands"))?;
     let record = match record::nearest(&here) {
-        Ok(record) => record.map(|(_, config)| config),
+        Ok(record) => record,
         // The line needs nothing of a record where it names the board.
         Err(_) if c.value("--board").is_some() => None,
         Err(fault) => return Err(Halt::face("the record of this folder does not read", fault.to_string(), "name the board with --board, and the record is not gone by").into()),
     };
+    let (record, board) = of_this_board(c, record)?;
     let settled = Settled::of(c, record.as_ref())?;
     let Some(origin) = settled.origin.clone() else { return Err(Usage("--board (or SKEP_BOARD) is required".into()).into()) };
     let store = store_of(c)?;
     let unknown = settled.unknown_board(Some(&store))?.is_some();
-    let asking = Asking::at(c, Board::new(origin, dialer()), settled.principal)?;
+    let asking = Asking::at(c, board.unwrap_or_else(|| Board::new(origin, dialer())), settled.principal)?;
     let _patiently = asking.board.patiently();
     if let Some(warning) = plaintext_non_loopback_warning(asking.board.dialed()) {
         talk(warning);
@@ -133,6 +138,27 @@ pub fn trees(c: &CommandLine) -> Result<(), Stop> {
         talk("The session was not closed, and lapses by itself.");
     }
     Ok(())
+}
+
+/// Returns what of the folder's record the list goes by, and the board where it was asked:
+/// of the record of another board's folder, one made at the same address before this one say,
+/// that address alone, which is said. The list is what somebody types there to find their
+/// projects again.
+///
+/// # Errors
+///
+/// A record whose board is no origin; and a board that does not tell its chain.
+fn of_this_board(c: &CommandLine, record: Option<(PathBuf, Config)>) -> Result<(Option<Config>, Option<Board>), Stop> {
+    let Some((root, config)) = record else { return Ok((None, None)) };
+    c.principal()?;
+    let origin = match c.origin_given()?.filter(|_| c.value("--board").is_some()) {
+        Some(origin) if origin.to_string() != config.origin => return Ok((Some(config), None)),
+        _ => of_the_record(&config)?,
+    };
+    let board = Board::new(origin, dialer());
+    let Some(anothers) = held(c, &board, (&root, &config), By::Itself, "no project was listed").map_err(Unread::stop)? else { return Ok((Some(config), Some(board))) };
+    talk(format!("{} So nothing of its record is gone by here but that address.", anothers.is()));
+    Ok((Some(Config { principal: None, tree: String::new(), ..config }), Some(board)))
 }
 
 fn secrets(store: &FileStore) -> OwnSecrets {

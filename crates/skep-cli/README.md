@@ -1505,6 +1505,23 @@ that is public already, and a share that stands already, are found first and end
 and by that folder's person, as the commands of a project do, unless the line names others.
 A variable, or a line, that names another board than the folder's is told.
 
+**In a folder that another board wrote**, one that stood at the same address before this one
+was made, say, no command goes by what the folder's record names, since the same address can
+be that of something else here. Before anything else the board is asked for its chain, by
+which two boards are told apart. Where it is not the folder's, the line ends 3, and says so,
+with the lines that write a project and a change into a new folder; nothing is read of what
+the line was on, nothing is written, and the folder stays as it is. Such a line works there
+all the same where it needs nothing of the folder:
+- one that names its project, and its change where it is on one, as `skep diff --change
+  <change> --tree <tree>` does, is read as outside of the folder;
+- one that is on an address alone, as `skep restore <draft>` or `skep land <seal>` is, names
+  the board too, by `--board`: the address may have been had from the board that is gone;
+- `skep trees` lists the projects of the board that answers.
+
+`import` of a file that stands in the folder is refused whatever the line names. A board that
+does not tell its chain is not taken for the folder's: the line stops, and says that it could
+not be told.
+
 `skep help` is a list of two kilobytes: the usual path from finding a bug to
 handing its mend in, and one line a command, in groups, with a mark at those that
 can make something public for good and at those that ask for a yes. `skep help

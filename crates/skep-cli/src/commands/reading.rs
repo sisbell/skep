@@ -15,6 +15,12 @@
 //! board that the record alone names, and that the store knows nothing of, is
 //! read as a guest (SOURCE-CLIENT-1745).
 //!
+//! **In the folder of another board**, one made at the same address before this one was
+//! among them, nothing goes by the record ([`held`]): a line that needs it is refused, and
+//! one that names its project itself is read as outside of the folder. A line that is on an
+//! address alone needs the record to say of which board that is, unless it names the board.
+//! Where the board does not tell its chain the line stops.
+//!
 //! **Which state.** The current one, or the one that `--at` names, by its
 //! address or by a position of the board (SOURCE-CLIENT-1224). A position that
 //! the board had not come to when it was asked is refused, since what will stand
@@ -45,14 +51,15 @@ use skep_client::halt::Halt;
 use skep_client::sheet::{by_its_bytes, shell_word};
 use skep_client::sign::Signer;
 use skep_client::tree::export::what_it_holds;
+use skep_client::tree::folders_board::{hold, not_told, Anothers, Untold, Whose, NO_CHAIN};
 use skep_client::tree::read::{Found, Notice, Reader, Refusal};
 use skep_client::tree::record::{self, Config};
 use skep_client::tree::source::shown;
 use skep_client::tree::typed::Settings;
 
-use super::export::{same_board, spelled};
+use super::export::spelled;
 use super::import::Asking;
-use super::settled::{told_apart, NamedBy, Settled};
+use super::settled::{behind, of_the_record, told_apart, NamedBy, Settled};
 use super::{clipped, data_verbatim, dialer, end_of, sent, store_of, talk, End, Stop};
 use crate::args::{Command, CommandLine, Usage, TREE_VARIABLE};
 
@@ -341,6 +348,66 @@ pub(super) fn a_tree(tree: &str) -> Result<String, Usage> {
     Err(Usage(format!("'{}' is no project's address{instead}", clipped(tree))))
 }
 
+/// What a line goes by where the folder that it is typed in turns out to be another board's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum By {
+    /// By what the folder's record names, or by the folder's files.
+    TheFolder,
+    /// By an address that it names itself. One that was had in the folder is of the folder's
+    /// board, so it is one of this board's only where the line names the board too.
+    AnAddress,
+    /// By what it names itself, or by another board than the folder's.
+    Itself,
+}
+
+/// Holds the record of a folder, the one that a line goes by, against the board that the
+/// line asks: nobody goes by an address of it before (TREE-RECORD-1774). Every command that
+/// reads the record of the folder it is typed in comes by here, but for an export, which
+/// answers in its own document.
+///
+/// It is `None` where the folder is that board's. Where it is another's, a line that
+/// needs nothing of it goes on, and what the folder is comes back.
+///
+/// # Errors
+///
+/// A folder of another board's that the line goes by; and a board that does not tell its
+/// chain, which is taken neither for the folder's nor for another.
+pub(super) fn held(c: &CommandLine, board: &Board, (root, config): (&Path, &Config), by: By, undone: &str) -> Result<Option<Anothers>, Unread> {
+    let origin = board.dialed().to_string();
+    let anothers = match hold(board, root, config) {
+        Ok(Whose::ThisBoards) => return Ok(None),
+        Ok(Whose::Anothers(anothers)) => anothers,
+        Err(untold) => {
+            let which = not_told(root);
+            return Err(match untold {
+                Untold::NoChain => Unread::refused(format!("{undone}: {which}: the board {origin} {NO_CHAIN}. The folder is left as it is, and nothing was written. A line that goes by nothing of it is typed in another folder.")).knowing(json!({"is": "board_not_told"})),
+                Untold::Halt(Halt::Halt(face)) => Halt::face(format!("{undone}: {which}"), format!("{}: {}", face.state, face.cause), face.act).into(),
+                Untold::Halt(halt) => no_answer(halt, undone, &origin).also([&format!("{which}.")]),
+            });
+        }
+    };
+    let goes_on = match by {
+        By::TheFolder => false,
+        By::AnAddress => c.value("--board").is_some(),
+        By::Itself => true,
+    };
+    if goes_on {
+        return Ok(Some(anothers));
+    }
+    let own_way = match by {
+        By::AnAddress => format!("An address that was had in this folder is of the board that is gone. Where the one on this line is of the board that answers now, name that board on the line: `--board {origin}`."),
+        _ if c.command == Command::Import => "A file of it comes into a project of this board once it stands in a folder of that project.".to_string(),
+        _ => "A line that names its project itself, and its change where it is on one, needs nothing of this folder and can be typed here.".to_string(),
+    };
+    Err(Unread::refused(format!("{undone}: {} Nothing that this line is on was read, and nothing was written. {own_way}", anothers.said(&behind(c, c.principal()?)?))).knowing(json!({"is": "another_boards_folder"})))
+}
+
+/// Returns what is said of the paths of a line that is read as outside of the folder it is
+/// typed in; nothing at one that takes none.
+fn from_the_root(c: &CommandLine) -> &'static str {
+    if matches!(c.command, Command::ChangeNew | Command::ChangeShow | Command::ChangeMend | Command::ChangeUpdate | Command::ListTree) { "" } else { ", each path from the root of the project" }
+}
+
 /// The folder of the project that a line is typed in.
 pub(super) struct Inside {
     /// Its root.
@@ -404,18 +471,36 @@ impl Reading {
         let here = std::env::current_dir().map_err(|e| Halt::face("where this runs is not known", e.to_string(), "run it in a folder that stands"))?;
         let mut folder = record::nearest(folder.unwrap_or(&here)).map_err(|fault| Halt::face("the record of this folder does not read", fault.to_string(), "nothing was read of the board: run the line in another folder"))?;
         let mut said = Vec::new();
-        if let (Some((_, config)), Some(_), Some(origin)) = (&folder, c.value("--board"), c.origin_given()?) {
-            if config.origin != origin.to_string() {
-                let board = Board::new(origin.clone(), dialer());
-                let _patiently = board.patiently();
-                if !same_board(&board, config).map_err(|halt| no_answer(halt, undone, &origin.to_string()))? {
+        let given = c.origin_given()?;
+        c.principal()?;
+        // Each read of the line is of this one, which keeps its chain once it was read.
+        let mut board = None;
+        let mut outside = None;
+        if let Some((root, config)) = &folder {
+            let named = given.as_ref().filter(|_| c.value("--board").is_some());
+            let origin = named.cloned().map_or_else(|| of_the_record(config), Ok)?;
+            let by = match &on {
+                // A board of another origin is asked whether it is the folder's all the same:
+                // one can have moved.
+                _ if config.origin != origin.to_string() => By::Itself,
+                On::Project(None) => By::TheFolder,
+                On::Project(Some(_)) => By::Itself,
+                On::Address => By::AnAddress,
+            };
+            let asked = board.insert(Board::new(origin, dialer()));
+            if let Some(anothers) = held(c, asked, (root, config), by, undone)? {
+                if config.origin != asked.dialed().to_string() {
                     said.push(format!("This folder is that of {}, on another board, {}, so this line is read as outside of it.", config.tree, shown(config.origin.as_bytes())));
-                    folder = None;
+                } else {
+                    let paths = if matches!(on, On::Address) { "" } else { from_the_root(c) };
+                    said.push(format!("{} So this line is read as outside of that folder, and goes by nothing of its record but that address{paths}.", anothers.is()));
+                    outside = Some(Config { principal: None, ..config.clone() });
                 }
+                folder = None;
             }
         }
         said.iter().for_each(talk);
-        let settled = Settled::of(c, folder.as_ref().map(|(_, config)| config))?;
+        let settled = Settled::of(c, outside.as_ref().or(folder.as_ref().map(|(_, config)| config)))?;
         said.extend(settled.told.iter().cloned());
         let tree = match (on, &folder) {
             (On::Address, _) => None,
@@ -435,7 +520,7 @@ impl Reading {
         });
         // It holds for a path, whose root is then another.
         if let (Some(tree), None, true, true) = (&tree, &inside, in_a_folder, c.operands().first() != tree.as_ref()) {
-            let paths = if matches!(c.command, Command::ChangeNew | Command::ChangeShow | Command::ChangeMend | Command::ChangeUpdate) { String::new() } else { format!(", its path from the root of {tree}") };
+            let paths = if from_the_root(c).is_empty() { String::new() } else { format!(", its path from the root of {tree}") };
             let line = format!("This folder is that of another project than {tree}, so this line is read as outside of it{paths}.");
             talk(&line);
             said.push(line);
@@ -451,7 +536,8 @@ impl Reading {
         let mut settings = settled.settings;
         let Some(origin) = settled.origin else { return Err(Usage("--board (or SKEP_BOARD) is required".into()).into()) };
         let by_the_line = ["--key", "--principal"].iter().any(|flag| c.value(flag).is_some());
-        let asking = Asking::at(c, Board::new(origin, dialer()), settled.principal)?;
+        let board = board.filter(|board| *board.dialed() == origin).unwrap_or_else(|| Board::new(origin, dialer()));
+        let asking = Asking::at(c, board, settled.principal)?;
         let mut more: Vec<String> = plaintext_non_loopback_warning(asking.board.dialed()).into_iter().collect();
         // A person whom the folder or a variable names, and whose key is not
         // here, is none that this line asked to be.

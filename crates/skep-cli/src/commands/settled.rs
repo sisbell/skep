@@ -14,7 +14,10 @@
 //! all the same: `share`, `merge`, `restore` and `allow` name a draft or a version and no
 //! project, and two boards can hold the same addresses. So whoever stands in a project's
 //! folder acts on that project's board and as that folder's person, as at every command
-//! of a project, and each says which board that is before it acts.
+//! of a project, and each says which board that is before it acts. Where the board that
+//! answers is not the folder's, one made again at the same address say, the address on the
+//! line is not taken for one of this board's unless the line names the board
+//! ([`held`], TREE-RECORD-1774).
 //!
 //! **What stands behind a line that is handed on** ([`Settings`]) is what a
 //! flag gave and what the folder's record gave, so that the line can be typed
@@ -35,6 +38,7 @@ use skep_client::tree::record::{self, Config};
 use skep_client::tree::source::shown;
 use skep_client::tree::typed::{Besides, Settings};
 
+use super::reading::{held, By, Unread};
 use super::{clipped, dialer, key_named, known_flags, principal_or_bound, select_key, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE};
 
@@ -120,6 +124,15 @@ pub(super) fn behind(c: &CommandLine, principal: Option<u64>) -> Result<Settings
     Ok(Settings { board: c.value("--board").map(str::to_string), dir, key, principal: c.value("--principal").and(principal), besides })
 }
 
+/// Returns the board that a folder's record names.
+///
+/// # Errors
+///
+/// A record whose board is no origin.
+pub(super) fn of_the_record(config: &Config) -> Result<Origin, Usage> {
+    config.origin.parse().map_err(|e| Usage(format!("the folder's record names the board '{}', which is {e}", clipped(&shown(config.origin.as_bytes())))))
+}
+
 impl Settled {
     /// Reads the settings of `c`, where `record` is what the folder it is on
     /// says of itself.
@@ -142,7 +155,7 @@ impl Settled {
             let theirs = shown(config.origin.as_bytes());
             let named = c.value("--board").is_some();
             if !named {
-                let own = config.origin.parse::<Origin>().map_err(|e| Usage(format!("the folder's record names the board '{}', which is {e}", clipped(&theirs))))?;
+                let own = of_the_record(config)?;
                 let agrees = origin.as_ref().is_some_and(|origin| *origin == own);
                 if origin.is_some() && !agrees {
                     told.push(told_apart(BOARD_VARIABLE, "board", &theirs));
@@ -185,6 +198,9 @@ impl Settled {
     }
 }
 
+/// What a line that acts by an address did not do where it goes by no folder.
+const UNSENT: &str = "nothing was sent to the board";
+
 /// What a line goes by that acts on a board by an address, and is on no project.
 pub(super) struct Acting {
     pub(super) board: Board,
@@ -199,17 +215,30 @@ pub(super) struct Acting {
 
 impl Acting {
     /// Settles the board and the person of `c`, by the folder that it is typed in where
-    /// that is a project's. Nothing is asked of the board.
+    /// that is a project's. The board is asked for its chain alone, and not where the line
+    /// names another origin than the folder's.
     ///
     /// # Errors
     ///
     /// In this order: a folder's record that does not read; a setting given badly, and a
     /// board that nothing names, exit 2; and a board that the folder's record alone names
-    /// and that this key store has never signed in at, exit 3 (SOURCE-CLIENT-1745).
+    /// and that this key store has never signed in at, exit 3 (SOURCE-CLIENT-1745); and what
+    /// [`held`] gives, where the board is the one that the record names.
     pub(super) fn of(c: &CommandLine) -> Result<Acting, Stop> {
         let here = std::env::current_dir().map_err(|e| Halt::face("where this runs is not known", e.to_string(), "run it in a folder that stands"))?;
         let folder = record::nearest(&here).map_err(|fault| Halt::face("the record of this folder does not read", fault.to_string(), "nothing was asked of the board: run the line in another folder"))?;
-        let config = folder.as_ref().map(|(_, config)| config);
+        let mut config = folder.as_ref().map(|(_, config)| config);
+        let given = c.origin_given()?.filter(|_| c.value("--board").is_some());
+        let mut asked = None;
+        // A line that names the board goes by nothing of the record of another one.
+        if let (Some((root, own)), Some(origin)) = (&folder, given.filter(|origin| config.is_some_and(|config| config.origin == origin.to_string()))) {
+            c.principal()?;
+            let board = asked.insert(Board::new(origin, dialer()));
+            if let Some(anothers) = held(c, board, (root, own), By::AnAddress, UNSENT).map_err(Unread::stop)? {
+                talk(format!("{} This line names the board, and goes by the line.", anothers.is()));
+                config = None;
+            }
+        }
         let settled = Settled::of(c, config)?;
         let origin = match &settled.origin {
             Some(origin) => origin.clone(),
@@ -225,13 +254,17 @@ impl Acting {
         if let Some(warning) = plaintext_non_loopback_warning(&origin) {
             talk(warning);
         }
+        let board = asked.unwrap_or_else(|| Board::new(origin, dialer()));
+        if let (Some((root, own)), None) = (&folder, c.value("--board")) {
+            held(c, &board, (root, own), By::AnAddress, UNSENT).map_err(Unread::stop)?;
+        }
         let named_by = match (settled.principal, c.value("--principal")) {
             (_, Some(_)) => None,
             (Some(_), None) if settled.settings.principal.is_some() => Some("this folder's record names that principal"),
             (Some(_), None) => Some("the variable SKEP_PRINCIPAL names that principal"),
             (None, None) => Some("it is the one principal that the key store has for this board"),
         };
-        Ok(Acting { board: Board::new(origin, dialer()), store, settings: settled.settings, principal: settled.principal, named_by, key_file: c.key_file()? })
+        Ok(Acting { board, store, settings: settled.settings, principal: settled.principal, named_by, key_file: c.key_file()? })
     }
 
     /// Opens the run's own session, of content scope, by the key that the line or the

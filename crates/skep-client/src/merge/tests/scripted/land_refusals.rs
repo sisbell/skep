@@ -113,7 +113,10 @@ fn the_shots_refusals_are_mapped() {
     // detail rides verbatim; `kept_place_moved`, the draft changed since
     // the merge was composed, the board's verdict and no fault of the
     // library's; a place the records do not name, which only the
-    // library's own arithmetic sends, the library's own fault.
+    // library's own arithmetic sends, the library's own fault;
+    // `too_many_ispans` naming a document is that document's list, told
+    // with the board's count, naming none is the placement's budget, the
+    // library's own fault, and naming what is no address rides verbatim.
     let drafted = || Landing::Shot { merger: merger(&session, &signer), draft: Some(a(S)), answers: Answers::default(), journal: None };
     let verbatim = |err: Refusal, code: &str| -> crate::halt::Refused {
         match err {
@@ -146,6 +149,11 @@ fn the_shots_refusals_are_mapped() {
     refuse("stray_place_unrecorded", Some(S));
     let err = land(board, &merged, drafted()).expect_err("own fault");
     assert!(matches!(&err, Refusal::Halt(Halt::Halt(_))) && err.to_string().contains("stray_place_unrecorded"), "{err}");
+    refuse("too_many_ispans", None);
+    let err = land(board, &merged, drafted()).expect_err("own fault");
+    assert!(matches!(&err, Refusal::Halt(Halt::Halt(face)) if face.act.contains("fault in this library") && face.cause.contains("too_many_ispans")), "{err}");
+    refuse("too_many_ispans", Some("x"));
+    verbatim(land(board, &merged, drafted()).unwrap_err(), "too_many_ispans");
     // The head the board owes past the landing's read of it: the board's
     // state, a retry its act — never this library's fault.
     dialer.world().memo.insert(
@@ -1683,10 +1691,11 @@ fn every_code_of_the_wires_table_has_its_arm_in_the_merge() {
             "not_owner" => matches!(refused, Refusal::UnownedDraft { .. }),
             "supersede_refused" => matches!(refused, Refusal::SupersedeRefused { .. }),
             "already_published" => matches!(refused, Refusal::AlreadyPublished { .. }),
+            "too_many_ispans" => matches!(&refused, Refusal::WouldBeRefused { code: "too_many_ispans", why } if *why == format!("{S}'s list of pieces would be too long: base")),
             "publication_over_budget" | "kept_place_moved" => verdict,
             "claim_refused" | "original_refused" => verdict,
             "head_moved" => matches!(refused, Refusal::HeadMoved { .. }),
-            "base_superseded" | "base_not_in_chain" | "base_extent_too_large" | "bad_ispan" | "dangling_source" | "source_not_registered" | "too_many_ispans" | "too_many_values" | "private_source_versionless"
+            "base_superseded" | "base_not_in_chain" | "base_extent_too_large" | "bad_ispan" | "dangling_source" | "source_not_registered" | "too_many_values" | "private_source_versionless"
             | "stray_place_unrecorded" | "link_home_refused" | "old_refused" | "duplicate_original" | "read_with_in_links" | "record_in_links" | "retract_refused" | "read_with_refused" => own_fault,
             new => panic!("the wire's table names `{new}`, which has no arm in the merge: give it one, and its place in this test"),
         };

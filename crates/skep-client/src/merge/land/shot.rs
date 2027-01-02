@@ -64,7 +64,11 @@ impl Writer<'_> {
     /// [`Refusal::NoSuchDocument`] as the board answers them; `not_owner`
     /// naming the draft side as
     /// [`Refusal::UnownedDraft`] and naming the document as
-    /// [`Refusal::WouldBeRefused`], `supersede_refused` as
+    /// [`Refusal::WouldBeRefused`], `too_many_ispans` naming a document as
+    /// [`Refusal::WouldBeRefused`], saying that this document's list would be
+    /// too long, with the board's detail — naming no document, it is the
+    /// placement's budget, of the shot's own table; naming what this client
+    /// does not parse, verbatim (SP-18) — `supersede_refused` as
     /// [`Refusal::SupersedeRefused`] with its entry and cause,
     /// `publication_over_budget` as the board's refusal verbatim, never this
     /// library's fault, `kept_place_moved` as the board's verdict in the
@@ -138,6 +142,16 @@ impl Writer<'_> {
             "not_owner" if site.as_ref() == Some(doc) => Refusal::WouldBeRefused {
                 code: "not_owner",
                 why: format!("{doc} is another account's, and only its owner publishes a version of it: this line acts as {}", self.merger.account),
+            },
+            // One document's list past its cap, named; with no site it is the
+            // placement's budget, this library's own fault (wire.md
+            // §Rejection codes).
+            "too_many_ispans" if r.site().addr.is_some() => match site {
+                Some(long) => Refusal::WouldBeRefused {
+                    code: "too_many_ispans",
+                    why: format!("{long}'s list of pieces would be too long{}", r.detail().map(|count| format!(": {count}")).unwrap_or_default()),
+                },
+                None => Refusal::Halt(r.refused(&v)),
             },
             // The plan's judgement of the daughters, typed: the board's
             // verdict, never this frame's fault; a detail this client does

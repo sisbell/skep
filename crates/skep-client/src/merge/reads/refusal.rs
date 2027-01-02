@@ -526,7 +526,8 @@ pub enum Refusal {
     /// ([`land_as_agreed`](crate::merge::land_as_agreed)): nothing was sent.
     Restated,
     /// The shot would be refused by the board for a cause that a read tells before it is
-    /// sent, or was refused so: `why`, a sentence of its own.
+    /// sent, or was refused so, or for another that the person can understand: `why`, a
+    /// sentence of its own.
     WouldBeRefused {
         /// The board's own code for it.
         code: &'static str,

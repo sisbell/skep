@@ -554,11 +554,12 @@ pub fn precheck(
 /// [`single_address`]; a claim's `to` is empty and names none) — or the
 /// owner of its home by ω (a read of Π) is the system account `1.1.0.1`.
 /// Read at the head of [`precheck`], ahead of the fold's verdict and on
-/// both arms of the board state, so no key is ever enrolled in that account
-/// by any sequence the daemon admits — the claimed board's record grade and
-/// the unclaimed board's genesis arm stand behind it. A3's exemption of the
-/// head writer's own writes keys on the same account and this test leaves
-/// it alone: those are no credential deposits.
+/// both arms of the board state, so no key is ever enrolled in that account:
+/// no credential's link comes in but by this sequence, a publication or a
+/// landing that carries one being refused, and the claimed board's record
+/// grade and the unclaimed board's genesis arm stand behind this test. A3's
+/// exemption of the head writer's own writes keys on the same account and
+/// this test leaves it alone: those are no credential deposits.
 fn names_system_account(world: &World, dep: &DepositSpans) -> bool {
     let system = system_account();
     single_address(&dep.to).as_ref() == Some(&system)
@@ -618,12 +619,13 @@ enum RecordKind {
 ///    bytes at slot (3), so a failure here is unreachable and is answered
 ///    fail-closed, as a record no `sig` can be read off.
 /// 2. No `sig` → `attestation_required` (§4.5 (4): "refuse a body that
-///    carries no `sig` at all") — a fence with no population on a conforming
-///    daemon: a sig-less record-kind atom is refused at its `insert`,
+///    carries no `sig` at all"). Above the claim a sig-less atom that is a
+///    record of its declared kind is refused at its `insert`,
 ///    `record_sig_required`, permanent, and lands nowhere
-///    (`policy/attestation.rs`'s step 2), so the only atom this reaches was
-///    deposited past that gate — below the claim, or past the check by the
-///    operator's hand; the class `Reorder`, the act that exists being a new
+///    (`policy/attestation.rs`'s step 2). So the atoms this reaches came in
+///    another way: below the claim, declared under a kind they are no record
+///    of, among a publication's words, or past the check by the operator's
+///    hand. The class `Reorder`, the act that exists being a new
 ///    record composed with its `sig`, inserted and linked.
 ///
 /// Steps 3 to 6 are [`verify_record_sig`], the trial the registry arm calls
@@ -690,8 +692,8 @@ fn record_grade_check(
         );
         return Err(CredentialRefusal::AttestationRequired);
     };
-    // 2 — no `sig` at all: the fence for an atom deposited past the insert's
-    // own gate, with no population on a conforming daemon.
+    // 2 — no `sig` at all: the fence for an atom that met no gate of the
+    // insert's, as one that a publication brought among its words.
     let Some(sig) = sig else {
         return Err(CredentialRefusal::AttestationRequired);
     };

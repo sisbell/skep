@@ -1060,11 +1060,33 @@ fn doc_names_the_credential_replaces_token_under_links_writes() {
 #[test]
 fn doc_carries_the_deposits_tokens() {
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    for token in ["`link_home_refused`", "`old_refused`", "`duplicate_original`", "`read_with_in_links`", "`retract_refused`", "`read_with_refused`", "`supersede_refused`", "`claim_refused`"] {
+    for token in ["`link_home_refused`", "`old_refused`", "`duplicate_original`", "`read_with_in_links`", "`record_in_links`", "`retract_refused`", "`read_with_refused`", "`supersede_refused`", "`claim_refused`"] {
         assert!(codes.contains(token), "§Rejection codes carries {token}");
     }
     let links = prose("\n### Links (writes)", &["\n### Links (raw reads)"]);
     assert!(links.contains("`retract_refused`"), "§Links (writes) names the retract entry's token");
+}
+
+/// The types that no publication may link are tabled, each and no other, with
+/// the refusal as the board gives it. The types are the daemon's own, asked of
+/// every type of the vocabulary: one that becomes a record's is missed here
+/// until the table has it.
+#[test]
+fn doc_tables_the_types_that_no_publication_links() {
+    use skep_core::auth::policy::record_sequence;
+    use skep_febe::{Op, SlotArg};
+    let told = prose("\n**No record comes in by a publication.**", &["\n**The race at a supersession claim.**"]);
+    let table: String = told.split(" - The type is refused alone").next().expect("the table").to_string();
+    let listed: std::collections::BTreeSet<&str> = table.split('`').skip(1).step_by(2).filter(|code| code.starts_with("1.1.0.1.")).collect();
+    let home = a(&[1, 0, 1, 0, 1]);
+    let empty = || SlotArg::Addrs(Vec::new());
+    let of_types = skep_registry::vocabulary().iter().filter(|row| {
+        let ty = SlotArg::Addrs(vec![row.address.clone()]);
+        record_sequence(&Op::MakeLink { home: home.clone(), from: empty(), to: empty(), ty, replaces: None }).is_some()
+    });
+    let of_types: std::collections::BTreeSet<String> = of_types.map(|row| row.address.to_string()).collect();
+    assert_eq!(listed, of_types.iter().map(String::as_str).collect(), "{table}");
+    assert!(told.contains(r#"{"code":"record_in_links","disposition":"permanent","op":"publish","resp":"rejected","site":{"addr":"1.1.0.1.0.1.0.3.1","index":2}}"#), "{told}");
 }
 
 /// The private rider's token: §Rejection codes carries

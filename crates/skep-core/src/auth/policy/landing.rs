@@ -51,8 +51,7 @@ use skep_media::door::MediaRefusal;
 use skep_namespace::{HasM3, PrincipalId};
 
 use super::attestation::{row_of, verified};
-use super::registry::registry_deposit_kind;
-use super::{addr_spans, record_deposit_kind, AttestFault, CredentialRefusal};
+use super::{sequence_of_type, AttestFault, CredentialRefusal};
 use crate::auth::entry::landing::{body, Uncheckable};
 use crate::codec::land::{
     answer_bytes, landing_moved_reply, landing_over_budget_reply, landing_part_refused_reply, landing_refused_reply,
@@ -386,8 +385,7 @@ pub fn landing_stopped(kind: OpKind, stop: TxnError<LandingStop>) -> Result<Vec<
 /// Returns whether a link typed `ty` is judged by a sequence of its own: a
 /// key's record, or a registry's (CHANGE-SETS-1383).
 fn has_a_gate(ty: &Address) -> bool {
-    let slot = addr_spans(std::slice::from_ref(ty));
-    record_deposit_kind(&slot).is_some() || registry_deposit_kind(&slot).is_some()
+    sequence_of_type(ty).is_some()
 }
 
 /// Returns where the record is published: a new document beside the tree.

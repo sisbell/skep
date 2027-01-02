@@ -2249,6 +2249,8 @@ Publication (§The publish shot and head-float):
     `site.index` names the second.
   - `read_with_in_links`: a links entry's stored type is the read-with
     type, which only the read-with list deposits.
+  - `record_in_links`: a links entry's type slot names a record's type,
+    which only a write of its own links. `site.addr` names the type.
   - `retract_refused`: a retract entry is refused. `detail` names the
     cause: absent, not_owner, not_published, audit_view, not_retraction
     or not_revocation.
@@ -2547,6 +2549,8 @@ otherwise.
 
 A `links` entry:
 
+- `record_in_links`: its type slot names a record's type (**No record
+  comes in by a publication**, below). `site.addr` is that type.
 - `link_home_refused`: its `home` is neither the tag `member` nor a
   registered, published trunk document of yours. A home of another's
   answers `not_owner`, naming it.
@@ -2627,6 +2631,44 @@ A `supersede` entry:
 - A daughter an active claim of yours already names as its `old` is
   skipped.
 
+**No record comes in by a publication.** Twelve types are a record's: the
+board judges the record where its link is written. Such a link is sent by
+itself, as a `make_link`. A `links` entry whose type slot names one of
+them is refused `record_in_links`, and the whole publication with it:
+
+| Type | What the link does | How it is sent |
+| --- | --- | --- |
+| `1.1.0.1.0.1.0.3.1` | lets a key into an account | §The claim ceremony and credentials |
+| `1.1.0.1.0.1.0.3.2` | takes a key out | the same |
+| `1.1.0.1.0.1.0.3.3` | claims the board | the same |
+| `1.1.0.1.0.1.0.3.55` | a registry's binding | §Registry, the registry sequence |
+| `1.1.0.1.0.1.0.3.56` | an endpoint | the same |
+| `1.1.0.1.0.1.0.3.54.1.1`, `1.1.0.1.0.1.0.3.54.1.2` | a registration's request | the same |
+| `1.1.0.1.0.1.0.3.54.2.1`, `1.1.0.1.0.1.0.3.54.2.2`, `1.1.0.1.0.1.0.3.54.2.3` | its answer | the same |
+| `1.1.0.1.0.1.0.3.54.3` | a vouch | the same |
+| `1.1.0.1.0.1.0.3.64` | the owner's line past the check for secrets | the same |
+
+- The type is refused alone, named twice, and beside any other type.
+- It is refused at either form, in every home and from every session, one
+  that a paper key opened among them. It is refused though the record is
+  sound and signed.
+- A guest is answered `unauthenticated`, as at every write.
+- `site.index` is the entry, the first at fault. `site.addr` is the type,
+  the first of them that the slot names.
+- It is answered ahead of every other refusal of a parsed `publish`, on
+  claimed and unclaimed boards alike, with no look at the board. So it
+  tells nothing of `doc`. The same request is always refused.
+- To go on, take the entry out and send the publication. Then send the
+  record's link by itself, from a session that may.
+- A type above one of these or beneath it is no record's, as `…3.54` and
+  `…3.54.1`. Nor is the approval `…3.54.4`, a link alone. Each is taken.
+- The words of a record may be published. An entry of another type may
+  lead from a record, or to one.
+
+```json
+{"code":"record_in_links","disposition":"permanent","op":"publish","resp":"rejected","site":{"addr":"1.1.0.1.0.1.0.3.1","index":2}}
+```
+
 **The race at a supersession claim.** Where the head moved under a shot
 carrying `supersede`, the request is refused whole: `supersede_refused`,
 `detail` `head_moved`. A signed request is answered so with its
@@ -2635,7 +2677,16 @@ signature unchecked, never `attestation_invalid`.
 **The race under `require_head`.** Where the head moved under a shot
 carrying `require_head: true`, the request is refused whole:
 `head_moved`, `site.addr` the trunk's head. It is refused so ahead of
-every entry of its lists, a `supersede` entry among them. A signed
+every entry that the store judges, a `supersede` entry among them. The
+daemon judges these entries first, and they answer ahead of it:
+
+- a `links` entry typed a record, `record_in_links`;
+- one typed in the `replaces` or the correspondence class
+  (§Credential refusals);
+- a `retract` or an `originals` entry whose target's class may not be
+  retracted: `audit_view`, `not_retraction` or `not_revocation`.
+
+A signed
 request is answered so with its signature unchecked, never
 `attestation_invalid`.
 
@@ -2851,6 +2902,7 @@ The shot's refusals. Each commits nothing.
 | `claim_refused` | permanent | `addr` = the edition | the document form carries `claim: true` and `doc` already holds a member; `detail` is `member_stands` |
 | `head_moved` | permanent | `addr` = the trunk's head | the shot carries `require_head: true`, a member stands, and `base` is not the trunk's head |
 | `link_home_refused`, `old_refused`, `duplicate_original`, `read_with_in_links`, `retract_refused`, `read_with_refused` | permanent | `index` = the entry in its own list | a deposit's entry is refused (the deposits' refusals, above); `old_refused`, `retract_refused` and `read_with_refused` carry the cause as `detail` |
+| `record_in_links` | permanent | `index` = the entry in `links`, `addr` = the record's type | a `links` entry's type slot names a record's type (no record comes in by a publication, above) |
 | `supersede_refused` | permanent | `index` = the entry in `supersede`; at `head_moved`, `index` = 0 and `addr` = the trunk's head | a `supersede` entry is refused, the cause as `detail`: `head_moved`, `not_member`, `base` or `duplicate` |
 | `original_refused` | permanent | `index` = the entry in `originals` | an entry of the private rider is refused, the cause as `detail`: `absent`, `not_owner`, `public`, `duplicate`, `not_content_span`, `too_large`, `fenced_type`, `rest_outside`, `unclaimed`; or the original's class: `audit_view`, `not_retraction`, `not_revocation` |
 
@@ -2859,14 +2911,24 @@ a place in it, the publication is refused `published_target`, ahead of
 every entry's check. With no place, the shot lands. This may change.
 <!-- design: asked PUB publication B1 -->
 
-Two of the daemon's own refusals answer a shot too (§Credential
-refusals):
+The daemon refuses a shot too, ahead of the store. These of its refusals
+stand in the table: `record_in_links`, ahead of all else;
+`publication_over_budget`; and `retract_refused` and `original_refused`,
+where they name the target's class. The others are `credential_refused`, in
+this order (§Credential refusals):
 
-- `credential_refused:mint_home_first`: a `publish` at the mint form, by
-  the owner of an `account` that holds no document.
-- `credential_refused:signed_session_required`: on a claimed board, a
-  `publish` from a bare session by the owner of `doc`, or of the mint
-  form's `account`. A private `doc` is no exception.
+- `mint_home_first`: a `publish` at the mint form, by the owner of an
+  `account` that holds no document.
+- `replaces_not_standalone` and `correspondence_not_standalone`: a `links`
+  entry typed in one of those classes, by the owner of its home.
+- `claim_first`: the board is unclaimed.
+- `signed_session_required`: on a claimed board, a `publish` from a bare
+  session by the owner of `doc`, or of the mint form's `account`. A private
+  `doc` is no exception.
+- `attestation_required` and `attestation_invalid:<cause>`: the entry
+  signature is missing, or does not verify.
+- `unbound_cell`, `unknown_cell_schema`, `lease_lapsed` and
+  `index_rebuilding`: the media door's (§Media).
 
 ### Credential refusals
 
@@ -2892,7 +2954,9 @@ CLAIMED board, above the claim entry, before the transaction. It judges:
   landing's steps;
 - at THE RECORD GRADE, every credential deposit above the claim, over the
   record's own `sig`, at the deposit's `make_link` (§The claim ceremony
-  and credentials).
+  and credentials). No other write makes one: a `publish` with such a link
+  is refused `record_in_links` (§The publish shot and head-float), and a
+  landing `gated_type` (§Landings).
 
 Undecided: today `create_well_known_document` is one of the eleven. It is
 checked where its slot's document is born published; at the mailbox's slot
@@ -3075,6 +3139,10 @@ A registry record's ATOM takes this family's `record_sig_required` at its
 write (no token, an unknown token, a dead entry) answers it, never a
 credential token. `not_owner` is the store's own code, never a
 `credential_refused` detail.
+
+A `publish` with a record's link among its `links` is refused
+`record_in_links` next, ahead of every gate below (§The publish shot and
+head-float).
 
 **Ordinary (non-deposit) writes** pass five gates, in this order, after
 the actor resolves:
@@ -4280,7 +4348,8 @@ shot's one commit (§The publish shot and head-float, the deposits):
 - `links`: one entry per accepted link, `{home, ty, from, to, old?}`.
   `home` is the tag `member`, the member the commit mints, or a
   published document of yours. `old` is the private original the copy
-  stands for.
+  stands for. No entry is typed a record, as a key's is: `record_in_links`
+  (§The publish shot and head-float).
 - `retract`: link addresses of yours to retract from their homes.
 - `read_with`: published documents of yours the edition is newly read
   with.
@@ -4450,6 +4519,8 @@ What answers when:
   `malformed`.
 - `attest` is an unknown field here, as on every read.
 - `require_head` changes no figure. A moved head is not refused here.
+- Nor is a `links` entry typed a record. It is priced as any other, and
+  the `publish` is refused `record_in_links`.
 - It answers what a `publish` of these members would be priced at,
   over the state the read pins (§The publish shot and head-float). It
   answers whether or not a budget is passed.
@@ -5159,6 +5230,10 @@ The vector sets' causes are the daemon's.
 
 A refused link commits nothing.
 
+A record of these rows comes in by no other write. A `publish` `links` entry
+typed one is refused `record_in_links` (§The publish shot and head-float),
+and a landing's link `gated_type` (§Landings).
+
 **The audit-view refusal.** A `nullify` of a link typed one of these
 rows is refused `nullify_audit_view` (§Credential refusals):
 
@@ -5208,6 +5283,8 @@ refusals):
 - A credential-typed `emit` is refused `emit_not_make_link`.
 - A credential-typed `edit_link` is refused `resolved_from`.
 - A `nullify` of a credential link is refused `nullify_not_retraction`.
+- A `publish` `links` entry so typed is refused `record_in_links`, as one
+  typed a registry's record is (§The publish shot and head-float).
 
 Records that retraction does not end:
 

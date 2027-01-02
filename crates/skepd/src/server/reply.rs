@@ -10,7 +10,8 @@ use skep_util::json::obj;
 
 use super::scan::ScanBusy;
 use skep_core::auth::policy::{
-    CredentialRefusal, PublicationReadRefusal, RegistryRefusal, RetractClassRefusal, RetractList,
+    CredentialRefusal, PublicationReadRefusal, RecordInLinks, RegistryRefusal,
+    RetractClassRefusal, RetractList,
 };
 use skep_core::auth::session::HandshakeRefusal;
 use skep_core::codec::{
@@ -885,6 +886,20 @@ pub(super) fn retract_refused(kind: OpKind, r: RetractClassRefusal) -> Reply {
     };
     let mut rejection = Rejection::classified(kind, code, Some(site));
     rejection.detail = Some(r.cause.to_string());
+    op_answer(JsonCodec.marshal(&Response::Rejected(rejection)))
+}
+
+/// Returns a publication refused for a record's link among its `links`, as
+/// its 200-enveloped rejection.
+///
+/// It is M10's own `record_in_links`, permanent, built as M10 builds it
+/// ([`Rejection::classified`]): `site.index` the entry in its list, and
+/// `site.addr` the record's type that its slot names. Both are what the
+/// sender sent. The daemon is the code's one source: the store below it does
+/// not know which types are a record's.
+pub(super) fn record_in_links_refused(kind: OpKind, record: RecordInLinks) -> Reply {
+    let site = FaultSite { index: Some(record.index), addr: Some(record.ty), ..FaultSite::default() };
+    let rejection = Rejection::classified(kind, RejectCode::RecordInLinks, Some(site));
     op_answer(JsonCodec.marshal(&Response::Rejected(rejection)))
 }
 

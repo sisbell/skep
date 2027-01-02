@@ -5,9 +5,9 @@
 //! [`registry_deposit_kind`]) — the binding, the endpoint and the
 //! registration kind's six deposit-carrying rows (REG-1.23), and beside them
 //! the owner's line past the check for secrets, which is no record of the
-//! registry's and is judged as an endpoint is (PUB-2915) — the route of
-//! their links ([`deposits_registry_link`], the credential route's sibling,
-//! the two sets disjoint by construction), the sequence's ordered admission
+//! registry's and is judged as an endpoint is (PUB-2915) — which
+//! route their links to this sequence ([`super::record_sequence`]), the
+//! sequence's ordered admission
 //! ([`registry_admission`]) and its refusal vocabulary ([`RegistryRefusal`])
 //! — and, beside them, the seeding check as the genesis hand runs it
 //! ([`genesis_seeding_check`]), over the parent's whole domain as this
@@ -172,8 +172,9 @@ impl ParsedRecord {
 /// row beneath one, and any other row answer `None`. Read by every arm that
 /// tells a registry deposit apart: the entry check's exemption of the
 /// record's atom, the pre-claim gate's refusal of a registry-kind deposit
-/// into the system account, and the route of its link to the registry
-/// sequence — stated once so the readers cannot part.
+/// into the system account, and [`super::sequence_of`], which routes its link
+/// to the registry sequence and has it refused in a publication and in a
+/// landing — stated once so the readers cannot part.
 pub(super) fn registry_deposit_kind<'s>(
     ty: impl IntoIterator<Item = &'s Span>,
 ) -> Option<RegistryKind> {
@@ -186,91 +187,6 @@ pub(super) fn registry_deposit_kind<'s>(
         Some(RegistryKind::AllowLine)
     } else {
         RegistrationKind::at(&named).map(RegistryKind::Registration)
-    }
-}
-
-/// Returns the registry kind a slot names, read in M7's own deposited form.
-///
-/// The address form is read through [`addr_spans`]; `Resolve` and `Spans`
-/// answer `None`, since neither can name a commons row — a resolved slot
-/// names content, and an I-span slot is held by M7's content clause to
-/// content-subspace starts, under which no subspace-3 row has a span.
-fn slotarg_kind(s: &SlotArg) -> Option<RegistryKind> {
-    match s {
-        SlotArg::Addrs(addrs) => registry_deposit_kind(&addr_spans(addrs)),
-        SlotArg::Resolve(_) | SlotArg::Spans(_) => None,
-    }
-}
-
-/// Returns whether `op` deposits a registry-typed link: the registry route.
-///
-/// It is [`super::deposits_credential_link`]'s sibling: the op's own type
-/// slot, no world read, so the sequence is chosen before any lock is taken.
-/// True for the three deposit-shaped ops whose type slot names a registry
-/// kind; the sequence then refuses every shape but an address-form
-/// `make_link` ([`RegistryRefusal::Form`]), as the credential sequence's
-/// shape slots refuse theirs. Disjoint from the credential route by
-/// construction: the two sets name different rows, and the credential route
-/// is asked first. Exhaustive with no `_` arm, for the reason the credential
-/// route's card gives: a new `Op` decides here whether it can carry a type
-/// slot.
-pub fn deposits_registry_link(op: &Op) -> bool {
-    match op {
-        Op::MakeLink { ty, .. } => slotarg_kind(ty).is_some(),
-        Op::Emit { ty, .. } => registry_deposit_kind(ty).is_some(),
-        Op::EditLink { successor, .. } => slotarg_kind(&successor.ty).is_some(),
-        Op::CreateNewDocument { .. }
-        | Op::Delegate { .. }
-        | Op::RegisterNode { .. }
-        | Op::Fork { .. }
-        | Op::CreateWellKnownDocument { .. }
-        | Op::NextAccountPrefix { .. }
-        | Op::PrincipalPrefix { .. }
-        | Op::EffectiveOwner { .. }
-        | Op::PublishCost { .. }
-        | Op::UniversalGrants
-        | Op::IssuedGrants { .. }
-        | Op::Insert { .. }
-        | Op::Delete { .. }
-        | Op::Copy { .. }
-        | Op::Reinstate { .. }
-        | Op::Rearrange { .. }
-        | Op::SetArrangement { .. }
-        | Op::Edit { .. }
-        | Op::Version { .. }
-        | Op::Stage { .. }
-        | Op::Publish { .. }
-        | Op::Nullify { .. }
-        | Op::AssertSup { .. }
-        | Op::ReadLink { .. }
-        | Op::FollowLink { .. }
-        | Op::RetrieveV { .. }
-        | Op::RetrieveI { .. }
-        | Op::ContentFrontier { .. }
-        | Op::RetrieveDocVSpan { .. }
-        | Op::RetrieveDocVSpanSet { .. }
-        | Op::LineNumbers { .. }
-        | Op::ShowOrigin { .. }
-        | Op::ShowDeletions { .. }
-        | Op::Compare { .. }
-        | Op::FindDocsContaining { .. }
-        | Op::Image { .. }
-        | Op::FindLinksV { .. }
-        | Op::FindLinksFtt { .. }
-        | Op::CountV { .. }
-        | Op::CountFtt { .. }
-        | Op::WindowV { .. }
-        | Op::WindowFtt { .. }
-        | Op::CountVByHome { .. }
-        | Op::FindLinksVHistory { .. }
-        | Op::RetrieveEndsets { .. }
-        | Op::Project { .. }
-        | Op::DiscoverableFrom { .. }
-        | Op::DeleteOrphans { .. }
-        | Op::InClaims { .. }
-        | Op::OutClaims { .. }
-        | Op::DocMetadata { .. }
-        | Op::EditionClaims { .. } => false,
     }
 }
 
@@ -326,8 +242,9 @@ pub enum RegistryRefusal {
     /// It is the credential's fence, which the insert's own gate narrows: a
     /// sig-less atom that parses as a record of its declared kind is refused
     /// at its `insert` above the claim, so an atom this reaches was inserted
-    /// below the claim, declared under another kind, or placed past the
-    /// check. Token `attestation_required`, `Reorder`.
+    /// below the claim, declared under another kind, brought in among a
+    /// publication's words, or placed past the check. Token
+    /// `attestation_required`, `Reorder`.
     AttestationRequired,
     /// The trial's causes over the record's `sig`, each with its class.
     ///
@@ -616,7 +533,7 @@ mod tests {
 
     use super::*;
     use crate::auth::policy::addr_of;
-    use crate::auth::policy::{deposits_credential_link, record_deposit_kind};
+    use crate::auth::policy::{record_deposit_kind, record_sequence, RecordSequence};
 
     /// Checks that the registry set and the credential set are disjoint.
     ///
@@ -676,8 +593,12 @@ mod tests {
                 ty: SlotArg::Addrs(vec![ty.clone()]),
                 replaces: None,
             };
-            assert_eq!(deposits_registry_link(&link), registry.is_some(), "{}", ty.tumbler());
-            assert!(!(deposits_registry_link(&link) && deposits_credential_link(&link)));
+            let sequence = match (credential, registry) {
+                (Some(_), _) => Some(RecordSequence::Credential),
+                (None, Some(_)) => Some(RecordSequence::Registry),
+                (None, None) => None,
+            };
+            assert_eq!(record_sequence(&link), sequence, "{}", ty.tumbler());
             routed += registry.is_some() as usize;
         }
         assert_eq!(routed, members.len(), "every member is a row of the table, and routed");

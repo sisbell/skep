@@ -184,6 +184,8 @@ fn the_write_refuses_what_the_word_refuses() {
         ("no_seal", None, Box::new(|p| p[15]["ty"] = json!({"addrs": [T_FIXES]}))),
         ("second_seal", Some(17), Box::new(|p| p.push(p[15].clone()))),
         ("gated_type", Some(16), Box::new(|p| p[16]["ty"] = json!({"addrs": [T_RETRACTION]}))),
+        ("gated_type", Some(16), Box::new(|p| p[16]["ty"] = json!({"addrs": [T_ENROLL]}))),
+        ("gated_type", Some(16), Box::new(|p| p[16]["ty"] = json!({"addrs": [T_FIXES, T_BINDING]}))),
         ("version_sent_whole", Some(3), Box::new(|p| drop(p[3].as_object_mut().map(|m| m.remove("stretches"))))),
         ("no_first_version", Some(17), Box::new(|p| p.push(json!({"make": "file"})))),
         ("version_not_in_state", Some(17), Box::new(|p| p.push(json!({"make": "file", "ispans": []})))),

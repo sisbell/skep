@@ -451,7 +451,8 @@ fn each_fault_refuses_the_whole_and_names_its_part() {
     refused(&ready.ask_with(|p| { let mut again = p[3].clone(); again["doc"] = json!(format!("{file}.1")); p.insert(13, again) }), "second_version", Some(13));
     // The types that one write alone may make.
     for ty in [
-        T_ENROLL, T_RETIRE, T_CLAIM, T_BINDING, T_ENDPOINT, T_REQUEST_FRESH, T_ALLOW_LINE,
+        T_ENROLL, T_RETIRE, T_CLAIM, T_BINDING, T_ENDPOINT, T_ALLOW_LINE,
+        T_REQUEST_FRESH, T_REQUEST_BOARD_CARRIES_ON, T_REPLY_APPROVED, T_REPLY_REFUSED, T_REPLY_DENIED, T_VOUCH,
         T_RETRACTION, T_SUPERSEDES, T_REPLACES, T_CORRESPONDENCE, T_EDITION, T_READ_WITH,
     ] {
         for types in [json!([ty]), json!([T_FIXES, ty])] {

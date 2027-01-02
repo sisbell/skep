@@ -1,9 +1,9 @@
 //! The write-path policy surface (AUTH part 03).
 //!
 //! It holds which of the three write sequences a write takes
-//! ([`deposits_credential_link`] and [`deposits_registry_link`], each read
-//! off the op's own type slot before any lock, the credential route asked
-//! first), the refusal vocabularies they answer in ([`CredentialRefusal`];
+//! ([`record_sequence`], read off the op's own type slot before any lock), the
+//! refusal of a record's link that comes in a list, where no sequence would
+//! judge it ([`record_in_links`]), the refusal vocabularies they answer in ([`CredentialRefusal`];
 //! the registry's own, [`RegistryRefusal`]; the upload family's,
 //! [`UploadRefusal`]), and — one file per sequence, one for the check the
 //! plain sequence runs, and one for the upload family's gate — their
@@ -57,7 +57,7 @@ pub use plain::{
     retract_class_refusal, PublicationReadRefusal, RetractClassRefusal, RetractList,
 };
 pub use registry::{
-    deposits_registry_link, genesis_seeding_check, registry_admission, RegistryRefusal,
+    genesis_seeding_check, registry_admission, RegistryRefusal,
 };
 pub use upload::{upload_admission, UploadRefusal};
 // The registry's record-deposit set: read by this module's children alone,
@@ -66,13 +66,15 @@ use registry::registry_deposit_kind;
 
 use skep_address::{Address, Span};
 use skep_febe::{Disposition, Op};
-use skep_identity::{CredentialKind, Inert};
-use skep_links::{enc, SlotArg};
+use skep_identity::{single_address, CredentialKind, Inert};
+use skep_links::{enc, EndArg, LinkEntry, NamedAddress, PublishDeposits, SlotArg};
 use skep_namespace::{first_document_address, HasM3};
 
+use skep_engine::landing::Landing;
 use skep_engine::types::IDENTITY_TYPES;
-
 use skep_engine::World;
+
+use crate::codec::DaemonOp;
 
 /// Answers the doc-1 test, the daemon's spelling of AUTH-2.127's home pin.
 ///
@@ -99,7 +101,7 @@ fn homed_in_doc_one(world: &World, doc: &Address) -> bool {
 /// Returns one address-form slot in M7's own deposited form, `enc(addrs)`.
 ///
 /// It is the one spelling of a slot's spans, so
-/// [`deposits_credential_link`]'s classification and [`DepositSpans::of`]'s
+/// [`record_sequence`]'s classification and [`DepositSpans::of`]'s
 /// deposit read a type slot through the same call: two of the three
 /// readings the obligation on that classifier rests on become one, and only
 /// the rebuild's (M7's stored slot) stays separate. The write-path check
@@ -124,26 +126,6 @@ fn addr_of(comps: &[u32]) -> Address {
     validate(t).expect("test addresses are T4-valid by construction")
 }
 
-/// Returns the record-deposit kind a slot names, read as M7 deposits it.
-///
-/// The address form is read through [`addr_spans`]; `Resolve` and `Spans`
-/// answer `None` — a resolved slot can never name a credential type (the
-/// subspace-3 allocation the engine's pins state, [`skep_engine::types`]),
-/// and an I-span slot is held by M7's content clause to content-subspace
-/// element starts, so a width-1 span of it can be the unit span of a
-/// content address and never of a subspace-3 type's — the clause the
-/// wire-lane decision 5 made REQUIRED exactly so this classifier, reading
-/// the address form alone, stays total: without it an I-span spelling a
-/// credential type's unit span would route its deposit to the plain path,
-/// the false negative [`deposits_credential_link`] names. So classification
-/// never resolves and never reads a span.
-fn slotarg_kind(s: &SlotArg) -> Option<CredentialKind> {
-    match s {
-        SlotArg::Addrs(addrs) => record_deposit_kind(&addr_spans(addrs)),
-        SlotArg::Resolve(_) | SlotArg::Spans(_) => None,
-    }
-}
-
 /// Returns the record-deposit set's kind that `ty` names (signed ops).
 ///
 /// `Some(kind)` where `ty` — a type slot in M7's deposited form, any
@@ -153,8 +135,8 @@ fn slotarg_kind(s: &SlotArg) -> Option<CredentialKind> {
 /// (`policy/attestation.rs`'s `insert` cell — its one parse,
 /// `declared_record_atom`), the pre-claim gate's refusal of a credential-kind
 /// deposit into the system account (`policy/plain.rs`), and the route of its
-/// link to the credential sequence ([`deposits_credential_link`], every
-/// arm), where the record grade verifies the record's `sig`
+/// link to the credential sequence ([`sequence_of`], which every arm of
+/// [`record_sequence`] asks), where the record grade verifies the record's `sig`
 /// (signed-ops D26). Stated once so the readers cannot part: a kind exempt
 /// at the atom but never verified at the link would commit a record no
 /// signature covers.
@@ -173,8 +155,9 @@ fn slotarg_kind(s: &SlotArg) -> Option<CredentialKind> {
 /// and the registration's deposit-carrying rows — joined as a second set
 /// with a sequence of their own ([`registry_deposit_kind`],
 /// `policy/registry.rs`; the record grade for registry records, 2b), the two
-/// sets disjoint by construction and this one asked first at the route; the disavowal's (`…3.58.2`, the registry's
-/// subtype row) joins the same way where its schema lands. The claim is a
+/// sets disjoint by construction and both read by [`sequence_of`]; the
+/// disavowal's (`…3.58.2`, the registry's subtype row) joins the same way
+/// where its schema lands. The claim is a
 /// member though a claim carries no record, because the fold folds it: on a
 /// published document — the only place the entry check runs — a declared
 /// claim atom is refused at M5's door, whose deposit class holds the kinds
@@ -189,47 +172,107 @@ fn record_deposit_kind<'s>(ty: impl IntoIterator<Item = &'s Span>) -> Option<Cre
     IDENTITY_TYPES.kind_of(ty)
 }
 
-/// Returns whether `op` deposits a credential-typed link (AUTH-2.61).
+/// The sequence of its own that judges a record's link, one for each family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordSequence {
+    /// The credential sequence: a link that lets a key in, takes one out or
+    /// claims the board.
+    Credential,
+    /// The registry sequence: a link whose record the registry's rows name,
+    /// or the owner's line past the check for secrets.
+    Registry,
+}
+
+/// Returns the sequence that judges a link whose type slot is `ty`, in M7's
+/// deposited form; `None` for an ordinary link.
 ///
-/// Op classification reads the op's own type slot, no world read, so the
-/// lock is chosen before any lock is taken. True for the three
-/// deposit-shaped ops whose type slot names a credential type; a `Nullify`
-/// deposits a retraction, never a credential-typed link (its class is
-/// `nullify_refusal`'s, under the read lock).
+/// It is the one place that says which types are a record's. The route of a
+/// link sent by itself ([`record_sequence`]), the refusal of one in a
+/// publication ([`record_in_links`]), a landing's (`policy/landing.rs`) and
+/// the pre-claim gate (`policy/plain.rs`) all ask it, so a type that joins a
+/// family, or a family that joins this enum, is at once routed and refused
+/// everywhere. The two sets are disjoint by construction.
+fn sequence_of<'s>(ty: impl IntoIterator<Item = &'s Span> + Copy) -> Option<RecordSequence> {
+    if record_deposit_kind(ty).is_some() {
+        Some(RecordSequence::Credential)
+    } else if registry_deposit_kind(ty).is_some() {
+        Some(RecordSequence::Registry)
+    } else {
+        None
+    }
+}
+
+/// Returns the sequence that judges a link typed `ty` alone, by its address.
+fn sequence_of_type(ty: &Address) -> Option<RecordSequence> {
+    sequence_of(&addr_spans(std::slice::from_ref(ty)))
+}
+
+/// The links that a write asks for under types of its sender's choosing.
+enum TypedLinks<'a> {
+    /// None: the op writes no link, or only links whose types are the
+    /// store's own.
+    None,
+    /// One, and the sequence that judges it, where its slot names a record's
+    /// type.
+    One(Option<RecordSequence>),
+    /// A list of them, which no sequence of a record's judges.
+    Listed(&'a [LinkEntry]),
+}
+
+/// Returns the links that `op` asks for under types of its sender's choosing.
 ///
-/// **Obligation**, and the one this predicate cannot check: `true` for
-/// exactly the deposits [`precheck`]'s classify and the engine's fold hook
-/// (`World::apply`, AUTH-2.80) will read as credential-typed. All three read
-/// the type slot's spans, and two of the three readings are structural
-/// rather than claimed — this one and [`DepositSpans::of`] both go through
-/// `addr_spans`, the one spelling of `enc(addrs)` as spans. Only the hook's
-/// stays a claim: it reads M7's stored slot, which records `enc` verbatim.
-/// And the three read one set, the engine's one `IDENTITY_TYPES`: every arm
-/// here names the kind through `record_deposit_kind`, which *is* the fold's
-/// credential kinds — the equality its card states, and the reason no kind
-/// the fold does not fold joins it by an edit there. The subspace-3
-/// allocation the engine's pins state is what keeps a `Resolve` slot out of
-/// the codomain. A false negative is the divergence this module cannot
-/// detect: the deposit commits through the plain path with no gate, the
-/// engine folds it all the same, and the world holds a credential the
-/// precheck never judged. A false positive reaches [`precheck`]'s defect arm
-/// at the classify line.
+/// It reads the op and no world. It is **exhaustive** with no `_` arm, and a
+/// publication is taken apart member by member: a new `Op`, or a new member
+/// of a publication, fails to compile here until someone decides whether a
+/// record's link can come in by it. A wildcard would default that to
+/// [`TypedLinks::None`], the one answer this module cannot detect being
+/// wrong: the link commits through the plain path with no gate, the engine
+/// folds it all the same, and the world holds a key that no step judged.
 ///
-/// **Exhaustive** with no `_` arm, the treatment
-/// [`crate::commits::write_meta`] already gives the read/write partition:
-/// the non-deposit arm is written out, so a new `Op` fails to compile here
-/// until someone decides whether it can carry a credential type slot. A
-/// wildcard would default that decision to `false` — the false negative
-/// above, which is the one answer this module cannot detect being wrong.
-pub fn deposits_credential_link(op: &Op) -> bool {
+/// Of a slot, the address form is read, as M7 deposits it ([`addr_spans`]).
+/// `Resolve` and `Spans` name no record's type: a resolved slot names
+/// content, and an I-span slot is held by M7's content clause to
+/// content-subspace starts, under which no subspace-3 type has a span (the
+/// allocation the engine's pins state, [`skep_engine::types`]). So nothing is
+/// resolved here.
+fn typed_links(op: &Op) -> TypedLinks<'_> {
+    let one = |slot: &SlotArg| {
+        TypedLinks::One(match slot {
+            SlotArg::Addrs(addrs) => sequence_of(&addr_spans(addrs)),
+            SlotArg::Resolve(_) | SlotArg::Spans(_) => None,
+        })
+    };
     match op {
-        Op::MakeLink { ty, .. } => slotarg_kind(ty).is_some(),
-        Op::Emit { ty, .. } => record_deposit_kind(ty).is_some(),
-        Op::EditLink { successor, .. } => slotarg_kind(&successor.ty).is_some(),
-        // Every other op deposits no credential-typed link: none at all, or
-        // — `Nullify` and `AssertSup` — a retraction or a supersession claim,
-        // each under its own reserved type; a `Nullify`'s class is
+        Op::MakeLink { ty, .. } => one(ty),
+        Op::Emit { ty, .. } => TypedLinks::One(sequence_of(ty)),
+        Op::EditLink { successor, .. } => one(&successor.ty),
+        Op::Publish { deposits, target: _, shot: _, places: _, also_places: _ } => {
+            let PublishDeposits {
+                links,
+                // Each of these names what stands, and the store types the
+                // link that it writes for it.
+                claim: _,
+                retract: _,
+                read_with: _,
+                supersede: _,
+                // The mark over an original's rest takes that original's type
+                // and stands beside it, in a private document. No record's
+                // link does: both sequences hold its home to an account's
+                // first document, which is public from its birth. A private
+                // link whose type names a record's twice, or beside another,
+                // is an ordinary one, and its mark is another such.
+                originals: _,
+                require_head: _,
+                base_ispans: _,
+            } = deposits;
+            TypedLinks::Listed(links)
+        }
+        // A question that writes nothing, whatever its `links` name.
+        Op::PublishCost { .. } => TypedLinks::None,
+        // `Nullify` and `AssertSup` write a retraction and a supersession
+        // claim, each under its own reserved type; a `Nullify`'s class is
         // `nullify_refusal`'s under the read lock.
+        Op::Nullify { .. } | Op::AssertSup { .. } => TypedLinks::None,
         Op::CreateNewDocument { .. }
         | Op::Delegate { .. }
         | Op::RegisterNode { .. }
@@ -238,7 +281,6 @@ pub fn deposits_credential_link(op: &Op) -> bool {
         | Op::NextAccountPrefix { .. }
         | Op::PrincipalPrefix { .. }
         | Op::EffectiveOwner { .. }
-        | Op::PublishCost { .. }
         | Op::UniversalGrants
         | Op::IssuedGrants { .. }
         | Op::Insert { .. }
@@ -250,9 +292,6 @@ pub fn deposits_credential_link(op: &Op) -> bool {
         | Op::Edit { .. }
         | Op::Version { .. }
         | Op::Stage { .. }
-        | Op::Publish { .. }
-        | Op::Nullify { .. }
-        | Op::AssertSup { .. }
         | Op::ReadLink { .. }
         | Op::FollowLink { .. }
         | Op::RetrieveV { .. }
@@ -281,7 +320,101 @@ pub fn deposits_credential_link(op: &Op) -> bool {
         | Op::InClaims { .. }
         | Op::OutClaims { .. }
         | Op::DocMetadata { .. }
-        | Op::EditionClaims { .. } => false,
+        | Op::EditionClaims { .. } => TypedLinks::None,
+    }
+}
+
+/// Returns the sequence of its own that `op` takes, or `None` for the plain
+/// one (AUTH-2.61).
+///
+/// It reads the op's own type slot and no world, so the lock is chosen
+/// before any lock is taken. A record's link in a list is no matter of this
+/// route: [`record_in_links`] refuses its frame ahead of it.
+///
+/// **Obligation**, and the one this predicate cannot check:
+/// [`RecordSequence::Credential`] for exactly the single deposits
+/// [`precheck`]'s classify and the engine's fold hook (`World::apply`,
+/// AUTH-2.80) will read as credential-typed. All three read the type slot's
+/// spans, and two of the three readings are structural rather than claimed —
+/// this one and [`DepositSpans::of`] both go through `addr_spans`, the one
+/// spelling of `enc(addrs)` as spans. Only the hook's stays a claim: it reads
+/// M7's stored slot, which records `enc` verbatim. And the three read one
+/// set, the engine's one `IDENTITY_TYPES`, through `record_deposit_kind`. A
+/// false positive reaches [`precheck`]'s defect arm at the classify line.
+pub fn record_sequence(op: &Op) -> Option<RecordSequence> {
+    match typed_links(op) {
+        TypedLinks::One(sequence) => sequence,
+        TypedLinks::None | TypedLinks::Listed(_) => None,
+    }
+}
+
+/// Returns whether `op` is one link that the credential sequence judges
+/// ([`record_sequence`]).
+pub fn deposits_credential_link(op: &Op) -> bool {
+    record_sequence(op) == Some(RecordSequence::Credential)
+}
+
+/// A record's link found in a publication's `links`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordInLinks {
+    /// The entry's place in `links`.
+    pub index: usize,
+    /// The record's type that its slot names, the first where it names more.
+    pub ty: Address,
+}
+
+/// Finds the first link of a list that `frame` carries whose type slot names
+/// a record's type, whatever else the slot names.
+///
+/// Such a frame is refused whole, so a key's record and a registry's come in
+/// by the single link that their own sequence judges and by nothing else
+/// (SIGNED-OPS-1267, AUTH-1472, SIGNED-OPS-1276, REG-1176). The type is
+/// looked for anywhere in the slot. The fold and both sequences count a slot
+/// of one address alone, but what is published stands for good, and a later
+/// reader may count otherwise.
+///
+/// It is a pure function of the frame. Whoever is answered by it learns
+/// nothing of the board, and the same frame always gets the same answer.
+///
+/// It is **exhaustive** over the frames of the daemon, and `typed_links`
+/// over the ops: a new one of either fails to compile until someone says
+/// whether it can bring a record's link.
+pub fn record_in_links(frame: &DaemonOp) -> Option<RecordInLinks> {
+    let listed = match frame {
+        DaemonOp::Febe { request, presented: _ } => match typed_links(&request.op) {
+            TypedLinks::Listed(links) => links,
+            TypedLinks::None | TypedLinks::One(_) => return None,
+        },
+        DaemonOp::KeySet { account: _ } => return None,
+        // A landing's own steps refuse such a link, as `gated_type`, at its
+        // place among what else can be wrong with a part: they ask
+        // `sequence_of_type` of each address (`policy/landing.rs`).
+        DaemonOp::LandPreview { landing } | DaemonOp::Land { landing, id: _, presented: _ } => {
+            let Landing { tree: _, parts: _, allow_older_seal: _ } = landing.as_ref();
+            return None;
+        }
+    };
+    listed.iter().enumerate().find_map(|(index, entry)| {
+        let LinkEntry { ty, home: _, from: _, to: _, old: _ } = entry;
+        record_type_in(ty).map(|ty| RecordInLinks { index, ty })
+    })
+}
+
+/// Returns the first record's type that an entry's type slot names.
+///
+/// A span is asked as an address is. The store takes no span there that is
+/// not among a document's words, and this does not rest on it.
+fn record_type_in(ty: &EndArg) -> Option<Address> {
+    match ty {
+        EndArg::Addrs(named) => named.iter().find_map(|name| match name {
+            NamedAddress::Address(ty) => sequence_of_type(ty).map(|_| ty.clone()),
+            NamedAddress::Member | NamedAddress::Edition => None,
+        }),
+        EndArg::Spans(spans) => spans.iter().find_map(|span| {
+            let slot = std::slice::from_ref(span);
+            sequence_of(slot).and_then(|_| single_address(slot))
+        }),
+        EndArg::Member(_) => None,
     }
 }
 
@@ -468,7 +601,8 @@ pub enum CredentialRefusal {
     /// declared kind is refused at its `insert` above the claim,
     /// [`CredentialRefusal::RecordSigRequired`], so an atom this reaches was
     /// deposited past that gate — below the claim, declared under another
-    /// kind, or by an operator past the check — and the act that exists is a
+    /// kind, among a publication's words, which are asked for no kind, or by
+    /// an operator past the check — and the act that exists is a
     /// new record, composed with its `sig`, inserted and linked.
     AttestationRequired,
     /// The sig-less record atom, refused at `insert` (signed ops; SO-I4; P13).
@@ -684,200 +818,4 @@ impl CredentialRefusal {
 }
 
 #[cfg(test)]
-mod tests {
-    use skep_address::{subtree_of, Nat};
-    use skep_febe::SuccessorSpec;
-
-    use super::*;
-    use skep_engine::types::{t_claim, t_enroll, t_retire};
-
-    /// Checks that the record-deposit set is the fold's kinds.
-    ///
-    /// Every arm reads it: over the three credential kinds, the ordinal
-    /// `…3.4` (which the fold does not fold) and the registry's kinds — the
-    /// binding, the endpoint and two of the registration's rows (a second
-    /// set, never this one), [`record_deposit_kind`] answers what the
-    /// engine's [`IDENTITY_TYPES`] answers, and a `make_link`, an `emit` and
-    /// an `edit_link` successor so typed are routed to the credential
-    /// sequence exactly where it answers `Some`. The route rests on that
-    /// equality — the credential sequence classifies what it is routed
-    /// through the fold — so an edit adding a kind to the set alone, the join
-    /// its card rules out, fails here.
-    #[test]
-    fn every_arm_of_the_route_reads_the_one_set_the_fold_folds() {
-        let doc = addr_of(&[1, 0, 1, 0, 1]);
-        let disavowal = addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 4]);
-        let binding = addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 55]);
-        let endpoint = addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 56]);
-        let fresh = addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 54, 1, 1]);
-        let vouch = addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 54, 3]);
-        let registry = [disavowal, binding, endpoint, fresh, vouch];
-        for ty in [t_enroll().clone(), t_retire().clone(), t_claim().clone()].into_iter().chain(registry) {
-            let slot = addr_spans(std::slice::from_ref(&ty));
-            let folded = IDENTITY_TYPES.kind_of(&slot);
-            assert_eq!(
-                record_deposit_kind(&slot),
-                folded,
-                "{}: the set is the fold's kinds",
-                ty.tumbler()
-            );
-            let typed = || SlotArg::Addrs(vec![ty.clone()]);
-            let empty = || SlotArg::Addrs(Vec::new());
-            let make_link = Op::MakeLink {
-                home: doc.clone(),
-                from: empty(),
-                to: empty(),
-                ty: typed(),
-                replaces: None,
-            };
-            let emit =
-                Op::Emit { home: doc.clone(), ty: enc([&ty]), from: doc.clone(), to: Vec::new() };
-            let edit_link = Op::EditLink {
-                original: doc.clone(),
-                successor: SuccessorSpec { from: Vec::new().into(), to: Vec::new().into(), ty: typed() },
-                d_s: doc.clone(),
-                d_a: doc.clone(),
-            };
-            for (op, name) in [(make_link, "make_link"), (emit, "emit"), (edit_link, "edit_link")] {
-                assert_eq!(
-                    deposits_credential_link(&op),
-                    folded.is_some(),
-                    "{}: a {name} so typed is routed exactly where the set answers",
-                    ty.tumbler()
-                );
-            }
-        }
-    }
-
-    /// Checks that each `attestation_invalid` cause answers its own class.
-    ///
-    /// The class stands beside its token. [`AttestFault::disposition`] is the
-    /// one place a cause is classed: `Reorder` where a later committed state
-    /// may satisfy it, `Permanent` where reissuing the same request cannot.
-    /// `attestation_required` beside them is `Reorder`, and the family's
-    /// other refusals are `Permanent`.
-    #[test]
-    fn every_attestation_invalid_cause_answers_its_own_class() {
-        use skep_febe::Disposition::{Permanent, Reorder};
-        for (fault, token, class) in [
-            (AttestFault::Malformed, "malformed", Permanent),
-            (AttestFault::BoardUnavailable, "board_unavailable", Reorder),
-            (AttestFault::NotEnrolledAtPosition, "not_enrolled_at_position", Permanent),
-            (AttestFault::Signature, "signature", Permanent),
-            (AttestFault::Withheld, "withheld", Reorder),
-            (AttestFault::FrameTooLarge, "frame_too_large", Permanent),
-        ] {
-            let refusal = CredentialRefusal::AttestationInvalid(fault);
-            assert_eq!(
-                (refusal.token(), refusal.disposition()),
-                (format!("attestation_invalid:{token}"), class),
-                "{fault:?}"
-            );
-        }
-        assert_eq!(CredentialRefusal::AttestationRequired.disposition(), Reorder);
-        assert_eq!(CredentialRefusal::ClaimFirst.disposition(), Permanent);
-        // A sig-less record atom and the system account's credential
-        // deposit are `Permanent` — no committed state admits the same bytes
-        // (SO-I7 (f)) — and so is the system account's well-known creation,
-        // which no state admits either (the mailbox design §2), and a
-        // `register_node` from a signed session that is not the registrar's,
-        // whose principal no state makes the claimant's (REG-2.1).
-        for refusal in [
-            CredentialRefusal::RecordSigRequired,
-            CredentialRefusal::SystemAccountKeyless,
-            CredentialRefusal::SystemAccountNoWellKnown,
-            CredentialRefusal::NotRegistrar,
-        ] {
-            assert_eq!(refusal.disposition(), Permanent, "{}", refusal.token());
-        }
-        assert_eq!(CredentialRefusal::NotRegistrar.token(), "not_registrar");
-        assert_eq!(CredentialRefusal::RecordSigRequired.token(), "record_sig_required");
-        assert_eq!(CredentialRefusal::SystemAccountKeyless.token(), "system_account_keyless");
-        assert_eq!(
-            CredentialRefusal::SystemAccountNoWellKnown.token(),
-            "system_account_no_well_known"
-        );
-    }
-
-    /// Checks each identity type's kind, and that a shipped type has none.
-    ///
-    /// The identity types live in subspace 3 while the shipped classes sit at
-    /// content positions 1..=5 — the first of them pinned here, so an
-    /// identity type allocated at that span fails here rather than in a fold.
-    /// The table is the engine's one instance, which the fold hook and this
-    /// daemon's classifiers all read.
-    #[test]
-    fn identity_types_are_distinct_and_recognized() {
-        let enroll_span = subtree_of(t_enroll().tumbler());
-        assert_eq!(IDENTITY_TYPES.kind_of(&[enroll_span]), Some(CredentialKind::Enroll));
-        let retire_span = subtree_of(t_retire().tumbler());
-        assert_eq!(IDENTITY_TYPES.kind_of(&[retire_span]), Some(CredentialKind::Retire));
-        let claim_span = subtree_of(t_claim().tumbler());
-        assert_eq!(IDENTITY_TYPES.kind_of(&[claim_span]), Some(CredentialKind::Claim));
-        // A shipped reserved type (ghost position 1, the content subspace)
-        // is not a credential type.
-        let shipped_span = subtree_of(addr_of(&[1, 1, 0, 1, 0, 1, 0, 1, 1]).tumbler());
-        assert_eq!(IDENTITY_TYPES.kind_of(&[shipped_span]), None);
-    }
-
-    /// Checks AUTH-3.70's conformance expression in miniature.
-    ///
-    /// A content-I-span type slot answers no credential kind — a resolved
-    /// span's start is a mintable content position, never a subspace-3 name.
-    #[test]
-    fn a_content_span_ty_is_never_credential() {
-        // Content position 1 of some ordinary doc: <doc>.0.1.1.
-        let content = subtree_of(addr_of(&[1, 0, 1, 0, 1, 0, 1, 1]).tumbler());
-        assert_eq!(IDENTITY_TYPES.kind_of(&[content]), None);
-    }
-
-    /// Checks that the two spellings of the deposit class types are equal.
-    ///
-    /// The class types a `deposit` field can usefully carry are spelled
-    /// twice — M5's set, which its insert door tests a declaration against
-    /// and which sits below this crate and the engine, and the engine's
-    /// credential pins, which the fold hook classifies the pair's
-    /// `make_link` by — and the two are pinned equal here, member for member
-    /// in the set's order, enroll then retire (PUB-2.11, PUB-2.63; RES-249,
-    /// RES-261), the set's further members being the registry's parsed rows
-    /// — the registration's six deposit-carrying rows, the binding and the
-    /// endpoint, then the owner's line — the engine ledger's rows, which the
-    /// registry sequence
-    /// classifies by (REG-1.23; REG-1.37 as the record grade for registry
-    /// records re-reads it). The engine's own ledger holds the same
-    /// equality; this is the daemon's reading of it, at the door where a
-    /// declared type enters: if this fails, an enrollment a client declares
-    /// as the fold will classify it is refused `published_target` at the
-    /// store — or admitted there and typed as nothing the fold honors.
-    #[test]
-    fn the_deposit_class_types_are_the_engines_enroll_and_retire_pins() {
-        use skep_engine::types::{
-            t_allow_line, t_binding, t_endpoint, t_reply_approved, t_reply_denied,
-            t_reply_refused, t_request_board_carries_on, t_request_fresh, t_vouch,
-        };
-        let spelled: Vec<Vec<Nat>> = skep_arrangement::deposit_class_types()
-            .iter()
-            .map(|ty| ty.tumbler().iter().cloned().collect())
-            .collect();
-        let row = |a: &Address| -> Vec<Nat> { a.tumbler().iter().cloned().collect() };
-        assert_eq!(
-            spelled,
-            [
-                row(t_enroll()),
-                row(t_retire()),
-                row(t_request_fresh()),
-                row(t_request_board_carries_on()),
-                row(t_reply_approved()),
-                row(t_reply_refused()),
-                row(t_reply_denied()),
-                row(t_vouch()),
-                row(t_binding()),
-                row(t_endpoint()),
-                row(t_allow_line()),
-            ]
-        );
-        assert_eq!(t_enroll().tumbler().to_string(), "1.1.0.1.0.1.0.3.1");
-        assert_eq!(t_retire().tumbler().to_string(), "1.1.0.1.0.1.0.3.2");
-        assert_eq!(t_claim().tumbler().to_string(), "1.1.0.1.0.1.0.3.3");
-    }
-}
+mod tests;

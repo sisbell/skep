@@ -3203,7 +3203,7 @@ fn documented_reject_codes() -> Vec<String> {
     out
 }
 
-/// The full `RejectCode` wire-name table — all 99 codes, pinned.
+/// The full `RejectCode` wire-name table — all 100 codes, pinned.
 /// `code_name` is exhaustive over the enum, so the compiler forces a new
 /// variant to be NAMED; this forces the name to be the one wire.md
 /// publishes, and the harvest above forces the table to hold every code
@@ -3211,7 +3211,7 @@ fn documented_reject_codes() -> Vec<String> {
 /// document to list every code of the table.
 #[test]
 fn reject_code_names_are_pinned() {
-    let table: [(RejectCode, &str); 99] = [
+    let table: [(RejectCode, &str); 100] = [
         (RejectCode::Unauthenticated, "unauthenticated"),
         (RejectCode::Malformed, "malformed"),
         (RejectCode::Durability, "durability"),
@@ -3290,6 +3290,7 @@ fn reject_code_names_are_pinned() {
         (RejectCode::OldRefused, "old_refused"),
         (RejectCode::DuplicateOriginal, "duplicate_original"),
         (RejectCode::ReadWithInLinks, "read_with_in_links"),
+        (RejectCode::RecordInLinks, "record_in_links"),
         (RejectCode::RetractRefused, "retract_refused"),
         (RejectCode::OriginalRefused, "original_refused"),
         (RejectCode::ReadWithRefused, "read_with_refused"),

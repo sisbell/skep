@@ -38,7 +38,7 @@ use skep_namespace::{
 };
 
 use super::attestation::attestation_check;
-use super::{addr_spans, record_deposit_kind, registry_deposit_kind, CredentialRefusal};
+use super::{sequence_of_type, CredentialRefusal};
 use crate::auth::LockRead;
 use skep_engine::World;
 
@@ -1503,10 +1503,7 @@ fn pre_claim_gate(world: &World, op: &Op, principal: PrincipalId) -> Option<Cred
                 .and_then(first_document_address)
                 .is_some_and(|first| first == *doc);
             let record_kind = match deposit {
-                Deposit::Declared(ty) => {
-                    let slot = addr_spans(std::slice::from_ref(ty));
-                    record_deposit_kind(&slot).is_some() || registry_deposit_kind(&slot).is_some()
-                }
+                Deposit::Declared(ty) => sequence_of_type(ty).is_some(),
                 Deposit::Undeclared => false,
             };
             if own_doc_one
@@ -1522,7 +1519,7 @@ fn pre_claim_gate(world: &World, op: &Op, principal: PrincipalId) -> Option<Cred
         // Spelled out rather than left to it, so the decision is read here.
         Op::RegisterNode { .. } => false,
         // Fail-closed, which is why this arm may be a wildcard where
-        // `deposits_credential_link`'s may not: a new op defaults to
+        // `typed_links`' may not: a new op defaults to
         // `claim_first` and costs its author one decision, rather than
         // defaulting to admission on an unclaimed board.
         _ => false,

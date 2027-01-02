@@ -20,16 +20,17 @@ use skep_util::permits::{edge_clock_now, Permit, PoolEdgeLine};
 
 use super::actor::Resolved;
 use super::reply::{
-    credential_refused, media_door_refused, op_answer, publication_over_budget, refuse_scan_busy,
-    refuse_write_busy, registry_refused, retract_refused, with_signal, Reply,
+    credential_refused, media_door_refused, op_answer, publication_over_budget,
+    record_in_links_refused, refuse_scan_busy, refuse_write_busy, registry_refused,
+    retract_refused, with_signal, Reply,
 };
 use super::request::HttpRequest;
 use super::{ClaimLine, Daemon, WRITE_POOL};
 use skep_core::auth::key_set_of;
 use skep_core::auth::policy::{
-    deposits_credential_link, deposits_registry_link, op_shape_refusal, plain_admission,
-    publication_base, publication_read_refusal, registry_admission, retract_class_refusal,
-    CredentialRefusal, DepositSpans, RecordSig,
+    op_shape_refusal, plain_admission, publication_base, publication_read_refusal,
+    record_in_links, record_sequence, registry_admission, retract_class_refusal,
+    CredentialRefusal, DepositSpans, RecordInLinks, RecordSequence, RecordSig,
 };
 use skep_core::auth::session::Actor;
 use skep_core::auth::LockWrite;
@@ -152,10 +153,18 @@ impl Daemon {
     /// session), or a write, which runs one of the three pinned write
     /// sequences (AUTH-3.35 / AUTH-3.37 / the record grade for registry
     /// records) under a permit of the write pool and the credential lock.
+    ///
+    /// **A record's link in a list** is looked for first, of every frame
+    /// (`record_in_links`): a publication that has one is refused whole, and
+    /// reaches no sequence.
     pub(super) fn post_op(&self, resolved: &Resolved, req: &HttpRequest) -> Reply {
-        match self.codec.parse_daemon(&req.body) {
-            Err(e) => self.op_reply(&self.codec.unparseable(e)),
-            Ok(DaemonOp::KeySet { account }) => {
+        let frame = match self.codec.parse_daemon(&req.body) {
+            Err(e) => return self.op_reply(&self.codec.unparseable(e)),
+            Ok(frame) => frame,
+        };
+        let record = record_in_links(&frame);
+        match frame {
+            DaemonOp::KeySet { account } => {
                 // The one dispatcher (AUTH-6.20): the head snapshot, whose
                 // World carries the key table (AUTH-2.79). Principal-free.
                 //
@@ -169,9 +178,9 @@ impl Daemon {
                 let set = key_set_of(snap.world(), &account);
                 op_answer(key_set_reply(snap.seq(), set))
             }
-            Ok(DaemonOp::LandPreview { landing }) => self.land_preview(req, &landing),
-            Ok(DaemonOp::Land { landing, id, presented }) => self.land(req, &landing, id, presented.as_ref()),
-            Ok(DaemonOp::Febe { request: frame, presented }) => match write_meta(&frame.op) {
+            DaemonOp::LandPreview { landing } => self.land_preview(req, &landing),
+            DaemonOp::Land { landing, id, presented } => self.land(req, &landing, id, presented.as_ref()),
+            DaemonOp::Febe { request: frame, presented } => match write_meta(&frame.op) {
                 // Reads execute directly and take no lock (AUTH-3.36) — under
                 // a permit of the class-scan bound where the frame is
                 // class-scan-shaped or a region read (wire v7.9; the
@@ -191,18 +200,41 @@ impl Daemon {
                     };
                     self.read_reply(self.febe.execute(resolved.sid(), *frame))
                 }
-                Some(meta) => self.write_sequence(resolved, meta, *frame, presented, req),
+                Some(meta) => match record {
+                    Some(record) => self.refuse_record_in_links(resolved, &meta, *frame, record),
+                    None => self.write_sequence(resolved, meta, *frame, presented, req),
+                },
             },
+        }
+    }
+
+    /// Refuses a publication that has a record's link among its `links`.
+    ///
+    /// A guest is answered as every guest's write is, `unauthenticated`, and
+    /// anyone else `record_in_links`, the entry named. It reads no world and
+    /// takes no permit and no lock, so nobody learns from it what stands
+    /// where they meant to publish, and it is said ahead of whatever else is
+    /// wrong: the board unclaimed, the document another's, the signature.
+    fn refuse_record_in_links(
+        &self,
+        resolved: &Resolved,
+        meta: &FrameMeta,
+        frame: Request,
+        record: RecordInLinks,
+    ) -> Reply {
+        match resolved.actor {
+            Actor::Guest(_) => self.guest_reply(frame),
+            Actor::Principal(_) => record_in_links_refused(meta.kind, record),
         }
     }
 
     /// Runs one write through its pinned sequence.
     ///
-    /// The sequence is the credential path for a deposit-classified op
-    /// (`deposits_credential_link`, decided lock-free off the op's own type
-    /// slot), the registry path for a registry-typed one
-    /// (`deposits_registry_link`, its sibling, asked second — the two sets
-    /// are disjoint), the plain path for everything else.
+    /// The sequence is the one that judges the record whose type the op's own
+    /// type slot names (`record_sequence`, decided lock-free): the credential
+    /// path or the registry path. Everything else takes the plain path, where
+    /// no record's link comes: a list of links that holds one was refused
+    /// ahead of this (`record_in_links`).
     ///
     /// The `attest` the frame presented goes to the plain sequence alone: a
     /// credential or registry deposit's link takes no entry signature
@@ -227,12 +259,10 @@ impl Daemon {
             frame.attest.is_none(),
             "the codec hands the presented attest beside the request, never inside it"
         );
-        if deposits_credential_link(&frame.op) {
-            self.credential_sequence(resolved, meta, frame, req)
-        } else if deposits_registry_link(&frame.op) {
-            self.registry_sequence(resolved, meta, frame, req)
-        } else {
-            self.plain_sequence(resolved, meta, frame, presented, req)
+        match record_sequence(&frame.op) {
+            Some(RecordSequence::Credential) => self.credential_sequence(resolved, meta, frame, req),
+            Some(RecordSequence::Registry) => self.registry_sequence(resolved, meta, frame, req),
+            None => self.plain_sequence(resolved, meta, frame, presented, req),
         }
     }
 

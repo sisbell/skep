@@ -4746,8 +4746,9 @@ fn a_damaged_head_record_sends_nothing_claimed_or_not() {
 /// to the arm this test gives it, so a code the wire gains has no place here
 /// until it is given one, and one taken out of a list kept by hand comes out
 /// as the board's refusal verbatim, which is told. Every code of the two lists
-/// stands in the table. `head_moved` alone is the board's verbatim: it answers
-/// a publication that asks for the head, and this request never does.
+/// stands in the table. Two are the board's verbatim: `head_moved`, which
+/// answers a publication that asks for the head, as this request never does,
+/// and `record_in_links`, a verdict on a link that the person picked.
 #[test]
 fn every_code_of_the_wires_table_has_its_arm_in_the_publication() {
     let codes = super::send::wire_shot_codes();
@@ -4780,7 +4781,7 @@ fn every_code_of_the_wires_table_has_its_arm_in_the_publication() {
             "stray_place_unrecorded" => matches!(refusal, Refusal::OwnFault(OwnFault::StrayPlace { .. })),
             "claim_refused" => matches!(refusal, Refusal::ClaimRefused { .. }),
             "supersede_refused" => matches!(refusal, Refusal::SupersedeRefused { .. }),
-            "head_moved" => matches!(&refusal, Refusal::Other(Halt::Refused(r)) if r.code == "head_moved"),
+            "head_moved" | "record_in_links" => matches!(&refusal, Refusal::Other(Halt::Refused(r)) if r.code == *code),
             "too_many_ispans" => refusal == Refusal::ListTooLong { doc: a(D), detail: None },
             "source_not_registered" | "bad_ispan" | "private_source_versionless" | "base_not_in_chain" | "base_extent_too_large" | "too_many_values" | "dangling_source" => {
                 refusal == Refusal::OwnFault(OwnFault::Shot { code: code.clone() })

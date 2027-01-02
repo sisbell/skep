@@ -2197,6 +2197,7 @@ fn code_name(c: RejectCode) -> &'static str {
         RejectCode::OldRefused => "old_refused",
         RejectCode::DuplicateOriginal => "duplicate_original",
         RejectCode::ReadWithInLinks => "read_with_in_links",
+        RejectCode::RecordInLinks => "record_in_links",
         RejectCode::RetractRefused => "retract_refused",
         RejectCode::OriginalRefused => "original_refused",
         RejectCode::ReadWithRefused => "read_with_refused",

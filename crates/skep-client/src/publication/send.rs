@@ -686,6 +686,8 @@ pub(crate) fn send_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, req
             // head owed past the read, or a record its build does not read.
             "attestation_invalid:board_unavailable" => Refusal::HeadUnreadable,
             k if k.starts_with("attestation_") => Refusal::OwnFault(OwnFault::Attest { detail }),
+            // `record_in_links` among them: a person picked a link of their
+            // own whose type names a record's beside another.
             _ => Refusal::Other(r.refused(&v)),
         };
         return Ok(Sent::Refused(refusal));

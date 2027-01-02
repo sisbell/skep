@@ -186,6 +186,7 @@ impl Writer<'_> {
             | "old_refused"
             | "duplicate_original"
             | "read_with_in_links"
+            | "record_in_links"
             | "retract_refused"
             | "read_with_refused"
             | "malformed" => own_fault("the shot", &r),

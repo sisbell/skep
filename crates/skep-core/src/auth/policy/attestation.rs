@@ -79,7 +79,7 @@ use skep_engine::World;
 ///    for a registry record, 2b). The deposit's other half, the `make_link`
 ///    naming the atom, never reaches this producer at all:
 ///    `deposits_credential_link` routes it to the credential sequence, whose
-///    `precheck` is the record grade's door, and `deposits_registry_link` a
+///    `precheck` is the record grade's door, and `record_sequence` a
 ///    registry record's to the registry sequence — which is how the check
 ///    tells signed-ops D26's case: by route for the link, by the bytes for
 ///    the atom. Three outcomes beside the exemption, each its own path: (a)
@@ -165,7 +165,8 @@ use skep_engine::World;
 ///    being the daemon's own (the write path reads the fold's key table, on
 ///    the equality that above the claim every credential record the fold
 ///    honors passed the record grade's check at this daemon's own write
-///    path); the candidates are that set's keys of the tag's row (A2's empty
+///    path: a publication and a landing that carry such a record's link are
+///    refused); the candidates are that set's keys of the tag's row (A2's empty
 ///    walk answers `not_enrolled_at_position`, permanent), `signer`'s first
 ///    ([`candidates`]); any candidate verifying both halves over the entry
 ///    frame admits the presented `attest`, else `signature`.

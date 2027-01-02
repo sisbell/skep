@@ -606,7 +606,8 @@ pub enum RejectCode {
     //    Each is
     //    permanent, carries its entry's index in `site.index`, and the five
     //    that name a cause carry it as `detail`, `head_moved` naming the
-    //    trunk's head in `site.addr` beside the index. The last two name no
+    //    trunk's head in `site.addr` beside the index and a record's link its
+    //    type. The last two name no
     //    entry: the edition claim's own names the edition in `site.addr`,
     //    and `require_head`'s the trunk's head. ──
     /// A `links` entry's home is neither the tag `member` nor a published
@@ -633,6 +634,15 @@ pub enum RejectCode {
     /// A publication writes a read-with through its `read_with` member
     /// alone, the one door with the presence check.
     ReadWithInLinks,
+    /// A `links` entry's type slot names a type whose link is a record that
+    /// the board judges: a key's, a registry's or the owner's line past the
+    /// check for secrets, alone or beside any other type.
+    ///
+    /// Such a link is written by a `make_link` of its own, where its record is
+    /// judged. `site.index` is the entry and `site.addr` the type. The daemon
+    /// raises it, since no store knows which types those are. Permanent: it
+    /// is a fact of the request alone.
+    RecordInLinks,
     /// A `retract` entry is refused.
     ///
     /// `detail` names which: `absent`, `not_owner`, `not_published` (the

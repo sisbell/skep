@@ -294,7 +294,7 @@ fn value_arm(
 /// serialization guard for this request, the one the commit will run
 /// against.
 ///
-/// Exhaustive with no `_` arm, the treatment `deposits_credential_link`
+/// Exhaustive with no `_` arm, the treatment `skep-core`'s `typed_links`
 /// gives the route: a new `Op` fails to compile here until someone decides
 /// whether it can carry or re-insert a value naming the kind. `copy`,
 /// `reinstate`, `version` and `stage` share identity and

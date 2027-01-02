@@ -290,6 +290,7 @@ fn documented_disposition(c: RejectCode) -> Disposition {
         | RejectCode::OldRefused
         | RejectCode::DuplicateOriginal
         | RejectCode::ReadWithInLinks
+        | RejectCode::RecordInLinks
         | RejectCode::RetractRefused
         | RejectCode::OriginalRefused
         | RejectCode::ReadWithRefused
@@ -332,7 +333,7 @@ fn documented_disposition(c: RejectCode) -> Disposition {
 /// Every code, in declaration order — the domain the policy is total
 /// over. A newly added code lands here and in
 /// [`documented_disposition`].
-const ALL_CODES: [RejectCode; 99] = [
+const ALL_CODES: [RejectCode; 100] = [
     RejectCode::Unauthenticated,
     RejectCode::Malformed,
     RejectCode::Durability,
@@ -411,6 +412,7 @@ const ALL_CODES: [RejectCode; 99] = [
     RejectCode::OldRefused,
     RejectCode::DuplicateOriginal,
     RejectCode::ReadWithInLinks,
+    RejectCode::RecordInLinks,
     RejectCode::RetractRefused,
     RejectCode::OriginalRefused,
     RejectCode::ReadWithRefused,

@@ -71,8 +71,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   the signature that came with it; and `landing_stopped` (`LandingDoor`),
   the answer to one that stopped, with `landing_uncommitted`, which tells
   the kernel's refusal from the landing's own; `upload_admission` (`UploadRefusal`, `token`);
-  the two classifiers `deposits_credential_link` and
-  `deposits_registry_link`; the refusals `CredentialRefusal` and
+  `record_sequence` (`RecordSequence`), which of the two sequences for a
+  record a write takes, and `deposits_credential_link`, the same asked of the
+  first; `record_in_links` (`RecordInLinks`), the first link among a
+  publication's `links` that is typed a record of either, for which the
+  publication is refused; the refusals `CredentialRefusal` and
   `RegistryRefusal` (each `token`, `disposition`) and the attestation's
   causes `AttestFault`.
 - **The commits**, `commits` — `Commits`: `open` (a damaged line's cut

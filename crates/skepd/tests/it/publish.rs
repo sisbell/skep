@@ -25,6 +25,8 @@ use crate::common;
 use common::*;
 use serde_json::Value;
 
+mod records;
+
 /// The ceremony atom: doc 1's one content element.
 const ATOM: &str = "1.0.1.0.1.0.1.1";
 

@@ -93,7 +93,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`. Did you mean `--auto`?", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::ToGit | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Rm | Command::Diff | Command::Change | Command::ChangeShow | Command::Judge | Command::Land | Command::Restore), "`{}`", row.command);
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::ToGit | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Rm | Command::Diff | Command::Change | Command::ChangeShow | Command::Judge | Command::Land | Command::Restore | Command::Share), "`{}`", row.command);
         // What it takes with no flag stands first among its options, each by its name.
         let help = help::of(row.command);
         let mut options = help.lines().skip_while(|line| *line != "Options:").skip(1);
@@ -737,6 +737,10 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
                 Form::AtMost(a, _) => (vec![a], Some(a)),
                 Form::MayBeEmpty(a) => (vec![a], None),
                 Form::AtMostWithin(a, b, _) => (vec![a, b], Some(a)),
+                Form::OperandWithin(a) => {
+                    assert!(!row.operands.is_empty(), "{form:?} names the operand of `{}`, a command that takes one", row.command);
+                    (vec![a], None)
+                }
                 Form::NoOperand(a) => {
                     assert!(!row.operands.is_empty(), "{form:?} names the operand of `{}`, a command that takes one", row.command);
                     (vec![a], None)
@@ -772,6 +776,10 @@ fn a_yes_has_its_digest_joined_to_it() {
     assert_eq!((bare.value("--yes"), bare.switch("--yes"), bare.value("--revoke")), (None, true, Some("1.0.1.0.1.0.2.3")));
     assert_eq!(refusal(&["share", "--revoke", "1.0.1.0.1.0.2.3", "--yes", "ab"]), "unknown argument `ab`");
     assert_eq!(refusal(&["share", "--list", "--yes=ab"]), "`--yes` and `--list` belong to two forms of `share`: give one");
+    // An account by itself names whose list it is, and no other form takes one.
+    assert_eq!(read(&["share", "--list", "1.0.7"]).operand(), Some("1.0.7"));
+    assert_eq!(refusal(&["share", "1.0.7"]), "unknown argument `1.0.7`");
+    assert_eq!(refusal(&["share", "--doc", "1.0.1.0.64", "1.0.7"]), "unknown argument `1.0.7`");
     assert_eq!(read(&["merge", "--publish", "--yes=ab"]).value("--yes"), Some("ab"));
     assert!(refusal(&["merge", "--publish", "--yes", "ab"]).contains("needs its value joined to it: it names the statement"));
     assert_eq!(refusal(&["merge", "--new", "--yes=ab"]), "`--yes` belongs to `merge --publish` and is refused without `--publish`");
@@ -1174,7 +1182,9 @@ fn a_flag_given_an_empty_value_or_another_flag_is_refused() {
             }
             // And one that may stand bare has none behind it either.
             if row.forms.iter().any(|form| matches!(form, Form::MayStandBare(bare) if *bare == flag)) {
-                assert_eq!(refusal(&at(row.command, &[flag, ""])), "unknown argument ``");
+                // It is taken for what the command reads with no flag, where it reads anything.
+                let taken_for = row.operands.first().map_or("unknown argument ``".to_string(), |operand| format!("{operand}: an empty value names nothing"));
+                assert_eq!(refusal(&at(row.command, &[flag, ""])), taken_for);
                 continue;
             }
             assert_eq!(

@@ -268,7 +268,7 @@ fn a_retirement_shows_every_share_of_every_account_that_the_key_opened() {
         let line = text.lines().find(|line| line.contains(what)).unwrap_or_else(|| panic!("{what}: {text}"));
         assert!(accounts.iter().all(|account| line.contains(account.as_str())), "{line}");
     }
-    for what in ["one that somebody else gave out", "each account above and beneath one of these reads its drafts, and so does whoever runs the board", "a grant to an agent is a grant to whoever controls it", "What a reader has fetched they keep"] {
+    for what in ["one that somebody else gave out", "each account above and beneath one of these reads its drafts, and so does whoever runs the board", "A share with an account is one with whoever holds that account, now or later; one with an agent is one with whoever controls it", "What a reader has fetched they keep"] {
         assert_eq!(text.matches(what).count(), 1, "{what}: {text}");
     }
     // Nothing of where the keys stand is for a page (CLIENT-1102).

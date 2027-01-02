@@ -385,7 +385,7 @@ fn a_lost_answer_is_asked_for_once_more_and_no_other_answer_is() {
             let fake = answers_in_turn(Shares { rows, ..Shares::default() }, answers);
             let board = fake::board(&fake);
             let (came, unanswered) = match act {
-                "share" => match share_over(&board, &issuer, &a(DOC), &grantee(), &KeyState::Empty) {
+                "share" => match share_over(&board, &issuer, &a(DOC), &grantee(), &Before { key: KeyState::Empty, wider: Vec::new(), undoes: Vec::new() }) {
                     Ok(Shared { record: Record::Taken { at: here, again }, .. }) if here == at(40) => (if again { "taken again" } else { "taken" }.to_string(), None),
                     Ok(Shared { record: Record::NotKnown(unanswered), found, .. }) => {
                         assert_eq!(found, Ok(Found { standing: None, own: None, ended: None }), "{what}");
@@ -780,7 +780,7 @@ fn staging_board(from: &'static str, published: bool, lost: Option<&'static str>
     })
 }
 
-/// THE DRAFT OF THE NEW WORDS IS SHARED WITH NOBODY BY ITSELF (CHANGE-SETS-1363): neither
+/// THE DRAFT OF THE NEW WORDS IS SHARED WITH NOBODY BY ITSELF (CHANGE-SETS-1418): neither
 /// with one account nor with every one, and nothing is written. It is one by its own
 /// link: one that leads from another document marks nothing, and nothing is refused of a
 /// published document. Where the board cannot say it, nothing is shared either, and it is
@@ -811,9 +811,55 @@ fn the_draft_of_the_new_words_is_shared_with_nobody_by_itself() {
         }
         assert!(links(&fake).is_empty(), "{lost}: nothing written: {:?}", fake.log());
     }
-    for (what, fake) in [("another draft's link", staging_board(OTHER_DOC, false, None)), ("a published document", staging_board(DOC, true, None))] {
-        let board = fake::board(&fake);
-        share(&board, &issuer, &a(DOC), &a(GRANTEE)).unwrap_or_else(|refused| panic!("{what}: {refused}"));
-        assert_eq!(links(&fake).len(), 1, "{what}");
-    }
+    let fake = staging_board(OTHER_DOC, false, None);
+    share(&fake::board(&fake), &issuer, &a(DOC), &a(GRANTEE)).expect("another draft's link");
+    assert_eq!(links(&fake).len(), 1);
+    // A published one is refused as that, with nothing written (PUB-1294).
+    let fake = staging_board(DOC, true, None);
+    assert_eq!(share(&fake::board(&fake), &issuer, &a(DOC), &a(GRANTEE)), Err(Refusal::NotADraft(a(DOC))));
+    assert!(links(&fake).is_empty(), "{:?}", fake.log());
+}
+
+/// WHAT A SHARE IS WRITTEN OVER (PUB-3029, PUB-1293), and WHAT A REVOKE LEAVES OPEN (PUB-3024), by
+/// what each grant reaches and whom it names. A grant over more than its giver owns is taken for
+/// what it opens; one shared again since is not undone; and one that names an address at which
+/// nothing stands lets nobody in.
+#[test]
+fn what_other_grants_have_to_do_with_a_share_goes_by_their_reach_and_their_reader() {
+    let long = format!("1.0.{}", "9".repeat(40));
+    let grant = |k: u64, prefix: &str, reader: Option<&str>, state: GrantState| {
+        let long = |text: &str| skep_address::validate(skep_address::Tumbler::new(text.split('.').map(|number| number.parse::<skep_address::Nat>().unwrap())).unwrap()).unwrap();
+        (Grant { at: at(k), issuer: a(ISSUER), prefix: a(prefix), grantee: reader.map_or(Grantee::Privashed, |reader| Grantee::Account(long(reader))), replaces: None, opens: None }, state)
+    };
+    let back = |by: u64| GrantState::Revoked { by: at(by) };
+    let grants = vec![
+        grant(1, ISSUER, Some(GRANTEE), GrantState::Live),
+        grant(2, DOC, None, back(3)),
+        grant(4, DOC, Some("1.0.8"), back(5)),
+        grant(6, OTHER_DOC, Some(GRANTEE), back(7)),
+        grant(8, OTHER_DOC, None, back(9)),
+        grant(10, OTHER_DOC, None, GrantState::Live),
+        grant(11, DOC, Some(&long), back(12)),
+        grant(13, ISSUER, None, GrantState::Inert),
+        grant(14, DOC, Some("1.0.7.1"), GrantState::Live),
+    ];
+    let ledger = Ledger { issuer: a(ISSUER), grants: grants.clone() };
+    let told = |before: Before| (before.wider.iter().map(|grant| grant.at.clone()).collect::<Vec<_>>(), before.undoes.into_iter().map(|undone| undone.by).collect::<Vec<_>>());
+    assert_eq!(told(ledger.before(&a(DOC), &grantee())), (vec![at(1)], vec![at(3)]), "one reader, one draft");
+    assert_eq!(told(ledger.before(&a(DOC), &Grantee::Privashed)), (vec![], vec![at(5)]), "every reader: its own key's withdrawal is the key's state");
+    assert_eq!(told(ledger.before(&a(ISSUER), &grantee())), (vec![], vec![at(3), at(7)]), "the whole account: what was opened again since is not undone");
+    assert_eq!(told(ledger.before(&a(ISSUER), &Grantee::Account(a("1.0.9")))), (vec![], vec![at(3)]));
+
+    let open = |k: usize| still_open(&grants[k].0, &grants).into_iter().map(|grant| grant.at).collect::<Vec<_>>();
+    assert_eq!(open(0), [at(10), at(14)], "narrower ones, one with everybody and one with an account beneath the reader's");
+    assert_eq!(open(1), [at(1), at(14)], "at every reader each with any one");
+    assert_eq!(open(2), Vec::<Address>::new());
+    assert_eq!(open(3), [at(1), at(10)]);
+
+    // One over an account above its giver's opens what its giver owns of it.
+    let mut wide = grants[0].clone();
+    (wide.0.prefix, wide.0.opens) = (a("1.0.2"), Some(a("1.0.2.1")));
+    let ledger = Ledger { issuer: a("1.0.2.1"), grants: vec![wide] };
+    assert_eq!(ledger.before(&a("1.0.2.1.0.64"), &grantee()).wider.len(), 1);
+    assert_eq!(ledger.before(&a("1.0.2.0.64"), &grantee()).wider.len(), 0);
 }

@@ -92,10 +92,10 @@ fn a_share_waits_for_a_yes_to_just_that() {
     let stand = Stand::new();
     let (one, other) = (draft(&stand, "one"), draft(&stand, "other"));
     let forms = [
-        (vec!["--doc", one.as_str(), "--to", READER], format!("This opens the document {one}, as it stands and with whatever is written in it later, to {READER}, on the board {}, until you withdraw the share.", stand.at)),
-        (vec!["--doc", other.as_str(), "--to", READER], format!("This opens the document {other}, ")),
-        (vec!["--doc", one.as_str(), "--privash"], format!("This opens the draft {one}, as it stands and with whatever is written in it later, to every account on the board {}, those that join later among them and never a guest, until you withdraw it.", stand.at)),
-        (vec!["--whole-account", "--to", READER], format!("This opens everything under 1.0.1 that is yours, each draft that you have there now and each that you write there later, to {READER}, on the board {}, until you withdraw the share.", stand.at)),
+        (vec!["--doc", one.as_str(), "--to", READER], format!("This opens the draft {one} (first line: \"one\"), with all of its past and whatever is written in it later, to {READER} (no key name: it has no key of its own), on the board {}, until you take it back.", stand.at)),
+        (vec!["--doc", other.as_str(), "--to", READER], format!("This opens the draft {other} ")),
+        (vec!["--doc", one.as_str(), "--privash"], format!("This opens the draft {one} (first line: \"one\"), with all of its past and whatever is written in it later, to every account on the board {}, those that join later among them and never a guest, until you take it back.", stand.at)),
+        (vec!["--whole-account", "--to", READER], format!("This opens everything of yours under 1.0.1, each draft that you have there now and each that you write there later, with all of its past, to {READER} (no key name: it has no key of its own), on the board {}, until you take it back.", stand.at)),
     ];
     let before = head(&stand);
     let line = |form: &[&str], yes: &[&str]| at(&stand, &[&["share"], form, yes].concat());
@@ -107,7 +107,7 @@ fn a_share_waits_for_a_yes_to_just_that() {
             let said = answer(&run);
             assert!(said["statement"][0].as_str().unwrap().starts_with(opens), "{said}");
             assert_eq!((&said["board"], &said["account"], &said["outcome"]), (&json!(stand.at), &json!("1.0.1"), &json!("refused")));
-            assert!(run.err.contains(opens.as_str()) && run.err.contains("it is shared by the account 1.0.1, as principal 1"), "{}", run.err);
+            assert!(run.err.contains(opens.as_str()) && run.err.contains("Your account 1.0.1 shares it, and that stays on the public record"), "{}", run.err);
             assert!(run.err.contains("puts the statement to that person first"), "{}", run.err);
             assert_eq!(waits(&line(form, &[])), digest, "the same statement, the same digest");
             digest
@@ -124,11 +124,19 @@ fn a_share_waits_for_a_yes_to_just_that() {
     // A write elsewhere, and in the draft itself, is none of the statement's.
     let (board, token) = stand.past_the_door();
     types(&board, &token, &one, "more ");
-    for ((form, opens), digest) in forms.iter().zip(&digests) {
+    for (k, ((form, opens), digest)) in forms.iter().zip(&digests).enumerate() {
+        let mut digest = digest.clone();
+        // The two last open again what was taken back here ahead of them, and say so.
+        if k >= 2 {
+            let run = line(form, &[&format!("--yes={digest}")]);
+            assert_eq!(answer(&run)["outcome"], json!("restated"), "{run:?}");
+            assert!(run.err.contains("before, by taking back"), "{}", run.err);
+            digest = waits(&run);
+        }
         let run = line(form, &[&format!("--yes={digest}")]);
         let shared = answer(&run);
         assert_eq!((run.code, &shared["outcome"]), (0, &json!("done")), "{run:?}");
-        ahead(&run, opens, if form.contains(&"--privash") { "the draft is now privashed" } else { "shared: " });
+        ahead(&run, opens.split(" (first line").next().unwrap(), if form.contains(&"--privash") { "the draft is now privashed" } else { "shared: " });
         let back = shared["take_back"].as_str().unwrap();
         assert!(run.err.contains(back) && !back.contains("--yes"), "{}", run.err);
         let undone = skep(&back.split(' ').skip(1).collect::<Vec<_>>(), &[], None);
@@ -159,7 +167,7 @@ fn a_line_from_before_a_share_was_taken_back_opens_nothing() {
         for yes in &old {
             let run = line(yes);
             assert_eq!((run.code, &answer(&run)["outcome"], &answer(&run)["follows"]), (3, &json!("restated"), &json!(taken)), "{run:?}");
-            assert!(run.err.contains(&format!("you revoked this share before (the revocation at {taken})")), "{}", run.err);
+            assert!(run.err.contains(&format!("You took this same share back before, by the record {taken}")), "{}", run.err);
         }
         assert_eq!(head(&stand), before, "nothing was written");
     }
@@ -178,6 +186,7 @@ fn a_share_that_would_be_refused_has_no_statement() {
         // The board says this one, and the others are skep's own to say.
         (&["--doc", "1.0.1.0.999", "--to", READER], "doc_not_registered"),
         (&["--doc", "1.0.1.0.1", "--privash"], "not_a_draft"),
+        (&["--doc", "1.0.1.0.1", "--to", READER], "not_a_draft"),
     ] {
         let run = at(&stand, &[&["share"], form].concat());
         assert!(run.code == if why == "doc_not_registered" { 1 } else { 3 } && run.out.is_empty() && run.err.contains(why) && !run.err.contains("This opens"), "{run:?}");
@@ -223,7 +232,7 @@ fn a_share_that_was_overtaken_says_what_stands() {
     stand.under(|_, _| Passing::On);
     assert!(reads.load(Ordering::SeqCst) >= 2, "the premise");
     assert_eq!((run.code, &answer(&run)["outcome"]), (3, &json!("restated")), "{run:?}");
-    assert!(run.err.contains("you revoked this share before") && !run.err.contains("\nshared: "), "{}", run.err);
+    assert!(run.err.contains("You took this same share back before") && !run.err.contains("\nshared: "), "{}", run.err);
 
     // As the write is on its way.
     for takes_back in [false, true] {
@@ -259,8 +268,9 @@ fn key_of(store: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// A REVOKE says of its one grant that it opens nothing more, and names each other grant
-/// over the same draft by which the reader reads on, also where it was revoked before.
-/// It asks nothing, at a terminal too.
+/// over the same draft by which the reader reads on, also where it was revoked before; and
+/// that this reader, whose account stands beneath the giver's, reads with none. It asks
+/// nothing, at a terminal too.
 #[test]
 fn a_revoke_names_what_still_lets_the_reader_in() {
     let stand = Stand::new();
@@ -273,13 +283,14 @@ fn a_revoke_names_what_still_lets_the_reader_in() {
     let (to_one, to_all) = (shares(&["--to", READER]), shares(&["--privash"]));
     for again in [false, true] {
         let run = at(&stand, &["share", "--revoke", &to_one]);
-        assert_eq!((run.code, &answer(&run)["still_open_by"]), (0, &json!([to_all])), "{run:?}");
-        assert!(run.err.contains(&format!("another grant over the same stands: {to_all}, by which every account on this board still reads {doc}")), "{}", run.err);
+        assert_eq!((run.code, &answer(&run)["still_open_by"]), (0, &json!([to_all, "tree"])), "{run:?}");
+        assert!(run.err.contains(&format!("another grant stands: {to_all}, by which every account on this board reads {doc}")), "{}", run.err);
+        assert!(run.err.contains(&format!("{READER} still reads it with no share")) && !run.err.contains("no further"), "{}", run.err);
         assert_eq!(run.err.contains("opens nothing from now on"), !again, "{}", run.err);
     }
     let (code, out, seen) = at_a_terminal(&stand, &["share", "--revoke", &to_all], "");
-    assert!(code == 0 && !seen.contains("CONFIRM") && !seen.contains("still reads"), "{seen}");
-    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["still_open_by"], json!([]));
+    assert!(code == 0 && !seen.contains("CONFIRM") && !seen.contains("another grant stands") && seen.contains("Every account above or beneath yours still reads it"), "{seen}");
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["still_open_by"], json!(["tree"]));
 }
 
 /// AT A TERMINAL the address is typed under the statement; three slips end the run, which
@@ -293,7 +304,7 @@ fn at_a_terminal_a_share_is_agreed_to_by_the_address() {
     assert!(code == 3 && out.is_empty() && seen.contains("no yes was given: three answers were typed") && !seen.contains("the typed answer was `no`"), "{seen}");
     assert_eq!(head(&stand), before);
     let (code, _, seen) = at_a_terminal(&stand, &["share", "--doc", &doc, "--to", READER], &format!("{READER}\n"));
-    assert!(code == 0 && seen.find("This opens the document") < seen.find("shared: "), "{seen}");
+    assert!(code == 0 && seen.find("This opens the draft") < seen.find("shared: "), "{seen}");
 }
 
 // ── the board ─────────────────────────────────────────────────────────────

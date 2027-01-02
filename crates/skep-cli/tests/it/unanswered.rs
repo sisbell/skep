@@ -49,7 +49,7 @@ fn shares(stand: &Stand, line: &[&str]) -> String {
 
 /// Writes a link of the grants class into the claimant's first document as it is given, as
 /// whoever holds its key can: its address.
-fn by_hand(stand: &Stand, from: &str, to: &[&str]) -> String {
+pub fn by_hand(stand: &Stand, from: &str, to: &[&str]) -> String {
     let any = |text: &str| -> Address { validate(Tumbler::new(text.split('.').map(|number| number.parse::<Nat>().unwrap())).unwrap()).unwrap() };
     let (board, token) = stand.past_the_door();
     let signed = |board: &Board, token: &Token| {
@@ -109,7 +109,7 @@ fn a_share_writes_nothing_and_a_revoke_is_written_where_a_page_is_not_answered()
             let told = answer(&run);
             assert_eq!((run.code, &told["outcome"], &told["still_open_by"]), (0, &json!(if again { "unchanged" } else { "done" }), &Value::Null), "{how}: {run:?}");
             assert!(run.err.contains("what else you have shared could not be read") && run.err.contains(&format!("so it is not known whether another grant lets {READER} read {doc}")), "{how}: {}", run.err);
-            assert!(!run.err.contains("no further") && !run.err.contains("still reads"), "{how}: {}", run.err);
+            assert!(!run.err.contains("no further") && !run.err.contains("another grant stands"), "{how}: {}", run.err);
             assert_eq!(run.err.contains(&format!("revoked: the grant {to_one}")), !again, "{how}: {}", run.err);
         }
         // Where the one page that it needs is not answered, it writes nothing.
@@ -120,7 +120,7 @@ fn a_share_writes_nothing_and_a_revoke_is_written_where_a_page_is_not_answered()
         assert_eq!(head(&stand), before, "{how}: nothing was written");
         stand.under(|_, _| Passing::On);
         let run = at(&stand, &["share", "--revoke", &to_all]);
-        assert_eq!((run.code, &answer(&run)["still_open_by"]), (0, &json!([])), "{run:?}");
+        assert_eq!((run.code, &answer(&run)["still_open_by"]), (0, &json!(["tree"])), "accounts stand beneath this one: {run:?}");
     }
 }
 
@@ -167,7 +167,7 @@ fn a_grant_to_an_address_past_64_bits_is_listed_with_the_line_that_takes_it_back
     let told = answer(&run);
     let issued = told["issued"].as_array().unwrap();
     assert_eq!(issued.iter().map(|row| (&row["at"], &row["grantee"], &row["state"])).collect::<Vec<_>>(), [(&json!(ours), &json!(READER), &json!("live")), (&json!(hand), &json!(long), &json!("live"))]);
-    assert!(issued[0].get("take_back").is_none(), "{told}");
+    assert!(issued[0]["take_back"].as_str().is_some_and(|line| line.contains(&ours)), "{told}");
     let line = issued[1]["take_back"].as_str().expect("the line").to_string();
     assert!(run.err.contains(&format!("To take it back: `{line}`")), "{}", run.err);
     let typed: Vec<&str> = line.split(' ').skip(1).collect();
@@ -199,11 +199,18 @@ fn what_would_open_nothing_and_what_is_no_standing_grant_is_refused() {
     }
     for (at_this, code) in [(&twice, "not_standing"), (&anothers, "not_standing"), (&to_two, "not_a_grant"), (&of_a_version, "not_a_grant")] {
         let run = at(&stand, &["share", "--revoke", at_this]);
-        assert!(run.code == 3 && run.out.is_empty() && run.err.contains(&format!("{code}:")), "{code}: {run:?}");
+        assert!(run.code == 3 && run.err.contains(&format!("{code}:")), "{code}: {run:?}");
+        // Of one that counts for nothing a script is told what its reader reads by all the same.
+        if code == "not_standing" {
+            let told = answer(&run);
+            assert!(told["outcome"] == "refused" && told["at"].is_null() && told["still_open_by"].as_array().is_some_and(|ways| ways.contains(&json!("tree"))), "{told}");
+        } else {
+            assert!(run.out.is_empty(), "{run:?}");
+        }
         assert!(run.err.contains("nothing was written") && !run.err.contains("its key") && !run.err.contains("names a revocation"), "{}", run.err);
     }
     // Another grant that stands over the same draft is named beside the one that counts for nothing.
-    assert!(at(&stand, &["share", "--revoke", &twice]).err.contains(&format!("another grant over the same stands: {grant}")));
+    assert!(at(&stand, &["share", "--revoke", &twice]).err.contains(&format!("another grant stands: {grant}")));
     assert_eq!(head(&stand), before, "nothing was written");
 }
 

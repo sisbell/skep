@@ -4,10 +4,13 @@ Let others read your drafts.
       skep share --doc <draft> --to <account> --board <origin>
   To see what is shared, by you and with you:
       skep share --list --board <origin>
+  To see what another account has shared, an agent's say, with no key:
+      skep share --list <account> --board <origin>
   To end a share, which asks nothing:
       skep share --revoke <grant> --board <origin>
 
 Options:
+  <account>             behind --list: the account whose shares are shown
   --doc <draft>         one draft, by its address
   --whole-account       every draft of yours, those written later among them
   --to <account>        the one account that may read it
@@ -16,26 +19,42 @@ Options:
   --revoke <grant>      ends a share, by the address that it was given and that
                         --list gives
   --list                what you shared, what is shared with you, and what is
-                        open to every account here
+                        open to every account here; with an account, what that
+                        one shared
   --yes=<digest>        the yes to exactly what was said with that digest. At
                         --revoke one is taken in any form, and changes nothing
 
 What to know:
-  It says first what it opens, to whom, on which board and until when, what it
-  will not take back, and who can revoke it. Then it waits for your yes to
-  exactly that: an address, typed at a terminal, or --yes=<digest>. Off a
-  terminal with no yes it writes nothing, gives the digest and ends 3. Put what
-  it says to the person you act for before you give the yes. Where anything of it
-  is another by then, nothing is opened and it is said anew.
+  It says first what it opens, to whom, on which board and until when; that the
+  past of a draft goes with it, every word that was taken out too; what a reader
+  can do with it; what taking it back does not undo; and who can. Then it waits
+  for your yes to exactly that: an address, typed at a terminal, or
+  --yes=<digest>. Off a terminal with no yes it writes nothing, gives the digest
+  and ends 3. Put what it says to the person you act for before you give the yes.
+  Where anything of it is another by then, a share that you took back meanwhile
+  among it, nothing is opened and it is said anew. What stands in brackets beside
+  an address, a draft's first line or the name of a reader's first key, is there
+  to know it by: no yes hangs on it, and a name proves nothing. One gap is left:
+  a wider or a narrower share that is taken back in the very moment of the write
+  is passed over.
+  A published document is shared with nobody, since everybody has it. Another
+  account's draft is refused with the line for that account to run.
   It is for reading alone. Who shared what with whom is public for good. The
   words of the draft are not: they stay private to those who may read them.
   A revoke says what it leaves: a reader keeps what they have fetched by then. It
-  names each other share of the very same thing by which they read on.
+  names everything by which they read on: each other share of yours, wider or
+  narrower, with the line that ends it; an account above or beneath yours, which
+  reads with no share; and a document that is published.
+  The list is of shares, and not of everybody who can read: accounts above and
+  beneath yours, and whoever runs the board, read with none. What an agent of
+  yours shared is in that agent's own list.
   The draft that holds the new words of your changes of a project is shared with
   nobody by itself: it says why, and names each file's own draft, which can be.
   The answer is one JSON document on standard output, with the line that takes a
   share back. A list that could not be read is null in it, and named in not_read.
-  Where still_open_by is null, it is not known what else is open.
+  Where still_open_by is null, it is not known what else is open. It is empty
+  only where the reader reads no further; "tree" and "published" in it are no
+  shares.
 
 The same line again:
   A share that stands already, and a revoke that was made already, are said to

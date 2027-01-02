@@ -65,23 +65,36 @@ revoked); a share revoked (`--revoke`, the reader keeping what it
 fetched); a share made again after a revoke, naming the revocation it
 follows; and `--list`, what you shared, what is shared with you and what
 is privashed on the board. What you shared, and which of it stands, is the
-board's own answer. One of the three lists that cannot be read is `null` and
+board's own answer. Each share has its day, the draft's first line, the name of the reader's
+first key, and, where it stands, the line that ends it. The list says that it is of shares alone:
+accounts above and beneath yours, and whoever runs the board, read with none, and what an agent of
+yours shared is in the agent's list. `--list <account>` gives that of another account, and opens no
+session: it needs no key and no key store, and has no line that ends a share; an address at which no
+account stands is refused as that, and never given as an empty list. One of the three lists that cannot be read is `null` and
 named under `not_read` with the reason, the other two given whole, and the run
 then ends by that reason's exit. The draft that holds the titles and the new words of
 one's changes of a project is shared with nobody by itself (CHANGE-SETS-1418), nor is the
 document of a change that is not handed in (CHANGE-SETS-1380): the command says why ahead of any statement and any question, prints
 this same share for each file's own draft, whose reader finds the new words withheld, and
 ends with exit 3, nothing written. The share gesture's statement is said on stderr
-before the act — in its first sentence what is opened, to whom, on which board and until
-when, and then what the grant reaches, its history, that skep has not
-looked through the draft for secrets, nor through its past, what revoking
-will not take back, what the reader can disclose, that only you can revoke it
-and a lost key leaves it standing, the custody note for an agent — and a share waits for a
-yes to it (**What waits for a yes**, below). A revoke says what it leaves and asks nothing:
-it says of the one grant that it opens nothing from then on, and names each other one that
-still opens the same to that reader. Where what else you shared cannot be read, the grant
-is taken back all the same: it is said that the rest is not known, and `still_open_by` is
-`null`, never an empty list. The
+before the act, always in six paragraphs: in its first sentence what is opened, to whom, on
+which board and until when; the past of the draft, every word that ever stood in it among it;
+that skep has not looked through it for secrets; what the reader can do with it; what taking it
+back does not undo, and that only a key that opens your account can; and who stands behind an
+account. What applies to one share alone is a sentence in one of these: a wider share that stands,
+each share that you took back and that this opens again, a reader who reads by the line of accounts,
+what the draft quotes or links to that the reader may not read, and a value let past the check for
+secrets whose key it opens. What it quotes is told by the draft's own changes, in one request; of a
+draft with a long past it is said as if it did. A share waits for a
+yes to it (**What waits for a yes**, below). A published document is refused, since everybody has
+it, and another account's draft with the line for that account to run. A revoke says what it leaves and asks nothing:
+it says of the one grant that it opens nothing from then on, and names everything by which its
+reader still reads: each other share that opens any of it to them, or to an account above or beneath
+theirs, with the line that ends it; the line of accounts; and that the document is published.
+`still_open_by` has the address of each such share, and `tree` and `published` for the other two; it
+is empty only where the reader reads no further. Where any of that cannot be read, the grant
+is taken back all the same: it is said what is not known, and `still_open_by` is
+`null`, never an empty list, with `still_read` for the parts that are known. The
 grant, with the line that takes it back, the revocation or the lists come back as one JSON document on
 stdout, and so does a grant that stands already, or a revocation that was made
 before, with `outcome` `unchanged`, nothing written and exit 0. Where the answer to a
@@ -1472,13 +1485,17 @@ its chain and by its address, the account, and
   its words come from, the words that become public, the versions that it marks as
   superseded and each answer at a private passage;
 - at a share what is opened, the reader, the statement's own words, and the withdrawal that
-  the share follows. So a line from before a share was taken back opens nothing when it is
-  typed again.
+  the share follows. The words name each share with that reader that was taken back and that this one
+  would open again, wider and narrower ones too. So a line from before a share was taken back
+  opens nothing when it is typed again. What stands in brackets beside an address, a draft's
+  first line or the name of a reader's key, is no part of it.
 
 What is written elsewhere on the board changes no digest. Where something of it is another by
 then, nothing is written, a person is asked again, and an old digest ends 3, `restated`. The
 board is held to it too: a merge stands right behind the version that its statement named or
-nowhere, and a share counts over the state that its statement named or not at all. A merge
+nowhere, and a share counts over the state that its statement named or not at all. Of a share the
+board compares that one state alone: a wider or a narrower share that is taken back after the
+last look, in the moment of the write, is passed over, and the reader is let in. A merge
 that is public already, and a share that stands already, are found first and end 0.
 
 **In a project's folder** `merge`, `share`, `restore` and `allow` go by that project's board

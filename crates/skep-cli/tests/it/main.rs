@@ -101,7 +101,9 @@
 //! seal alters, the maker's words told apart from the project's;
 //! `lost_share` drives `skep share` where an answer is lost on the way, or another device acts
 //! meanwhile — what is said of the reader held to what the reader reads, each line that is
-//! given typed, and a board that is claimed between two requests of a run;
+//! given typed, and a board that is claimed between two requests of a run; `share_told` holds what
+//! `skep share` says before a share, at a revoke and in its lists to what the board then does, an
+//! old yes and each read that is lost among it;
 //! `meanwhile` drives `judge` and `seal` while others write words on the change between the
 //! statement and the yes — which of them void it, and how the answer tells of the rest;
 //! `unsealed` drives the lines that would
@@ -172,6 +174,7 @@ mod sealing;
 mod secure;
 mod serve;
 mod share;
+mod share_told;
 mod showing;
 mod signed;
 mod taking_out;

@@ -159,7 +159,8 @@ pub struct Hired {
     pub warnings: Vec<String>,
 }
 
-/// AUTH-5.78's copy, each clause verbatim from PUB-5.72, the authority.
+/// AUTH-5.78's copy, each clause as PUB-5.72 rules it, the authority (AUTH-1765, PUB-2335,
+/// PUB-2336, PUB-2338).
 ///
 /// They are, in the copy's own order: the depth-and-permanence sentence
 /// with the publish clause as ruled, the repetition clause, the reach
@@ -170,7 +171,7 @@ pub struct Hired {
 pub const HIRE_COPY: [(&str, &str); 7] = [
     (
         "AUTH-5.78",
-        "this agent can read every draft of yours under you — every revision, removed text included, back to this board's floor — and unlike a share, this cannot be revoked: the account stays under you permanently. The agent can publish its own documents, which may quote what it reads. Quotes stay linked to your originals. Nothing but this rule stops it from restating what it reads in its own words — and whatever it publishes is public forever.",
+        "this agent can read every draft of yours under you — every word that they ever held, however long ago it was taken out, for as long as this board stands, and their earlier states as far back as this board keeps them — and unlike a share, this cannot be revoked: the account stays under you permanently. The agent can publish its own documents, which may quote what it reads. Quotes stay linked to your originals. Nothing but this rule stops it from restating what it reads in its own words — and whatever it publishes is public forever.",
     ),
     (
         "AUTH-5.78 (repetition)",
@@ -178,7 +179,7 @@ pub const HIRE_COPY: [(&str, &str); 7] = [
     ),
     (
         "AUTH-5.78 (reach)",
-        "it does not have to publish anything to do this: it can keep its own copy of what it reads private and share that copy with every account on this board, and only it can withdraw that share",
+        "it does not have to publish anything to do this: it can keep its own copy of what it reads private and share that copy with any one account of its choice, or with every account on this board, and only it can withdraw that share",
     ),
     (
         "AUTH-5.78 (onward tier)",
@@ -190,7 +191,7 @@ pub const HIRE_COPY: [(&str, &str); 7] = [
     ),
     (
         "AUTH-5.78 (onward tier, disclosure)",
-        "whoever it keys can do with your drafts everything this agent can: publish forks of them, keep private copies shared with every account on this board, and re-create their links on a public page — each disclosing how your draft is laid out, repeatedly, for as long as the account stands — and nothing of yours takes any of it back.",
+        "whoever it keys can do with your drafts everything this agent can: publish forks of them, keep private copies shared with any one account of their choice or with every account on this board, and re-create their links on a public page — each disclosing how your draft is laid out, repeatedly, for as long as the account stands — and nothing of yours takes any of it back.",
     ),
     (
         "AUTH-5.78 (standing machinery)",

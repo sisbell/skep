@@ -11,9 +11,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
+use skep_client::address::parse_address;
 use skep_client::board::{acked_addr, frames, Answer, Board, Scope, Token, HEAD_MEMBER_1};
 use skep_client::ceremony::handshake::{handshake, Site};
+use skep_client::dial::PlainHttp;
+use skep_client::share::{self, GrantState, Issuer};
 use skep_client::store::FileStore;
+use skep_client::Origin;
 
 use crate::change::asked;
 use crate::common::{digest_in, origin, s, skep, Passing, Run};
@@ -22,58 +26,58 @@ use crate::judging::{agent, Agent};
 use crate::publish::at_a_terminal;
 
 /// A board behind a door, whoever shares there, and whoever is to read.
-struct Two {
-    stand: Stand,
-    giver: Agent,
-    reader: Agent,
+pub struct Two {
+    pub stand: Stand,
+    pub giver: Agent,
+    pub reader: Agent,
 }
 
 /// The forms that open a draft.
 const OPENS: [&str; 2] = ["share", "privash"];
 
-fn key_of(agent: &Agent) -> String {
+pub fn key_of(agent: &Agent) -> String {
     let keys = std::fs::read_dir(agent.store.join("keys")).unwrap();
     s(&keys.map(|entry| entry.unwrap().path()).find(|path| path.is_file()).expect("a key")).to_string()
 }
 
 /// `words` as the agent types them at the board `at`.
-fn types(at: &str, agent: &Agent, words: &[&str]) -> Run {
+pub fn types(at: &str, agent: &Agent, words: &[&str]) -> Run {
     skep(&[words, &["--board", at, "--dir", s(&agent.store), "--principal", &agent.principal, "--key", &key_of(agent)]].concat(), &[], None)
 }
 
 /// Types a line that was printed, as it stands.
 #[track_caller]
-fn typed(line: &str) -> Run {
+pub fn typed(line: &str) -> Run {
     assert!(line.starts_with("skep share --") && !line.contains("--yes"), "{line}");
     skep(&line.split(' ').skip(1).collect::<Vec<_>>(), &[], None)
 }
 
 /// The one document that a run printed.
 #[track_caller]
-fn answer(run: &Run) -> Value {
+pub fn answer(run: &Run) -> Value {
     assert_eq!(run.out.lines().count(), 1, "one document: {run:?}");
     serde_json::from_str(&run.out).unwrap_or_else(|e| panic!("{e}: {run:?}"))
 }
 
 /// The line between backticks that opens so, in what was said.
 #[track_caller]
-fn line_in(said: &str, opens: &str) -> String {
+pub fn line_in(said: &str, opens: &str) -> String {
     said.split('`').find(|line| line.starts_with(opens)).unwrap_or_else(|| panic!("no `{opens}`: {said}")).to_string()
 }
 
 impl Two {
-    fn new() -> Two {
+    pub fn new() -> Two {
         let stand = Stand::new();
         let (giver, reader) = (agent(&stand, "giver"), agent(&stand, "reader"));
         Two { stand, giver, reader }
     }
 
-    fn past(&self) -> String {
+    pub fn past(&self) -> String {
         origin(self.stand._daemon.port())
     }
 
     /// `ask` of the board past the door, as `who`.
-    fn as_one<T>(&self, who: &Agent, ask: impl FnOnce(&Board, &Token) -> T) -> T {
+    pub fn as_one<T>(&self, who: &Agent, ask: impl FnOnce(&Board, &Token) -> T) -> T {
         let board = self.stand.past_the_door().0;
         let signer = FileStore::open(&who.store).load(std::path::Path::new(&key_of(who))).unwrap().signer();
         let session = handshake(&board, Scope::Content, &signer, who.principal.parse().unwrap(), Site::Session).unwrap();
@@ -82,12 +86,12 @@ impl Two {
         answer
     }
 
-    fn draft(&self) -> String {
+    pub fn draft(&self) -> String {
         self.as_one(&self.giver, |board, token| acked_addr(&asked(board, Some(token), &json!({"op": "create_new_document", "account": self.giver.account, "published": false}))).unwrap().to_string())
     }
 
     /// Whether the reader reads `doc`.
-    fn reads(&self, doc: &str) -> bool {
+    pub fn reads(&self, doc: &str) -> bool {
         self.as_one(&self.reader, |board, token| {
             let Answer::Document(answer) = board.op(Some(token), &frames::span_set(doc)).unwrap() else { panic!("closed") };
             assert!(answer["resp"] == "span_set" || answer["code"] == "withheld", "{answer}");
@@ -96,55 +100,64 @@ impl Two {
     }
 
     /// How many records of the grants class the giver's first document holds.
-    fn records(&self) -> usize {
+    pub fn records(&self) -> usize {
         self.as_one(&self.giver, |board, token| asked(board, Some(token), &frames::find_links_ftt_home(frames::T_GRANT, &format!("{}.0.1", self.giver.account)))["addrs"].as_array().unwrap().len())
     }
 
     /// The words that open `doc` by `form`, with no yes.
-    fn form(&self, form: &str, doc: &str) -> Vec<String> {
+    pub fn form(&self, form: &str, doc: &str) -> Vec<String> {
         let words = ["share", "--doc", doc].map(String::from).to_vec();
         if form == "privash" { [words, vec!["--privash".into()]].concat() } else { [words, vec!["--to".into(), self.reader.account.clone()]].concat() }
     }
 
     /// The line that opens `doc`, with the yes to what it says now.
-    fn line(&self, form: &str, doc: &str) -> Vec<String> {
+    pub fn line(&self, form: &str, doc: &str) -> Vec<String> {
         let words = self.form(form, doc);
         let yes = digest_in(&self.at_the_door(&words)).expect("a digest");
         [words, vec![format!("--yes={yes}")]].concat()
     }
 
-    fn at_the_door(&self, line: &[String]) -> Run {
+    pub fn at_the_door(&self, line: &[String]) -> Run {
         types(&self.stand.at, &self.giver, &line.iter().map(String::as_str).collect::<Vec<_>>())
     }
 
     /// Opens `doc` with nothing in the way: the grant.
-    fn opens(&self, form: &str, doc: &str) -> String {
+    pub fn opens(&self, form: &str, doc: &str) -> String {
         answer(&self.at_the_door(&self.line(form, doc)))["at"].as_str().unwrap().to_string()
     }
 
     /// Another of the giver's devices, past the door, which shares `doc` by `form` or takes
     /// back what stands of it.
-    fn another(&self, form: &str, doc: &str) -> impl Fn(&str) -> String + Send + 'static {
-        let (past, words, doc) = (self.past(), self.form(form, doc), doc.to_string());
-        let giver = Agent { store: self.giver.store.clone(), principal: self.giver.principal.clone(), account: self.giver.account.clone() };
+    ///
+    /// It acts by the library, in one session: the run at the door waits for it, and would
+    /// take an answer for lost that is as long in coming as several commands.
+    pub fn another(&self, form: &str, doc: &str) -> impl Fn(&str) -> String + Send + 'static {
+        let (past, key, store) = (self.past(), key_of(&self.giver), self.giver.store.clone());
+        let (principal, is_privash) = (self.giver.principal.parse().unwrap(), form == "privash");
+        let (doc, reader) = (parse_address(doc).unwrap(), parse_address(&self.reader.account).unwrap());
         move |act| {
-            let typed = |more: &[String]| types(&past, &giver, &more.iter().map(String::as_str).collect::<Vec<_>>());
-            if act == "shares" {
-                let yes = digest_in(&typed(&words)).expect("a digest");
-                let run = typed(&[&words[..], &[format!("--yes={yes}")]].concat());
-                assert_eq!(answer(&run)["outcome"], "done", "{run:?}");
-                return answer(&run)["at"].as_str().unwrap().to_string();
-            }
-            let list = answer(&typed(&["share".into(), "--list".into()]));
-            let live = list["issued"].as_array().unwrap().iter().find(|row| row["state"] == "live" && row["prefix"] == doc.as_str()).unwrap_or_else(|| panic!("none stands: {list}"))["at"].as_str().unwrap().to_string();
-            answer(&typed(&["share".into(), "--revoke".into(), live]))["at"].as_str().unwrap().to_string()
+            let board = Board::new(Origin::parse(&past).unwrap(), PlainHttp::new());
+            let signer = FileStore::open(&store).load(std::path::Path::new(&key)).unwrap().signer();
+            let session = handshake(&board, Scope::Content, &signer, principal, Site::Session).unwrap();
+            let giver = Issuer { token: session.token(), account: session.account(), signer: &signer };
+            let at = match act {
+                "shares" if is_privash => share::privash(&board, &giver, &doc).unwrap().at,
+                "shares" => share::share(&board, &giver, &doc, &reader).unwrap().at,
+                _ => {
+                    let issued = share::issued(&board, None, session.account()).unwrap();
+                    let (live, _) = issued.iter().find(|(grant, state)| *state == GrantState::Live && grant.prefix == doc).unwrap_or_else(|| panic!("none stands: {issued:?}"));
+                    share::revoke(&board, &giver, &live.at).unwrap().at
+                }
+            };
+            session.close().unwrap();
+            at.to_string()
         }
     }
 
     /// Runs `line` with `meets` at the door, which is told of each request how many writes of
     /// a record there have been, that one among them, and whether it is one. Answers the run
     /// with the writes, in order.
-    fn meets(&self, line: &[String], mut meets: impl FnMut(usize, bool, &[u8]) -> Passing + Send + 'static) -> (Run, Vec<Vec<u8>>) {
+    pub fn meets(&self, line: &[String], mut meets: impl FnMut(usize, bool, &[u8]) -> Passing + Send + 'static) -> (Run, Vec<Vec<u8>>) {
         let writes: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
         let kept = Arc::clone(&writes);
         self.stand.under(move |_, body| {
@@ -165,7 +178,7 @@ impl Two {
     /// Holds what a share says of who reads to what the reader reads, and types each line that
     /// it gives. Leaves the draft closed.
     #[track_caller]
-    fn holds(&self, what: &str, line: &[String], doc: &str, run: &Run) {
+    pub fn holds(&self, what: &str, line: &[String], doc: &str, run: &Run) {
         let told = answer(run);
         let says_so = run.err.contains(" from now on; the grant is ") || run.err.contains("the draft is now privashed");
         let reads = self.reads(doc);
@@ -395,7 +408,7 @@ fn whose_share_was_taken_back_is_said_only_where_it_is_known() {
         match (again, answered) {
             (false, _) => assert!(told["at"].is_null() && run.err.contains("a share of this kind landed") && run.err.contains("Whether it was this run's is not known"), "{run:?}"),
             (true, false) => assert!(told["written_by_this_run"] == false && run.err.contains("another run made that grant") && run.err.contains("Whether that earlier one was this run's is not known"), "{run:?}"),
-            (true, true) => assert!(told.get("counts_for_nothing").is_none() && told["earlier"]["taken_back_by"].is_string() && run.err.contains("was taken back meanwhile") && !run.err.contains("first"), "{run:?}"),
+            (true, true) => assert!(told.get("counts_for_nothing").is_none() && told["earlier"]["taken_back_by"].is_string() && run.err.contains("was taken back meanwhile") && !run.err.contains("shared it first"), "{run:?}"),
         }
         two.holds(&format!("again {again}, answered {answered}"), &line, &doc, &run);
     }
@@ -445,7 +458,7 @@ fn a_revoke_says_that_a_share_is_ended_only_once_it_is() {
         let (run, writes) = two.meets(&line, move |n, is_write, _| if !is_write { Passing::On } else if n == 1 { first() } else { second() });
         let told = answer(&run);
         assert_eq!((writes.len(), &told["revokes"]), (asked, &json!(grant)), "{what}: {run:?}");
-        assert!(run.err.contains(&format!("another grant over the same stands: {all}")), "{what}: {}", run.err);
+        assert!(run.err.contains(&format!("another grant stands: {all}")), "{what}: {}", run.err);
         let list = answer(&two.at_the_door(&["share".into(), "--list".into()]));
         let row = list["issued"].as_array().unwrap().iter().find(|row| row["at"] == grant.as_str()).unwrap();
         let is_done = ["own", "some"].contains(&ends);

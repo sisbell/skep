@@ -12,7 +12,7 @@
 //! (PUB-5.9); `--doc <D> --privash`, the any-principal grant on one draft —
 //! privashing a whole account is refused; `--revoke <grant>`, a privash
 //! grant revoked the same way; and `--list`, which writes nothing and asks
-//! nothing. Every usage form is refused before any socket opens (§2.3's
+//! nothing, of the caller's own account or, with an account beside it, of that one. Every usage form is refused before any socket opens (§2.3's
 //! exit 2).
 //!
 //! The session is the command's own: the selected signing key (the file
@@ -25,33 +25,29 @@
 //! that folder's person, unless the line names another, and each is said.
 //!
 //! **A share and a privash wait for a yes** to a statement of just that (PUB-5.29;
-//! PUB-5.108–5.111 at the privash; CLIENT-2241). Its first sentence has what is
-//! opened, to whom, on which board and until when (PUB-2204). Behind it stand the account
-//! that acts; what the grant reaches and its history (every revision, removed text
-//! included, from before the share); that skep has looked for
-//! secrets neither in what it opens nor in its past (PUB-2972); what
-//! revoking will not take back (future delivery alone, never the record,
-//! never what the grantee's client fetched — PUB-5.110); what it discloses
-//! beyond what it reaches (a published fork or a copy by the grantee,
-//! permanently); that the grantee is not notified; the key-loss clause —
-//! only the issuer can revoke, so a share outlives the loss of its keys
-//! (AUTH-5.72; PUB-5.13, PUB-5.14); the custody note on every surface that shows a
-//! grant (PUB-5.4); and, where the key's latest record is a revocation,
-//! which one, and that this shares it again.
+//! PUB-5.108–5.111 at the privash; CLIENT-2241): six paragraphs, always ([`statement`]).
+//! Beside each address of a draft of the caller's stands its first line, and beside each
+//! reader's the name that their first device key was given (PUB-3031), before the act and
+//! behind it. What of these could not be read is said, and the act goes on.
 //!
 //! The yes is the address that the act names, typed at a terminal behind the statement, or
 //! `--yes=<digest>`, the digest of the statement (`skep_client::share::digest`;
-//! SOURCE-CLIENT-1291). It covers all of the statement, the board by its chain and its
-//! address, and the withdrawal that the share follows. So a line that is typed once more
-//! after the share was taken back carries the digest of another statement, and opens
-//! nothing (PUB-1293). Off a terminal with no yes the statement is the answer, and the line
+//! SOURCE-CLIENT-1291). It covers all of the statement but what stands in brackets beside an
+//! address, the board by its chain and its address, and the withdrawal that the share
+//! follows. The statement names each withdrawal of another share that this one would undo,
+//! wider, narrower or with everybody. So a line from before any of them carries the digest
+//! of another statement, and opens nothing (PUB-1293). Off a terminal with no yes the statement is the answer, and the line
 //! ends 3 with nothing written. A bare `--yes` names no statement, and ends 2
 //! (SOURCE-CLIENT-1294). The statement is said on stderr on every run that goes on to the
 //! act, also where the line carries the yes (CLIENT-2978).
 //!
-//! What would refuse the share is asked before any of it is said (PUB-3025). The share is
-//! written over the very state that the statement named or not at all (PUB-3030); and what
-//! is told behind it is what stands once its key was read again (PUB-3032).
+//! What would refuse the share is asked before any of it is said (PUB-3025): a published
+//! document, which everybody has (PUB-1294), and another account's draft, with the line for
+//! that account to run, among it. Behind the yes everything that the statement names of other
+//! shares is looked at once more, and where any of it has come or gone nothing is written
+//! (PUB-3030). One gap stays: a wider or a narrower share that is taken back between that last
+//! look and the write is passed over, and the reader is let in. What is told behind the write
+//! is what stands once its key was read again (PUB-3032).
 //!
 //! **Where an answer is lost** (PUB-1295) the library asks for it once more, and what is said
 //! goes by what is known then, and by nothing else. That somebody reads is said only of a
@@ -70,22 +66,18 @@
 //!
 //! **A revoke asks for nothing** (SOURCE-CLIENT-1726): it says what it leaves, and does it.
 //! A `--yes` is taken there, bare or with a value, and changes nothing. It says of the one
-//! grant that it opens nothing from now on, and names each other one over the same thing by
-//! which the reader reads on, also where the grant was revoked before (PUB-3024). No person
+//! grant that it opens nothing from now on, and names everything by which the reader reads
+//! on ([`left`]), before the write, behind it, and where nothing is written (PUB-3024). No person
 //! door: the command runs without a terminal. No line that it gives carries a yes.
 //! It needs the one grant that it takes back and no other: where the board answers that
-//! one and not the rest, the grant is taken back all the same, and it is said that what
-//! else was shared could not be read, never that the reader reads no further (PUB-2964).
-//! `still_open_by` is then `null`, and never an empty list.
+//! one and not the rest, the grant is taken back all the same, and what was not read is said
+//! to be not known, never that the reader reads no further (PUB-2964). `still_open_by` is
+//! then `null`, and never an empty list.
 //!
-//! **The lists stand apart.** `--list` asks for three things, and one that cannot be read
-//! takes neither of the others with it: it is `null` in the answer and named under
-//! `not_read` with the reason, and the run ends by that reason's exit. An address longer
-//! than this client holds is given as the board spells it, and where such a grant stands,
-//! with the line that takes it back (PUB-2965).
+//! **The lists** are [`list`]'s. That of another account opens no session and needs no key.
 //!
 //! **The draft that holds the new words of one's changes** is shared with nobody by
-//! itself (CHANGE-SETS-1363): it holds those of every change of the project that is not
+//! itself (CHANGE-SETS-1418): it holds those of every change of the project that is not
 //! handed in, a hidden one's among them. The command says so ahead of any statement and
 //! of any question, and prints this same share for each file's own draft, whose reader
 //! sees the file as the change has it and finds the new words withheld. Nothing is
@@ -101,29 +93,34 @@
 //! address, prefix, grantee (`privashed` for the any-principal grant) and
 //! `replaces`; the revocation with the grant it revokes; or, for `--list`,
 //! `{issued, held, privashed}`, the last the board's privashed set. A grant that
-//! reaches less than it names says what, as `opens`. The
-//! grantee is echoed by address: this client holds no read of an account's
-//! display name. A share that stands already, and a revoke of what was revoked
+//! reaches less than it names says what, as `opens`. A share that stands already, and a revoke of what was revoked
 //! before, write nothing, answer what stands with `outcome` `unchanged`, and end
 //! 0. A share that is done gives the line that takes it back, `take_back`. Where a yes is
 //! owed the document is the statement, with its `digest`. The board's refusal is exit 1; the library's own, and a halt, 3.
 
 use serde_json::{json, Value};
-use skep_address::Address;
-use skep_client::address::parse_address;
+use skep_address::{Address, Level};
+use skep_client::address::{is_held, parse_address};
 use skep_client::board::{Board, Token};
 use skep_client::ceremony::handshake::Session;
 use skep_client::halt::Halt;
 use skep_client::person::{Confirmation, Consent, Person};
-use skep_client::share::{self, agent_space_of, Grant, GrantState, Grantee, Issuer, KeyState, NotKnown, Privashed, Record, Refusal, Revocation, Shared, Unanswered, CUSTODY_NOTE};
+use skep_client::share::shown::Labels;
+use skep_client::share::{self, in_one_line, Grant, GrantState, Grantee, Issuer, KeyState, NotKnown, Record, Refusal, Revocation, Shared, Unanswered, CUSTODY_NOTE};
 use skep_client::sign::Signer;
 use skep_client::tree::home;
 use skep_client::tree::read::{Reader, Refusal as Unread};
 
+use self::left::{Left, When};
+use self::statement::{beside, statement, KEY_NAME_NOTE};
 use super::settled::{Acting, SignedIn};
 use super::{closed, data_verbatim, has_terminal, refused_under, talk, Stop};
 use crate::args::{CommandLine, Usage, GIVEN_WITH_IT};
 use crate::terminal::Terminal;
+
+mod left;
+mod list;
+mod statement;
 
 /// What whoever runs a command that waits for a yes does first, where somebody asked them
 /// to run it: an agent can give the digest by itself, and nobody would have seen what the
@@ -151,13 +148,18 @@ enum Act {
     Revoke {
         grant: Address,
     },
-    /// The lists, writing nothing.
-    List,
+    /// The lists, writing nothing: the caller's own, or that of the account named.
+    List {
+        of: Option<Address>,
+    },
 }
 
 pub fn share(c: &CommandLine) -> Result<(), Stop> {
     let act = Act::of(c)?;
     let acting = Acting::of(c)?;
+    if let Act::List { of: Some(account) } = &act {
+        return list::of_another(&acting.board, account);
+    }
     let SignedIn { session, signer, principal, known, .. } = acting.signs_in(c, "acting")?;
     let outcome = run(&acting.board, &session, &*signer, principal, &act, &known);
     // The session is closed on every exit.
@@ -184,8 +186,9 @@ impl Act {
         let to = c.value("--to").map(|t| address("--to", t)).transpose()?;
         let privash = c.switch("--privash");
         let revoke = c.value("--revoke").map(|g| address("--revoke", g)).transpose()?;
+        let of = c.operand().map(|account| address("--list", account)).transpose()?;
         if c.switch("--list") {
-            return Ok(Act::List);
+            return Ok(Act::List { of });
         }
         // It asks for no yes, and one that is given all the same changes nothing
         // (SOURCE-CLIENT-1726).
@@ -248,7 +251,7 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, principal: u64
     })?;
     let issuer = Issuer { token, account: session.account(), signer };
     match act {
-        Act::List => list(&Run { board, issuer, account: &account, principal, known }),
+        Act::List { .. } => list::own(&Run { board, issuer, account: &account, principal, known }),
         Act::Open { reach, grantee, yes } => opens(&Run { board, issuer, account: &account, principal, known }, reach, grantee, yes.as_deref()),
         Act::Revoke { grant } => revokes(&Run { board, issuer, account: &account, principal, known }, grant),
     }
@@ -302,41 +305,37 @@ fn opens(run: &Run<'_>, reach: &Reach, grantee: &Grantee, yes: Option<&str>) -> 
         Reach::WholeAccount => run.account.clone(),
     };
     let (what, reader, answer, act) = match grantee {
-        Grantee::Account(reader) => (format!("the share of {} with {reader}", reach_named(reach, &prefix)), format!("--to {reader}"), reader.to_string(), "share"),
+        Grantee::Account(reader) => (format!("the share of {} with {reader}", if let Reach::WholeAccount = reach { format!("everything of yours under {prefix}") } else { prefix.to_string() }), format!("--to {reader}"), reader.to_string(), "share"),
         Grantee::Privashed => (format!("the privash of {prefix}"), "--privash".to_string(), prefix.to_string(), "privash"),
     };
     // A document that is refused by itself is told with the line of this very share for
     // what can be shared in its place: another share, which has a statement of its own.
     let faced = |refusal| match refusal {
         Refusal::OfAChange(refused) => of_a_change(refused.said(&|draft| format!("skep share {} --doc {draft} {reader}", run.known))),
+        Refusal::NotOwner { prefix, owner: Some(owner) } => for_its_owner(run, prefix, owner, grantee, &reader),
         other => refused(other),
     };
+    let labels = Labels::new(run.board, Some(run.issuer.token));
     let (mut agreed, mut asked) = (yes.map(str::to_string), false);
     loop {
         let over = match share::may_open(run.board, &run.issuer, &prefix, grantee) {
-            Err(Refusal::AlreadyShared(standing)) => return stands_already(&standing),
+            Err(Refusal::AlreadyShared(standing)) => return stands_already(&standing, &labels),
             asked => asked.map_err(faced)?,
         };
-        let mut said = match grantee {
-            Grantee::Account(reader) => said_of_a_share(run, reach, &prefix, reader, &over),
-            Grantee::Privashed => said_of_a_privash(run, &prefix, &over),
-        };
-        if let Reach::Document(document) = reach {
-            // Next to the sentence that says what is opened, since it says what of it is.
-            said.splice(1..1, where_its_words_stand(run.board, run.issuer.token, document)?);
-        }
-        let digest = share::digest(run.board, run.issuer.account, &prefix, grantee, &over, &said)?;
+        let told = statement(run, &labels, reach, &prefix, grantee, &over)?;
+        let digest = share::digest(run.board, run.issuer.account, &prefix, grantee, &over.key, &told.sworn)?;
         let is_agreed = agreed.as_ref() == Some(&digest);
         if !(asked && is_agreed) {
             if asked {
                 talk("Since this was said something of it has changed, so nothing was shared. As it is now:");
             }
-            said.iter().for_each(talk);
+            // A line apart, so that six long ones read as six.
+            told.said.iter().for_each(|paragraph| talk(format!("{paragraph}\n")));
         }
         if !is_agreed {
             let restated = agreed.is_some() && !asked;
             if restated || !has_terminal() {
-                let follows = if let KeyState::Revoked(revocation) = &over { Some(revocation.at.to_string()) } else { None };
+                let follows = if let KeyState::Revoked(revocation) = &over.key { Some(revocation.at.to_string()) } else { None };
                 let document = json!({
                     "kind": "statement",
                     "outcome": if restated { "restated" } else { "refused" },
@@ -347,7 +346,7 @@ fn opens(run: &Run<'_>, reach: &Reach, grantee: &Grantee, yes: Option<&str>) -> 
                     "prefix": prefix.to_string(),
                     "grantee": grantee.text(),
                     "follows": follows,
-                    "statement": said,
+                    "statement": told.said,
                     "digest": digest,
                     "next": null,
                 });
@@ -366,12 +365,12 @@ fn opens(run: &Run<'_>, reach: &Reach, grantee: &Grantee, yes: Option<&str>) -> 
         match share::share_over(run.board, &run.issuer, &prefix, grantee, &over) {
             // Another run was quicker by a moment: what stands now is said anew.
             Err(Refusal::Moved) => continue,
-            Err(Refusal::AlreadyShared(standing)) => return stands_already(&standing),
+            Err(Refusal::AlreadyShared(standing)) => return stands_already(&standing, &labels),
             Err(Refusal::ClaimedMeanwhile) => {
                 let document = json!({"kind": "grant", "at": null, "issuer": run.issuer.account, "prefix": prefix.to_string(), "grantee": grantee.text()});
                 return claimed_meanwhile(run, document, "It reads a claimed board then, and signs. What it says is then another statement, since the board is another by its claim: a digest from before is no yes to it, and it waits for a new one");
             }
-            made => return tells(run, reach, &made.map_err(faced)?),
+            made => return tells(run, reach, &made.map_err(faced)?, &labels.with_no_session()),
         }
     }
 }
@@ -382,18 +381,18 @@ fn opens(run: &Run<'_>, reach: &Reach, grantee: &Grantee, yes: Option<&str>) -> 
 /// # Errors
 ///
 /// Where the share opens nothing, exit 3, and where that is not known, exit 3 too.
-fn tells(run: &Run<'_>, reach: &Reach, shared: &Shared) -> Result<(), Stop> {
+fn tells(run: &Run<'_>, reach: &Reach, shared: &Shared, labels: &Labels<'_>) -> Result<(), Stop> {
     let found = match &shared.found {
         Ok(found) => found,
         Err(halt) => {
             return match &shared.record {
                 Record::Taken { at, .. } => taken_and_not_known(run, shared, at, &format!("its key could not be read again ({})", halt.in_a_line())),
-                Record::NotKnown(unanswered) => not_known(run, reach, shared, unanswered, Some(halt)),
+                Record::NotKnown(unanswered) => not_known(run, reach, shared, unanswered, Some(halt), labels),
             }
         }
     };
     if let Some(standing) = &found.standing {
-        return stands(run, reach, shared, standing);
+        return stands(run, reach, shared, standing, labels);
     }
     let same_line = "The same line says what a further share would open, and waits for a yes to that";
     let mut document = sent_json(run, shared);
@@ -423,7 +422,7 @@ fn tells(run: &Run<'_>, reach: &Reach, shared: &Shared) -> Result<(), Stop> {
                 ended.revokes, ended.at
             )
         }
-        (Record::NotKnown(unanswered), _, None) => return not_known(run, reach, shared, unanswered, None),
+        (Record::NotKnown(unanswered), _, None) => return not_known(run, reach, shared, unanswered, None, labels),
     };
     data_verbatim(document.to_string().as_bytes())?;
     Err(Stop::Ended { said: format!("nothing is opened by this: {said}. {same_line}"), code: 3 })
@@ -431,12 +430,15 @@ fn tells(run: &Run<'_>, reach: &Reach, shared: &Shared) -> Result<(), Stop> {
 
 /// Tells that the reader reads by `standing`, which was found behind the write, and what is
 /// known of this run's own record beside it.
-fn stands(run: &Run<'_>, reach: &Reach, shared: &Shared, standing: &Grant) -> Result<(), Stop> {
-    let what = reach_named(reach, &standing.prefix);
+fn stands(run: &Run<'_>, reach: &Reach, shared: &Shared, standing: &Grant, labels: &Labels<'_>) -> Result<(), Stop> {
+    let what = reach_named(reach, &standing.prefix, labels);
     talk(match &standing.grantee {
-        Grantee::Account(reader) => format!("shared: {reader} reads {what} from now on; the grant is {}", standing.at),
+        Grantee::Account(reader) => format!("shared: {} reads {what} from now on; the grant is {}", beside(labels, reader), standing.at),
         Grantee::Privashed => format!("the draft is now privashed: every account on this board reads {what}, never a guest; the grant is {}", standing.at),
     });
+    if standing.grantee.account().is_some_and(|reader| in_one_line(reader, run.account)) {
+        talk("they read it before this too, with no share, since their account stands on one line with yours, above or beneath it: no revoke ends that");
+    }
     let mut document = grant_json(standing);
     document["board"] = json!(run.board.dialed().to_string());
     document["outcome"] = json!("done");
@@ -502,10 +504,10 @@ fn taken_and_not_known(run: &Run<'_>, shared: &Shared, at: &Address, why: &str) 
 ///
 /// Whatever this run sent names the state that the share would follow. Once a share over that
 /// state was made and taken back, nothing else that names it opens anything (PUB-1270).
-fn not_known(run: &Run<'_>, reach: &Reach, shared: &Shared, unanswered: &Unanswered, not_read: Option<&Halt>) -> Result<(), Stop> {
-    let what = reach_named(reach, &shared.prefix);
+fn not_known(run: &Run<'_>, reach: &Reach, shared: &Shared, unanswered: &Unanswered, not_read: Option<&Halt>, labels: &Labels<'_>) -> Result<(), Stop> {
+    let what = reach_named(reach, &shared.prefix, labels);
     let opened = match &shared.grantee {
-        Grantee::Account(reader) => format!("whether {reader} reads {what} by this share"),
+        Grantee::Account(reader) => format!("whether {} reads {what} by this share", beside(labels, reader)),
         Grantee::Privashed => format!("whether every account on this board reads {what} by this privash"),
     };
     let list = run.lists();
@@ -540,44 +542,72 @@ fn claimed_meanwhile(run: &Run<'_>, mut document: Value, then: &str) -> Result<(
 /// Takes a grant back: what that leaves is said first, and nothing is asked
 /// (SOURCE-CLIENT-1726).
 ///
+/// It needs the one grant that it ends. All else that it reads is for what it says, and
+/// what of that fails is said to be not known (PUB-2964).
+///
 /// # Errors
 ///
-/// [`refused`]'s where the record is no grant, another's or one that counts for nothing.
+/// [`refused`]'s where the record is no grant, another's or one that counts for nothing, of
+/// which a document tells what its reader still reads by all the same.
 fn revokes(run: &Run<'_>, at: &Address) -> Result<(), Stop> {
     let Run { board, issuer, account, .. } = run;
-    let rest = |grant: &Grant| Rest::of(run, Some(issuer.token), grant);
-    // Behind the write no session is needed, and it may have ended (PUB-3050).
-    let rest_behind = |grant: &Grant| Rest::of(run, None, grant);
     let Some((grant, state)) = share::grant_at(board, Some(issuer.token), at)? else { return Err(refused(Refusal::NotAGrant(at.clone()))) };
     if grant.issuer != **account {
         return Err(refused(Refusal::NotYours { grant: at.clone(), issuer: Some(grant.issuer) }));
     }
+    let labels = Labels::new(board, Some(issuer.token));
+    let left = Left::of(run, Some(issuer.token), &grant);
     match state {
-        GrantState::Revoked { by } => return revoked_already(run, &Revocation { at: by, revokes: at.clone(), issuer: (*account).clone() }, &grant, &rest(&grant)),
+        GrantState::Revoked { by } => return revoked_already(run, &Revocation { at: by, revokes: at.clone(), issuer: (*account).clone() }, &grant, &left, &labels),
         GrantState::Inert => {
-            rest(&grant).said(&grant, run).iter().for_each(talk);
+            left.said(run, &grant, &labels, When::Now).iter().for_each(talk);
+            let mut document = unwritten_revocation_json(run, &grant);
+            document["outcome"] = json!("refused");
+            left.told(run, &mut document);
+            data_verbatim(document.to_string().as_bytes())?;
             return Err(refused(Refusal::NotStanding(at.clone())));
         }
         GrantState::Live => {}
     }
-    say_revoke(run, &grant, &rest(&grant));
-    let revocation = match share::revoke(board, issuer, at) {
-        Err(Refusal::AlreadyRevoked { grant: of, by }) => return revoked_already(run, &Revocation { at: by, revokes: of, issuer: (*account).clone() }, &grant, &rest(&grant)),
-        Err(Refusal::NotKnown(what)) => return revoke_not_known(run, &grant, &what),
+    say_revoke(run, &grant, &labels);
+    left.said(run, &grant, &labels, When::Ahead).iter().for_each(talk);
+    let made = share::revoke(board, issuer, at);
+    // Behind the write no session is needed, and it may have ended (PUB-3050).
+    let labels = labels.with_no_session();
+    let revocation = match made {
+        Err(Refusal::AlreadyRevoked { grant: of, by }) => return revoked_already(run, &Revocation { at: by, revokes: of, issuer: (*account).clone() }, &grant, &Left::of(run, Some(issuer.token), &grant), &labels),
+        Err(Refusal::NotKnown(what)) => return revoke_not_known(run, &grant, &what, &labels),
         Err(Refusal::ClaimedMeanwhile) => return claimed_meanwhile(run, unwritten_revocation_json(run, &grant), "It reads a claimed board then, signs, and takes the grant back. Until then the grant stands"),
         made => made.map_err(refused)?,
     };
-    talk(keep_clause(&grant));
+    talk(keep_clause(&grant, &labels));
     // What stands may have changed since it was read before the write, so it is read again;
     // and where it is not, that is what is said.
-    let after = rest_behind(&grant);
-    after.said(&grant, run).iter().for_each(talk);
+    let after = behind(run, &grant);
+    after.said(run, &grant, &labels, When::Now).iter().for_each(talk);
+    says_no_further(run, &grant, &after);
     let mut document = revocation_json(&revocation, &grant);
     document["board"] = json!(board.dialed().to_string());
     document["outcome"] = json!("done");
-    document["still_open_by"] = after.at();
+    after.told(run, &mut document);
     data_verbatim(document.to_string().as_bytes())?;
     Ok(())
+}
+
+/// Reads what is left behind a write. A published document is read by everybody, a draft by
+/// no guest, so each of these reads answers under no session.
+fn behind(run: &Run<'_>, grant: &Grant) -> Left {
+    Left::of(run, None, grant)
+}
+
+/// Says that the reader reads no further, where that is known.
+fn says_no_further(run: &Run<'_>, grant: &Grant, left: &Left) {
+    if left.is_none() {
+        talk(match &grant.grantee {
+            Grantee::Account(reader) => format!("no other way in is left: {reader} reads no further in it. That is of this one account: `{}` shows each other share of yours", run.lists()),
+            Grantee::Privashed => "no other way in is left: no account but yours reads any further in it".to_string(),
+        });
+    }
 }
 
 /// Ends a revoke of which nobody knows whether it was made (PUB-1295).
@@ -588,13 +618,13 @@ fn revokes(run: &Run<'_>, at: &Address) -> Result<(), Stop> {
 /// # Errors
 ///
 /// Always: exit 3, `unknown`.
-fn revoke_not_known(run: &Run<'_>, grant: &Grant, what: &NotKnown) -> Result<(), Stop> {
+fn revoke_not_known(run: &Run<'_>, grant: &Grant, what: &NotKnown, labels: &Labels<'_>) -> Result<(), Stop> {
     let (list, unanswered) = (run.lists(), &what.unanswered);
-    let rest = match &what.not_read {
-        Some(halt) => Rest::NotRead(halt.clone()),
-        None => Rest::of(run, None, grant),
+    let left = match &what.not_read {
+        Some(halt) => Left::not_read(run, grant, halt),
+        None => behind(run, grant),
     };
-    rest.said(grant, run).iter().for_each(talk);
+    left.said(run, grant, labels, When::Now).iter().for_each(talk);
     let on = if unanswered.is_halted() {
         run.halted()
     } else {
@@ -602,147 +632,60 @@ fn revoke_not_known(run: &Run<'_>, grant: &Grant, what: &NotKnown) -> Result<(),
     };
     let mut document = unwritten_revocation_json(run, grant);
     document["outcome"] = json!("unknown");
+    left.told(run, &mut document);
     // The grant itself may be open still, so no list of the others is the whole.
     document["still_open_by"] = Value::Null;
     document["halted"] = json!(unanswered.is_halted());
     document["next"] = json!({"command": list, "same": false});
     data_verbatim(document.to_string().as_bytes())?;
-    Err(Stop::NotKnown(format!("whether the grant {} is taken back is not known: {unanswered}. {} may be reading {} by it still, whatever is said above of its end. {on}", grant.at, reader_named(grant), grant.prefix)))
-}
-
-/// What is known, beside one grant, of the others by which its reader still reads what it
-/// was over.
-enum Rest {
-    /// Each of them.
-    Read(Vec<Grant>),
-    /// What else the account has shared could not be read, so none is known to stand, and
-    /// none is known not to (PUB-2964).
-    NotRead(Halt),
-}
-
-impl Rest {
-    /// Reads it for the account at work, under its session where `token` is given.
-    fn of(run: &Run<'_>, token: Option<&Token>, grant: &Grant) -> Rest {
-        share::issued(run.board, token, run.issuer.account).map_or_else(Rest::NotRead, |issued| Rest::Read(others_that_stand(grant, issued)))
-    }
-
-    /// Returns what is said of it, a line each.
-    fn said(&self, grant: &Grant, run: &Run<'_>) -> Vec<String> {
-        match self {
-            Rest::Read(others) => others.iter().map(|other| format!("another grant over the same stands: {}, by which {} still reads {}. To take that one back: `{}`", other.at, reader_named(other), other.prefix, run.takes_back(&other.at))).collect(),
-            Rest::NotRead(halt) => vec![format!(
-                "what else you have shared could not be read ({}), so it is not known whether another grant lets {} read {}. `skep share --list {}` shows each, once the board answers it",
-                halt.in_a_line(),
-                reader_named(grant),
-                grant.prefix,
-                run.known
-            )],
-        }
-    }
-
-    /// Returns their addresses for a script; `null`, and never an empty list, where they
-    /// are not known.
-    fn at(&self) -> Value {
-        match self {
-            Rest::Read(others) => json!(others.iter().map(|other| other.at.to_string()).collect::<Vec<_>>()),
-            Rest::NotRead(_) => Value::Null,
-        }
-    }
-}
-
-/// Returns each other grant of `issued` that stands over the same thing for the reader of
-/// `grant`: one to them, one to every account, and, where `grant` is to every account,
-/// each to one of them (PUB-3024, in part).
-fn others_that_stand(grant: &Grant, issued: Vec<(Grant, GrantState)>) -> Vec<Grant> {
-    let is_another = |(other, state): &(Grant, GrantState)| {
-        *state == GrantState::Live && other.at != grant.at && other.prefix == grant.prefix && (other.grantee == grant.grantee || other.grantee == Grantee::Privashed || grant.grantee == Grantee::Privashed)
-    };
-    issued.into_iter().filter(is_another).map(|(other, _)| other).collect()
+    Err(Stop::NotKnown(format!("whether the grant {} is taken back is not known: {unanswered}. {} may be reading {} by it still, whatever is said above of its end. {on}", grant.at, grant.grantee.account().map_or_else(|| "every account on this board".to_string(), ToString::to_string), grant.prefix)))
 }
 
 /// Answers a share of what is shared so already: nothing was written, and the grant
 /// that stands is the answer (CLIENT-2228).
-fn stands_already(standing: &Grant) -> Result<(), Stop> {
+fn stands_already(standing: &Grant, labels: &Labels<'_>) -> Result<(), Stop> {
     talk(Refusal::AlreadyShared(Box::new(standing.clone())).to_string());
+    let what = if standing.prefix.level() == Level::Document { vec![beside(labels, &standing.prefix)] } else { Vec::new() };
+    let known = what.into_iter().chain(standing.grantee.account().map(|reader| beside(labels, reader))).collect::<Vec<_>>();
+    talk(format!("that is {}", known.join(", with ")));
     let mut document = grant_json(standing);
     document["outcome"] = json!("unchanged");
     Ok(data_verbatim(document.to_string().as_bytes())?)
 }
 
-/// Answers a revoke of what was revoked before, as [`stands_already`] does, and names each
-/// other grant by which its reader still reads, as far as `rest` knows them.
-fn revoked_already(run: &Run<'_>, standing: &Revocation, grant: &Grant, rest: &Rest) -> Result<(), Stop> {
+/// Answers a revoke of what was revoked before, as [`stands_already`] does, and names
+/// everything by which its reader still reads.
+fn revoked_already(run: &Run<'_>, standing: &Revocation, grant: &Grant, left: &Left, labels: &Labels<'_>) -> Result<(), Stop> {
     talk(Refusal::AlreadyRevoked { grant: standing.revokes.clone(), by: standing.at.clone() }.to_string());
-    rest.said(grant, run).iter().for_each(talk);
+    talk(format!("by it {} read {}", reader_named(grant, labels), opened_named(grant, labels)));
+    left.said(run, grant, labels, When::Now).iter().for_each(talk);
+    says_no_further(run, grant, left);
     let mut document = revocation_json(standing, grant);
     document["outcome"] = json!("unchanged");
-    document["still_open_by"] = rest.at();
+    left.told(run, &mut document);
     Ok(data_verbatim(document.to_string().as_bytes())?)
 }
 
-/// Answers `--list`: what the account shared, and what is shared with it.
+/// Returns the refusal of a share of what is `owner`'s, with the line for that account to
+/// run (PUB-1294).
 ///
-/// It also answers what any account on this board reads by privash — the
-/// three reads, one JSON document, the custody note beside it (PUB-5.4). The
-/// three stand apart: one that cannot be read is `null` and named under
-/// `not_read`, and the other two are given whole.
-///
-/// # Errors
-///
-/// Where a list was not read, the halt its read came to, said with the list's
-/// name, by that halt's own exit, once the others are given; where none of the
-/// three was, the first's, with no document: the board answers nothing. And the
-/// halt a write stdout refuses comes to.
-fn list(run: &Run<'_>) -> Result<(), Stop> {
-    let Run { board, issuer: Issuer { token, .. }, account, .. } = run;
-    let issued = share::issued(board, Some(token), &account.to_string());
-    let held = share::held(board, token, &account.to_string());
-    let privashed = share::privashed(board, Some(token));
-    let (issued, held, privashed) = match (issued, held, privashed) {
-        (Err(halt), Err(_), Err(_)) => return Err(Stop::Halt(halt)),
-        lists => lists,
+/// The line has this draft, this reader and this board, nothing of who typed this one, and
+/// no yes: typed by its owner it gives them the statement.
+fn for_its_owner(run: &Run<'_>, prefix: Address, owner: Address, grantee: &Grantee, reader: &str) -> Stop {
+    let detail = Refusal::NotOwner { prefix: prefix.clone(), owner: Some(owner.clone()) }.to_string();
+    let on = if grantee.account() == Some(&owner) {
+        format!("{owner} reads it as their own, so there is nothing to share with them")
+    } else {
+        format!("For whoever holds {owner} to run, which says first what it opens: `skep share --doc {prefix} {reader} --board {}`", run.board.dialed())
     };
-    let counted = [
-        issued.as_ref().ok().map(|issued| {
-            let live = issued.iter().filter(|(_, s)| *s == GrantState::Live).count();
-            format!("{} grant record{} issued from {account}, {live} live", issued.len(), if issued.len() == 1 { "" } else { "s" })
-        }),
-        held.as_ref().ok().map(|held| format!("{} held", held.len())),
-        privashed.as_ref().ok().map(|privashed| format!("{} prefix{} privashed on this board", privashed.len(), if privashed.len() == 1 { "" } else { "es" })),
-    ];
-    talk(counted.into_iter().flatten().collect::<Vec<_>>().join("; "));
-    for (grant, _) in issued.iter().flatten().filter(|(grant, state)| *state == GrantState::Live && grant.names_a_long_one()) {
-        talk(format!("the grant {} names an address with a number too long for any account or document to have, so nothing is there. The grant stands all the same. To take it back: `{}`", grant.at, run.takes_back(&grant.at)));
-    }
-    talk(CUSTODY_NOTE);
-    let mut document = json!({
-        "issued": issued.as_ref().ok().map(|issued| issued.iter().map(|(g, s)| issued_json(run, g, s)).collect::<Vec<_>>()),
-        "held": held.as_ref().ok().map(|held| held.iter().map(grant_json).collect::<Vec<_>>()),
-        "privashed": privashed.as_ref().ok().map(|privashed| privashed.iter().map(privashed_json).collect::<Vec<_>>()),
-    });
-    let not_read: Vec<(&str, &str, Halt)> = [
-        ("issued", "what you have shared", issued.err()),
-        ("held", "what is shared with you", held.err()),
-        ("privashed", "what is open to every account on this board", privashed.err()),
-    ]
-    .into_iter()
-    .filter_map(|(list, what, halt)| Some((list, what, halt?)))
-    .collect();
-    if !not_read.is_empty() {
-        document["not_read"] = not_read.iter().map(|(list, _, halt)| json!({"list": list, "why": halt.in_a_line()})).collect();
-    }
-    data_verbatim(document.to_string().as_bytes())?;
-    for (_, what, halt) in &not_read {
-        talk(format!("the list of {what} could not be read, and is not in the answer. That is not to say that it is empty: {}", halt.in_a_line()));
-    }
-    not_read.into_iter().next().map_or(Ok(()), |(_, _, halt)| Err(Stop::Halt(halt)))
+    refused_under("not_owner", format!("{detail}. {on}"))
 }
 
 /// Returns what a share reaches, as the talk names it.
-fn reach_named(reach: &Reach, prefix: &Address) -> String {
+fn reach_named(reach: &Reach, prefix: &Address, labels: &Labels<'_>) -> String {
     match reach {
-        Reach::Document(d) => d.to_string(),
-        Reach::WholeAccount => format!("everything under {prefix} that is yours"),
+        Reach::Document(d) => beside(labels, d),
+        Reach::WholeAccount => format!("everything of yours under {prefix}"),
     }
 }
 
@@ -765,131 +708,58 @@ fn where_its_words_stand(board: &Board, token: &Token, document: &Address) -> Re
     }))
 }
 
-/// What is said of secrets before one draft is opened, to one account or to
-/// every account: that nothing looked for one (PUB-2842, PUB-2972).
-const UNSEARCHED: &str = "skep has not looked through this draft for secrets, nor through its past";
-
-/// The same, before a whole account is opened to one account.
-const UNSEARCHED_ACCOUNT: &str = "skep has looked through none of these drafts for secrets, nor through their past, and will look through none you write there later";
-
-/// Says under which account a share is written.
-fn by_whom(run: &Run<'_>) -> String {
-    format!("it is shared by the account {}, as principal {}, and stands under its name", run.issuer.account, run.principal)
-}
-
-/// Returns the share gesture's statement (PUB-5.29), a line each.
-///
-/// It opens with one sentence that says what is opened, to whom, on which board and until
-/// when (PUB-2204), and then under which account. Then come the record at its rung, the history, that nothing
-/// was looked through for secrets, the revocation, the act with its repeated
-/// form, the arrival, the key-loss clause, the custody note, and the re-share
-/// where the key's latest record is a revocation. The grantee is echoed by
-/// address alone.
-fn said_of_a_share(run: &Run<'_>, reach: &Reach, prefix: &Address, grantee: &Address, before: &KeyState) -> Vec<String> {
-    let who = grantee.to_string();
-    let board = run.board.dialed();
-    let opened = match reach {
-        Reach::Document(d) => format!("This opens the document {d}, as it stands and with whatever is written in it later, to {who}, on the board {board}, until you withdraw the share."),
-        Reach::WholeAccount => format!("This opens everything under {prefix} that is yours, each draft that you have there now and each that you write there later, to {who}, on the board {board}, until you withdraw the share."),
-    };
-    let mut said = vec![opened, by_whom(run)];
-    said.push(format!("sharing with {who}"));
-    said.push(match reach {
-        Reach::Document(d) => format!("this share goes on the public record, permanently: {who} may read {d} — the record names you both, and nothing removes it"),
-        Reach::WholeAccount => format!(
-            "this share goes on the public record, permanently: {who} may read everything under {prefix} that is yours — every draft you have there now, every draft you write there later, and the records this board keeps for you under it"
-        ),
-    });
-    said.push("sharing a document shares its retained history: every revision, removed text included, with each commit's time and device, back to this board's floor — history from before this share included".to_string());
-    said.push(match reach {
-        Reach::Document(_) => UNSEARCHED.to_string(),
-        Reach::WholeAccount => UNSEARCHED_ACCOUNT.to_string(),
-    });
-    said.push(format!("revoking withdraws future delivery alone: it never removes the record, and it never takes back what {who}'s client has already fetched"));
-    said.push(format!(
-        "{who} can publish what they read: a published fork discloses this draft's arrangement permanently, and revoking does not reach it; they need not publish — a private copy of their own, shared with every account, discloses the same, and only they can withdraw that; they can re-create the links homed in this document on a page of their own, which makes its link structure public at the documents those links name, permanently; and they can do that repeatedly, for as long as they hold access, the series showing how this draft was shaped"
-    ));
-    said.push(format!("{who} is not notified: their client finds this grant by its own discovery read, at its next poll"));
-    said.push("only you can revoke this share, and only while you hold a key: if you lose every key, it stays shared, as it is, forever".to_string());
-    said.push(CUSTODY_NOTE.to_string());
-    if let Some(owner) = agent_space_of(grantee) {
-        said.push(format!("{who} is in {owner}'s agent space: this share reaches whoever controls that agent, and its operator"));
-    }
-    if let KeyState::Revoked(r) = before {
-        said.push(format!(
-            "you revoked this share before (the revocation at {}); this shares it again, as a fresh grant beside the old one — the earlier grant and its revocation stay on the record",
-            r.at
-        ));
-    }
-    said
-}
-
-/// Returns the privash's statement (PUB-5.108–5.111), a line each.
-///
-/// It opens as a share's does (PUB-2204). It is in the future tense, with PUB-5.29's clauses at any-principal:
-/// every account on this board and never a guest, still a draft with
-/// changes attributed, the record, the history as everything this board
-/// retains, that nothing was looked through for secrets, revoking and the
-/// dead reference (R59), the act, the arrival, the key-loss clause, the
-/// custody note, and the re-privash where the key's latest record is a
-/// revocation.
-fn said_of_a_privash(run: &Run<'_>, document: &Address, before: &KeyState) -> Vec<String> {
-    let opened = format!("This opens the draft {document}, as it stands and with whatever is written in it later, to every account on the board {}, those that join later among them and never a guest, until you withdraw it.", run.board.dialed());
-    let mut said = vec![opened, by_whom(run)];
-    said.push(format!("{document} will be privashed: every account on this board can read it, including accounts that join later — never a guest"));
-    said.push("it stays a draft you may keep changing, and readers see your changes as yours; to change it past recognition without that, privash a new draft and revoke this one".to_string());
-    said.push(format!("this goes on the public record, permanently: every account on this board, {document} — and your name is on it where theirs is not"));
-    said.push("sharing it shares its retained history: every revision, removed text included, with each commit's time and device — everything this board retains, never forever".to_string());
-    said.push(UNSEARCHED.to_string());
-    said.push("revoking stops future reads and takes back nothing already fetched; any document that links to or quotes it then shows a dead reference in its place — those who linked to it may complain to you, and that is a matter for private recourse".to_string());
-    said.push(
-        "any account on this board can publish what it reads: a published fork discloses this draft's arrangement permanently, and revoking does not reach it; a private copy of their own shared with every account discloses the same, and only that account can withdraw it; any of them can re-create the links homed in this document on a page of their own, which makes its link structure public at the documents those links name, permanently; and any of them can do that repeatedly, for as long as this stands"
-            .to_string(),
-    );
-    said.push("nobody is notified: each client finds this by its own discovery read, at its next poll".to_string());
-    said.push("only you can revoke it, and only while you hold a key: if you lose every key, it stays privashed, as it is, forever".to_string());
-    said.push(format!("every account includes agents, and {CUSTODY_NOTE}"));
-    if let KeyState::Revoked(r) = before {
-        said.push(format!("you revoked this before (the revocation at {}); this privashes it again, as a fresh grant beside the old one", r.at));
-    }
-    said
-}
-
 /// Returns who a grant names, as the revoke's talk says it.
-fn reader_named(grant: &Grant) -> String {
+fn reader_named(grant: &Grant, labels: &Labels<'_>) -> String {
     match &grant.grantee {
-        Grantee::Account(a) => a.to_string(),
-        Grantee::Privashed => "every account on this board".to_string(),
+        Grantee::Account(reader) if grant.names_a_long_one() => reader.to_string(),
+        grantee => statement::reader_of(grantee, &|address| beside(labels, address)),
     }
 }
 
-/// Says the revoke's statement before the act (PUB-5.14).
+/// Returns what a grant opens, as the revoke's talk says it.
+fn opened_named(grant: &Grant, labels: &Labels<'_>) -> String {
+    statement::opened_by(grant, &|address| beside(labels, address))
+}
+
+/// Says the revoke's statement before the act (PUB-1259).
 ///
-/// It names the board, the second permanent record, and what the reader keeps
-/// (PUB-5.110). It says of this one grant that it opens nothing from then on, and names
-/// each other grant over the same thing by which the reader reads on (PUB-3024).
-fn say_revoke(run: &Run<'_>, grant: &Grant, rest: &Rest) {
-    let who = reader_named(grant);
-    talk(format!("This takes the grant {} back, by which {who} reads {}, on the board {}. It is taken back by the account {}, as principal {}.", grant.at, grant.prefix, run.board.dialed(), run.issuer.account, run.principal));
-    talk(format!("revoking deposits a second permanent public record here, naming {who}: the share and its withdrawal both stay on the record, permanently"));
+/// It names the board, the second permanent record and whom that names, what the reader
+/// keeps, and what then shows a dead reference to whoever this shuts out; and at a whole
+/// account what that buys (PUB-3061). Of this one grant it says that it opens nothing from
+/// then on.
+fn say_revoke(run: &Run<'_>, grant: &Grant, labels: &Labels<'_>) {
     talk(format!(
-        "it withdraws future delivery alone: {who} keeps what their client has already fetched, and whatever they re-inserted as their own bytes or published as a fork stays theirs — this grant opens nothing of {} from the next read on",
-        grant.prefix
+        "This takes back the grant {}, by which {} reads {}, on the board {}. Your account {} takes it back. It opens nothing from then on.",
+        grant.at,
+        reader_named(grant, labels),
+        opened_named(grant, labels),
+        run.board.dialed(),
+        run.issuer.account
     ));
-    if grant.grantee == Grantee::Privashed {
-        talk("any document that links to or quotes it then shows a dead reference in its place");
+    let (they, shuts_out) = if grant.grantee == Grantee::Privashed { ("Every account keeps", "To whoever this shuts out") } else { ("They keep", "Once nothing else lets them in") };
+    if grant.reach().level() == Level::Account {
+        talk("It ends what they get by it of everything of yours there, and what you write there from now on is no longer covered.");
     }
+    let named = match &grant.grantee {
+        Grantee::Account(reader) if is_held(reader) => format!("naming {reader} too"),
+        Grantee::Account(_) => "naming nobody, since the address of its reader is too long to hold".to_string(),
+        Grantee::Privashed => "naming nobody, as the share names nobody".to_string(),
+    };
+    talk(format!("It writes a second public record, {named}. The record of the share and that of this both stay, for good."));
+    talk(format!("{they} what their program has fetched, opened or not, and what they put in again as their own words or published. {shuts_out}, whatever links to what this opened or quotes it shows a dead reference, in your own documents too."));
     talk(CUSTODY_NOTE);
-    rest.said(grant, run).iter().for_each(talk);
+    if grant.grantee.account().is_some_and(is_held) {
+        talk(KEY_NAME_NOTE);
+    }
 }
 
-/// Returns what the reader keeps, said after the revocation landed (PUB-5.110).
-fn keep_clause(grant: &Grant) -> String {
+/// Returns what the reader keeps, said after the revocation landed (PUB-1259).
+fn keep_clause(grant: &Grant, labels: &Labels<'_>) -> String {
     format!(
-        "revoked: the grant {}, by which {} read {}, opens nothing from now on; they keep what their client already fetched, and the share and this revocation both stand on the record",
+        "revoked: the grant {}, by which {} read {}, opens nothing from now on; they keep what their program already fetched, and the share and this revocation both stand on the record",
         grant.at,
-        reader_named(grant),
-        grant.prefix
+        reader_named(grant, labels),
+        opened_named(grant, labels)
     )
 }
 
@@ -925,7 +795,7 @@ pub(super) fn confirm_by(person: &mut dyn Person, say: &mut dyn FnMut(String), w
 }
 
 /// Returns the stop of a share of the draft that holds the new words of changes that are
-/// not handed in, `said` in this command's own lines (CHANGE-SETS-1363).
+/// not handed in, `said` in this command's own lines (CHANGE-SETS-1418).
 ///
 /// It is this client's own refusal, the board having refused nothing: it ends 3.
 fn of_a_change(said: String) -> Stop {
@@ -1006,27 +876,6 @@ fn earlier_json(ended: &Revocation) -> Value {
     json!({"at": ended.revokes.to_string(), "taken_back_by": ended.at.to_string()})
 }
 
-/// Returns an issued grant with its state.
-///
-/// The state is `live`, `revoked` with `revoked_by`, or `inert`. A live one that
-/// names an address longer than this client holds has the line that takes it
-/// back, `take_back`, as the answer to a share has it: whoever finds one did not
-/// write it (PUB-2965).
-fn issued_json(run: &Run<'_>, g: &Grant, state: &GrantState) -> Value {
-    let mut v = grant_json(g);
-    let (name, by) = match state {
-        GrantState::Live => ("live", None),
-        GrantState::Revoked { by } => ("revoked", Some(by.to_string())),
-        GrantState::Inert => ("inert", None),
-    };
-    v["state"] = Value::from(name);
-    v["revoked_by"] = by.map_or(Value::Null, Value::from);
-    if *state == GrantState::Live && g.names_a_long_one() {
-        v["take_back"] = json!(run.takes_back(&g.at));
-    }
-    v
-}
-
 /// Returns a revocation as the JSON carries it, with the grant it withdrew.
 fn revocation_json(r: &Revocation, g: &Grant) -> Value {
     json!({
@@ -1050,9 +899,4 @@ fn unwritten_revocation_json(run: &Run<'_>, g: &Grant) -> Value {
         "grantee": g.grantee.text(),
         "board": run.board.dialed().to_string(),
     })
-}
-
-/// Returns one privashed prefix with its issuers.
-fn privashed_json(p: &Privashed) -> Value {
-    json!({"prefix": p.prefix.to_string(), "issuers": p.issuers.iter().map(ToString::to_string).collect::<Vec<_>>()})
 }

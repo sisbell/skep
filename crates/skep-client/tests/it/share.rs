@@ -26,7 +26,7 @@ use skep_client::address::parse_address;
 use skep_client::board::{acked_addr, frames, Answer, Board, Scope, Token};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
-use skep_client::share::{self, held, issued, may_open, privash, privashed, revoke, share, share_over, Found, Grant, GrantState, Grantee, Issuer, KeyState, Record, Refusal, Revocation, T_GRANT, T_REPLACES};
+use skep_client::share::{self, held, Before, issued, may_open, privash, privashed, revoke, share, share_over, Found, Grant, GrantState, Grantee, Issuer, KeyState, Record, Refusal, Revocation, T_GRANT, T_REPLACES};
 use skep_client::sign::{sig_hex, signer_from_seed, Signer};
 use skep_client::Origin;
 use skep_identity::{entry_body_empty, entry_body_make_link, entry_frame, unit_span, ContentFreeOp, DocTerm, EntryBody, EntrySlot, LinkSlots};
@@ -40,6 +40,11 @@ mod by_hand;
 
 fn addr(text: &str) -> Address {
     parse_address(text).expect("an address")
+}
+
+/// What a share is written over where no other share of its giver's has to do with it.
+fn over(key: KeyState) -> Before {
+    Before { key, wider: Vec::new(), undoes: Vec::new() }
 }
 
 /// One keyed sibling: its account, its principal, its signer.
@@ -358,7 +363,7 @@ fn a_share_is_written_over_the_state_that_its_statement_named_or_not_at_all() {
     let (d, other) = (rig.draft(&a), rig.draft(&a));
     let to_b = Grantee::Account(addr(&rig.b.account));
     let first = may_open(&rig.board, &issuer_a, &d, &to_b).expect("nothing refuses it");
-    assert_eq!(first, KeyState::Empty);
+    assert_eq!(first, over(KeyState::Empty));
     // Shared and taken back by another session meanwhile.
     let g = share(&rig.board, &issuer_a, &d, &addr(&rig.b.account)).expect("shared");
     assert!(matches!(share_over(&rig.board, &issuer_a, &d, &to_b, &first), Err(Refusal::AlreadyShared(standing)) if standing.at == g.at));
@@ -368,21 +373,21 @@ fn a_share_is_written_over_the_state_that_its_statement_named_or_not_at_all() {
     assert_eq!(rig.records(a.token(), &rig.a), before, "nothing was written");
     assert!(!rig.reads(Some(b.token()), &d));
     let now = may_open(&rig.board, &issuer_a, &d, &to_b).expect("nothing refuses it");
-    assert_eq!(now, KeyState::Revoked(r.clone()));
+    assert_eq!(now, over(KeyState::Revoked(r.clone())));
     // Each of what the yes is given to, by itself.
     let said = ["one line".to_string()];
     let digest = |account: &str, prefix: &Address, grantee: &Grantee, over: &KeyState, said: &[String]| share::digest(&rig.board, account, prefix, grantee, over, said).unwrap();
-    let of = digest(a.account(), &d, &to_b, &now, &said);
-    assert_eq!(of, digest(a.account(), &d, &to_b, &now, &said));
+    let of = digest(a.account(), &d, &to_b, &now.key, &said);
+    assert_eq!(of, digest(a.account(), &d, &to_b, &now.key, &said));
     let another = KeyState::Revoked(Revocation { at: g.at.clone(), ..r.clone() });
     for (what, digest) in [
-        ("the account", digest(b.account(), &d, &to_b, &now, &said)),
-        ("what is opened", digest(a.account(), &other, &to_b, &now, &said)),
-        ("the reader", digest(a.account(), &d, &Grantee::Account(addr(&rig.c.account)), &now, &said)),
-        ("every reader", digest(a.account(), &d, &Grantee::Privashed, &now, &said)),
-        ("no withdrawal", digest(a.account(), &d, &to_b, &first, &said)),
+        ("the account", digest(b.account(), &d, &to_b, &now.key, &said)),
+        ("what is opened", digest(a.account(), &other, &to_b, &now.key, &said)),
+        ("the reader", digest(a.account(), &d, &Grantee::Account(addr(&rig.c.account)), &now.key, &said)),
+        ("every reader", digest(a.account(), &d, &Grantee::Privashed, &now.key, &said)),
+        ("no withdrawal", digest(a.account(), &d, &to_b, &first.key, &said)),
         ("another withdrawal", digest(a.account(), &d, &to_b, &another, &said)),
-        ("the words", digest(a.account(), &d, &to_b, &now, &["another line".to_string()])),
+        ("the words", digest(a.account(), &d, &to_b, &now.key, &["another line".to_string()])),
     ] {
         assert_ne!(digest, of, "{what}");
     }
@@ -572,10 +577,10 @@ fn a_share_that_comes_in_late_opens_nothing_once_it_was_taken_back() {
     for grantee in [Grantee::Account(to_b), Grantee::Privashed] {
         let doc = rig.draft(&a);
         keeping.next(&[Kept::Held, Kept::Held]);
-        let shared = share_over(&slow, &issuer_a, &doc, &grantee, &KeyState::Empty).expect("sent");
+        let shared = share_over(&slow, &issuer_a, &doc, &grantee, &over(KeyState::Empty)).expect("sent");
         assert!(matches!(shared.record, Record::NotKnown(_)) && shared.found == Ok(Found { standing: None, own: None, ended: None }), "{shared:?}");
         assert!(!rig.reads(Some(b.token()), &doc));
-        let sure = share_over(&rig.board, &issuer_a, &doc, &grantee, &KeyState::Empty).expect("made once more");
+        let sure = share_over(&rig.board, &issuer_a, &doc, &grantee, &over(KeyState::Empty)).expect("made once more");
         let standing = sure.found.expect("read").standing.expect("it stands");
         assert!(rig.reads(Some(b.token()), &doc));
         let taken = revoke(&rig.board, &issuer_a, &standing.at).expect("taken back");
@@ -585,7 +590,7 @@ fn a_share_that_comes_in_late_opens_nothing_once_it_was_taken_back() {
         assert!(!rig.reads(Some(b.token()), &doc), "and opens nothing");
         // The first asking on its way, and the second answered.
         keeping.next(&[Kept::Held]);
-        let shared = share_over(&slow, &issuer_a, &doc, &grantee, &KeyState::Revoked(taken)).expect("shared again");
+        let shared = share_over(&slow, &issuer_a, &doc, &grantee, &over(KeyState::Revoked(taken))).expect("shared again");
         assert!(matches!(&shared.record, Record::Taken { again: true, .. }) && shared.found.as_ref().is_ok_and(|found| found.own == Some(GrantState::Live)), "{shared:?}");
         revoke(&rig.board, &issuer_a, &shared.found.unwrap().standing.unwrap().at).expect("taken back");
         let before = rig.records(a.token(), &rig.a).len();
@@ -606,7 +611,7 @@ fn what_stands_is_read_though_the_session_has_ended() {
     let first = rig.session(&rig.a);
     let doc = rig.draft(&first);
     keeping.next(&[Kept::SessionEnds]);
-    let shared = share_over(&lossy, &issuer(&first, &rig.a), &doc, &Grantee::Account(addr(&rig.b.account)), &KeyState::Empty).expect("sent");
+    let shared = share_over(&lossy, &issuer(&first, &rig.a), &doc, &Grantee::Account(addr(&rig.b.account)), &over(KeyState::Empty)).expect("sent");
     assert!(matches!(&shared.record, Record::NotKnown(unanswered) if unanswered.second.as_ref().is_some_and(|halt| halt.to_string().contains("the session ended"))), "{shared:?}");
     let standing = shared.found.expect("it is read").standing.expect("it stands");
     assert!(rig.reads(Some(b.token()), &doc));

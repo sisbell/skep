@@ -328,6 +328,7 @@ fn every_line_on_a_project_does_what_the_help_says() {
     let (granted, seen) = lines.answered("skep share --doc <draft> --to <account> --board <origin>", &home, &root, "1.0.1.2\n");
     let granted: Value = serde_json::from_str(&granted).unwrap_or_else(|e| panic!("{e}: {granted} {seen}"));
     lines.ends(0, "skep share --list --board <origin>", &home, &root);
+    lines.ends(0, "skep share --list <account> --board <origin>", &home, &root);
     let grant = granted["at"].as_str().unwrap_or_else(|| panic!("{granted}")).to_string();
     lines.fill("grant", &grant);
     lines.ends(0, "skep share --revoke <grant> --board <origin>", &home, &root);

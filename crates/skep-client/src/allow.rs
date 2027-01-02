@@ -75,6 +75,10 @@ mod tests;
 /// How many links of a document are read at a time.
 const LINKS: u64 = 1024;
 
+/// How many links of an account's first document are looked through for a line whose key a
+/// share would open ([`key_lies_in`]).
+const MOST_LINKS: u64 = 16 * LINKS;
+
 /// How often the lines are read anew where one was written while they were read.
 const ROUNDS: usize = 4;
 
@@ -354,6 +358,56 @@ fn reason(halt: &Halt) -> String {
     crate::halt::clipped(&said, 300).to_string()
 }
 
+/// Returns whether a line that `account` itself wrote, one that was taken back among them,
+/// has its key in what `opens` covers: one draft, or the whole account.
+///
+/// Whoever reads that draft can try guesses at the value that the line was written for, for
+/// good: the line stays on the public record and the key in the draft's past, whatever is
+/// taken back (PUB-2918). The lines of whoever hired an agent have their keys in drafts of
+/// theirs, which no share of the agent's reaches.
+///
+/// **Cost.** One request for each thousand links of the account's first document, and one
+/// for the lines' own words where there are any.
+///
+/// # Errors
+///
+/// What cannot be read; and a document of more links than [`MOST_LINKS`].
+pub fn key_lies_in(board: &Board, token: &Token, account: &str, opens: &Address) -> Result<bool, Halt> {
+    let (home, ty) = (doc_1_of(account), t_allow_line().to_string());
+    let mut atoms: Vec<String> = Vec::new();
+    for from in (1..).step_by(LINKS as usize) {
+        if from > MOST_LINKS {
+            return Err(Halt::face("whether you ever let a value past the check for secrets is not known", format!("{home} holds more than {MOST_LINKS} links"), "nothing was written by this read"));
+        }
+        let addresses: Vec<String> = (from..from + LINKS).map(|n| format!("{home}.0.2.{n}")).collect();
+        let read = links_at(board, token, &addresses)?;
+        let ends = read.iter().any(Option::is_none);
+        atoms.extend(read.into_iter().flatten().filter_map(|value| atom_of(&value, &home, &ty)));
+        if ends {
+            break;
+        }
+    }
+    let prefix = opens.to_string();
+    for part in atoms.chunks(frames::MAX_WIRE_LIST) {
+        let v = asked(board, token, &frames::retrieve_i(&part.iter().map(|atom| (atom.as_str(), 1)).collect::<Vec<_>>()))?;
+        for record in answers::i_delivery_values(&v).filter(|values| values.len() == part.len()).ok_or_else(|| shape(&v))? {
+            let Some(Ok(record)) = record.map(|record| parse_allow_line(&record)) else { continue };
+            let document = document_of(&record.line.key.to_string());
+            if document.is_some_and(|document| document == prefix || crate::address::account_of(&document).as_deref() == Some(&prefix)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Returns the address of the one value that the link `value` of `home` was made from, where
+/// its form is that of a line.
+fn atom_of(value: &LinkValue, home: &str, ty: &str) -> Option<String> {
+    let [from] = value.from.as_slice() else { return None };
+    (value.typed_exactly(ty) && value.to.is_empty() && from.is_unit() && document_of(&from.start).as_deref() == Some(home)).then(|| from.start.clone())
+}
+
 /// Reads one frame under `token`.
 fn asked(board: &Board, token: &Token, frame: &serde_json::Value) -> Result<serde_json::Value, Halt> {
     match board.op(Some(token), frame)? {
@@ -423,10 +477,6 @@ fn links_at(board: &Board, token: &Token, addresses: &[String]) -> Result<Vec<Op
 /// Reads every line of `home`, those taken back among them, and the number of the
 /// document's last link.
 fn every_line(board: &Board, token: &Token, whose: &Whose, home: &str, ty: &str) -> Result<(Vec<Line>, u64), Halt> {
-    let is_one = |value: &LinkValue| {
-        let [from] = value.from.as_slice() else { return None };
-        (value.typed_exactly(ty) && value.to.is_empty() && from.is_unit() && document_of(&from.start).as_deref() == Some(home)).then(|| from.start.clone())
-    };
     let mut links: Vec<(String, LinkValue, String)> = Vec::new();
     let mut last = 0;
     for from in (1..).step_by(LINKS as usize) {
@@ -439,7 +489,7 @@ fn every_line(board: &Board, token: &Token, whose: &Whose, home: &str, ty: &str)
         let ends = stand < read.len();
         links.extend(addresses.into_iter().zip(read).filter_map(|(link, value)| {
             let value = value?;
-            let atom = is_one(&value)?;
+            let atom = atom_of(&value, home, ty)?;
             Some((link, value, atom))
         }));
         if ends {

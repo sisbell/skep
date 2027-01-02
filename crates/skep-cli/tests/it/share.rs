@@ -6,13 +6,13 @@
 //! form reaches the dead board; THE SHARE on the
 //! real daemon — the statement on stderr ahead of the one JSON document on
 //! stdout, read off one combined stream, the key-loss clause and the custody
-//! note among its lines, the grantee echoed by address, `--list`'s shape,
+//! note among its paragraphs, `--list`'s shape,
 //! a second share refused with nothing written, the revoke with its
 //! keep-clause, the re-share
 //! saying the revocation it follows and naming it in `replaces`, the
 //! whole-account share saying it covers later drafts, and an agent grantee
 //! named in its owner's agent space; and THE PRIVASH — its statement in the
-//! tier's own words (never a guest; everything this board retains), the
+//! tier's own words (never a guest; every word that ever stood in it), the
 //! grantee `privashed` in the JSON, the board's privashed set listing it,
 //! a published document refused, and its revocation closing it; and THE DRAFT
 //! OF ONE FILE of a private tree, whose share names the draft that holds its
@@ -190,6 +190,10 @@ fn the_usage_forms_are_refused_before_any_socket() {
     refused(&["--privash", "--list"], "`--privash` and `--list` belong to two forms of `share`: give one");
     refused(&["--revoke", grant, "--list"], "`--revoke` and `--list` belong to two forms of `share`: give one");
     refused(&["--yes", "--list"], "`--yes` and `--list` belong to two forms of `share`: give one");
+    // An account by itself is whose list it is, and no other form takes one.
+    refused(&[to, "--doc", doc], "unknown argument `1.0.1.2`");
+    refused(&[to], "unknown argument `1.0.1.2`");
+    refused(&["--list", "nope"], "--list: 'nope' is not an address");
     refused(&["--doc", "nope", "--to", to, "--yes"], "--doc: 'nope' is not an address");
     refused(&["--doc", doc, "--to", "x.y", "--yes"], "--to: 'x.y' is not an address");
     refused(&["--revoke", "bad", "--yes"], "--revoke: 'bad' is not an address");
@@ -199,7 +203,7 @@ fn the_usage_forms_are_refused_before_any_socket() {
     }
     // Without a yes the line goes on to the board, which says what it would open; and a
     // revoke takes a yes in either form (SOURCE-CLIENT-1726).
-    for form in [&["--doc", doc, "--to", to][..], &["--doc", doc, "--to", to, "--yes=ab"], &["--whole-account", "--to", to], &["--doc", doc, "--privash"], &["--revoke", grant], &["--revoke", grant, "--yes"], &["--yes=ab", "--revoke", grant], &["--list"]] {
+    for form in [&["--doc", doc, "--to", to][..], &["--doc", doc, "--to", to, "--yes=ab"], &["--whole-account", "--to", to], &["--doc", doc, "--privash"], &["--revoke", grant], &["--revoke", grant, "--yes"], &["--yes=ab", "--revoke", grant], &["--list"], &["--list", to]] {
         let mut args = vec!["share", "--board", DEAD, "--dir", s(&store), "--principal", "1"];
         args.extend_from_slice(form);
         let r = skep(&args, &[], None);
@@ -210,12 +214,12 @@ fn the_usage_forms_are_refused_before_any_socket() {
 
 /// What each statement before a grant says of secrets: nothing was looked
 /// through, neither the draft nor its past.
-const UNSEARCHED: &str = "skep has not looked through this draft for secrets, nor through its past";
+const UNSEARCHED: &str = "Skep has not looked through this draft for secrets, nor through its past";
 
-/// Asserts that `sentence` opens the line right under the one on the history.
+/// Asserts that `sentence` opens the paragraph right under the one on the history.
 fn assert_right_after_the_history(seen: &str, sentence: &str) {
-    let lines: Vec<&str> = seen.lines().collect();
-    let history = lines.iter().position(|line| line.contains("retained history")).unwrap_or_else(|| panic!("the history's line: {seen}"));
+    let lines: Vec<&str> = seen.lines().filter(|line| !line.is_empty()).collect();
+    let history = lines.iter().position(|line| line.contains("every word that ever stood in")).unwrap_or_else(|| panic!("the history's line: {seen}"));
     assert!(lines[history + 1].contains(sentence), "`{sentence}` right after the history: {seen}");
 }
 
@@ -232,7 +236,7 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     let (code, seen) = rig.combined(&["--doc", &d, "--to", READER, "--yes"]);
     assert_eq!(code, 0, "{seen}");
     let json_at = seen.find("{\"at\":").or_else(|| seen.find("{\"grantee\"")).or_else(|| seen.find("{\"kind\":\"grant\"")).unwrap_or_else(|| panic!("the JSON on the stream: {seen}"));
-    for clause in ["sharing with 1.0.1.2", "this share goes on the public record, permanently", "retained history", UNSEARCHED, "revoking withdraws future delivery alone", "can publish what they read", "is not notified", "only you can revoke this share, and only while you hold a key", "a grant to an agent is a grant to whoever controls it"] {
+    for clause in ["to 1.0.1.2 (", "that stays on the public record for good, with both accounts", "every word that ever stood in it", UNSEARCHED, "Taking it back only stops later reading", "They can publish its words, or a fork", "They are not notified", "Only you can take it back, and only while a key of yours opens this account", "one with an agent is one with whoever controls it"] {
         let at = seen.find(clause).unwrap_or_else(|| panic!("`{clause}` on the stream: {seen}"));
         assert!(at < json_at, "`{clause}` precedes the JSON: {seen}");
     }
@@ -252,7 +256,7 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     assert_eq!(v["held"], Value::Array(vec![]), "{v}");
     assert_eq!(v["privashed"], Value::Array(vec![]), "{v}");
     assert!(r.err.contains("1 grant record issued from 1.0.1, 1 live; 0 held; 0 prefixes privashed"), "{}", r.err);
-    assert!(r.err.contains("a grant to an agent is a grant to whoever controls it"), "the custody note on every surface showing grants: {}", r.err);
+    assert!(r.err.contains("one with an agent is one with whoever controls it"), "the custody note on every surface showing grants: {}", r.err);
     // A SECOND SHARE while the first stands: the grant that
     // stands is the answer, nothing written, exit 0.
     let before = rig.position();
@@ -260,7 +264,7 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     assert_eq!((r.code, document(&r)["outcome"].as_str(), document(&r)["at"].as_str()), (0, Some("unchanged"), Some(g1_at.as_str())), "{r:?}");
     assert!(r.err.contains(&format!("{d} is already shared with 1.0.1.2: the grant at {g1_at} stands")), "{}", r.err);
     assert!(r.err.contains("revoke that grant"), "{}", r.err);
-    assert!(!r.err.contains("sharing with"), "refused before the statement: {}", r.err);
+    assert!(!r.err.contains("This opens"), "refused before the statement: {}", r.err);
     assert_eq!(rig.position(), before, "nothing written");
     // THE REVOKE asks for no yes: the keep-clause before and after, the revocation on
     // stdout. It says of the one grant that it opens nothing more.
@@ -268,9 +272,9 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     let rev = document(&r);
     assert_eq!((rev["kind"].as_str(), rev["revokes"].as_str(), rev["prefix"].as_str(), rev["grantee"].as_str()), (Some("revocation"), Some(g1_at.as_str()), Some(d.as_str()), Some(READER)));
     let r1_at = rev["at"].as_str().expect("the revocation's address").to_string();
-    assert!(r.err.contains("revoking deposits a second permanent public record here, naming 1.0.1.2"), "{}", r.err);
-    assert!(r.err.contains("it withdraws future delivery alone: 1.0.1.2 keeps what their client has already fetched"), "{}", r.err);
-    assert!(r.err.contains(&format!("revoked: the grant {g1_at}, by which 1.0.1.2 read {d}, opens nothing from now on; they keep what their client already fetched")), "{}", r.err);
+    assert!(r.err.contains("It writes a second public record, naming 1.0.1.2 too"), "{}", r.err);
+    assert!(r.err.contains("They keep what their program has fetched"), "{}", r.err);
+    assert!(r.err.contains(&format!("revoked: the grant {g1_at}, by which 1.0.1.2 (no key name: it has no key of its own) read {d} (no first line: it holds no words), opens nothing from now on; they keep what their program already fetched")), "{}", r.err);
     assert!(!r.err.contains("no further"), "{}", r.err);
     // Revoked again: the revocation that stands is the answer.
     let r = rig.share(&["--revoke", &g1_at, "--yes"]);
@@ -282,7 +286,7 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     let g2 = document(&r);
     assert_eq!(g2["replaces"].as_str(), Some(r1_at.as_str()), "{g2}");
     assert_ne!(g2["at"].as_str(), Some(g1_at.as_str()));
-    assert!(r.err.contains(&format!("you revoked this share before (the revocation at {r1_at}); this shares it again, as a fresh grant beside the old one")), "{}", r.err);
+    assert!(r.err.contains(&format!("You took this same share back before, by the record {r1_at}. This shares it again, and both earlier records stay")), "{}", r.err);
     let v = document(&rig.share(&["--list"]));
     let issued = v["issued"].as_array().expect("issued");
     assert_eq!(issued.len(), 2, "{v}");
@@ -292,15 +296,15 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     let r = rig.share(&["--whole-account", "--to", READER, "--yes"]);
     let g3 = document(&r);
     assert_eq!(g3["prefix"].as_str(), Some(ACCOUNT));
-    assert!(r.err.contains("1.0.1.2 may read everything under 1.0.1 that is yours — every draft you have there now, every draft you write there later"), "{}", r.err);
-    assert!(r.err.contains("only you can revoke this share"), "{}", r.err);
-    assert_right_after_the_history(&r.err, "skep has looked through none of these drafts for secrets, nor through their past, and will look through none you write there later");
+    assert!(r.err.contains("This opens everything of yours under 1.0.1, each draft that you have there now and each that you write there later, with all of its past, to 1.0.1.2 "), "{}", r.err);
+    assert!(r.err.contains("Only you can take it back"), "{}", r.err);
+    assert_right_after_the_history(&r.err, "Skep has looked through none of these drafts for secrets, nor through their past, and will look through none that you write later");
     // AN AGENT GRANTEE: the custody note names its owner's agent space.
     let d2 = rig.draft();
     let r = rig.share(&["--doc", &d2, "--to", AGENT, "--yes"]);
     let g4 = document(&r);
     assert_eq!(g4["grantee"].as_str(), Some(AGENT));
-    assert!(r.err.contains("1.0.1.1.1 is in 1.0.1's agent space: this share reaches whoever controls that agent, and its operator"), "{}", r.err);
+    assert!(r.err.contains("1.0.1.1.1 is in the agent space of 1.0.1, so that holds for it."), "{}", r.err);
     // The refusals the library makes before any write, through the binary.
     let before = rig.position();
     let r = rig.share(&["--doc", &d2, "--to", ACCOUNT, "--yes"]);
@@ -330,20 +334,19 @@ fn a_privash_states_in_the_tiers_own_words_and_lists_as_privashed() {
     let g: Value = serde_json::from_str(last).unwrap_or_else(|e| panic!("the last line is the JSON: {e}: {last}"));
     assert_eq!((g["kind"].as_str(), g["prefix"].as_str(), g["grantee"].as_str()), (Some("grant"), Some(d.as_str()), Some("privashed")));
     let json_at = seen.find(last).unwrap();
-    let opening = format!("{d} will be privashed: every account on this board can read it, including accounts that join later — never a guest");
-    let landing = format!("the draft is now privashed: every account on this board reads {d}, never a guest");
+    let opening = format!("This opens the draft {d} (no first line: it holds no words), with all of its past and whatever is written in it later, to every account on the board {}, those that join later among them and never a guest", rig.origin);
+    let landing = format!("the draft is now privashed: every account on this board reads {d} (no first line: it holds no words), never a guest");
     for clause in [
         opening.as_str(),
-        "it stays a draft you may keep changing, and readers see your changes as yours",
-        "everything this board retains, never forever",
+        "It stays a draft that you can go on changing, and everybody sees each change, and that it is yours",
+        "every word that ever stood in it, however long ago it was taken out",
         UNSEARCHED,
-        "revoking stops future reads and takes back nothing already fetched",
-        "shows a dead reference in its place",
-        "a matter for private recourse",
-        "any account on this board can publish what it reads",
-        "nobody is notified",
-        "only you can revoke it, and only while you hold a key: if you lose every key, it stays privashed",
-        "every account includes agents, and a grant to an agent is a grant to whoever controls it",
+        "Taking it back only stops later reading",
+        "shows a dead reference, and whoever wrote that may complain to you",
+        "What it reads any account can hand on",
+        "Nobody is notified",
+        "Only you can take it back, and only while a key of yours opens this account: if you lose every key, it stays shared for good",
+        "one with an agent is one with whoever controls it",
         landing.as_str(),
     ] {
         let at = seen.find(clause).unwrap_or_else(|| panic!("`{clause}` on the stream: {seen}"));
@@ -373,21 +376,21 @@ fn a_privash_states_in_the_tiers_own_words_and_lists_as_privashed() {
     let r = rig.share(&["--revoke", &g_at, "--yes"]);
     let rev = document(&r);
     assert_eq!((rev["kind"].as_str(), rev["grantee"].as_str()), (Some("revocation"), Some("privashed")));
-    assert!(r.err.contains("revoking deposits a second permanent public record here, naming every account on this board"), "{}", r.err);
-    assert!(r.err.contains("any document that links to or quotes it then shows a dead reference"), "{}", r.err);
-    assert!(r.err.contains(&format!("revoked: the grant {g_at}, by which every account on this board read {d}, opens nothing from now on")), "{}", r.err);
+    assert!(r.err.contains("It writes a second public record, naming nobody"), "{}", r.err);
+    assert!(r.err.contains("To whoever this shuts out, whatever links to what this opened or quotes it shows a dead reference, in your own documents too"), "{}", r.err);
+    assert!(r.err.contains(&format!("revoked: the grant {g_at}, by which every account on this board read {d} (no first line: it holds no words), opens nothing from now on")), "{}", r.err);
     let v = document(&rig.share(&["--list"]));
     assert_eq!(v["privashed"], Value::Array(vec![]), "gone from the set: {v}");
     // The re-privash names the revocation.
     let r = rig.share(&["--doc", &d, "--privash", "--yes"]);
     let again = document(&r);
     assert_eq!(again["replaces"].as_str(), rev["at"].as_str());
-    assert!(r.err.contains("you revoked this before"), "{}", r.err);
+    assert!(r.err.contains("You took this same share back before"), "{}", r.err);
 }
 
 /// A FILE OF A PRIVATE TREE stands in a draft that holds its words by
 /// reference, so a grant on it alone opens none of them. The command says so
-/// ahead of the statement, at a share and at a privash, and names the draft
+/// right behind the first sentence, at a share and at a privash, and names the draft
 /// that holds them; of a draft that no tree names it says nothing.
 #[test]
 fn the_share_of_one_file_of_a_private_tree_names_the_draft_that_holds_its_words() {
@@ -416,7 +419,7 @@ fn the_share_of_one_file_of_a_private_tree_names_the_draft_that_holds_its_words(
     };
     let own = rig.draft();
     for (doc, of_a_tree) in [(file.document.as_str(), true), (own.as_str(), false), (record, false)] {
-        for (args, statement) in [(&["--doc", doc, "--to", READER, "--yes"][..], "sharing with 1.0.1.2"), (&["--doc", doc, "--privash", "--yes"], "will be privashed")] {
+        for (args, statement) in [(&["--doc", doc, "--to", READER, "--yes"][..], "Your account 1.0.1 shares it"), (&["--doc", doc, "--privash", "--yes"], "Your account 1.0.1 shares it")] {
             let r = rig.share(args);
             assert_eq!((r.code, says(&r, statement)), (0, of_a_tree), "{doc}: {r:?}");
         }

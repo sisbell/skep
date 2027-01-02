@@ -426,6 +426,12 @@ enum Form {
     ///
     /// `approve --auto` answers the whole queue, and names no request.
     NoOperand(&'static str),
+    /// The command's operand belongs to the form that the flag opens: without it the line
+    /// takes none, and one is refused as any argument is that nothing reads.
+    ///
+    /// `share --list <account>` names whose list it is, and no other form of it takes an
+    /// account by itself (PUB-3069).
+    OperandWithin(&'static str),
     /// The flag is another command's, or one of every command's that this
     /// one does not read: its refusal says what does here what a person may
     /// have meant by it.
@@ -477,6 +483,7 @@ impl Form {
             Form::NoOperand(flag) if line.given(flag) && !line.operands.is_empty() => {
                 format!("`{flag}` and `{}` belong to two forms of `{command}`: give one", line.operand().unwrap_or_default())
             }
+            Form::OperandWithin(opener) if !line.given(opener) && !line.operands.is_empty() => format!("unknown argument `{}`", line.operand().unwrap_or_default()),
             Form::Instead(flag, words) if line.given(flag) => format!("`{flag}` is not read by `{command}`: {words}"),
             // A bare one is refused as it is read, and an empty one taken so.
             _ => return None,
@@ -514,7 +521,8 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// `--withdrawal` inside `--undo` (skep #870), the merge record's §6 synopsis,
 /// and `share`'s four forms apart — a share (`--doc` or `--whole-account`, two
 /// apart, with `--to` or `--privash`, two apart), `--revoke` and `--list`, each
-/// apart from every flag of the others. `--payload` takes a value where it
+/// apart from every flag of the others, and its operand, the account whose list `--list`
+/// gives. `--payload` takes a value where it
 /// names a file or `-`, and is a switch at `keygen` and `fingerprint`, where it
 /// prints. `--yes` names by its digest the statement that it answers, at each
 /// command whose act waits for a yes to one (SOURCE-CLIENT-1291), and stands
@@ -692,11 +700,13 @@ const GRAMMAR: [Row<Command>; 43] = [
     },
     Row {
         command: Command::Share,
-        operands: &[],
+        operands: &["<account>"],
         once: &["--doc", "--to", "--revoke", "--yes"],
         repeated: &[],
         switches: &["--whole-account", "--privash", "--list"],
         forms: &[
+            // An account by itself is whose list it is.
+            Form::OperandWithin("--list"),
             // A revoke takes it in either form, and goes by neither.
             Form::MayStandBare("--yes"),
             Form::Apart("--doc", "--whole-account"),

@@ -2,10 +2,10 @@
 //! as a document.
 //!
 //! It stands in this order: what would go out as it would stand (CHANGE-SETS-1019); that it
-//! is for everybody and for good, in how many publications (CHANGE-SETS-1027), and what
-//! comes after (CHANGE-SETS-1047, CHANGE-SETS-1365); what the check for secrets says, with
-//! the digest; and last, next to the yes, all that speaks against it now
-//! (CHANGE-SETS-1369).
+//! is for everybody and for good, in how many publications (CHANGE-SETS-1027), which of its
+//! words become the message of git's commit, and what comes after (CHANGE-SETS-1047,
+//! CHANGE-SETS-1365); what the check for secrets says, with the digest; and last, next to the
+//! yes, all that speaks against it now (CHANGE-SETS-1369).
 
 use serde_json::{json, Value};
 use skep_client::address::account_of;
@@ -21,7 +21,7 @@ use skep_client::tree::record::{self, Standing};
 use super::super::in_change::In;
 use super::super::reading::{document_text, inert, joined, named, prints, text_or_hex, Reading, Unread};
 use super::super::review::utc_time;
-use super::super::show::told::landed_of;
+use super::super::show::told::{in_git, landed_of, IN_GIT};
 use super::{judges, Run, NOTHING};
 use crate::args::CommandLine;
 
@@ -192,6 +192,7 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
         });
     }
     for_good.push(judges::last_acted(before));
+    for_good.push(IN_GIT.to_string());
     for_good.push("Nothing takes a seal back. Everybody may link to the words and quote them, and nobody can take that off again.".to_string());
     for_good.push(waits(tree, account, Some(before)));
     for_good.push(STILL.to_string());
@@ -229,7 +230,7 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
         });
     }
     against.extend(all_against(reading, within, folder));
-    Shown { goes_out, for_good, check, against, facts: joined(document(reading, within, foreseen, folder, principal), judges::facts(before)) }
+    Shown { goes_out, for_good, check, against, facts: joined(document(reading, within, foreseen, folder, principal), joined(judges::facts(before), in_git())) }
 }
 
 /// Returns what is said of a project that has another state than the change is over by
@@ -247,7 +248,7 @@ fn all_against(reading: &Reading, within: &In, folder: &Folder) -> Vec<String> {
     let mut said = Vec::new();
     said.extend(behind(reading, within, within.later.as_ref(), false));
     said.push("Any other change of the project that lands first, on whatever lines, leaves this one to be moved to the new state and sealed again.".to_string());
-    said.push("skep itself ran nothing over it, no build and no test of the project, and does not know what you ran: that the summary can say, in your words. A seal would say to everybody that skep ran nothing.".to_string());
+    said.push("skep itself ran nothing over it, no build and no test of the project, and does not know what you ran. A seal would say to everybody that skep ran nothing. The summary needs no list of the tests that you ran: it can become the message of a commit in git.".to_string());
     said.extend(of_the_folder(reading, within, folder));
     said
 }

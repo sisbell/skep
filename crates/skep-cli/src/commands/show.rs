@@ -176,7 +176,7 @@ fn gives(c: &CommandLine, reading: &Reading, reader: &mut Reader<'_>, account: O
     let standing = standing::read(reading.board(), reader, sealed, &look).map_err(|refusal| reading.refused(reader, refusal))?;
     let files = shown::files(sealed, &look, |path, document| standing.waits_for_the_person(path, document));
     let before = before::Before::of(reader, sealed, &look, &standing, account).map_err(|refusal| reading.refused(reader, refusal))?;
-    let all = told::Told { before: &before, reading, sealed, look: &look, standing: &standing, files: &files, at: reader.oldest() };
+    let all = told::Told { before: &before, reading, sealed, look: &look, standing: &standing, you: account, files: &files, at: reader.oldest() };
     if c.switch("--json") {
         let said: Vec<String> = reading.said.iter().cloned().chain(all.said()).collect();
         prints(&document_text(&joined(all.document(), json!({"said": said, "outcome": "shown", "ending": "done"}))))?;

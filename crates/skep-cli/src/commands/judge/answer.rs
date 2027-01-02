@@ -106,7 +106,7 @@ fn of_others(run: &Run<'_>, weighed: &Weighed, now: &Standing, reader: &Reader<'
         } else if one.seal != *seal && one.word.no_counts {
             "That word counts. It was of that seal, and by itself it keeps this one out no more.".to_string()
         } else {
-            Place { settings: &run.reading.settings, sealed: &weighed.sealed, standing: now }.counted(&one.word, &one.judged.judgment)
+            Place { settings: &run.reading.settings, sealed: &weighed.sealed, standing: now, you: Some(run.account) }.counted(&one.word, &one.judged.judgment)
         };
         if one.seal == *seal { what } else { format!("That was of an earlier seal, {}. {what}", one.seal) }
     };

@@ -10,8 +10,9 @@ Hand a change in.
 Options:
   -m, --message <summary>  required: what the change does, said to everybody, in
                         one line or several. The title goes out with it, so the
-                        summary need not say it again. skep does not know which
-                        tests you ran: say it here
+                        summary need not say it again. The two can become the
+                        message of a commit in git, so leave out what you would
+                        not write there, as a list of the tests that you ran
   -n, --dry-run         say what would be public, with its digest, and write
                         nothing
   --yes=<digest>        the yes to exactly what was said with that digest
@@ -41,6 +42,9 @@ What to know:
   asking for something altered neither: it is told once the new seal stands.
   Where the yes came by --yes, all that was said of that seal is told, each with
   when, since which of it you had read is not known.
+  Where the project came from a git repository, `skep to-git` can put the change
+  there once it has landed: the title and the summary then become the message of
+  the commit, for good, and what a judge says does not.
   What is handed in is public for good, as a version of a public page of the
   change's own. Your drafts stay private and as they were. What is edited later
   is in no seal until you seal again; a newer seal takes the older one's place,

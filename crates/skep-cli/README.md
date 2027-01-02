@@ -816,11 +816,14 @@ alters against the older, file by file, each under its path (CHANGE-SETS-1112). 
 came from the project, as the change was moved to a later state, has `p` ahead of its sign,
 as in `p+12`: it stands so, whole, in the project, and did not before. Every other line that
 differs is the maker's, one that holds words of both among them. Anybody is shown that, with
-an account or with none. It says whether the summary is the same, which files are alike by
+an account or with none. Ahead of the files stands what was altered in the summary, line by
+line, also where no file was altered, or that it is the same. It says which files are alike by
 both, and that a word is given on the whole of a seal and not on this. A seal beside anything
 else, or ahead of a newer one, ends 3 with the line that works. With `--json` each of `files`
 has `path`, `by_the_maker` and `from_the_project`, the lines counted, and `whose`, for each of
-its `rows` `maker`, `project` or null; `edited_by_the_maker` and `alike` stand beside them.
+its `rows` `maker`, `project` or null; `edited_by_the_maker` and `alike` stand beside them, and
+`summary_altered`, with `lines` and `rows` as a file has them, or null where the summary is the
+same.
 
 **In a change of a project** a path stands in the draft's place, for these two and for
 `read-lines`. `--change <change>` names the change by the address that `change new`
@@ -990,7 +993,8 @@ and it ends 3.
 any account or with none. All of it goes to stdout, and it writes nothing. In this order:
 
 - what it is: the title, the summary, the maker, when it was sealed, the project and the
-  state beneath; and where the change was handed in before, the seal that this one took the
+  state beneath; that the title and the summary can become the message of git's commit, for
+  good, and that a judge's reason does not; and where the change was handed in before, the seal that this one took the
   place of, with the line that shows what is altered since (CHANGE-SETS-1111), and the last
   one that whoever asks has judged, where that is another;
 - where it stands: every cause that keeps it from landing now, and not the first alone
@@ -1005,7 +1009,9 @@ any account or with none. All of it goes to stdout, and it writes nothing. In th
   the number is given, and that it is so (CHANGE-SETS-1252). Behind them stands each asking
   and each no of the same accounts on an earlier seal, unless its writer took it back or
   accepted a later one: with its reason, whether it counts, and whether the maker has edited
-  the change since (CHANGE-SETS-1238);
+  the change since (CHANGE-SETS-1238). Then stands the last yes of each that was to an earlier
+  seal, where that account has said nothing of a later one: with when it was given, its reason,
+  and that it does not count for this seal (CHANGE-SETS-1032);
 - what skep has not looked at: that it ran nothing itself, what the seal does not speak of,
   that nobody looks whether the text beneath each changed file reads signed, and when a false
   one shows (CHANGE-SETS-1490), that no size was worked out, and of what this build does
@@ -1025,6 +1031,9 @@ any account or with none. All of it goes to stdout, and it writes nothing. In th
 - and each file, line by line, in the rows of `diff`, with the words that it takes in from
   another document named with that document (CHANGE-SETS-1109).
 
+Where a number in it is the account of whoever asks, `(you)` stands behind it, at a word of
+theirs and where the turn is theirs; a guest sees no such mark. `judge` marks it so too.
+
 It shows the seal and nothing else: what is edited in the change later, or added to its
 public page, is in no answer (CHANGE-SETS-1015). What somebody else wrote stands behind `|`
 on each line, and what goes on from a long line behind `:`, as at a terminal the lines of a
@@ -1041,8 +1050,12 @@ where nothing stands. With `--json` it is one document, whose `outcome` is `show
 `unsealed` or `refused`; `signed` is `signed`, `unsigned`, `before_attestation` or
 `not_determinable_here`; `causes` has for each `is` and `said`, `turn` says whose act comes
 next, `judged` has the judgments by account, `judged_before` those of earlier seals, each with
-`seal`, `no_counts` and `edited_since`, `altered_since` the line that shows what differs,
-`strangers` the number, and `files` the members of a comparison for each file.
+`seal`, `no_counts` and `edited_since`, `yes_before` the yeses to earlier seals, each with
+`seal`, `time`, `edited_since` and `counts_for_this_seal`, which is false, `altered_since` the line that shows what differs,
+`strangers` the number, and `files` the members of a comparison for each file. `you` has the
+`account` of whoever asks, `is_your_turn` and `your_words`, by their links, or is null for a
+guest; and `message_in_git` says what of the change becomes the message of git's commit. `judge`
+has these three too, and `seal` the last.
 
 `change update` moves a change to the newest state of its project (SOURCE-CLIENT-1601).
 `skep change update` is typed in the folder of the change, or with `--change <change>`,
@@ -1152,7 +1165,8 @@ that keeps this account's links for the project, which is made where there is no
 many publications (CHANGE-SETS-1027); before the first seal, that the change is public from
 then on while the project still has what it mends, and when the project's lander last put
 anything in; when a judge whom the project names last gave a word on any change
-(CHANGE-SETS-1381); what comes after a seal, with the accounts whose yes would count or why
+(CHANGE-SETS-1381); that the title and
+the summary can become the message of git's commit, for good; what comes after a seal, with the accounts whose yes would count or why
 nobody's does (CHANGE-SETS-1047, CHANGE-SETS-1365); what the check for secrets found, in each new word with the line that
 it stands on, in the title and in the summary; and the digest of all that would go public. A
 change that was handed in before has each word on its last seal told in the statement too. The
@@ -1245,8 +1259,8 @@ newest seal.
 place; all that keeps it out, each with whose act mends it (CHANGE-SETS-1404); the word as it
 will stand, with the account and what named it, and the board; which earlier word of the same
 account it corrects, which is looked up (CHANGE-SETS-1090); where the change was handed in
-before, each asking and each no on an earlier seal that was not taken back, as `change show`
-has it, and the line that shows what is altered since (CHANGE-SETS-1238); whether the word counts and, if
+before, each asking and each no on an earlier seal that was not taken back, and each yes, as
+`change show` has them, and the line that shows what is altered since (CHANGE-SETS-1238); whether the word counts and, if
 not, why, and what it stops and leaves (CHANGE-SETS-1125); whether the seal reads signed; and what
 skep has not looked at. Of a
 change of the file that names the judges it says who becomes one and who is one no more, which

@@ -7,6 +7,13 @@
 //! (CHANGE-SETS-1108, CHANGE-SETS-1490); and the
 //! list of its files, which says at its head how it is ordered (CHANGE-SETS-1104,
 //! CHANGE-SETS-1106, CHANGE-SETS-1107).
+//!
+//! **To whoever asks.** Behind the number of their own account stands `(you)`, at a word of
+//! theirs and where the turn is theirs ([`Place::you`]): an agent that judges remembers no
+//! earlier run, and would take its own word for somebody else's.
+//!
+//! **What goes into git** ([`IN_GIT`]) is said ahead of every yes, by `judge` and `seal` too: a
+//! judge can have a summary altered only before the change has landed.
 
 use serde_json::{json, Value};
 use skep_client::address::account_of;
@@ -62,12 +69,24 @@ const SHOWS_NO_ADDRESS: &str = "That something reads signed does not show at whi
 /// maker ran, and the two are no contradiction.
 pub(in crate::commands) const NOT_RUN: &str = "skep itself ran nothing over the change, no build and no test, and does not know what its maker or anybody else ran: of that the summary can tell, in the maker's own words. The seal says for programs that skep ran nothing.";
 
+/// What becomes of a change's own words in git, and of a judge's: whoever says yes, or hands a
+/// change in, says yes to a message that no later word alters. It is said as what can come,
+/// since no board knows whether `skep to-git` has run.
+pub(in crate::commands) const IN_GIT: &str = "Where the project came from a git repository, `skep to-git` can put the change there once it is in the project. The title and the summary then become the message of git's commit, for good: no later word in skep alters that. The reason that a judge gives does not go into it. Whether any landing of this project was put into git so far the board does not tell; where none was, it can still come.";
+
+/// Returns the same as the member of a document that says it.
+pub(in crate::commands) fn in_git() -> Value {
+    json!({"message_in_git": {"is_made_of": ["title", "summary"], "holds_the_reason_of_a_judge": false, "is_for_good": true, "is_in_git_by_now": "not_known"}})
+}
+
 /// All that was read of a seal.
 pub(super) struct Told<'t> {
     pub(super) reading: &'t Reading,
     pub(super) sealed: &'t Sealed,
     pub(super) look: &'t Look,
     pub(super) standing: &'t Standing,
+    /// The account that asks; `None` for a guest.
+    pub(super) you: Option<&'t str>,
     /// What is told of its earlier seals.
     pub(super) before: &'t Before,
     /// Its files, in the order in which they are listed.
@@ -85,9 +104,40 @@ pub(in crate::commands) struct Place<'p> {
     pub(in crate::commands) settings: &'p Settings,
     pub(in crate::commands) sealed: &'p Sealed,
     pub(in crate::commands) standing: &'p Standing,
+    /// The account of whoever is told, where each number that is theirs is to say so.
+    pub(in crate::commands) you: Option<&'p str>,
 }
 
 impl Place<'_> {
+    fn is_you(&self, account: &str) -> bool {
+        self.you == Some(account)
+    }
+
+    /// Returns `account`, with `(you)` behind it where it is that of whoever is told.
+    fn number(&self, account: &str) -> String {
+        if self.is_you(account) { format!("{account} (you)") } else { account.to_string() }
+    }
+
+    fn numbers(&self, accounts: &[String], between: &str) -> String {
+        accounts.iter().map(|account| self.number(account)).collect::<Vec<_>>().join(between)
+    }
+
+    /// Returns what of the answer is about whoever is told, as the member `you` of a document:
+    /// whether the turn is theirs, and each word of theirs on this seal and on those before it.
+    pub(in crate::commands) fn of_you(&self) -> Value {
+        let Some(you) = self.you else { return json!({"you": null}) };
+        let Standing { turn, said, earlier, earlier_yes, .. } = self.standing;
+        let is_your_turn = match turn {
+            Turn::Landed(_) | Turn::Newer(_) | Turn::NotKnown | Turn::WhoDeclined(_) => false,
+            Turn::Maker(whose) | Turn::MakerIsAsked { maker: whose, .. } | Turn::Owner(whose) | Turn::Person(whose) => whose == you,
+            Turn::Judges(judges) => judges.iter().any(|judge| judge == you),
+        };
+        let on_it = said.iter().filter(|said| said.word.account == you).flat_map(|said| said.judged.iter().flatten());
+        let before = earlier.iter().chain(earlier_yes).filter(|one| one.by == you).map(|one| &one.judged);
+        let words: Vec<&String> = on_it.chain(before).map(|one| &one.judgment.link).collect();
+        json!({"you": {"account": you, "is_your_turn": is_your_turn, "your_words": words}})
+    }
+
     /// Returns `account` with who it is to this change.
     pub(in crate::commands) fn who(&self, account: &str) -> String {
         let whose = &self.standing.whose;
@@ -99,7 +149,11 @@ impl Place<'_> {
             (is_a_judge, "a judge whom the project names"),
         ];
         let is: Vec<&str> = is.into_iter().filter_map(|(is, words)| is.then_some(words)).collect();
-        if is.is_empty() { account.to_string() } else { format!("{account} ({})", is.join(", and ")) }
+        match (self.is_you(account), is.is_empty()) {
+            (_, true) => self.number(account),
+            (true, false) => format!("{account} (you, {})", is.join(", and ")),
+            (false, false) => format!("{account} ({})", is.join(", and ")),
+        }
     }
 
     /// Returns what a cause that keeps the change out is, with whose act would mend it
@@ -128,7 +182,7 @@ impl Place<'_> {
                 format!("Nobody could let it in, for {nobody}. A judge counts only once a change of that file has landed, on the yes of {}.{more}", self.who(&self.standing.whose.person))
             }
             Cause::NoneCounts(words) => format!("Nobody could let it in: of the judges whom the project names none counts on this change. {}", words.iter().map(|word| format!("{}: {}.", word.account, why_not(word))).collect::<Vec<_>>().join(" ")),
-            Cause::NoYes(who) => format!("It lacks the yes of a judge. One of these is needed: {}.", who.join(", ")),
+            Cause::NoYes(who) => format!("It lacks the yes of a judge. One of these is needed: {}.", self.numbers(who, ", ")),
             Cause::NoYesOfThePerson { by, files } => format!("It lacks the yes of {}, for whom these files wait: {}.", self.who(by), files.iter().map(|path| path_of(path)).collect::<Vec<_>>().join(", ")),
             Cause::RecordUnread(met) => format!("It would put a file `{PATH}` in place that names who judges the project, and no build that reads it as this one does could go by that: {met}. Its maker has to mend that file and hand the change in again."),
             Cause::NotTakenIn(files) if files.is_empty() => "It changes no file, and no landing is made of that.".to_string(),
@@ -226,13 +280,13 @@ impl Place<'_> {
             Turn::Landed(state) => format!("nobody's. The change is in the project, by the landing that made the state {state}."),
             Turn::Newer(newer) => format!("nobody's here. The change goes on with its newer seal, {newer}."),
             Turn::NotKnown => "not known, since this build does not read all that it goes by. The causes say what it met.".to_string(),
-            Turn::WhoDeclined(by) => format!("nobody's, while the no of {by} holds. Its maker stops at that; only {by} can take it back."),
-            Turn::Maker(maker) => format!("that of its maker, {maker}: to alter it or to move it, and to hand it in again. A yes that is given now would be left behind with this seal."),
-            Turn::MakerIsAsked { maker, by, person } => format!("that of its maker, {maker}: {} for another seal, with something altered. {} since no judge counts on this change, and nothing is kept out by that. Where the maker leaves the seal as it is, the turn is that of the person whose project it is, {person}.", if let [one] = &by[..] { format!("{} asks", self.who(one)) } else { format!("{} ask", by.join(" and ")) }, if by.len() == 1 { "That word does not count," } else { "Those words do not count," }),
-            Turn::Owner(owner) => format!("that of the account that owns the project, {owner}."),
-            Turn::Person(person) if self.lists_files() => format!("that of the person whose project it is, {person}: to say yes to a change of the list of its judges that names no file. Until that has landed no word is taken on this change, theirs or a judge's."),
-            Turn::Person(person) => format!("that of the person whose project it is, {person}."),
-            Turn::Judges(judges) => format!("that of a judge: {}.", judges.join(", ")),
+            Turn::WhoDeclined(by) => format!("nobody's, while the no of {} holds. Its maker stops at that; only {by} can take it back.", self.number(by)),
+            Turn::Maker(maker) => format!("that of its maker, {}: to alter it or to move it, and to hand it in again. A yes that is given now would be left behind with this seal.", self.number(maker)),
+            Turn::MakerIsAsked { maker, by, person } => format!("that of its maker, {}: {} for another seal, with something altered. {} since no judge counts on this change, and nothing is kept out by that. Where the maker leaves the seal as it is, the turn is that of the person whose project it is, {}.", self.number(maker), if let [one] = &by[..] { format!("{} asks", self.who(one)) } else { format!("{} ask", self.numbers(by, " and ")) }, if by.len() == 1 { "That word does not count," } else { "Those words do not count," }, self.number(person)),
+            Turn::Owner(owner) => format!("that of the account that owns the project, {}.", self.number(owner)),
+            Turn::Person(person) if self.lists_files() => format!("that of the person whose project it is, {}: to say yes to a change of the list of its judges that names no file. Until that has landed no word is taken on this change, theirs or a judge's.", self.number(person)),
+            Turn::Person(person) => format!("that of the person whose project it is, {}.", self.number(person)),
+            Turn::Judges(judges) => format!("that of a judge: {}.", self.numbers(judges, ", ")),
         }
     }
 
@@ -354,7 +408,7 @@ impl Told<'_> {
         for file in self.files {
             let rows = &file.compared["rows"];
             let (rows, otherwise) = rows_of(rows);
-            text += &format!("\n{}: {}\n", path_of(&file.path), drawn(file));
+            text += &format!("\n{}: {}\n", path_of(&file.path), drawn(&file.compared));
             for more in self.beside(file).into_iter().chain(said_otherwise(otherwise)) {
                 text += &format!("  {more}\n");
             }
@@ -395,12 +449,13 @@ impl Told<'_> {
         said.push(format!("project:  {label}{project}"));
         said.push(format!("over:     the state {}", says.state));
         said.push(format!("page:     {edition}, whose versions are the seals of this change"));
+        said.push(format!("in git:   {IN_GIT}"));
         said.extend(self.before.lines(&self.at()));
         said
     }
 
     fn at(&self) -> Place<'_> {
-        Place { settings: &self.reading.settings, sealed: self.sealed, standing: self.standing }
+        Place { settings: &self.reading.settings, sealed: self.sealed, standing: self.standing, you: self.you }
     }
 
     fn where_it_stands(&self) -> Vec<String> {
@@ -417,7 +472,7 @@ impl Told<'_> {
     }
 
     fn what_was_said(&self) -> Vec<String> {
-        let Standing { said: accounts, earlier, earlier_not_known, others, .. } = self.standing;
+        let Standing { said: accounts, earlier, earlier_yes, earlier_not_known, others, .. } = self.standing;
         let mut said = vec!["What was said of it:".to_string()];
         for Said { word, judged } in accounts {
             match judged {
@@ -425,7 +480,7 @@ impl Told<'_> {
                 Err(why) => said.push(format!("  - {}: this build does not know what it says: {why}.", self.at().who(&word.account))),
             }
         }
-        if said.len() == 1 && !(earlier.is_empty() && earlier_not_known.is_empty()) {
+        if said.len() == 1 && !(earlier.is_empty() && earlier_yes.is_empty() && earlier_not_known.is_empty()) {
             said.push("  - Of this very seal nobody who has to do with the project or the change has given a yes or a no.".to_string());
         }
         said.extend(self.before.said(&self.at()));
@@ -586,7 +641,7 @@ impl Told<'_> {
             "files": files,
         });
         let label = standing.label.as_ref().map_or_else(|| json!({"label": null}), |label| member("label", label));
-        let facts = joined(facts, self.before.facts(&self.at()));
+        let facts = joined(joined(facts, self.before.facts(&self.at())), joined(self.at().of_you(), in_git()));
         joined(joined(joined(facts, label), member("title", &sealed.title)), member("summary", &sealed.summary))
     }
 }
@@ -611,10 +666,10 @@ pub(in crate::commands) fn stand(count: u64, one: &str, many: &str) -> String {
     format!("{} {}", counted(count, one, many), if count == 1 { "stands" } else { "stand" })
 }
 
-/// Returns what the first line of a file's rows counts.
-fn drawn(file: &File) -> String {
-    let count = |of: &str| file.compared["lines"][of].as_str().unwrap_or("0").to_string();
-    if file.compared["outcome"] == "unchanged" {
+/// Returns what the first line of the rows of a comparison counts.
+pub(in crate::commands) fn drawn(compared: &Value) -> String {
+    let count = |of: &str| compared["lines"][of].as_str().unwrap_or("0").to_string();
+    if compared["outcome"] == "unchanged" {
         return "no line of it reads otherwise".to_string();
     }
     let new = count("added");

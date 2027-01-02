@@ -10,6 +10,9 @@
 //! those rows and not for the maker's: whoever passes over one by a slip has then still read
 //! what the maker did.
 //!
+//! **The summary too** is shown line by line, ahead of the files, where it is another one: it is
+//! what the change says of itself, and becomes the message of git's commit.
+//!
 //! **It gives no digest.** A word is given on the whole of a seal (CHANGE-SETS-1113), and what
 //! differs is a part of it.
 
@@ -20,6 +23,7 @@ use skep_client::tree::read::Reader;
 
 use super::super::reading::{as_of, as_typed, document_text, joined, named, prints, Reading, Unread};
 use super::super::show::broken;
+use super::super::show::told::drawn;
 use super::super::texting::{rows_of, said_otherwise, Under};
 use super::super::talk;
 use super::{noted, UNDONE};
@@ -168,7 +172,7 @@ impl Told<'_> {
 
     /// Returns what stands ahead of the files.
     fn ahead(&self) -> Vec<String> {
-        let Since { files, moved, is_one_summary, .. } = self.came;
+        let Since { files, moved, is_one_summary, summary, .. } = self.came;
         let (older, newer) = (&self.older.version, &self.newer.version);
         let edited = files.iter().filter(|file| file.is_edited()).count();
         let mut said = vec![match files.len() {
@@ -181,10 +185,10 @@ impl Told<'_> {
             (None, 0) => None,
             (None, _) => Some("Both are over one state of the project, so every line that differs is the maker's.".to_string()),
         });
-        if !files.is_empty() {
+        if !files.is_empty() || summary.is_some() {
             said.push("`+` is a line that is new, `-` one that is gone, `>` one that moved here with its words the same, `<` says where lines moved from and to, a space is one that stands as it did, and `@@` opens a part. What the older seal had and the newer one has too is shown around those alone.".to_string());
         }
-        said.push(if *is_one_summary { "The summary is the same, word for word.".to_string() } else { format!("The summary is another one: `skep change show {newer}{}` gives it.", self.reading.settings.words()) });
+        said.push(if *is_one_summary { "The summary is the same, word for word.".to_string() } else { format!("The summary is another one: `skep change show {newer}{}` gives it. What was altered in it stands beneath, line by line, ahead of any file; all of that is the maker's.", self.reading.settings.words()) });
         said
     }
 
@@ -213,6 +217,12 @@ impl Told<'_> {
         }
         let is_a_terminal = shows_the_data();
         let mut text = ahead.join("\n") + "\n";
+        if let Some(summary) = &self.came.summary {
+            let (rows, otherwise) = rows_of(&summary["rows"]);
+            text += &format!("\nThe summary: {}\n", drawn(summary));
+            said_otherwise(otherwise).iter().for_each(|more| text += &format!("  {more}\n"));
+            text += &if is_a_terminal { broken(&rows) } else { rows };
+        }
         for file in &self.came.files {
             let (rows, otherwise) = rows(file);
             text += &format!("\n{}\n", first(file));
@@ -255,6 +265,7 @@ impl Told<'_> {
             "older_state": self.older.says.state,
             "edited_by_the_maker": self.came.is_edited(),
             "summary_is_the_same": self.came.is_one_summary,
+            "summary_altered": self.came.summary,
             "newest_seal": self.newest.as_ref().unwrap_or(&self.newer.version),
             "files": files,
             "alike": self.came.alike,

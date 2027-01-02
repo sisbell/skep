@@ -147,9 +147,9 @@ fn before(reading: &Reading, asked: &Asked<'_>, planned: &Planned) -> Result<Opt
 /// was altered since; nothing where the change was never handed in before.
 fn of_the_earlier_seals(reading: &Reading, planned: &Planned, before: Option<&Before>) -> Vec<String> {
     let Some(before) = before else { return Vec::new() };
-    let place = Place { settings: &reading.settings, sealed: &planned.sealed, standing: &planned.standing };
+    let place = Place { settings: &reading.settings, sealed: &planned.sealed, standing: &planned.standing, you: None };
     let words = before.said(&place);
-    let mut said = vec!["The change was handed in before. Each word on an earlier seal that nobody has taken back, an asking or a no:".to_string()];
+    let mut said = vec!["The change was handed in before. Each word on an earlier seal that nobody has taken back:".to_string()];
     if words.is_empty() {
         said.push("  - There is none of anybody who has to do with the project or the change.".to_string());
     }
@@ -521,7 +521,7 @@ fn to_be_moved(maker: &str) -> String {
 
 fn keeps_out(c: &CommandLine, reading: &Reading, planned: &Planned, ends: &Ends<'_>) -> Result<(), Unread> {
     let (settings, sealed) = (&reading.settings, &planned.sealed);
-    let place = Place { settings, sealed, standing: &planned.standing };
+    let place = Place { settings, sealed, standing: &planned.standing, you: None };
     let is_not_yet = planned.is_not_yet();
     let first = format!("{}: {}, {}. {}", if is_not_yet { "not yet" } else { "refused" }, which(planned), if ends.is_dry { "would not land" } else { "did not land" }, ends.wrote);
     let mut said: Vec<String> = ends.when.iter().map(|when| (*when).to_string()).collect();

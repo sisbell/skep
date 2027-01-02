@@ -1,9 +1,12 @@
 //! A CHANGE THAT WAS HANDED IN ONCE MORE, AS THE NEXT ONE LOOKS AT IT: WHAT WAS ASKED FOR at an
 //! earlier seal, told at the newer one to the judge, the maker, a stranger and a guest, by
 //! `skep change show` and by `skep judge`, in a project that names no judge and in one that
-//! does (CHANGE-SETS-1238); WHOSE TURN IT IS after each word, and what the maker's own
+//! does (CHANGE-SETS-1238); A YES TO AN EARLIER SEAL, which does not count at the newer one, and
+//! by `(you)` which words and which turn are the reader's own; WHAT BECOMES GIT's MESSAGE, said
+//! before a yes; WHOSE TURN IT IS after each word, and what the maker's own
 //! commands say of it (CHANGE-SETS-1048); WHAT A NEWER SEAL ALTERS, file by file, with what
-//! the maker did told apart from what came from the project (CHANGE-SETS-1112), and every
+//! the maker did told apart from what came from the project (CHANGE-SETS-1112), and in the
+//! summary, line by line; every
 //! other way to compare a seal refused; and A LONG LINE of somebody's words, broken between
 //! two of them.
 
@@ -18,6 +21,7 @@ use crate::handing_in::sealed_at;
 use crate::import::{document_of, typed, Stand};
 use crate::judging::{agent, digest_in, judged, look, Agent};
 use crate::landed::{hands_in, lands_on_a_yes};
+use crate::landing::Bench;
 use crate::sealing::{Made, A};
 use crate::showing::{as_a_guest, causes, words_of, Hand};
 use crate::updating::{made as at_the_root, Of};
@@ -100,9 +104,9 @@ fn an_asking_is_told_at_the_next_seal_where_no_judge_counts() {
     assert!(!made.here(&["diff"]).err.contains("was judged"), "nobody has judged the newer one");
     let stranger = Hand::given_away(stand, &stand.dir.path().join("theirs"));
     let by = |store: &std::path::Path, principal: &str| skep(&["change", "show", &second, "--board", &stand.at, "--dir", s(store), "--principal", principal], &[], None).out;
-    let told = format!("  - {} asks for another seal, with something altered, at position ", reader.account);
     let of_it = format!(", by the link {link}. That was of an earlier seal, {first}. That word does NOT count, and keeps nothing out: ");
-    for text in [as_a_guest(stand, &[&second]).out, reader.runs(stand, &["change", "show", &second]).out, by(&stand.store, "1"), by(&stand.dir.path().join("theirs"), "702"), states(stand, &reader, &second).0, states(stand, &other, &second).0] {
+    for (text, you) in [(as_a_guest(stand, &[&second]).out, ""), (reader.runs(stand, &["change", "show", &second]).out, " (you)"), (by(&stand.store, "1"), ""), (by(&stand.dir.path().join("theirs"), "702"), ""), (states(stand, &reader, &second).0, " (you)"), (states(stand, &other, &second).0, "")] {
+        let told = format!("  - {}{you} asks for another seal, with something altered, at position ", reader.account);
         for words in [&told, &of_it, &format!("The maker has edited the change since: `skep diff {second} --since {first}"), &format!("\n  | {WHY}\n")] {
             assert!(text.contains(words.as_str()), "`{words}`: {text}");
         }
@@ -375,4 +379,127 @@ fn a_persons_words_are_not_cut_within_a_word() {
     for run in [as_a_guest(stand, &[&seal]), made.here(&["seal", "--dry-run", "-m", "41 tests are green."])] {
         assert!(run.out.contains("skep itself ran nothing over") && !run.out.to_lowercase().contains("nothing was run"), "{run:?}");
     }
+}
+
+/// A yes to an older seal is told at the newer one, to whoever looks and to whoever is about to
+/// judge, with who, when and why, and that it does not count there. The judge is told by `(you)`
+/// that it is their own and that the turn is theirs; nobody else is. Once its writer has said
+/// something of a later seal, that is told in its place.
+#[test]
+fn a_yes_is_told_at_the_next_seal_and_does_not_count_there() {
+    let bench = Bench::new();
+    let (judge, other) = (agent(&bench.stand, "judge"), agent(&bench.stand, "other"));
+    bench.gets_its_judge(&judge);
+    let (stand, by) = (&bench.stand, |args: &[&str]| bench.on(args));
+    let waiting = bench.sealed(&by, "Another", "src/b.txt", "beta", "BETA");
+    let change = begun(&by(&["change", "new", "--hidden", "-m", "Mend the door", "--tree", &bench.project]));
+    let edits = |old: &str, new: &str| assert_eq!(by(&["edit-text", "a.txt", "--change", &change, "--old", old, "--new", new]).code, 0);
+    let seals = || {
+        let line = ["seal", "-m", "It stuck.", "--change", &change];
+        let told = document_of(&by(&[&line[..], &["--dry-run", "--json"]].concat()));
+        sealed_at(&by(&[&line[..], &[&format!("--yes={}", digest_in(&told))]].concat()))
+    };
+    edits("red", "blue");
+    let first = seals();
+    assert_eq!(look(stand, &first)["yes_before"], json!([]), "a first seal has none before it");
+    let link = bench.says(&judge, &first, "--accept", "It opens in winter.");
+    bench.says(&other, &first, "--accept", "It does.");
+
+    // The project moves on, and the change after it.
+    bench.accepts(&judge, &waiting);
+    assert_eq!(by(&["land", &waiting]).code, 0);
+    assert_eq!(by(&["change", "update", "--change", &change]).code, 0);
+    let second = seals();
+    let of_it = format!(" says yes, at position {}, by the link {link}. That was of an earlier seal, {first}, and was given on 20", look(stand, &first)["judged"].as_array().unwrap().iter().find(|one| one["account"] == json!(judge.account)).unwrap()["judgments"][0]["at"]);
+    let (own, anybodys) = (format!("  - {} (you, a judge whom the project names){of_it}", judge.account), format!("  - {} (a judge whom the project names){of_it}", judge.account));
+    let shows = |by: &Agent, more: &[&str]| by.runs(stand, &[&["change", "show", &second], more].concat());
+    let (stated, stated_as_json) = states(stand, &judge, &second);
+    let you = format!("{} (you)", judge.account);
+    for (text, word, whose) in [(shows(&judge, &[]).out, &own, &you), (stated, &own, &you), (shows(&other, &[]).out, &anybodys, &judge.account), (as_a_guest(stand, &[&second]).out, &anybodys, &judge.account)] {
+        for words in [word.as_str(), "It does NOT count for this one: a new seal starts afresh, and a yes is to the very seal that it was given to. The maker has edited no file of the change since. Its reason:\n  | It opens in winter.\n"] {
+            assert!(text.contains(words), "`{words}`: {text}");
+        }
+        assert!(!text.contains("Nobody who has to do with the project or the change") && !text.contains("There is none of anybody"), "{text}");
+        let turn = text.lines().find(|line| line.starts_with("Whose turn it is")).unwrap();
+        assert!(turn.ends_with(&format!(": that of a judge: {whose}.")), "{turn}");
+    }
+
+    let now = look(stand, &second);
+    assert_eq!((&now["you"], &now["judged_before"], causes(&now)), (&Value::Null, &json!([]), vec!["no_yes_of_a_judge"]), "{now}");
+    for (by, is_your_turn, documents) in [(&judge, true, vec![document_of(&shows(&judge, &["--json"])), stated_as_json]), (&other, false, vec![document_of(&shows(&other, &["--json"]))])] {
+        for document in documents {
+            let yes = document["yes_before"].as_array().unwrap();
+            let of = |account: &str| yes.iter().find(|one| one["account"] == json!(account)).unwrap_or_else(|| panic!("{document}"));
+            let one = of(&judge.account);
+            assert_eq!((yes.len(), &one["link"], &one["seal"], &one["says"], &one["reason"], &one["counts_for_this_seal"], &one["edited_since"]), (2, &json!(link), &json!(first), &json!("accepted"), &json!("It opens in winter."), &json!(false), &json!(false)), "{document}");
+            assert!(one["time"].as_u64().is_some_and(|time| time > 0), "{document}");
+            assert_eq!(document["you"], json!({"account": by.account, "is_your_turn": is_your_turn, "your_words": [of(&by.account)["link"]]}), "{document}");
+        }
+    }
+
+    // What an account says of a later seal stands in the place of its yes to this one.
+    bench.says(&other, &second, "--ask", "Say why.");
+    bench.accepts(&judge, &second);
+    let now = look(stand, &second);
+    assert_eq!((&now["yes_before"], causes(&now)), (&json!([]), vec![]), "{now}");
+    edits("grey", "pink");
+    let third = look(stand, &seals());
+    let of = |member: &str| third[member].as_array().unwrap().iter().map(|one| (one["account"].as_str().unwrap().to_string(), one["seal"].as_str().unwrap().to_string(), one["edited_since"] == true)).collect::<Vec<_>>();
+    assert_eq!((of("yes_before"), of("judged_before")), (vec![(judge.account.clone(), second.clone(), true)], vec![(other.account.clone(), second.clone(), true)]), "{third}");
+}
+
+/// Of two seals that differ in one sentence of the summary that sentence is shown, as it was and
+/// as it is, though no file reads otherwise.
+#[test]
+fn what_was_altered_in_the_summary_is_shown_line_by_line() {
+    let made = Made::new();
+    let (stand, change) = (&made.stand, made.change.clone());
+    made.edit("a.txt", "red", "blue");
+    let first = sealed_at(&made.yes(&change, "It stuck in winter.\nNow it is red.\nIt opens."));
+    let second = sealed_at(&made.yes(&change, "It stuck in winter.\nNow it is blue.\nIt opens."));
+    let run = compares(stand, &second, &first, &[]);
+    assert!(run.code == 0 && run.out.contains("no file reads otherwise") && run.out.contains("`+` is a line that is new"), "{run:?}");
+    let rows = ["@@ -1,3 +1,3 @@", " 1\tIt stuck in winter.", "-2\tNow it is red.", "+2\tNow it is blue.", " 3\tIt opens."];
+    assert!(run.out.ends_with(&format!("\n\nThe summary: 1 line new, 1 gone, 0 moved\n{}\n", rows.join("\n"))), "{}", run.out);
+    let document = document_of(&compares(stand, &second, &first, &["--json"]));
+    assert_eq!((&document["outcome"], &document["summary_is_the_same"], &document["files"]), (&json!("unchanged"), &json!(false), &json!([])), "{document}");
+    assert_eq!((&document["summary_altered"]["rows"], &document["summary_altered"]["lines"]), (&json!(rows), &json!({"added": "1", "removed": "1", "moved": "0"})), "{document}");
+
+    // Beside a file that was altered too it stands ahead of that; where it is the same there is none.
+    made.edit("a.txt", "grey", "pink");
+    let third = sealed_at(&made.yes(&change, "It stuck in winter.\nNow it is blue.\nIt opens."));
+    let run = compares(stand, &third, &first, &[]);
+    assert!(run.out.find("\n\nThe summary: ").unwrap() < run.out.find("\n\na.txt: ").unwrap(), "{}", run.out);
+    let same = compares(stand, &third, &second, &[]);
+    assert!(same.out.contains("The summary is the same, word for word.") && !same.out.contains("\nThe summary: "), "{}", same.out);
+    assert_eq!(document_of(&compares(stand, &third, &second, &["--json"]))["summary_altered"], Value::Null);
+}
+
+/// Whoever hands a change in, and whoever judges it, is told ahead of the yes that its title and
+/// its summary can become the message of git's commit, for good, and that a judge's reason does
+/// not; and nobody is asked to name tests in it.
+#[test]
+fn what_becomes_the_message_in_git_is_said_before_a_yes() {
+    let made = Made::new();
+    let (stand, reader) = (&made.stand, agent(&made.stand, "reader"));
+    made.edit("a.txt", "red", "blue");
+    let sealing = ["seal", "--dry-run", "-m", "It stuck."];
+    let (would, would_as_json) = (made.here(&sealing), document_of(&made.here(&[&sealing[..], &["--json"]].concat())));
+    let seal = sealed_at(&made.yes(&made.change, "It stuck."));
+    let (stated, stated_as_json) = states(stand, &reader, &seal);
+    for text in [&would.out, &as_a_guest(stand, &[&seal]).out, &stated] {
+        for words in ["The title and the summary then become the message of git's commit, for good", "The reason that a judge gives does not go into it.", "where none was, it can still come."] {
+            assert_eq!(text.matches(words).count(), 1, "`{words}`: {text}");
+        }
+    }
+    for document in [&would_as_json, &look(stand, &seal), &stated_as_json] {
+        assert_eq!(document["message_in_git"], json!({"is_made_of": ["title", "summary"], "holds_the_reason_of_a_judge": false, "is_for_good": true, "is_in_git_by_now": "not_known"}), "{document}");
+    }
+    let help = skep(&["help", "seal"], &[], None).out;
+    assert!(would.out.contains("The summary needs no list of the tests that you ran") && !would.out.contains("that the summary can say") && !help.contains("say it here"), "{help}");
+
+    // Where no judge counts the turn is the person's: they are told that it is theirs.
+    let own = |more: &[&str]| skep(&[&["change", "show", &seal, "--board", &stand.at, "--dir", s(&stand.store)], more].concat(), &[], None);
+    assert!(own(&[]).out.contains("Whose turn it is: that of the person whose project it is, 1.0.1 (you).\n"), "{}", own(&[]).out);
+    assert_eq!(document_of(&own(&["--json"]))["you"], json!({"account": "1.0.1", "is_your_turn": true, "your_words": []}));
 }

@@ -2,14 +2,15 @@
 //! words and as a document.
 //!
 //! It stands in this order: which change it is, and that a newer seal has taken its place,
-//! where one has; all that keeps it out now, each with whose act mends it
-//! (CHANGE-SETS-1247, CHANGE-SETS-1404); where it was handed in before, what was said of that
-//! and not taken back, and the line that shows what is altered since (CHANGE-SETS-1238,
-//! CHANGE-SETS-1111); the word as it will stand, for good, with what it
-//! corrects (CHANGE-SETS-1124, CHANGE-SETS-1126); what it does and what it leaves
-//! (CHANGE-SETS-1125); of a change of the record of the judges, whom that hands what
-//! (CHANGE-SETS-1243, CHANGE-SETS-1287); what skep has not looked at; and what the check for
-//! secrets says, with the digest.
+//! where one has; all that keeps it out now, each with whose act mends it (CHANGE-SETS-1247,
+//! CHANGE-SETS-1404); where it was handed in before, what was said of that and not taken back,
+//! a yes that counts for this one no more among it, and the line that shows what is altered
+//! since (CHANGE-SETS-1238, CHANGE-SETS-1032, CHANGE-SETS-1111); the word as it will stand,
+//! for good, with what it corrects (CHANGE-SETS-1124, CHANGE-SETS-1126), and which words of
+//! the change, and none of the judge's, become the message of git's commit; what it does and
+//! what it leaves (CHANGE-SETS-1125); of a change of the record of the judges, whom that hands
+//! what (CHANGE-SETS-1243, CHANGE-SETS-1287); what skep has not looked at; and what the check
+//! for secrets says, with the digest.
 //!
 //! A title, a reason and a label are somebody's own words, and stand as `change show` puts
 //! them (`show::theirs`).
@@ -29,7 +30,7 @@ use super::super::review::utc_time;
 use super::super::seal::statement::counted;
 use super::super::show::before::Before;
 use super::super::show::theirs;
-use super::super::show::told::{cause_of, in_since, landed_of, no_judge, seal_reads, seal_signed, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS, TEXT_BENEATH};
+use super::super::show::told::{cause_of, in_git, in_since, landed_of, no_judge, seal_reads, seal_signed, stand, turn_of, verdict, why_not, Place, IN_GIT, NOT_LOOKED, NOT_RUN, NOT_SKEPS, TEXT_BENEATH};
 use super::{Run, NOTHING};
 
 /// What is owed for what was shown.
@@ -44,7 +45,7 @@ pub(super) enum Owed<'o> {
 }
 
 pub(super) fn place<'p>(run: &'p Run<'_>, weighed: &'p Weighed) -> Place<'p> {
-    Place { settings: &run.reading.settings, sealed: &weighed.sealed, standing: &weighed.standing }
+    Place { settings: &run.reading.settings, sealed: &weighed.sealed, standing: &weighed.standing, you: Some(run.account) }
 }
 
 /// The line by which anybody is shown the change, whole.
@@ -121,7 +122,7 @@ fn of_an_earlier_seal(run: &Run<'_>, weighed: &Weighed, before: &Before) -> Opti
     if lines.is_empty() {
         return None;
     }
-    let mut said = vec!["The change was handed in before. Each word on an earlier seal that nobody has taken back, an asking or a no:".to_string()];
+    let mut said = vec!["The change was handed in before. Each word on an earlier seal that nobody has taken back:".to_string()];
     let words = before.said(&place);
     if words.is_empty() {
         said.push("  - There is none of anybody who has to do with the project or the change.".to_string());
@@ -138,6 +139,7 @@ fn of_the_word(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
     said.push(format!("  it {}", verdict(run.line.verdict)));
     said.push("  reason:".to_string());
     said.extend(theirs(run.line.reason.as_bytes()));
+    said.push(format!("  in git:   {IN_GIT}"));
     said.push(format!("Ahead of the reason it says, for programs: the seal, the verdict, the digest of what was read there, and which build of skep wrote it, {}.", weighed.says.by));
     for Corrects { judgment, seal } in &weighed.corrects {
         let at = judgment.at.map(|at| format!(", given at position {at}")).unwrap_or_default();
@@ -382,6 +384,7 @@ pub(super) fn facts(run: &Run<'_>, weighed: &Weighed) -> Value {
         "not_looked_at": NOT_LOOKED,
     });
     let label = standing.label.as_ref().map_or_else(|| json!({"label": null}), |label| member("label", label));
+    let more = joined(more, joined(place.of_you(), in_git()));
     joined(joined(joined(whose, more), label), member("title", &sealed.title))
 }
 

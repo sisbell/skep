@@ -638,6 +638,7 @@ mod tests {
             turn: standing::Turn::NotKnown,
             said: vec![],
             earlier: vec![],
+            earlier_yes: vec![],
             earlier_not_known: vec![unknown(true), unknown(false)],
             others: Ok(standing::Others::default()),
             rests: crate::change::rests::Rests::of_nothing(),

@@ -24,6 +24,10 @@
 //!
 //! Where a file was not moved to another version nothing of it can be the project's, and
 //! nothing more is read for it.
+//!
+//! **The summary** ([`Since::summary`]) is set side by side by its words alone, line by line:
+//! one that is another is typed anew, whole, so by their addresses all its words are new ones,
+//! and whoever reads it is to find the sentence that was altered.
 
 use std::collections::BTreeSet;
 
@@ -106,6 +110,9 @@ pub struct Since {
     pub moved: Option<(String, String)>,
     /// Whether the two have one summary, word for word.
     pub is_one_summary: bool,
+    /// The two summaries line by line, as [`File::compared`] has it but with no notes; `None`
+    /// where they are one.
+    pub summary: Option<Value>,
 }
 
 impl Since {
@@ -155,8 +162,28 @@ pub fn since(reader: &mut Reader<'_>, older: (&Sealed, &Look), newer: (&Sealed, 
     let lines = |count: &Count| count.added + count.removed + count.moved;
     files.sort_by(|a: &File, b: &File| b.is_edited().cmp(&a.is_edited()).then_with(|| lines(&b.makers).cmp(&lines(&a.makers))).then_with(|| a.path.cmp(&b.path)));
     alike.sort();
+    let (was, is) = (&older.0.summary, &newer.0.summary);
     let states = (&older.0.says.state, &newer.0.says.state);
-    Ok(Since { files, alike, moved: (states.0 != states.1).then(|| (states.0.clone(), states.1.clone())), is_one_summary: older.0.summary == newer.0.summary })
+    Ok(Since { files, alike, moved: (states.0 != states.1).then(|| (states.0.clone(), states.1.clone())), is_one_summary: was == is, summary: (was != is).then(|| summaries(was, is)) })
+}
+
+/// Sets two texts side by side by their words alone: no word of the one is known to be a word
+/// of the other, and lines that read alike are shown as standing.
+fn by_words(was: &[u8], is: &[u8]) -> Option<Value> {
+    held((&run("before", 1, was.len() as u64)?, was), (&run("now", 1, is.len() as u64)?, is))
+}
+
+/// Sets two summaries side by side, line by line.
+fn summaries(was: &[u8], is: &[u8]) -> Value {
+    // Each gets a line break at its end, which it has not of its own: the last line would else
+    // read as another one wherever a line was added behind it.
+    let ended = |text: &[u8]| [text, b"\n"].concat();
+    let mut compared = by_words(&ended(was), &ended(is)).unwrap_or_default();
+    // That a line was typed again says nothing here: all of it was.
+    if let Some(members) = compared.as_object_mut() {
+        members.remove("notes");
+    }
+    compared
 }
 
 /// Reads the side of the seal `of` of the file `document`.
@@ -193,8 +220,7 @@ fn file(reader: &Reader<'_>, document: &str, path: &str, was: &Side<'_>, is: &Si
     let images = |side: &Side<'_>, beneath: &Option<Image>| laid(&side.parts, beneath.as_ref()?, side.places);
     let compared = images(was, &beneath_was).zip(images(is, &beneath_is)).and_then(|(before, now)| held((&before, &was.bytes), (&now, &is.bytes)));
     let is_apart = compared.is_none();
-    let whole = || held((&run("before", 1, was.bytes.len() as u64)?, &was.bytes), (&run("now", 1, is.bytes.len() as u64)?, &is.bytes));
-    let compared = compared.or_else(whole).unwrap_or_default();
+    let compared = compared.or_else(|| by_words(&was.bytes, &is.bytes)).unwrap_or_default();
     let mode_is = (was.runs != is.runs).then_some(if was.runs == was.ran && is.runs == is.ran { Whose::Projects } else { Whose::Makers });
     let theirs = match (is_moved && !is_apart, &beneath_was, &beneath_is) {
         (true, Some(before), Some(now)) => held((before, &was.beneath), (now, &is.beneath)).map(|own| Altered::of(&own)).unwrap_or_default(),
@@ -341,6 +367,20 @@ mod tests {
 
     fn kept(at: u64, width: u64) -> Part {
         Part::Kept(Place { at, width })
+    }
+
+    /// Of two summaries the line that was altered is shown, with those around it, and no other
+    /// is called new; one that was added behind the last alters only itself.
+    #[test]
+    fn of_two_summaries_the_altered_line_is_shown() {
+        let rows = |was: &str, is: &str| {
+            let compared = summaries(was.as_bytes(), is.as_bytes());
+            assert!(compared["notes"].is_null(), "{compared}");
+            compared["rows"].as_array().unwrap().iter().map(|row| row.as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(rows("The door stuck.\nIt is red.\nIt opens.", "The door stuck.\nIt is blue.\nIt opens."), ["@@ -1,3 +1,3 @@", " 1\tThe door stuck.", "-2\tIt is red.", "+2\tIt is blue.", " 3\tIt opens."]);
+        assert_eq!(rows("The door stuck.", "The door stuck.\nIt opens."), ["@@ -1,1 +1,2 @@", " 1\tThe door stuck.", "+2\tIt opens."]);
+        assert_eq!(rows("One.", "Another."), ["@@ -1,1 +1,1 @@", "-1\tOne.", "+1\tAnother."]);
     }
 
     /// A line is one of the version beneath only where all of it is, from its start to its

@@ -155,7 +155,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
     said.push(judges::last_acted(before));
     said.push("Any other change of the project that lands first leaves this one to be moved to the new state and sealed again.".to_string());
     said.push(STILL.to_string());
-    said.push("skep itself ran nothing over it, and that is all that the seal says of it: what you ran the summary alone can tell. This build did not look whether anything of it is signed.".to_string());
+    said.push("skep itself ran nothing over it, and that is all that the seal says of it: what you ran skep does not know. This build did not look whether anything of it is signed.".to_string());
     said.push(shows(run, seal));
     said.push(further(run));
     said.extend(unnamed.as_deref().map(not_named));

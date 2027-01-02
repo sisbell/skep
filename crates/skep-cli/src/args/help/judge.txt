@@ -32,18 +32,20 @@ What to know:
   yours can correct it, and takes nothing away.
   The seal is read once more here, whole, and where that gives another digest
   than --read, nothing is written.
-  It says first which change it is, by title, maker and time; all that keeps
-  it out now, and who can mend that; the word as it will stand, under which
-  account and on which board; whether it counts and, if not, why; what it
-  stops and what it leaves; which earlier word of yours it corrects; where the
-  change was handed in before, what was said of that and not taken back, and
-  the line that shows what was altered since; whether the seal reads signed,
+  It says first which change it is, by title, maker and time; all that keeps it
+  out now, and who can mend that; the word as it will stand, under which account
+  and on which board; whether it counts and, if not, why; what it stops and what
+  it leaves; which earlier word of yours it corrects; where the change was
+  handed in before, what was said of that and not taken back, a yes too, which
+  does not count for the newer seal, and the line that shows what was altered
+  since; that the title and the summary can become the message of a commit in
+  git, for good, and that your reason does not; whether the seal reads signed,
   and what skep has not looked at. Then it waits for your yes to exactly that:
-  the word accept, decline or ask, typed at a terminal, or --yes=<digest>.
-  Where the seal, what keeps it out or your own earlier word is another by
-  then, nothing is written and it is said anew, at a terminal with what has
-  changed. A yes to the change is void too where somebody whose word counts
-  has said, or taken back, a no or an asking on an earlier seal.
+  the word accept, decline or ask, typed at a terminal, or --yes=<digest>. Where
+  the seal, what keeps it out or your own earlier word is another by then,
+  nothing is written and it is said anew, at a terminal with what has changed. A
+  yes to the change is void too where somebody whose word counts has said, or
+  taken back, a no or an asking on an earlier seal.
   A no and an asking wait on nobody's word: whatever others say meanwhile, yours
   is written, and the answer tells what they said. The no of the person whose
   project it is waits on no newer seal either, and holds over that one too.

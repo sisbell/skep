@@ -43,11 +43,12 @@ What to know:
   link does not lead here; where the change is not whole; and where the project
   has a later state, with the line that moves the change; and where somebody has
   judged the last seal of the change, with the line that shows their reason.
-  Of two seals it shows what the newer one alters against the older, file by
-  file, each under its path. A line that came from the project, as the change was
-  moved to a later state, has p ahead of its sign, as in p+12; every other line
-  that differs is the maker's. Anybody is shown that, with an account or with
-  none. A seal beside anything else is refused.
+  Of two seals it shows what the newer one alters against the older: in the
+  summary, line by line, and then file by file, each under its path. A line that
+  came from the project, as the change was moved to a later state, has p ahead
+  of its sign, as in p+12; every other line that differs is the maker's. Anybody
+  is shown that, with an account or with none. A seal beside anything else is
+  refused.
   It writes nothing.
 
 What it reads:

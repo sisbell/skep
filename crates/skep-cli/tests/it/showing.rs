@@ -62,6 +62,13 @@ fn for_anybody(text: &str) -> String {
     format!("{ahead}{}", behind.split_once('`').unwrap().1)
 }
 
+/// The answer to somebody with an account but for the mark at their own number, which it has.
+#[track_caller]
+fn less_you(text: &str) -> String {
+    assert!(text.contains("(you"), "{text}");
+    text.replace(" (you)", "").replace("(you, ", "(")
+}
+
 #[track_caller]
 fn told(run: &Run) -> Value {
     assert_eq!(run.code, 0, "{run:?}");
@@ -193,7 +200,8 @@ fn anybody_is_shown_what_the_maker_sees_and_what_git_shows() {
     let text = shown(&as_a_guest(stand, &[&seal]));
     let document = told(&as_a_guest(stand, &[&seal, "--json"]));
     assert_eq!((head(stand), &document["outcome"], &document["ending"]), (stood, &json!("shown"), &json!("done")));
-    assert_eq!(for_anybody(&shown(&as_its_maker(stand, &[&seal]))), for_anybody(&text), "the maker is told the same");
+    assert!(!text.contains("(you"), "a guest has no number: {text}");
+    assert_eq!(for_anybody(&less_you(&shown(&as_its_maker(stand, &[&seal])))), for_anybody(&text), "the maker is told the same, and which number is their own");
     for words in ["title:\n  | Mend the door\nsummary:\n  | It stuck in winter.\nmaker:    1.0.1\nsealed:   2", "  - skep itself ran nothing over the change, no build and no test,", "  - The seal does not say whether anything in it was flagged", "The seal reads signed, for 1.0.1. So do each earlier version of its page", "  - Nobody looked whether the text beneath each changed file reads signed", "They are listed so: those that have no new line, or that may now be run or no longer; then the largest change first, by the lines that come and go"] {
         assert!(text.contains(words), "`{words}`: {text}");
     }
@@ -228,7 +236,7 @@ fn it_shows_the_seal_and_nothing_that_came_later() {
     let seal = sealed_at(&made.yes(change, SAYS));
     let of = |run: Run| {
         let mut told = told(&run);
-        for moves in ["as_of", "said"] {
+        for moves in ["as_of", "said", "you"] {
             told.as_object_mut().unwrap().remove(moves);
         }
         told
@@ -245,7 +253,7 @@ fn it_shows_the_seal_and_nothing_that_came_later() {
     assert!(acked_addr(&added).is_some(), "{added}");
     assert!(asked(&hand.board, None, &frames::retrieve_v(&seal, 1, count + 40))["items"].to_string().contains("quincunx, by hand"), "the page holds them");
     assert_eq!(of(as_a_guest(stand, &[&seal, "--json"])), first);
-    assert_eq!(of(as_its_maker(stand, &[&seal, "--json"])), first);
+    assert_eq!(less_you(&of(as_its_maker(stand, &[&seal, "--json"])).to_string()), first.to_string());
     assert!(!shown(&as_a_guest(stand, &[&seal])).contains("quincunx"));
 
     let next = sealed_at(&made.yes(change, SAYS));
@@ -316,7 +324,7 @@ fn a_file_of_any_bytes_is_shown_and_an_answer_cut_short_says_so() {
     assert_eq!((&run_sh["executable_before"], &run_sh["executable"]), (&json!(true), &json!(true)));
     assert!(!text.contains("MAY NOW BE RUN"), "{text}");
     let here = skep_in(&folder, &["change", "show", &seal, "--dir", s(&stand.store)], &[], None);
-    assert_eq!((here.code, for_anybody(&here.out)), (0, for_anybody(&text)));
+    assert_eq!((here.code, for_anybody(&less_you(&here.out))), (0, for_anybody(&text)));
     let closed = skep_stdout_closed(&["change", "show", &seal, "--board", &stand.at, "--dir", s(&stand.store)], b"");
     assert!(closed.code == 3 && closed.err.contains("not the whole answer"), "{closed:?}");
 }

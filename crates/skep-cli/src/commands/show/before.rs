@@ -1,6 +1,8 @@
 //! What is told of the earlier seals of a change, where it was handed in more than once: what
 //! was said of them and not taken back (CHANGE-SETS-1238), whether its maker has edited it
-//! since, and the line that shows what is altered (CHANGE-SETS-1111, CHANGE-SETS-1112).
+//! since, and the line that shows what is altered (CHANGE-SETS-1111, CHANGE-SETS-1112). A yes is
+//! told too, and that it counts for nothing on the newer seal (CHANGE-SETS-1032): without that
+//! whoever comes next would take the change for one that nobody has looked at.
 //! `change show` and `judge` both say it.
 
 use std::collections::BTreeMap;
@@ -9,11 +11,12 @@ use serde_json::{json, Value};
 use skep_client::change::judged::Verdict;
 use skep_client::change::sealed::{self, Look, Sealed};
 use skep_client::change::since::since;
-use skep_client::change::standing::{last_judged, InProject, Standing};
+use skep_client::change::standing::{given_at, last_judged, Earlier, InProject, Standing};
 use skep_client::change::whose::Is;
 use skep_client::tree::read::{Reader, Refusal};
 
 use super::super::reading::joined;
+use super::super::review::utc_time;
 use super::told::{as_a_fact, counts, Place};
 
 /// What was read of the earlier seals of a change.
@@ -25,6 +28,8 @@ pub(in crate::commands) struct Before {
     /// Of each seal that a word is told of whether the maker has edited a file since; or why
     /// that is not known.
     edited: BTreeMap<String, Result<bool, String>>,
+    /// When each yes to an earlier seal was given, by its link, where the board says it.
+    given: BTreeMap<String, u64>,
 }
 
 impl Before {
@@ -38,12 +43,18 @@ impl Before {
     pub(in crate::commands) fn of(reader: &mut Reader<'_>, sealed: &Sealed, look: &Look, standing: &Standing, account: Option<&str>) -> Result<Before, Refusal> {
         let judged = account.map(|account| last_judged(reader, account, sealed)).transpose()?.flatten();
         let mut edited = BTreeMap::new();
-        for seal in standing.earlier.iter().map(|earlier| &earlier.seal) {
+        for seal in standing.earlier.iter().chain(&standing.earlier_yes).map(|earlier| &earlier.seal) {
             if !edited.contains_key(seal) {
                 edited.insert(seal.clone(), is_edited(reader, seal, (sealed, look)));
             }
         }
-        Ok(Before { seal: sealed.before(), judged, edited })
+        let when = |Earlier { judged, .. }: &Earlier| {
+            // The word stands without it, and its position is told all the same.
+            let time = given_at(reader, &judged.judgment).ok().flatten()?;
+            Some((judged.judgment.link.clone(), time))
+        };
+        let given = standing.earlier_yes.iter().filter_map(when).collect();
+        Ok(Before { seal: sealed.before(), judged, edited, given })
     }
 
     /// Returns whether the maker has edited a file since `seal`, where that is known.
@@ -55,6 +66,7 @@ impl Before {
     pub(in crate::commands) fn facts(&self, place: &Place<'_>) -> Value {
         json!({
             "judged_before": place.standing.earlier.iter().map(|earlier| joined(as_a_fact(&earlier.judged), json!({"account": earlier.by, "seal": earlier.seal, "no_counts": earlier.word.no_counts, "edited_since": self.is_edited(&earlier.seal)}))).collect::<Vec<_>>(),
+            "yes_before": place.standing.earlier_yes.iter().map(|earlier| joined(as_a_fact(&earlier.judged), json!({"account": earlier.by, "seal": earlier.seal, "time": self.given.get(&earlier.judged.judgment.link), "counts_for_this_seal": false, "edited_since": self.is_edited(&earlier.seal)}))).collect::<Vec<_>>(),
             "judged_before_not_known": place.standing.earlier_not_known.iter().map(|one| json!({"account": one.by, "seal": one.seal, "not_known": one.why})).collect::<Vec<_>>(),
             "seal_before": self.seal,
             "you_judged": self.judged,
@@ -76,7 +88,19 @@ impl Before {
         said
     }
 
-    /// Returns what was said of the earlier seals and not taken back, each with its reason.
+    /// Returns whether the maker has edited the change since the older seal `seal`, as a
+    /// sentence.
+    fn edits(&self, place: &Place<'_>, seal: &str) -> String {
+        match self.edited.get(seal) {
+            Some(Ok(true)) => format!("The maker has edited the change since: `{}` shows what.", line(place, seal)),
+            Some(Ok(false)) => "The maker has edited no file of the change since.".to_string(),
+            Some(Err(why)) => format!("Whether the maker has edited the change since is not known here: {why}."),
+            None => String::new(),
+        }
+    }
+
+    /// Returns what was said of the earlier seals and not taken back, each with its reason: the
+    /// askings and the noes, and then the yeses.
     pub(in crate::commands) fn said(&self, place: &Place<'_>) -> Vec<String> {
         let mut said = Vec::new();
         for earlier in &place.standing.earlier {
@@ -87,13 +111,11 @@ impl Before {
                 (true, ..) => "That word counts. It was of that seal, and by itself it keeps this one out no more.".to_string(),
                 (false, ..) => counts(&earlier.word, judgment),
             };
-            let edited = match self.edited.get(&earlier.seal) {
-                Some(Ok(true)) => format!("The maker has edited the change since: `{}` shows what.", line(place, &earlier.seal)),
-                Some(Ok(false)) => "The maker has edited no file of the change since.".to_string(),
-                Some(Err(why)) => format!("Whether the maker has edited the change since is not known here: {why}."),
-                None => String::new(),
-            };
-            said.extend(place.judged(&earlier.by, &earlier.judged, &format!(" That was of an earlier seal, {}. {counts} {edited}", earlier.seal)));
+            said.extend(place.judged(&earlier.by, &earlier.judged, &format!(" That was of an earlier seal, {}. {counts} {}", earlier.seal, self.edits(place, &earlier.seal))));
+        }
+        for Earlier { seal, by, judged, .. } in &place.standing.earlier_yes {
+            let when = self.given.get(&judged.judgment.link).map(|time| format!(", and was given on {}", utc_time(*time))).unwrap_or_default();
+            said.extend(place.judged(by, judged, &format!(" That was of an earlier seal, {seal}{when}. It does NOT count for this one: a new seal starts afresh, and a yes is to the very seal that it was given to. {}", self.edits(place, seal))));
         }
         said.extend(place.standing.earlier_not_known.iter().map(|one| format!("  - {}: this build does not know what it says of an earlier seal, {}: {}. It can be a no, or that something was to be altered.", place.who(&one.by), one.seal, one.why)));
         said

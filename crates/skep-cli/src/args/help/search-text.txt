@@ -1,0 +1,52 @@
+Find words in a tree.
+
+  To search all files of a project:
+      skep search-text "<words>" --tree <tree> --board <origin>
+  To do so in the project's folder:
+      skep search-text "<words>"
+  To search for words that open with a dash, which come last:
+      skep search-text --tree <tree> --board <origin> -- "-<words>"
+  To search the project as a change of yours has it:
+      skep search-text "<words>" --change <change>
+  To search it as it stood at an earlier position of the board:
+      skep search-text "<words>" --at <position> --tree <tree> --board <origin>
+
+Options:
+  <words>               what is sought, just as it is typed: no pattern, and a
+                        letter is another than its capital. It is sought within
+                        one line. Words that open with a dash are typed behind
+                        --, and behind that stands nothing else
+  --tree <tree>         the project, by its address, as `skep trees` lists it;
+                        in its folder the folder's own; else SKEP_TREE
+  --change <change>     the files as that change of yours has them; else the
+                        change that the folder's record names. It needs a key
+  --at <state>          the files as they stood: a state's address, or a
+                        position of the board. It reads the project, and not a
+                        change
+
+What to know:
+  First comes a line that names the project, the state and the position that it
+  was read at, with how many lines hold the words, how many files were searched,
+  and how many were not. Then comes a row a line, by path and number: the path
+  as a shell takes it, a colon, the number, a tab and the line. A sign that a
+  terminal acts on or does not show is written by its number, as <U+001B>, with
+  * before the line's number; --json has the words themselves.
+  A file that is no text, one in UTF-16 and one that you may not read whole is
+  not searched. Each such is counted, and named with why: 0 does not say that
+  there is none.
+  In the project's folder each path is spelled from where you stand. An edit
+  made there by hand is not searched: this reads what skep holds.
+  A published project is read with no key. It writes nothing.
+
+What it reads:
+  What `skep list-tree` does, and the words of every file, 131072 bytes a
+  request, many files in one. With a change, what `skep diff` reads to find it.
+
+@busy
+
+How it ends:
+  0 the project was searched, also where no line holds the words. 1 the board
+  refuses, as at a project that you may not read. 2 the line is wrong or names
+  no project. 3 skep refuses, as at a state of another project or at a position
+  that the board has not reached; and 3 where the board stays busy or whoever
+  reads the output goes away. 4 no answer came.

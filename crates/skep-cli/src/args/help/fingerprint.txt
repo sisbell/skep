@@ -1,4 +1,4 @@
-List the keys on this device.
+List this device's keys.
 
   To see each key, and which board and account it opens:
       skep fingerprint

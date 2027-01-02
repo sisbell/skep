@@ -62,8 +62,8 @@ use skep_client::address::document_of;
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::sheet::shell_word;
 use skep_client::tree::names::{Entry, Names};
-use skep_client::tree::read::{Came, FileRead, Found, Lacks, Notice, Refusal, TextAt};
-use skep_client::tree::source::class::is_text;
+use skep_client::tree::read::{Came, FileRead, Found, NoText, Notice, Refusal, TextAt};
+use skep_client::tree::source::class::is_utf16;
 
 use super::in_change;
 use super::reading::{a_tree, as_of, document_text, ended, facts, inert, is_an_address, joined, named, of_the_state, position, prints, text_or_hex, At, Inside, On, Reading, Unread};
@@ -400,7 +400,7 @@ pub(super) fn gives(c: &CommandLine, reading: &Reading, of: Of, came: Came, aske
     let lacks = (upto > count).then(|| format!("{name} has {has}, and no {}, so not all that was asked for is given", span(count + 1, upto)));
     let last_line_ends = bytes.last().is_none_or(|byte| *byte == b'\n');
     let is_cut = upto >= count && !last_line_ends;
-    let is_utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    let is_utf16 = is_utf16(&bytes);
 
     let width = upto.min(count).to_string().len().max(5) + 1;
     let (mut rows, mut otherwise) = (String::new(), 0u64);
@@ -455,18 +455,14 @@ fn span(from: u64, upto: u64) -> String {
 ///
 /// What came in its place, by its own name: nothing of it is given.
 fn whole(read: FileRead, name: &str, written_out: &str) -> Result<Vec<u8>, Unread> {
-    match read {
-        FileRead::Whole(bytes) if is_text(&bytes) => Ok(bytes),
-        FileRead::Whole(bytes) => Err(Unread::refused(format!("{name} is no text, so it has no lines: it is a file of {} bytes. {}.", bytes.len(), written_out)).knowing(json!({"is": "no_text", "size": bytes.len()}))),
-        FileRead::Stored { cell, .. } => Err(Unread::refused(format!("{name} is no text, so it has no lines: it is a file of {} bytes, which skep keeps whole. {}.", cell.size, written_out)).knowing(json!({"is": "no_text", "size": cell.size}))),
-        FileRead::Short(short) => {
-            let origin = short.iter().find_map(|short| if let Lacks::Withheld { origin } = &short.lacks { Some(origin) } else { None });
-            Err(match origin {
-                Some(origin) => Unread::by_the_board(format!("a part of {name} is words of the document {origin}, which the board does not let you read. So nothing of the file is given: a part would pass for the whole.")),
-                None => Unread::refused(format!("the board does not give all of {name}. So nothing of it is given: a part would pass for the whole.")),
-            })
+    read.text().map_err(|why| match why {
+        NoText::Binary { size, is_stored } => {
+            let kept = if is_stored { ", which skep keeps whole" } else { "" };
+            Unread::refused(format!("{name} is no text, so it has no lines: it is a file of {size} bytes{kept}. {written_out}.")).knowing(json!({"is": "no_text", "size": size}))
         }
-        FileRead::Unknown(kinds) => Err(Unread::refused(format!("{name} holds what this build of skep does not know, {}. So nothing of it is given.", kinds.iter().map(|kind| named(kind.as_bytes())).collect::<Vec<String>>().join(" and ")))),
-        FileRead::Refused(refusal) => Err(Unread::refused(format!("{UNDONE}: {refusal}."))),
-    }
+        NoText::Withheld { origin } => Unread::by_the_board(format!("a part of {name} is words of the document {origin}, which the board does not let you read. So nothing of the file is given: a part would pass for the whole.")),
+        NoText::Short => Unread::refused(format!("the board does not give all of {name}. So nothing of it is given: a part would pass for the whole.")),
+        NoText::Unknown(kinds) => Unread::refused(format!("{name} holds what this build of skep does not know, {}. So nothing of it is given.", kinds.iter().map(|kind| named(kind.as_bytes())).collect::<Vec<String>>().join(" and "))),
+        NoText::Refused(refusal) => Unread::refused(format!("{UNDONE}: {refusal}.")),
+    })
 }

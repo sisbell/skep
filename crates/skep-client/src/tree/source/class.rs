@@ -288,6 +288,11 @@ pub fn is_text(opening: &[u8]) -> bool {
     form_of(opening) != Form::Binary
 }
 
+/// Returns whether a text whose first bytes are `opening` opens with a UTF-16 mark.
+pub fn is_utf16(opening: &[u8]) -> bool {
+    form_of(opening) == Form::Utf16
+}
+
 /// The lines of a text, found as its bytes come.
 #[derive(Default)]
 struct Breaks {

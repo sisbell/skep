@@ -126,7 +126,10 @@
 //! has a stolen key share, ends it at a pseudo-terminal by `skep retire` and by `skep recover`, and
 //! types each line that these give in a folder of its own, held to what the reader reads then;
 //! `others_folder` types each command in the folder of a board that stood at the same address
-//! before, where each is refused but what names all that it is on; `tidy` reads the crate's own source for the
+//! before, where each is refused but what names all that it is on; `searching` drives the
+//! fortieth, `skep search-text` — five searches held to what grep finds in an export of the same
+//! state, an earlier state, a folder and a change, each file that is not searched, and a line and
+//! a name that try to pass for skep's own; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
 mod after_a_theft;
@@ -172,6 +175,7 @@ mod reading;
 mod register;
 mod resolve;
 mod restore;
+mod searching;
 mod sealed_out;
 mod sealing;
 mod secure;

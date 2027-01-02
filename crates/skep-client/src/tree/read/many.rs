@@ -31,6 +31,7 @@ use crate::board::frames::{self, MAX_DELIVERY_ITEMS, MAX_WIRE_LIST};
 use crate::board::parts::{cut, positions, read_parts, Stretch};
 use crate::board::{read_list, Rejection};
 use crate::tree::names::File;
+use crate::tree::source::class::is_text;
 
 /// The positions of the files read between two looks at when they changed.
 ///
@@ -72,6 +73,51 @@ pub struct Came {
     pub at: Option<u64>,
     /// What came.
     pub read: FileRead,
+}
+
+/// Why a file that was read gives no text, whole.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NoText {
+    /// It is no text, by the test an import classes one by.
+    Binary {
+        /// Its size in bytes.
+        size: u64,
+        /// Whether the board keeps it whole, as a stored file.
+        is_stored: bool,
+    },
+    /// A part of it is words of this document, which is not the reader's to read.
+    Withheld {
+        /// The document.
+        origin: String,
+    },
+    /// The board did not give all of it.
+    Short,
+    /// It holds items of these kinds, which this build does not know.
+    Unknown(Vec<String>),
+    /// It is no file a reader gives.
+    Refused(Refusal),
+}
+
+impl FileRead {
+    /// Returns the bytes of a text that came whole.
+    ///
+    /// # Errors
+    ///
+    /// What came in its place. Nothing of the file is handed back then, since a
+    /// part would pass for the whole.
+    pub fn text(self) -> Result<Vec<u8>, NoText> {
+        match self {
+            FileRead::Whole(bytes) if is_text(&bytes) => Ok(bytes),
+            FileRead::Whole(bytes) => Err(NoText::Binary { size: bytes.len() as u64, is_stored: false }),
+            FileRead::Stored { cell, .. } => Err(NoText::Binary { size: cell.size, is_stored: true }),
+            FileRead::Short(short) => {
+                let origin = short.into_iter().find_map(|short| if let Lacks::Withheld { origin } = short.lacks { Some(origin) } else { None });
+                Err(origin.map_or(NoText::Short, |origin| NoText::Withheld { origin }))
+            }
+            FileRead::Unknown(kinds) => Err(NoText::Unknown(kinds)),
+            FileRead::Refused(refusal) => Err(NoText::Refused(refusal)),
+        }
+    }
 }
 
 /// The text at an address that was asked for by itself, in no state.

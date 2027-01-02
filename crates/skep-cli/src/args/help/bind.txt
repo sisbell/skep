@@ -1,4 +1,4 @@
-Finish setup on a new device.
+Finish a device's setup.
 
   To take in what `skep enroll` printed on the other device:
       skep bind --payload <file> --board <origin>

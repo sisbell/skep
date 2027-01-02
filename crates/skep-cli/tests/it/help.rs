@@ -26,7 +26,7 @@ use crate::merge::Rig;
 
 /// The pages of each test.
 const PROJECTS: &[&str] = &[
-    "health", "import", "trees", "list-tree", "export", "to-git", "change", "change new", "change show", "change mend", "change update", "seal", "judge", "land", "read-lines", "edit-text", "rm", "diff", "restore", "merge", "share", "allow",
+    "health", "import", "trees", "list-tree", "export", "to-git", "change", "change new", "change show", "change mend", "change update", "seal", "judge", "land", "read-lines", "search-text", "edit-text", "rm", "diff", "restore", "merge", "share", "allow",
 ];
 const KEYS: &[&str] = &["keygen", "fingerprint", "claim", "verify", "session", "enroll", "bind", "rotate", "retire", "recover", "hire", "handoff", "accept"];
 const REGISTRIES: &[&str] = &["hint", "resolve", "deposit", "register", "review", "approve", "deny", "set-policy"];
@@ -220,6 +220,12 @@ fn every_line_on_a_project_does_what_the_help_says() {
     lines.ends(0, "skep list-tree <tree> --at <position> --board <origin>", &home, &root);
     assert!(lines.ends(0, "skep read-lines <path> --tree <tree> --board <origin>", &home, &root).out.contains("one red door"));
     assert!(lines.ends(0, "skep read-lines <path>", &home, &here).out.contains("one red door"));
+    lines.fill("words", "red door");
+    for (line, at) in [("skep search-text \"<words>\" --tree <tree> --board <origin>", &root), ("skep search-text \"<words>\"", &here), ("skep search-text \"<words>\" --at <position> --tree <tree> --board <origin>", &root)] {
+        assert!(lines.ends(0, line, &home, at).out.ends_with("\na.txt:1\tone red door\n"), "{line}");
+    }
+    lines.fill("words", ">");
+    assert!(lines.ends(0, "skep search-text --tree <tree> --board <origin> -- \"-<words>\"", &home, &root).out.contains("no line holds '->'"));
 
     // A change of it: begun, edited, built, shown, moved and handed in.
     let elsewhere = lines.ends(0, "skep change new --hidden -m \"<title>\" --tree <tree> --board <origin>", &home, &root);
@@ -244,6 +250,9 @@ fn every_line_on_a_project_does_what_the_help_says() {
     lines.fill("file", s(&edits));
     lines.ends(0, "skep edit-text <path> --change <change> --old \"<words>\" --new \"<words>\"", &home, &here);
     lines.ends(0, "skep edit-text <path> --change <change> --edits <file>", &home, &here);
+    lines.fill("words", "white");
+    assert!(lines.ends(0, "skep search-text \"<words>\" --change <change>", &home, &here).out.ends_with("\na.txt:2\ttwo white walls\n"));
+    lines.fill_each("words", ["red door", "green gate"]);
     assert!(lines.ends(0, "skep diff --change <change>", &home, &here).out.contains("one green gate"));
     assert!(lines.ends(0, "skep diff <path> --change <change>", &home, &here).out.contains("two white walls"));
     assert!(lines.ends(0, "skep read-lines <path> --lines <n>-<m> --change <change>", &home, &here).out.contains("two white walls"));

@@ -1,4 +1,4 @@
-//! What `list-tree` and `read-lines` share, `edit-text` and `diff` with
+//! What `list-tree`, `read-lines` and `search-text` share, `edit-text` and `diff` with
 //! them (`texting`, `in_change`), and `change new`: which project, on which board and
 //! as whom; which state of it; how a name and a word of a file are printed; and
 //! how a read ends that got no answer.
@@ -519,14 +519,18 @@ impl Reading {
             Inside { root, config, within }
         });
         // It holds for a path, whose root is then another.
-        if let (Some(tree), None, true, true) = (&tree, &inside, in_a_folder, c.operands().first() != tree.as_ref()) {
-            let paths = if from_the_root(c).is_empty() { String::new() } else { format!(", its path from the root of {tree}") };
+        if let (Some(tree), None, true, true) = (&tree, &inside, in_a_folder, c.command == Command::SearchText || c.operands().first() != tree.as_ref()) {
+            let paths = match c.command {
+                _ if from_the_root(c).is_empty() => String::new(),
+                Command::SearchText => format!(", each path from the root of {tree}"),
+                _ => format!(", its path from the root of {tree}"),
+            };
             let line = format!("This folder is that of another project than {tree}, so this line is read as outside of it{paths}.");
             talk(&line);
             said.push(line);
         }
         // A read goes on there, of the project, whose files are not the folder's.
-        if let (Command::ListTree | Command::ReadLines, Some(holds)) = (c.command, inside.as_ref().and_then(|inside| what_it_holds(&inside.root, &inside.config, &settled.settings))) {
+        if let (Command::ListTree | Command::ReadLines | Command::SearchText, Some(holds)) = (c.command, inside.as_ref().and_then(|inside| what_it_holds(&inside.root, &inside.config, &settled.settings))) {
             let line = format!("{holds} This line reads the board, and nothing of the sealed change is in its answer.");
             talk(&line);
             said.push(line);

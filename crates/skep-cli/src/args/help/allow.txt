@@ -1,4 +1,4 @@
-Let one value past the secret check.
+Let a value past the secret check.
 
   To let one through that is no secret, or is a dead one, at a terminal:
       skep allow <path> --board <origin>

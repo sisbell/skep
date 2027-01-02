@@ -98,6 +98,7 @@ fn no_command_goes_by_the_record_of_another_boards_folder() {
         vec!["import", "new.txt"],
         vec!["list-tree"],
         vec!["read-lines", "a.txt"],
+        vec!["search-text", "red"],
         vec!["to-git", "--branch", "landed"],
         vec!["restore", &draft, "--at", "1"],
         vec!["edit-text", &draft, "--old", "grey", "--new", "green"],
@@ -143,7 +144,7 @@ fn a_line_that_names_what_it_is_on_needs_nothing_of_the_folder() {
     fs::write(&config, text.replace("\"principal\":1", "\"principal\":9")).unwrap();
     let files = tree(&made.folder);
     let named = ["--change", made.change.as_str(), "--tree", made.project.as_str()];
-    for line in [vec!["diff"], vec!["read-lines", "a.txt"], vec!["change", "mend"], vec!["seal", "-m", "x", "--dry-run"]] {
+    for line in [vec!["diff"], vec!["read-lines", "a.txt"], vec!["search-text", "door"], vec!["change", "mend"], vec!["seal", "-m", "x", "--dry-run"]] {
         let (run, outside) = (here(&made, &[&line[..], &named].concat()), made.on(&made.change, &line));
         assert!(run.code == outside.code && run.out == outside.out && !run.out.is_empty(), "{line:?}: {run:?}\n{outside:?}");
         assert!(run.err.contains("made at the same address before this one was") && run.err.contains("read as outside of that folder"), "{line:?}: {}", run.err);

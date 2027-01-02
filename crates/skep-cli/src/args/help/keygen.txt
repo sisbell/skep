@@ -1,4 +1,4 @@
-Make a key for this device.
+Make this device's key.
 
   To make one, which asks for the device's name:
       skep keygen

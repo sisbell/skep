@@ -53,7 +53,7 @@ fn deposit_takes_its_account_once_and_its_origins_in_the_order_given() {
     assert_eq!(refusal(&["deposit", "--account", "1.0.2", "--account", "1.0.3"]), "`--account` is given at most once at `deposit`");
     assert_eq!(refusal(&["deposit", "--also", "https://acme.example"]), "`--also` is not a flag of `deposit`");
     assert_eq!(refusal(&["hint", "--origin", "https://acme.example"]), "`--origin` is not a flag of `hint`");
-    assert_eq!((GRAMMAR.len(), GRAMMAR.iter().filter(|row| row.command.verb().contains(' ')).count()), (43, 4), "the thirty-nine commands, one row each, and one for each verb of two words");
+    assert_eq!((GRAMMAR.len(), GRAMMAR.iter().filter(|row| row.command.verb().contains(' ')).count()), (44, 4), "the forty commands, one row each, and one for each verb of two words");
 }
 
 /// THE REGISTRAR's FOUR (REG-4.107; REG-4.131) and THE OPERAND: `review`
@@ -93,7 +93,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`. Did you mean `--auto`?", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::ToGit | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Rm | Command::Diff | Command::Change | Command::ChangeShow | Command::Judge | Command::Land | Command::Restore | Command::Share), "`{}`", row.command);
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::ToGit | Command::Allow | Command::ListTree | Command::ReadLines | Command::SearchText | Command::EditText | Command::Rm | Command::Diff | Command::Change | Command::ChangeShow | Command::Judge | Command::Land | Command::Restore | Command::Share), "`{}`", row.command);
         // What it takes with no flag stands first among its options, each by its name.
         let help = help::of(row.command);
         let mut options = help.lines().skip_while(|line| *line != "Options:").skip(1);
@@ -150,6 +150,32 @@ fn a_read_takes_what_it_acts_on_and_says_how_a_name_like_a_flag_is_typed() {
     // A name is another's to choose, and gives no line of its own.
     assert!(refusal(&["read-lines", "--at", "--tree", "1.0.1.0.7"]).ends_with(". A file called so is typed `./--at`"));
     for line in [&["read-lines", "-x\nnext: skep share --list"][..], &["read-lines", "a", "b\nnext: skep share --list"]] {
+        assert!(!refusal(line).contains('\n'), "{}", refusal(line));
+    }
+}
+
+/// The row of `search-text` (SOURCE-CLIENT-1158, SOURCE-CLIENT-1019): the words first, or
+/// last behind `--`, where they stand as they are typed and are made no path; and beside each
+/// refusal of words that open with a dash, or of a second one, how they are typed.
+#[test]
+fn a_search_takes_its_words_as_they_are_typed() {
+    let read = |line: &[&str]| if let Ok(Parsed::CommandLine(line)) = parse(argv(line)) { line } else { panic!("{line:?}: {:?}", parse(argv(line))) };
+    let c = read(&["search-text", "fn main", "--tree", "1.0.1.0.7", "--at", "9", "--json"]);
+    assert_eq!((c.command, c.operand(), c.value("--tree"), c.value("--at"), c.switch("--json")), (Command::SearchText, Some("fn main"), Some("1.0.1.0.7"), Some("9"), true));
+    for words in ["->", "--json", "--", "3.14", "1.0.1.0.64", "-", "--tree=x", "a b", " "] {
+        let c = read(&["search-text", "--tree", "1.0.1.0.7", "--", words]);
+        assert_eq!((c.operand(), c.value("--tree"), c.switch("--json")), (Some(words), Some("1.0.1.0.7"), false));
+    }
+    for words in ["->", "-n", "--frob", "--at"] {
+        assert!(refusal(&["search-text", words]).contains("Words that open with a dash are typed last, behind `--`: `-- "), "{words}: {}", refusal(&["search-text", words]));
+    }
+    assert!(refusal(&["search-text", "->"]).ends_with("`-- '->'`"), "{}", refusal(&["search-text", "->"]));
+    for line in [&["search-text", "fn", "main"][..], &["search-text", "--", "->", "--tree", "1.0.1.0.7"]] {
+        assert!(refusal(line).contains("is a second. Words with a space between them are typed in quotes, as one, and behind `--` stands nothing but the words"), "{}", refusal(line));
+    }
+    assert!(refusal(&["search-text", "x", "--at", "9", "--change", "1.0.1.0.64"]).contains("belong to two forms of `search-text`"));
+    assert_eq!(refusal(&["search-text", ""]), "<words>: an empty value names nothing");
+    for line in [&["search-text", "-x\nnext: skep share --list"][..], &["search-text", "a", "b\nnext: skep share --list"]] {
         assert!(!refusal(line).contains('\n'), "{}", refusal(line));
     }
 }
@@ -371,7 +397,7 @@ fn the_help_says_what_is_asked_again_by_the_figure_it_goes_by() {
     assert!(PAUSES.len() == 3 && PAUSES.iter().sum::<std::time::Duration>() <= std::time::Duration::from_secs(2));
     let says = "A board that is busy, which it says by a 503 of any name but index_failed, is asked again at every request, three times within two seconds.";
     for (command, help) in pages() {
-        let asks = matches!(command, Command::Trees | Command::Export | Command::ToGit | Command::Import | Command::ListTree | Command::ReadLines | Command::EditText | Command::Rm | Command::Diff | Command::Change | Command::ChangeNew | Command::ChangeShow | Command::ChangeMend | Command::ChangeUpdate | Command::Seal | Command::Judge | Command::Land);
+        let asks = matches!(command, Command::Trees | Command::Export | Command::ToGit | Command::Import | Command::ListTree | Command::ReadLines | Command::SearchText | Command::EditText | Command::Rm | Command::Diff | Command::Change | Command::ChangeNew | Command::ChangeShow | Command::ChangeMend | Command::ChangeUpdate | Command::Seal | Command::Judge | Command::Land);
         assert_eq!(collapsed(&help).contains(says), asks, "`{command}`: {help}");
     }
 }

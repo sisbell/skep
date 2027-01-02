@@ -1,4 +1,4 @@
-Take an account given to you.
+Take an offered account.
 
   To make its keys, at a terminal, and print the record for the giver:
       skep accept --account <address> --board <origin>

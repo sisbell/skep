@@ -19,7 +19,8 @@
 //! or `change`, the thirty-fourth (SOURCE-CLIENT-1139), `seal`, the
 //! thirty-fifth (SOURCE-CLIENT-1144), `judge`, the thirty-sixth
 //! (SOURCE-CLIENT-1145), `to-git`, the thirty-seventh (TREE-RECORD-2045), `rm`,
-//! the thirty-eighth (SOURCE-CLIENT-1137), or `land`, the thirty-ninth (SOURCE-CLIENT-1146), and is judged against `GRAMMAR`, one
+//! the thirty-eighth (SOURCE-CLIENT-1137), `land`, the thirty-ninth (SOURCE-CLIENT-1146),
+//! or `search-text`, the fortieth (SOURCE-CLIENT-1158), and is judged against `GRAMMAR`, one
 //! row per command, and one for each verb of two words, as `change new`, which is
 //! judged by its own row and by none of its neighbours' (CLIENT-2210); each is
 //! documented by a page of its own (`args/help.rs`): a flag in no
@@ -157,10 +158,10 @@ fn clipped(text: &str) -> &str {
     text.char_indices().nth(64).map_or(text, |(at, _)| &text[..at])
 }
 
-/// One of the thirty-nine commands, or a verb of two words beneath one: what a
+/// One of the forty commands, or a verb of two words beneath one: what a
 /// command line opens with.
 ///
-/// The thirty-nine are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The forty are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -192,9 +193,10 @@ fn clipped(text: &str) -> &str {
 /// thirty-fifth (SOURCE-CLIENT-1144: a change handed in, for good), `judge`, the
 /// thirty-sixth (SOURCE-CLIENT-1145: a word on a change that was handed in), `to-git`,
 /// the thirty-seventh (TREE-RECORD-2045: landings put into git, each as one commit),
-/// `rm`, the thirty-eighth (SOURCE-CLIENT-1137: files taken out of a project in a change), and
+/// `rm`, the thirty-eighth (SOURCE-CLIENT-1137: files taken out of a project in a change),
 /// `land`, the thirty-ninth (SOURCE-CLIENT-1146: a change that was handed in put into its
-/// project).
+/// project), and `search-text`, the fortieth (SOURCE-CLIENT-1158: the lines of a project that
+/// hold some words).
 /// Beneath `change` stand four verbs of two words (SOURCE-CLIENT-1123): `change new`,
 /// `change show` (SOURCE-CLIENT-1142), `change mend` (SOURCE-CLIENT-1588) and
 /// `change update` (SOURCE-CLIENT-1601). `Change` itself is the first word with none of
@@ -236,6 +238,7 @@ pub enum Command {
     Allow,
     ListTree,
     ReadLines,
+    SearchText,
     EditText,
     Rm,
     Diff,
@@ -285,6 +288,7 @@ impl Command {
             Command::Allow => "allow",
             Command::ListTree => "list-tree",
             Command::ReadLines => "read-lines",
+            Command::SearchText => "search-text",
             Command::EditText => "edit-text",
             Command::Rm => "rm",
             Command::Diff => "diff",
@@ -337,6 +341,9 @@ const FILES: &str = "<file>...";
 /// The operand that is the path of a file in a project, which may be called
 /// anything.
 const PATH: &str = "<path>";
+
+/// The operand of `search-text`: words that are sought, which may be any.
+const WORDS: &str = "<words>";
 
 /// The operand of `rm`: paths of files in a change of their project, in any number.
 const PATHS_OF_FILES: &str = "<path>...";
@@ -501,13 +508,13 @@ pub const GIVEN_WITH_IT: &str = "it names the statement that it answers, as `--y
 /// What a label is, where nothing takes one.
 const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
 
-/// The grammar: the thirty-nine commands, and the four verbs of two words beneath
+/// The grammar: the forty commands, and the four verbs of two words beneath
 /// `change`, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
 /// `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `list-tree`,
-/// `read-lines`, `edit-text`, `diff`, `change`, `seal`, `judge`, `to-git`, `rm` and `land`, each with the flags
+/// `read-lines`, `edit-text`, `diff`, `change`, `seal`, `judge`, `to-git`, `rm`, `land` and `search-text`, each with the flags
 /// §2.2 gives it and its page of the help documents, and the rules its forms hold them to —
 /// the forms the record's synopses draw: `keygen --anchors` (§2.2), `claim`'s
 /// notebook walk or `--hosted` (§4.5), `enroll`'s walk or `--reply`,
@@ -567,7 +574,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// landing of it, `--branch`, once, and `--dry-run`, whose short form is `-n`; `list-tree`'s is its operand,
 /// the project, and `--at`; and `read-lines`' is its operand, the path or an
 /// address, and `--tree`, `--at` and `--lines`, once each, with `--change`, apart from
-/// `--at`; `edit-text`'s is its operand, a path or a draft, and
+/// `--at`; `search-text`'s is its operand, the words, and the same but for `--lines`; `edit-text`'s is its operand, a path or a draft, and
 /// `--old` with `--new`, whose value alone of all may be empty, apart from
 /// `--edits`, with `--tree` and `--change`; `rm`'s are its operands, paths in any number, with
 /// `--tree` and `--change`; `diff`'s is its operand, a path or a draft,
@@ -588,7 +595,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// file at `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's judgment, as `retire` judges its `--fingerprint`: no form says
 /// "one of".
-const GRAMMAR: [Row<Command>; 43] = [
+const GRAMMAR: [Row<Command>; 44] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -845,6 +852,14 @@ const GRAMMAR: [Row<Command>; 43] = [
         command: Command::ReadLines,
         operands: &[PATH],
         once: &["--tree", "--at", "--lines", "--change"],
+        repeated: &[],
+        switches: &[],
+        forms: &[Form::Apart("--at", "--change"), Form::Instead("--commit", NO_COMMIT), Form::Instead("--git", NO_COMMIT), Form::Instead("--label", NO_LABEL)],
+    },
+    Row {
+        command: Command::SearchText,
+        operands: &[WORDS],
+        once: &["--tree", "--at", "--change"],
         repeated: &[],
         switches: &[],
         forms: &[Form::Apart("--at", "--change"), Form::Instead("--commit", NO_COMMIT), Form::Instead("--git", NO_COMMIT), Form::Instead("--label", NO_LABEL)],
@@ -1119,6 +1134,7 @@ impl<C: fmt::Display> Row<C> {
             ([], _) if is_of_two => format!("`skep {command}` takes nothing behind it but its flags: `{}` is one too many", repeated(arg)),
             ([], _) => format!("unknown argument `{arg}`"),
             ([name], [first]) if is_of_two => format!("`skep {command}` takes one {name}: `{}` is given, and `{}` is one too many", repeated(first), repeated(arg)),
+            ([WORDS], [first]) => format!("`{command}` takes one {WORDS}: `{}` is given, and `{}` is a second. Words with a space between them are typed in quotes, as one, and behind `--` stands nothing but the words", echoed(self.operands, first), echoed(self.operands, arg)),
             ([name], [first]) => format!("`{command}` takes one {name}: `{}` is given, and `{}` is a second", echoed(self.operands, first), echoed(self.operands, arg)),
             _ => format!("`{command}` takes {} and no more: `{arg}` is one too many", self.operands.join(" and ")),
         })
@@ -1397,10 +1413,10 @@ fn parse_under<C: Copy + fmt::Display>(
 }
 
 /// Returns `arg` as a refusal repeats it: at a command whose operand is a file's
-/// path as one word of a shell's line, since the name may be another's and hold
-/// a line end, by which it would pass for a line of skep's.
+/// path, or words that are sought, as one word of a shell's line, since these may be
+/// another's and hold a line end, by which they would pass for a line of skep's.
 fn echoed(operands: &[&str], arg: &str) -> String {
-    if operands.iter().any(|name| name.trim_end_matches(MANY) == PATH) { shell_word(arg) } else { arg.to_string() }
+    if operands.iter().any(|name| [PATH, WORDS].contains(&name.trim_end_matches(MANY))) { shell_word(arg) } else { arg.to_string() }
 }
 
 /// Returns whether the operand `name`, one or in any number, is a path wherever it is
@@ -1422,8 +1438,12 @@ pub fn as_a_path(path: OsString) -> OsString {
 }
 
 /// Returns how a file is typed that is called `arg`, an argument that opens with
-/// a dash, at a command whose operand is a file's path; nothing at any other.
+/// a dash, at a command whose operand is a file's path, and how such words are sought;
+/// nothing at any other.
 fn or_a_path(operands: &[&str], arg: &str) -> String {
+    if operands.contains(&WORDS) && arg.starts_with('-') {
+        return format!(". Words that open with a dash are typed last, behind `--`: `-- {}`", shell_word(arg));
+    }
     if operands.iter().any(|name| name.trim_end_matches(MANY) == PATH) && arg.starts_with('-') { format!(". A file called so is typed `{}`", shell_word(&format!("./{arg}"))) } else { String::new() }
 }
 

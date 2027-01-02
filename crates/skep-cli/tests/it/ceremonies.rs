@@ -1,5 +1,5 @@
 //! THE SIX COMMANDS through the binary (`client.md` §2; the build brief §3):
-//! the help lists thirty-nine and `--yes` at a retirement is exit 2; each
+//! the help lists forty and `--yes` at a retirement is exit 2; each
 //! person door refuses without a controlling terminal, and opens under a
 //! pseudo-terminal only where stdin and stderr are both one, while
 //! `accept --reprint`, `enroll --reply`, `handoff` without `--payload`, `merge`
@@ -34,7 +34,7 @@ use skep_identity::{encode_enroll, entry_body_make_link, entry_frame, parse_enro
 
 use crate::common::{origin, s, skep, skep_os, spawn, spawn_keeping_no_past, tree, Run};
 
-const COMMANDS: [&str; 35] = [
+const COMMANDS: [&str; 36] = [
     "keygen",
     "claim",
     "session",
@@ -66,6 +66,7 @@ const COMMANDS: [&str; 35] = [
     "allow",
     "list-tree",
     "read-lines",
+    "search-text",
     "edit-text",
     "diff",
     "change",

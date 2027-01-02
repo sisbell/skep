@@ -1,4 +1,4 @@
-Make an unclaimed board yours.
+Make a new board yours.
 
   To claim a board that you run, at a terminal, once `skep keygen` made a key:
       skep claim --board <origin>

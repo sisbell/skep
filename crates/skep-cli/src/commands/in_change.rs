@@ -39,6 +39,8 @@
 //! where it is in the file's draft and the change is not whole in that file, which is
 //! said last; and else as an edit of a draft ends (`edit_text`).
 
+use std::collections::HashMap;
+
 use serde_json::{json, Value};
 use skep_client::address::account_of;
 use skep_client::change::back::LeftOut;
@@ -250,6 +252,17 @@ impl In {
     /// Returns the state with what the change brings in and takes out laid over it.
     pub(super) fn has(&self) -> &Found {
         self.laid.as_ref().unwrap_or(&self.found)
+    }
+
+    /// Returns each file of the project as the change has it: one that it edits or brings in by
+    /// its draft, and each other by the version that the state names.
+    pub(super) fn files(&self) -> Vec<File> {
+        let drafts: HashMap<String, String> = self.kept.document().drafts().map(|own| (own.file, own.draft)).collect();
+        let as_held = |file: &File| match drafts.get(&file.document) {
+            Some(draft) => File { document: draft.clone(), version: None, ..file.clone() },
+            None => file.clone(),
+        };
+        self.has().state.names().iter().filter_map(|entry| if let Entry::File(file) = entry { Some(as_held(file)) } else { None }).collect()
     }
 
     /// Returns the file whose document is `document`, or whose draft where the change brings

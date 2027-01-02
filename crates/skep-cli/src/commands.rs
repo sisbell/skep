@@ -1,4 +1,4 @@
-//! The thirty-nine commands, one file each beneath this one, and what they
+//! The forty commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -33,8 +33,9 @@
 //! the thirty-fifth, a change handed in, for good (SOURCE-CLIENT-1144), `judge`, the
 //! thirty-sixth, a word on a change that was handed in (SOURCE-CLIENT-1145), `to-git`, the
 //! thirty-seventh, landings put into git, each as one commit (TREE-RECORD-2045), `rm`, the
-//! thirty-eighth, files taken out of a project in a change (SOURCE-CLIENT-1137), and `land`, the
-//! thirty-ninth, a change that was handed in put into its project (SOURCE-CLIENT-1146) — each a `pub fn` that
+//! thirty-eighth, files taken out of a project in a change (SOURCE-CLIENT-1137), `land`, the
+//! thirty-ninth, a change that was handed in put into its project (SOURCE-CLIENT-1146), and
+//! `search-text`, the fortieth, the lines of a tree that hold some words (SOURCE-CLIENT-1158) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person
@@ -100,12 +101,14 @@ mod review;
 mod rm;
 mod rotate;
 mod seal;
+mod search_text;
 mod session;
 mod settled;
 mod set_policy;
 mod share;
 mod show;
 mod texting;
+mod texts;
 mod to_git;
 mod trees;
 mod update;
@@ -144,6 +147,7 @@ pub use review::review;
 pub use rm::rm;
 pub use rotate::rotate;
 pub use seal::seal;
+pub use search_text::search_text;
 pub use session::session;
 pub use set_policy::set_policy;
 pub use share::share;

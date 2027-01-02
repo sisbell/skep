@@ -98,7 +98,7 @@ use super::record::Base;
 use super::state::{check, order, walk, Fault, Member, State, Stopped, Text, Tree};
 
 pub use bytes::{ExtentFault, FileBytes, FileCell};
-pub use many::{Came, FileRead, Lacks, Short, TextAt};
+pub use many::{Came, FileRead, Lacks, NoText, Short, TextAt};
 pub(in crate::tree) use bytes::extent;
 pub(in crate::tree) use find::{next_link, record_of};
 pub(crate) use find::Passed;

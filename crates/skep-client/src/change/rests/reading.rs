@@ -31,6 +31,11 @@ pub(in crate::change) struct Reading<'b> {
     documents: HashMap<String, Document>,
     /// What each snapshot that was read says of the act that made it.
     pub(super) made: HashMap<String, super::line::Read>,
+    /// Each link that was judged among very many ([`Reading::judges_each`]), with what its
+    /// signature covers of it.
+    judged: HashMap<String, (Thing, Option<LinkRead>)>,
+    /// Each state of which every name was judged, by its snapshot.
+    pub(super) wholes: HashMap<String, Rc<super::ground::Whole>>,
 }
 
 /// The versions of a document, as far as they were judged.
@@ -133,7 +138,7 @@ pub(super) fn part_of(span: &StoredIspan, into: u64, count: u64) -> StoredIspan 
 impl<'b> Reading<'b> {
     /// Returns a reading over `board`, which asks for nothing that `answered` holds.
     pub(in crate::change) fn new(board: &'b Board, token: Option<&'b Token>, answered: Rc<Answered>) -> Reading<'b> {
-        Reading { acts: Reader::new(board, token).in_one_reading(answered), documents: HashMap::new(), made: HashMap::new() }
+        Reading { acts: Reader::new(board, token).in_one_reading(answered), documents: HashMap::new(), made: HashMap::new(), judged: HashMap::new(), wholes: HashMap::new() }
     }
 
     /// Judges the act at `address`, which has to be the account `of`'s.
@@ -149,13 +154,19 @@ impl<'b> Reading<'b> {
 
     /// Returns the link at `address` by what its signature covers, where it holds.
     pub(super) fn link_of(&mut self, side: Side, what: What, address: &str, of: &str) -> Result<(Thing, Option<LinkRead>), Halt> {
-        let (mut thing, word) = self.thing(side, what, address, of, false)?;
-        let link = link(&word, address).cloned();
-        if thing.reads.is_signed() && link.is_none() {
-            thing.amiss.get_or_insert_with(|| Amiss::Another("it is none of the links that were signed there".to_string()));
+        if let Some((thing, link)) = self.judged.get(address).filter(|(thing, _)| thing.of == of) {
+            return Ok((Thing { side, what, ..thing.clone() }, link.clone()));
         }
-        let link = link.filter(|_| thing.holds());
-        Ok((thing, link))
+        let heard = self.acts.hears(address, false)?;
+        Ok(link_told(side, what, address, of, &heard))
+    }
+
+    /// Judges each of `links`, which are the account `of`'s, in lists, for [`Reading::link_of`]
+    /// to give: of each act no more is kept than that.
+    pub(super) fn judges_each(&mut self, links: &[String], of: &str) -> Result<(), Halt> {
+        let left: Vec<String> = links.iter().filter(|link| !self.judged.contains_key(*link)).cloned().collect();
+        let Reading { acts, judged, .. } = self;
+        acts.hears_each(&left, |address, heard| drop(judged.insert(address.to_string(), link_told(Side::State, What::Name, address, of, &heard))))
     }
 
     /// Returns the versions of `document` in their time, without judging them.
@@ -278,10 +289,14 @@ impl<'b> Reading<'b> {
     }
 
     /// Says beside the word of each of `things` that quotes words by which word the
-    /// publications read in which those first went out, where this reading has judged them.
+    /// publications read in which those first went out, where this reading has judged them. Of
+    /// a link that was judged among very many it is left open: its act was let go of.
     pub(super) fn tells_what_was_found(&mut self, things: &mut [Thing]) -> Result<(), Halt> {
         let mut told: HashMap<String, Option<bool>> = HashMap::new();
         for thing in things {
+            if self.judged.contains_key(&thing.address) {
+                continue;
+            }
             let Reads::Signed { beside, .. } = &mut thing.reads else { continue };
             let Some(act) = thing.act.as_ref().filter(|_| beside.quoted == Some(FirstWentOut::NotLookedAt)) else { continue };
             // Of a version that a landing made that version's words, and of anything else the
@@ -344,6 +359,17 @@ fn under_its_owner(address: &str, of: &str) -> bool {
 fn told(side: Side, what: What, address: &str, of: &str, heard: &Heard) -> Thing {
     let amiss = (heard.account.as_deref() != Some(of)).then(|| Amiss::AnotherAccounts { under: heard.account.clone() });
     Thing { side, what, address: address.to_string(), act: heard.act.clone(), of: of.to_string(), reads: Reads::of(&heard.word, address), amiss }
+}
+
+/// Tells of the link at `address`, whose act was heard so, with what its signature covers of it
+/// where it holds.
+fn link_told(side: Side, what: What, address: &str, of: &str, heard: &Heard) -> (Thing, Option<LinkRead>) {
+    let (mut thing, link) = (told(side, what, address, of, heard), link(&heard.word, address).cloned());
+    if thing.reads.is_signed() && link.is_none() {
+        thing.amiss.get_or_insert_with(|| Amiss::Another("it is none of the links that were signed there".to_string()));
+    }
+    let link = link.filter(|_| thing.holds());
+    (thing, link)
 }
 
 /// Says beside the word of `thing` what was found of the versions before it, each of which

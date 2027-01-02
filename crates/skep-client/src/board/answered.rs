@@ -31,7 +31,12 @@ impl Answered {
         Ok(answer)
     }
 
-    /// The same for an answer that is read as a list.
+    /// Returns what was answered to `frame`, where it was asked.
+    pub(crate) fn held(&self, frame: &Value) -> Option<Value> {
+        self.documents.borrow().get(&frame.to_string()).cloned()
+    }
+
+    /// Returns what [`Answered::document`] does, for an answer that is read as a list.
     #[cfg_attr(not(feature = "tree"), allow(dead_code))]
     pub(crate) fn list<E>(&self, frame: &Value, ask: impl FnOnce() -> Result<ListAnswer, E>) -> Result<ListAnswer, E> {
         let asked = frame.to_string();

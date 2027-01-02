@@ -268,7 +268,7 @@ fn each_cause_that_keeps_it_out_is_told() {
     assert_eq!((causes(&fresh), &fresh["turn"]), (vec!["no_judge"], &json!({"is": "person", "accounts": ["1.0.1"]})));
     let (_, later) = stand.asked(|board, token| later_state(&stand.store, board, token, &made.project, None));
     let moved = now(&seal);
-    assert_eq!((causes(&moved), &moved["turn"]), (vec!["another_state", "no_judge"], &json!({"is": "maker", "accounts": ["1.0.1"]})));
+    assert_eq!((causes(&moved), &moved["turn"]), (vec!["another_state", "list_of_judges_not_shown"], &json!({"is": "maker", "accounts": ["1.0.1"]})));
     assert_eq!((&moved["causes"][0]["state"], &moved["causes"][0]["is_later"], &moved["current_state"]), (&json!(later), &json!(true), &json!(later)));
     assert_eq!(moved["digest"], fresh["digest"], "it is of the change over its own state");
     let hand = Hand::of(stand, &stand.store, 1, "1.0.1");
@@ -278,9 +278,9 @@ fn each_cause_that_keeps_it_out_is_told() {
     // Behind the newer seal: while a no of theirs holds none is handed in.
     hand.says(&why, &[&seal], T_DECLINED);
     let all = now(&seal);
-    assert_eq!((causes(&all), &all["turn"]["is"]), (vec!["newer_seal", "declined", "another_state", "no_judge"], &json!("newer_seal")));
+    assert_eq!((causes(&all), &all["turn"]["is"]), (vec!["newer_seal", "declined", "another_state", "list_of_judges_not_shown"], &json!("newer_seal")));
     let text = shown(&as_a_guest(stand, &[&seal]));
-    for words in [format!("  - A newer seal has taken its place, {next}, so this one can never land"), format!("  - The project has a later state by now, {later}."), "  - Nobody could let it in, for the project names no judge".to_string(), format!("Whose turn it is: nobody's here. The change goes on with its newer seal, {next}.")] {
+    for words in [format!("  - A newer seal has taken its place, {next}, so this one can never land"), format!("  - The project has a later state by now, {later}."), "  - As far as is shown, nobody could let it in: the board shows no file `.skep-judges.json`".to_string(), format!("Whose turn it is: nobody's here. The change goes on with its newer seal, {next}.")] {
         assert!(text.contains(&words), "`{words}`: {text}");
     }
     // The person's no of the older seal holds over the newer one, until they take it back.

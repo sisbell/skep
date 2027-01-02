@@ -366,7 +366,7 @@ fn that_a_project_has_no_record_is_said_only_where_it_is_known() {
 }
 
 /// Changes the snapshot `snapshot` wherever it is read: by its address and among the chain.
-fn snapshots(snapshot: &str, change: impl Fn(&mut Value) + Send + Sync + 'static) -> Told {
+pub(super) fn snapshots(snapshot: &str, change: impl Fn(&mut Value) + Send + Sync + 'static) -> Told {
     let (snapshot, by_address) = (snapshot.to_string(), snapshot.to_string());
     Box::new(move |_, asked, told| {
         if asked["op"] == "read_link" {

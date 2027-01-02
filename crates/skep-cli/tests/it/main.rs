@@ -144,6 +144,7 @@ mod ending;
 mod export;
 mod handing_in;
 mod help;
+mod hidden_list;
 mod hint;
 mod hire;
 mod hostile;

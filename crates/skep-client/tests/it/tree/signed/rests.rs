@@ -24,6 +24,7 @@ use crate::tree::by_hand::{type_of, Files, Part};
 mod at_once;
 mod behind;
 mod cut;
+mod hidden;
 mod judges;
 mod lies;
 mod planned;

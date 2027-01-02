@@ -184,6 +184,9 @@ pub enum Cause {
         /// Each such thing.
         things: Vec<NotSigned>,
     },
+    /// Whether the project has a file at these paths, which the change touches and the board
+    /// does not show, is not known: something of the state does not read signed.
+    NotTold(Vec<String>),
     /// No digest can be made of it, so no yes to it counts: why, as a clause.
     NoDigest(String),
     /// Two reads of it gave two digests: the board gave it in two ways.
@@ -536,7 +539,7 @@ pub(crate) fn over(board: &Board, reader: &mut Reader<'_>, sealed: &Sealed, rest
     // Whom the record names is told by one reading where that was of this very state.
     let whose = match rests.whose.clone().filter(|whose| whose.state == found.acted.snapshot) {
         Some(whose) => whose,
-        None => Whose::read(reader, &found)?,
+        None => Whose::read(reader, &found)?.as_far_as_shown(),
     };
     let label = reader.label(&tree)?.map(|label| label.text);
     let is_of_the_record_alone = is_of_the_record_alone(sealed);
@@ -582,6 +585,7 @@ pub(crate) fn over(board: &Board, reader: &mut Reader<'_>, sealed: &Sealed, rest
     causes.extend(record.and_then(|file| new_record(&file.after.bytes).err()).map(Cause::RecordUnread));
     causes.extend(not_taken_in(&rests));
     causes.extend(not_signed(&rests));
+    causes.extend(Some(rests.not_told.clone()).filter(|paths| !paths.is_empty()).map(Cause::NotTold));
 
     let accepts = |account: &str| {
         let counts = said.iter().any(|said| said.word.account == account && matches!(said.word.yes, Yes::Counts { .. }) && said.holds().is_some_and(|holds| holds.verdict == Verdict::Accepted));
@@ -748,7 +752,7 @@ fn turn(causes: &[Cause], whose: &Whose, maker: &str, asks: Vec<String>, beside:
     .or_else(|| (causes.iter().any(is_the_owners) || beside.contains(&Mends::Owner)).then(|| Turn::Owner(whose.owner.clone())))
     // No word is taken on the change while that list stands, so no judge is next.
     .or_else(|| first(&|cause| matches!(cause, Cause::ListsFiles(_)).then(person)))
-    .or_else(|| first(&|cause| matches!(cause, Cause::NotSigned { .. }).then_some(Turn::NotKnown)))
+    .or_else(|| first(&|cause| matches!(cause, Cause::NotSigned { .. } | Cause::NotTold(_)).then_some(Turn::NotKnown)))
     .or_else(|| {
         first(&|cause| match cause {
             Cause::NoJudge(_) | Cause::NoneCounts(_) if !asks.is_empty() => Some(Turn::MakerIsAsked { maker: maker.to_string(), by: asks.clone(), person: whose.person.clone() }),

@@ -29,7 +29,7 @@ use super::super::review::utc_time;
 use super::super::seal::statement::counted;
 use super::super::show::before::Before;
 use super::super::show::theirs;
-use super::super::show::told::{cause_of, in_since, landed_of, seal_reads, seal_signed, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS, TEXT_BENEATH};
+use super::super::show::told::{cause_of, in_since, landed_of, no_judge, seal_reads, seal_signed, stand, turn_of, verdict, why_not, Place, NOT_LOOKED, NOT_RUN, NOT_SKEPS, TEXT_BENEATH};
 use super::{Run, NOTHING};
 
 /// What is owed for what was shown.
@@ -162,7 +162,7 @@ fn does_not_count(weighed: &Weighed, verdict: Verdict) -> Option<String> {
         // What keeps an account from saying yes to its own is no matter of a no.
         return Some(match &weighed.word.yes {
             Yes::DoesNot(why) => why.iter().filter_map(|why| match why {
-                WhyNot::Nobody(_) => Some("the project names no judge who counts".to_string()),
+                WhyNot::Nobody(nobody) => Some(no_judge(nobody).to_string()),
                 WhyNot::NotNamed | WhyNot::OfTheRecordAlone => Some(why.to_string()),
                 _ => None,
             }).collect::<Vec<_>>().join(", and "),
@@ -177,11 +177,16 @@ pub(super) fn what_it_does(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
     let whose = &weighed.standing.whose;
     let is_the_person = weighed.word.is == Is::ThePersons;
     let not = does_not_count(weighed, run.line.verdict);
+    let is_not_known = whose.judges().is_err_and(|nobody| nobody.is_not_known());
+    // On a change of that file alone no judge has a word, whoever the project names.
+    let may_count = is_not_known && !weighed.sealed.says.files.iter().all(|file| file.path == PATH);
     let mut said = Vec::new();
     if let InProject::Since(since) = &weighed.standing.is_in {
         said.push(format!("The change is in the project already, by the landing that made the state {}. So a yes lets nothing in any more, and neither a no nor an asking takes anything out: your word is there to be read beside the change. What should be otherwise in the project is brought in by another change.", since.state));
         if let Some(why) = &not {
-            said.push(format!("This word would not have counted either: {why}."));
+            // A yes can lack more than that: on their own change a maker's never counts.
+            let may_have = may_count && (run.line.verdict != Verdict::Accepted || matches!(&weighed.word.yes, Yes::DoesNot(why) if why.iter().all(|why| matches!(why, WhyNot::Nobody(_)))));
+            said.push(if may_have { format!("Whether this word would have counted is not known: {why}.") } else { format!("This word would not have counted either: {why}.") });
         }
         said.push(format!("No word is sent to the maker: they see it where they look, by `{}`", shows(run, &weighed.sealed.version)));
         return said;
@@ -200,13 +205,16 @@ pub(super) fn what_it_does(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
                 said.push("A maker's yes on their own change is never a judge's yes, whoever the project names.".to_string());
             }
             said.push(format!("No yes lands the change by itself. Once nothing keeps it out any more, the account that owns the project, {}, lands it by `skep land {}`.", whose.owner, weighed.sealed.version));
-            if whose.judges().is_err() {
+            if is_not_known {
+                said.push("Whether anybody counts as a judge in this project is not known here: what keeps the change out says why, and who mends it.".to_string());
+            } else if whose.judges().is_err() {
                 said.push(format!("Nobody counts as a judge in this project yet. That begins once a change of the file that names the judges has landed, and that one change waits for the yes of the person whose project it is, {}, alone.", whose.person));
             }
         }
         Verdict::Declined => {
             said.push("A no says that the change is not wanted. It asks for nothing to be altered: whoever wants it back with something altered says `--ask` in its place.".to_string());
             said.push(match (&not, is_the_person) {
+                (Some(why), _) if may_count => format!("Whether this no counts is not known: {why}. Where the project names you as a judge it keeps this seal out; where it does not, it stops nobody."),
                 (Some(why), _) => format!("This no does NOT count: {why}. So it stops nobody: the maker can hand the change in again, and it keeps nothing out."),
                 (None, true) => "This no counts, since you are the person whose project it is. From now on it keeps the change out, this seal and each later one, and stops its maker from handing it in again, until you correct it by another word.".to_string(),
                 (None, false) => "This no counts, since the project names you as a judge. From now on it keeps this seal out, and stops its maker from handing the change in again, until you correct it by another word.".to_string(),
@@ -216,6 +224,7 @@ pub(super) fn what_it_does(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
             said.push("This asks the maker to hand the change in again with what you say altered. It holds for this seal alone: once a newer one stands it is left behind, and the newer one waits for no word of yours in particular.".to_string());
             said.push("It holds nothing back: the maker's next seal can go out, for good, before they have read what you say here. Only a no that counts stops that, by `--decline`.".to_string());
             said.push(match &not {
+                Some(why) if may_count => format!("Whether this word counts is not known: {why}. Where the project names you as a judge it keeps this seal out; where it does not, nobody has to heed it."),
                 Some(why) => format!("This word does NOT count: {why}. So nobody has to heed it, and it keeps nothing out."),
                 None => "This word counts. From now on it keeps this seal out, until a newer one takes its place or you correct it by another word. The maker can hand the change in again, also with nothing edited.".to_string(),
             });

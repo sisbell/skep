@@ -192,7 +192,7 @@ impl<'s> Held<'s> {
             // Each is made, or ended, by what another account says.
             Cause::Declined { .. } | Cause::Asked { .. } | Cause::NotKnown { .. } | Cause::NoYes(_) | Cause::NoYesOfThePerson { .. } | Cause::YesLacks { .. } | Cause::CountsOn(_) | Cause::GoesFirst(_) => is_a_yes,
             // Each goes by what the maker signed, or by how the board answers.
-            Cause::NotSigned { .. } | Cause::NoDigest(_) | Cause::ReadTwoWays => is_a_yes,
+            Cause::NotSigned { .. } | Cause::NotTold(_) | Cause::NoDigest(_) | Cause::ReadTwoWays => is_a_yes,
             Cause::Newer(_) | Cause::NewerUnread(..) => !(is_the_person && verdict == Verdict::Declined),
             Cause::Recorded(_) | Cause::Moved { .. } | Cause::Follows(_) | Cause::Versions(_) | Cause::NoJudge(_) | Cause::NoneCounts(_) | Cause::RecordUnread(_) | Cause::NotTakenIn(_) | Cause::ListsFiles(_) | Cause::LandedNotKnown { .. } => true,
         };

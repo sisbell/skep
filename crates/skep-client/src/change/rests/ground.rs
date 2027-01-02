@@ -11,13 +11,18 @@
 //! (TREE-RECORD-1269): so a link that lets the file be run is among them, whatever the board
 //! calls it. A piece of a folder beneath is none of these where it stands beside no name.
 //!
-//! **Where nothing stands at a path** the pieces that could have named it are on the way, and
-//! the words of each name there ([`Reading::could_name`]). Which those are is told by how a
-//! state is cut (TREE-RECORD-1263): a folder's names stand in pieces of their own, one of
-//! them is enough to tell of which folder such a piece is, and the version of each file of
-//! the top folder is named by the snapshot or a part of it. Whatever tells it is judged.
+//! **Where nothing is found at a path** every piece of the state is on the way, and every link
+//! that one names, with the words of each path ([`Reading::whole`], CHANGE-SETS-1567). Which
+//! piece could have named the path is told by nothing else: a state is well formed however its
+//! writer divided it (TREE-RECORD-1262), so one piece can name things of several folders, and
+//! pieces beneath pieces, in any order. It is gone from the snapshot down by what each
+//! signature covers, and never by what the board calls a thing. That nothing stands there is
+//! said only where all of it holds, no name in it gives the path, and each version has a name
+//! and each name a version (TREE-RECORD-1234). Else something of it does not hold, and is
+//! among what was judged: it is never left unknown with everything signed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use super::reading::{as_read, Reading, Sought};
 use super::thing::{Amiss, Side, Thing, What};
@@ -27,7 +32,6 @@ use crate::board::LinkValue;
 use crate::meta::{content, Link};
 use crate::publication::StoredIspan;
 use crate::tree::read::{home_of, Found, Reader, Refusal};
-use crate::tree::state::order;
 use crate::verify::word::LinkRead;
 
 /// A state as the board serves it, whatever signs it.
@@ -63,10 +67,19 @@ pub(in crate::change) struct Entry {
 pub(in crate::change) enum At {
     /// This stands there, and all that gives it holds.
     Stands(Entry),
-    /// Nothing does, and each piece that could have named it holds, with its names.
+    /// Nothing does: every piece of the state holds, with every name.
     Nothing,
     /// It is not known: of what was judged something does not hold.
     NotTold,
+}
+
+/// Every piece and every name of a state, as each was judged.
+#[derive(Debug)]
+pub(in crate::change) struct Whole {
+    /// What was judged, in the order from the snapshot down.
+    things: Vec<Thing>,
+    /// The link that gives each path, by what was signed.
+    paths: HashMap<Vec<u8>, String>,
 }
 
 /// A piece of the state, or its snapshot, by what its signature covers.
@@ -80,16 +93,6 @@ pub struct Piece {
     /// The links among them that give a file its path, let one be run or are a symlink, as
     /// each was signed.
     pub links: Vec<LinkRead>,
-}
-
-/// Returns the folder of `path`, and the empty one for a path of the top folder.
-fn folder_of(path: &[u8]) -> &[u8] {
-    path.iter().rposition(|byte| *byte == b'/').map_or(&[], |at| &path[..at])
-}
-
-/// Returns whether `folder` is `other` or stands above it.
-fn is_above(folder: &[u8], other: &[u8]) -> bool {
-    folder.is_empty() || other.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest[0] == b'/')
 }
 
 fn is_a_piece(link: &LinkValue) -> bool {
@@ -132,25 +135,10 @@ impl Ground {
         self.served.iter().find(|(_, link)| matches!(Link::of(link), Some(Link::Path { document: own, .. }) if own == document)).map(|(address, _)| address)
     }
 
-    fn names_of(&self, piece: &str) -> &[String] {
-        self.namers.get(piece).map_or(&[], Vec::as_slice)
-    }
-
     /// Returns whether the board serves `name` as a piece.
     fn is_piece(&self, name: &str) -> bool {
         self.namers.contains_key(name)
     }
-}
-
-/// What the look for the pieces that could have named a path met at a piece.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Met {
-    /// What tells of which folder it is does not hold.
-    NotTold,
-    /// It is on the way, or something beneath it is.
-    OnTheWay,
-    /// It names nothing of that folder.
-    Elsewhere,
 }
 
 impl Reading<'_> {
@@ -281,11 +269,15 @@ impl Reading<'_> {
     pub(super) fn entry(&mut self, ground: &Ground, path: &str, things: &mut Vec<Thing>) -> Result<At, Refusal> {
         let from = things.len();
         let Some(address) = ground.paths.iter().find(|(_, own)| *own == path.as_bytes()).map(|(link, _)| link.clone()) else {
-            let is_told = self.could_name(ground, folder_of(path.as_bytes()), things)?;
-            return Ok(if is_told && things[from..].iter().all(Thing::holds) { At::Nothing } else { At::NotTold });
+            return self.nothing_at(ground, path, things);
         };
         let document = ground.served.get(&address).and_then(Link::of).as_ref().and_then(Link::document).map(str::to_string);
         let version = document.as_deref().and_then(|document| ground.version_of(document)).cloned();
+        if document.is_some() && version.is_none() {
+            // The name of a file stands there whose version the board does not show.
+            things.extend(self.whole(ground)?.things.iter().cloned());
+            return Ok(At::NotTold);
+        }
         for piece in ground.leads_to([address.clone()].into_iter().chain(version.clone())) {
             self.piece(ground, &piece, things)?;
         }
@@ -297,143 +289,115 @@ impl Reading<'_> {
         Ok(if holds { At::Stands(Entry { link: address, document, version }) } else { At::NotTold })
     }
 
-    /// Judges the pieces that could have named something in `folder`, with the words of each
-    /// name there, and returns whether it is told which they are, if all of it holds.
-    fn could_name(&mut self, ground: &Ground, folder: &[u8], things: &mut Vec<Thing>) -> Result<bool, Refusal> {
-        let snapshot = ground.snapshot.clone();
-        let Some(names) = self.piece(ground, &snapshot, things)? else { return Ok(false) };
-        let versions: Vec<&String> = names.iter().filter(|name| home_of(name).is_none()).collect();
-        if folder.is_empty() && !versions.is_empty() {
-            // Files of the top folder stand in the snapshot itself: their names tell where
-            // that folder's stand.
-            let (mut links, mut is_told) = (Vec::new(), true);
-            for version in versions {
-                match document_of(version).and_then(|document| ground.link_of(&document)) {
-                    Some(link) => links.push(link.clone()),
-                    // A file with no name: the rest tell where it would stand.
-                    None => is_told = false,
-                }
-            }
-            let pieces = ground.leads_to(links);
-            let mut beside = pieces.clone();
-            // A folder's names that take several pieces stand beneath one of their own.
-            for piece in pieces.iter().filter(|piece| **piece != snapshot) {
-                let names = ground.names_of(piece);
-                if !names.is_empty() && names.iter().all(|name| ground.is_piece(name)) {
-                    beside.extend(names.iter().cloned());
-                }
-            }
-            for piece in beside {
-                self.names_there(ground, &piece, things)?;
-            }
-            return Ok(is_told);
+    /// Tells whether nothing stands at `path`, where the board shows nothing there.
+    fn nothing_at(&mut self, ground: &Ground, path: &str, things: &mut Vec<Thing>) -> Result<At, Refusal> {
+        let whole = self.whole(ground)?;
+        things.extend(whole.things.iter().cloned());
+        if let Some(mut thing) = whole.paths.get(path.as_bytes()).and_then(|link| whole.things.iter().find(|thing| thing.address == *link)).cloned() {
+            thing.amiss.get_or_insert_with(|| Amiss::Another(format!("it gives the path `{path}`, at which the board showed nothing")));
+            things.push(thing);
+            return Ok(At::NotTold);
         }
-        let met = self.beneath_of(ground, &snapshot, names, folder, things)?;
-        Ok(met != Met::NotTold)
+        Ok(if whole.things.iter().all(Thing::holds) { At::Nothing } else { At::NotTold })
     }
 
-    /// Judges `piece` and every link that it names, with the words of each path; the pieces
-    /// that it names beside no name are left to whoever asks for them.
-    fn names_there(&mut self, ground: &Ground, piece: &str, things: &mut Vec<Thing>) -> Result<(), Refusal> {
-        let Some(names) = self.piece(ground, piece, things)? else { return Ok(()) };
-        for name in linked(ground, &names) {
-            if let Some(link) = self.name(ground, &name, things)? {
-                self.path_of(ground, &name, &link, things)?;
-            }
+    /// Judges every piece of `ground` from the snapshot down and every link that one names,
+    /// with the words of each path: once for a state, whatever is asked of it.
+    ///
+    /// **Cost.** What the reader of signatures asks for very many links
+    /// ([`hears_each`](crate::verify::reader::Reader::hears_each)): beside some few lists one
+    /// request for each file that went out with its name. What was judged of a state that
+    /// shares its pieces with this one is not asked for again.
+    fn whole(&mut self, ground: &Ground) -> Result<Rc<Whole>, Refusal> {
+        if let Some(whole) = self.wholes.get(&ground.snapshot) {
+            return Ok(whole.clone());
         }
-        Ok(())
-    }
-
-    /// Looks beneath `piece`, which holds and names `names`, for what could have named
-    /// something in `folder`.
-    fn beneath_of(&mut self, ground: &Ground, piece: &str, names: Vec<String>, folder: &[u8], things: &mut Vec<Thing>) -> Result<Met, Refusal> {
-        let (is_top, mut all) = (piece == ground.snapshot, Met::Elsewhere);
-        let links = linked(ground, &names);
-        let versions: Vec<&String> = names.iter().filter(|name| home_of(name).is_none()).collect();
-        // A piece stands below the one that names it, so this ends whatever was written.
-        let pieces: Vec<&String> = names.iter().filter(|name| ground.is_piece(name) && order(name, piece).is_lt()).collect();
-        if !links.is_empty() {
-            // One name tells of which folder a piece of names is. One that holds versions as
-            // well, or is the snapshot, is cut otherwise than skep cuts, and is read whole.
-            if !is_top && versions.is_empty() {
-                let first = links.iter().find(|link| ground.paths.contains_key(*link)).unwrap_or(&links[0]);
-                let Some(link) = self.name(ground, first, things)? else { return Ok(Met::NotTold) };
-                let Some(path) = self.path_of(ground, first, &link, things)? else { return Ok(Met::NotTold) };
-                if folder_of(&path) != folder {
-                    return Ok(Met::Elsewhere);
+        let (mut things, mut paths): (Vec<Thing>, HashMap<Vec<u8>, String>) = (Vec::new(), HashMap::new());
+        // Each version by its document, and each name by the file's, with what gives it.
+        let (mut versions, mut names): (BTreeMap<String, (String, String)>, BTreeMap<String, String>) = (BTreeMap::new(), BTreeMap::new());
+        let (mut words, mut met) = (BTreeSet::new(), BTreeSet::from([ground.snapshot.clone()]));
+        let (mut level, mut named, mut amiss) = (vec![ground.snapshot.clone()], 0, Vec::new());
+        while !level.is_empty() && named <= crate::tree::read::BUDGET {
+            self.judges_each(&level, &ground.owner).map_err(Refusal::Halt)?;
+            let mut next = Vec::new();
+            for address in std::mem::take(&mut level) {
+                if address != ground.snapshot && !ground.is_piece(&address) {
+                    let Some(link) = self.name(ground, &address, &mut things)? else { continue };
+                    if !is_a_piece(&as_read(&link)) {
+                        if let Some(Link::Path { document, .. }) = Link::of(&as_read(&link)) {
+                            names.insert(document, address.clone());
+                        }
+                        let mut of_its_words = Vec::new();
+                        match self.path_of(ground, &address, &link, &mut of_its_words)? {
+                            Some(path) => drop(paths.insert(path, address.clone())),
+                            None if path_words(&as_read(&link)).is_some() && of_its_words.iter().all(Thing::holds) => amiss.push((address.clone(), Amiss::Another("the words of its path were not read".to_string()))),
+                            None => {}
+                        }
+                        // The paths of an import went out in one publication.
+                        things.extend(of_its_words.into_iter().filter(|thing| words.insert((thing.what, thing.address.clone())) || !thing.holds()));
+                        continue;
+                    }
+                }
+                let Some(all) = self.piece(ground, &address, &mut things)? else { continue };
+                named += all.len() as u64;
+                for name in all {
+                    if home_of(&name).is_none() {
+                        versions.insert(document_of(&name).unwrap_or_else(|| name.clone()), (address.clone(), name));
+                    } else if met.insert(name.clone()) {
+                        next.push(name);
+                    }
                 }
             }
-            self.names_there(ground, piece, things)?;
-        } else if !is_top && !versions.is_empty() {
-            if folder.is_empty() {
-                // The names of the top folder stand beneath no piece of versions.
-                return Ok(Met::Elsewhere);
-            }
-            let named = versions.iter().find_map(|version| ground.link_of(&document_of(version)?)).cloned();
-            let path = match &named {
-                Some(first) => match self.name(ground, first, things)? {
-                    Some(link) => self.path_of(ground, first, &link, things)?,
-                    None => None,
-                },
-                None => None,
-            };
-            match path {
-                Some(path) if !is_above(folder_of(&path), folder) => return Ok(Met::Elsewhere),
-                Some(_) => {}
-                // What stands beneath it is looked at all the same.
-                None => all = Met::NotTold,
+            level = next;
+        }
+        if !level.is_empty() {
+            amiss.push((ground.snapshot.clone(), Amiss::NoState("it names more than any state may".to_string())));
+        }
+        // What one of the two lacks is kept back where something else does not hold, which is
+        // told then; and else the state was never one.
+        if things.iter().all(Thing::holds) {
+            amiss.extend(versions.iter().filter(|(document, _)| !names.contains_key(*document)).map(|(_, (piece, version))| (piece.clone(), Amiss::Another(format!("it names the version {version}, and nothing in the state gives that file a path")))));
+            amiss.extend(names.iter().filter(|(document, _)| !versions.contains_key(*document)).map(|(document, link)| (link.clone(), Amiss::Another(format!("the state names no version of {document}, to which it gives a path")))));
+        }
+        for (address, what) in amiss {
+            if let Some(thing) = things.iter_mut().find(|thing| thing.address == address) {
+                thing.amiss.get_or_insert(what);
             }
         }
-        if !links.is_empty() {
-            all = Met::OnTheWay;
-        }
-        for (index, beneath) in pieces.iter().enumerate() {
-            let Some(names) = self.piece(ground, beneath, things)? else {
-                all = Met::NotTold;
-                continue;
-            };
-            match self.beneath_of(ground, beneath, names, folder, things)? {
-                Met::NotTold => all = Met::NotTold,
-                Met::OnTheWay if all == Met::NotTold => {}
-                Met::OnTheWay => all = Met::OnTheWay,
-                // The first part of another folder's names tells of the rest of them.
-                Met::Elsewhere if index == 0 && !is_top && versions.is_empty() && is_of_one_other_folder(ground, &pieces, folder) => return Ok(Met::Elsewhere),
-                Met::Elsewhere => {}
-            }
-        }
-        Ok(all)
+        let whole = Rc::new(Whole { things, paths });
+        self.wholes.insert(ground.snapshot.clone(), whole.clone());
+        Ok(whole)
     }
 
     /// Judges the state beneath a change of `files`, each by its document and its path, as far
-    /// as a landing over it rests on it, and returns each piece on the way.
+    /// as a landing over it rests on it, and returns each piece on the way; and the path of
+    /// each file that is not found in the state and of which it is not known whether anything
+    /// stands there.
     ///
     /// # Errors
     ///
     /// A read that failed.
-    pub(super) fn beneath(&mut self, ground: &Ground, files: &[(String, String)], things: &mut Vec<Thing>) -> Result<Vec<Piece>, Refusal> {
+    pub(super) fn beneath(&mut self, ground: &Ground, files: &[(String, String)], things: &mut Vec<Thing>) -> Result<(Vec<Piece>, Vec<String>), Refusal> {
         if let Err(why) = &ground.found {
             let (mut thing, _) = self.link_of(Side::State, What::Snapshot, &ground.snapshot, &ground.owner).map_err(Refusal::Halt)?;
             thing.amiss.get_or_insert_with(|| Amiss::NoState(why.clone()));
             things.push(thing);
         }
-        let (mut named, mut lacks) = (Vec::new(), BTreeSet::new());
+        let (mut named, mut not_told) = (Vec::new(), Vec::new());
         for (document, path) in files {
-            match (ground.link_of(document), ground.version_of(document)) {
-                (Some(link), Some(version)) => {
-                    // Where the seal has it at another path no digest is made of it.
-                    named.extend([link.clone(), version.clone()]);
-                    let link = link.clone();
-                    if let Some(own) = self.name(ground, &link, things)? {
-                        self.path_of(ground, &link, &own, things)?;
-                    }
-                }
-                _ => drop(lacks.insert(folder_of(path.as_bytes()).to_vec())),
+            let found = ground.link_of(document).zip(ground.version_of(document));
+            // Where the seal has it at another path no digest is made of it, and the board may
+            // be the one that gives it another.
+            if !found.is_some_and(|(link, _)| ground.paths.get(link).is_some_and(|own| own == path.as_bytes())) && self.entry(ground, path, things)? == At::NotTold {
+                not_told.push(path.clone());
             }
+            let Some((link, version)) = found.map(|(link, version)| (link.clone(), version.clone())) else { continue };
+            if let Some(own) = self.name(ground, &link, things)? {
+                self.path_of(ground, &link, &own, things)?;
+            }
+            named.extend([link, version]);
         }
-        for folder in lacks {
-            self.could_name(ground, &folder, things)?;
-        }
-        self.pieces(ground, named, things)
+        Ok((self.pieces(ground, named, things)?, not_told))
     }
 
     /// Judges every piece on the way to `named`, with every link that each names, and returns
@@ -462,25 +426,6 @@ fn linked(ground: &Ground, names: &[String]) -> Vec<String> {
     if links.iter().any(|link| !ground.is_piece(link)) { links } else { Vec::new() }
 }
 
-/// Returns whether all that the board serves beneath `pieces` are names of one folder that is
-/// not `folder`.
-fn is_of_one_other_folder(ground: &Ground, pieces: &[&String], folder: &[u8]) -> bool {
-    let mut folders = BTreeSet::new();
-    let mut left: Vec<&str> = pieces.iter().map(|piece| piece.as_str()).collect();
-    while let Some(piece) = left.pop() {
-        for name in ground.names_of(piece) {
-            if ground.is_piece(name) {
-                left.push(name);
-            } else if home_of(name).is_none() {
-                return false;
-            } else if let Some(path) = ground.paths.get(name) {
-                folders.insert(folder_of(path));
-            }
-        }
-    }
-    folders.len() == 1 && !folders.contains(folder)
-}
-
 fn link_of(entry: &crate::tree::names::Entry) -> &str {
     match entry {
         crate::tree::names::Entry::File(file) => &file.link,
@@ -491,16 +436,4 @@ fn link_of(entry: &crate::tree::names::Entry) -> &str {
 /// Returns the first word of the record that a snapshot names.
 pub(super) fn first_of_the_record(link: &LinkRead) -> Option<StoredIspan> {
     content(&link.from)?.into_iter().next().map(|span| StoredIspan { width: 1, ..span })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{folder_of, is_above};
-
-    #[test]
-    fn a_folder_is_told_by_its_parts() {
-        assert_eq!([&b"a.txt"[..], b"src/a", b"src/b/c"].map(folder_of), [&b""[..], b"src", b"src/b"]);
-        assert!(is_above(b"", b"src") && is_above(b"src", b"src") && is_above(b"src", b"src/b"));
-        assert!(!is_above(b"src", b"") && !is_above(b"src", b"srcs") && !is_above(b"src/b", b"src"));
-    }
 }

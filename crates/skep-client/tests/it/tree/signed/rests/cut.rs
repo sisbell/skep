@@ -35,10 +35,10 @@ fn what_could_have_named_the_record_is_told_or_it_is_not_known() {
     let none = |rests: Rests| rests.whose.unwrap().none;
     assert_eq!(none(over(&files, files.rig.board, "a.txt")), NoRecord::Signed);
 
-    // A piece that holds no name by which it could be told of which folder it is.
+    // Pieces of no folder in particular: every name of them is shown, and none is the record's.
     let parts = [piece(&files, &[&run.version]), piece(&files, &[&run.path]), piece(&files, &[&runs])];
     state_of(&mut files, &[&parts[0], &parts[1], &parts[2]]);
-    assert!(matches!(none(over(&files, files.rig.board, "src/run.sh")), NoRecord::NotTold(_)), "a leave to be run alone");
+    assert_eq!(none(over(&files, files.rig.board, "src/run.sh")), NoRecord::Signed, "a leave to be run alone");
 
     // A file of the top folder with no name.
     state_of(&mut files, &[&a.version, &parts[1], &parts[0], &parts[2]]);

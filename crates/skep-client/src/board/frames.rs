@@ -418,6 +418,14 @@ pub fn retrieve_v_of(doc: &str, spans: &[(u64, u64)]) -> Value {
     json!({"op": "retrieve_v", "specs": specs})
 }
 
+/// Builds `retrieve_v` over V-spans of several documents, each `(doc, from, width)`.
+///
+/// It is [`retrieve_v_of`] with a document of its own for each span, under the same bounds.
+pub fn retrieve_v_across(spans: &[(&str, u64, u64)]) -> Value {
+    let specs: Vec<Value> = spans.iter().map(|&(doc, from, width)| json!({"doc": doc, "span": v_span(from, width)})).collect();
+    json!({"op": "retrieve_v", "specs": specs})
+}
+
 /// Builds `image` over content ordinals `from ..` of `doc`.
 pub fn image(doc: &str, from: u64, width: u64) -> Value {
     json!({"op": "image", "d": doc, "region": [{"start": format!("1.{from}"), "width": format!("0.{width}")}]})

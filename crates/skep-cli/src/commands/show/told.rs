@@ -19,8 +19,9 @@ use skep_client::change::sealed::says::Moved;
 use skep_client::change::sealed::{Look, Sealed};
 use skep_client::change::shown::{File, Rank};
 use skep_client::change::standing::{Cause, CountsOn, InProject, Judged, NotSigned, OnIt, Others, Reason, Recorded, Said, SaysOfCode, Since, Standing, Stands, Stray, Turn};
-use skep_client::change::whose::{Is, Nobody, WhyNot, Word, Yes};
+use skep_client::change::whose::{Brought, Is, Nobody, Otherwise, WhyNot, Word, Yes};
 use skep_client::tree::typed::Settings;
+use skep_client::verify::word::Again;
 
 use super::super::diff::noted;
 use super::super::reading::{as_of, as_typed, joined, named, text_or_hex, Reading};
@@ -120,6 +121,8 @@ impl Place<'_> {
             Cause::Moved { state: now, is_later } => format!("The project has {} state by now, {now}. A change lands only over the state that it was made over, {state}, so its maker has to move it to the newer one, by `skep change update`, and hand it in again.", if *is_later { "a later" } else { "another" }),
             Cause::Follows(branch) => format!("The project follows the branch {} of a git repository, so its files are git's to write, and no change made in skep goes into it while that is so.", named(branch)),
             Cause::Versions(files) => format!("Files of it have a newer version that no state of the project names, as an act leaves behind that was stopped, or is still at work: {}. The account that owns the project has to settle that first.", files.iter().map(|Stray { path, version, time }| format!("{} ({version}, {})", path_of(path), time.map_or_else(|| "made at a time that the board does not say".to_string(), |time| format!("made {}", utc_time(time))))).collect::<Vec<_>>().join(", ")),
+            Cause::NoJudge(nobody @ Nobody::NoneShown) => format!("As far as is shown, nobody could let it in: {nobody}. So it is not known that the project names no judge."),
+            Cause::NoJudge(nobody) if nobody.is_not_known() => format!("Nobody can let it in for now, for {nobody}. Until that is known no yes counts as a judge's."),
             Cause::NoJudge(nobody) => {
                 let more = if *nobody == Nobody::NoRecord { " This build hands in no change that brings a file in, so a project has to have it from its import on." } else { "" };
                 format!("Nobody could let it in, for {nobody}. A judge counts only once a change of that file has landed, on the yes of {}.{more}", self.who(&self.standing.whose.person))
@@ -134,6 +137,7 @@ impl Place<'_> {
                 let whose = if *side == Side::Change { "Something of the change does not read signed, so it can be another thing than its maker handed in" } else { "Something of the project's state beneath it does not read signed, so it can be another thing than its owner made" };
                 format!("{whose}: {}.", some(things, |NotSigned { said, .. }| said.clone()))
             }
+            Cause::NotTold(paths) => format!("Whether the project has a file at {} is not known: the board shows none there, and something by which that would be told does not read signed. Nothing lands over what may stand there.", paths.iter().map(|path| path_of(path)).collect::<Vec<_>>().join(", ")),
             Cause::NoDigest(why) => format!("No digest can be made of it, so no yes to it counts: {why}."),
             Cause::ReadTwoWays => "The board gave this seal in two ways, one after the other, so it is not known what was handed in.".to_string(),
             Cause::YesLacks { by, link, why } => format!("{} says yes by the link {link}, and that yes does not count: {why}.", self.who(by)),
@@ -162,6 +166,10 @@ impl Place<'_> {
             Cause::Moved { .. } | Cause::RecordUnread(_) | Cause::NotTakenIn(_) | Cause::NoDigest(_) => format!("The maker, {maker}, mends that."),
             Cause::Follows(_) => format!("{owner}, the account that owns the project, mends that, by ending that it follows the branch. This build has no command for it."),
             Cause::Versions(_) => format!("{owner}, the account that owns the project, mends that, by writing its state anew past those versions. This build has no command for it. The change has to be moved and handed in again afterwards."),
+            Cause::NoJudge(Nobody::NoneShown) => format!("It is looked at by signatures once the change was made over that state: its maker, {maker}, moves it there and hands it in again."),
+            Cause::NoJudge(Nobody::NotTold(thing)) => hidden(Some(&thing.mended_by()), thing.again() == Again::MayHelp),
+            Cause::NoJudge(Nobody::NotBrought(brought)) if brought.is_not_known() => format!("{} Or {person}, the person whose project it is, says yes to a new change of that file, which {owner} then lands.", hidden(None, false)),
+            Cause::NoJudge(nobody) if nobody.is_not_known() => hidden(None, false),
             Cause::NoJudge(_) => format!("{person}, the person whose project it is, mends that, by saying yes to a change of that file, which {owner} then lands."),
             Cause::NoneCounts(_) => "Another maker mends that, or the person whose project it is, by naming another judge.".to_string(),
             Cause::NoYes(_) => format!("One of those judges mends that.{no_word}"),
@@ -173,6 +181,7 @@ impl Place<'_> {
                 let more = if *side == Side::State { " This build has no command for an undo." } else { "" };
                 format!("What mends it: {}.{more}", each.join("; and "))
             }
+            Cause::NotTold(_) => hidden(None, false),
             Cause::ReadTwoWays => "Nobody here mends that. Read it once more, and where that comes again ask whoever runs the board.".to_string(),
             Cause::CountsOn(_) => format!("Whoever wrote such a link mends that, by taking it back where it holds no more; else it waits for a build by which {owner}, the account that owns the project, can say what becomes of it."),
             Cause::GoesFirst(_) => format!("{owner}, the account that owns the project, mends that, by landing that one; or {person}, by taking their yes back."),
@@ -262,6 +271,17 @@ pub(in crate::commands) fn landed_of(is_in: &InProject) -> Value {
         InProject::No => Value::Null,
         InProject::Since(since) => json!({"is": "in_the_project", "state": since.state, "at": since.at, "time": since.time, "link": since.link}),
         InProject::NotKnown { why, link, state } => json!({"is": "not_known", "why": why, "state": state, "link": link}),
+    }
+}
+
+/// Returns whose act mends it that the board does not show something by which an answer is told,
+/// as a sentence: `else_by` is whose does where the board is not at fault, and `may_pass` says
+/// that it can come right while nobody does anything.
+fn hidden(else_by: Option<&str>, may_pass: bool) -> String {
+    match else_by {
+        Some(by) if may_pass => format!("What mends it: {by}."),
+        Some(by) => format!("Whoever runs the board mends that, where it keeps something back or serves another thing in its place. Else {by}."),
+        None => "Whoever runs the board mends that, where it keeps something back or serves another thing in its place. Asked again, it can answer otherwise.".to_string(),
     }
 }
 
@@ -623,7 +643,16 @@ fn said_signed(voice: &Voice) -> &'static str {
 /// Returns why a yes of `word` does not count, as a clause.
 pub(in crate::commands) fn why_not(word: &Word) -> String {
     let Yes::DoesNot(why) = &word.yes else { return String::new() };
-    why.iter().map(|why| if matches!(why, WhyNot::Nobody(_)) { "the project names no judge who counts".to_string() } else { why.to_string() }).collect::<Vec<_>>().join(", and ")
+    why.iter().map(|why| if let WhyNot::Nobody(nobody) = why { no_judge(nobody).to_string() } else { why.to_string() }).collect::<Vec<_>>().join(", and ")
+}
+
+/// Returns why no account counts as a judge, as a clause: no more than what is known.
+pub(in crate::commands) fn no_judge(nobody: &Nobody) -> &'static str {
+    match nobody {
+        Nobody::NoneShown => "the board shows no file by which the project names its judges, and no signature was looked at for that",
+        nobody if nobody.is_not_known() => "whom the project names as its judges is not known here",
+        _ => "the project names no judge who counts",
+    }
 }
 
 /// Returns whether the judgment that holds counts, as a sentence.
@@ -650,6 +679,10 @@ pub(in crate::commands) fn cause_of(cause: &Cause) -> Value {
         Cause::Moved { state, is_later } => json!({"is": "another_state", "state": state, "is_later": is_later}),
         Cause::Follows(branch) => joined(json!({"is": "follows_a_branch"}), Value::Object([text_or_hex("branch", branch)].into_iter().collect())),
         Cause::Versions(files) => json!({"is": "version_of_no_state", "files": files.iter().map(|Stray { path, version, time }| json!({"path": path, "version": version, "time": time})).collect::<Vec<_>>()}),
+        Cause::NoJudge(Nobody::NoneShown) => json!({"is": "list_of_judges_not_shown", "path": PATH, "signatures_looked_at": false}),
+        Cause::NoJudge(Nobody::NotTold(thing)) => json!({"is": "list_of_judges_not_known", "path": PATH, "not_shown": thing.address}),
+        Cause::NoJudge(Nobody::NotBrought(Brought::Unknown { snapshot, .. } | Brought::Otherwise { snapshot, what: Otherwise::NotSigned(_) })) => json!({"is": "list_of_judges_not_known", "path": PATH, "state": snapshot}),
+        Cause::NoJudge(nobody) if nobody.is_not_known() => json!({"is": "list_of_judges_not_known", "path": PATH}),
         Cause::NoJudge(_) => json!({"is": "no_judge"}),
         Cause::NoneCounts(words) => json!({"is": "no_judge_counts_on_it", "judges": words.iter().map(|word| &word.account).collect::<Vec<_>>()}),
         Cause::NoYes(judges) => json!({"is": "no_yes_of_a_judge", "judges": judges}),
@@ -657,6 +690,7 @@ pub(in crate::commands) fn cause_of(cause: &Cause) -> Value {
         Cause::RecordUnread(_) => json!({"is": "record_of_the_judges_not_read"}),
         Cause::NotTakenIn(files) => json!({"is": "not_taken_in_yet", "files": files.iter().map(|(path, what)| json!({"path": path, "what": what})).collect::<Vec<_>>()}),
         Cause::NotSigned { side, things } => json!({"is": if *side == Side::Change { "change_not_signed" } else { "state_not_signed" }, "things": things.iter().map(|NotSigned { address, said, mends, .. }| json!({"address": address, "said": said, "mends": mends})).collect::<Vec<_>>()}),
+        Cause::NotTold(paths) => json!({"is": "files_not_known", "files": paths}),
         Cause::NoDigest(_) => json!({"is": "no_digest"}),
         Cause::ReadTwoWays => json!({"is": "read_two_ways"}),
         Cause::YesLacks { by, link, .. } => json!({"is": "yes_does_not_count", "account": by, "link": link}),

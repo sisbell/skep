@@ -209,6 +209,7 @@ impl KeepsOut {
                 | Cause::NoYesOfThePerson { .. }
                 | Cause::NotTakenIn(_)
                 | Cause::NotSigned { .. }
+                | Cause::NotTold(_)
                 | Cause::NoDigest(_)
                 | Cause::ReadTwoWays
                 | Cause::YesLacks { .. }
@@ -366,7 +367,7 @@ fn planned(asked: &Asked<'_>) -> Result<Planned, NoPlan> {
 
     let (mut landing, mut checked, mut older_records) = (None, None, None);
     // Over another state than its own nothing is worked out, nor of what does not read signed.
-    let is_ready = standing.rests.digest.is_ok() && !standing.causes.iter().any(|cause| matches!(cause, Cause::Moved { .. } | Cause::NotTakenIn(_) | Cause::NotSigned { .. }));
+    let is_ready = standing.rests.digest.is_ok() && !standing.causes.iter().any(|cause| matches!(cause, Cause::Moved { .. } | Cause::NotTakenIn(_) | Cause::NotSigned { .. } | Cause::NotTold(_)));
     if is_ready {
         if let Some(record) = record(asked, &signatures, &standing, known.as_ref(), read_at, &mut keeps_out, &mut older_records)? {
             let links = standing::ahead::documents_of_links(&reader, &owner, &tree)?.into_iter().next();

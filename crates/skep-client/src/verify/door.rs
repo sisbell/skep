@@ -18,6 +18,8 @@
 //! - *One reading* ([`Door::in_one_reading`]) keeps every answer, for as long as the door
 //!   lives: what several things rest on costs one request, and a board that would answer a
 //!   second time otherwise is never asked.
+//! - *In passing* ([`Door::in_passing`]) a reading goes over very many acts, and lets go of
+//!   the heavy part of each, its row, its page and its words, once it has been judged.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -39,6 +41,11 @@ use crate::halt::{clipped, Halt};
 
 /// The most pages of one version's places that are read: over four million runs.
 const MOST_PAGES: u64 = 1024;
+
+/// The most rows of the feed that one page is asked for, where many are wanted: with a
+/// signature each, about as many as a page has room for.
+#[cfg(feature = "tree")]
+const ROWS_AT_ONCE: u64 = 256;
 
 /// Why a read gave nothing to go by.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +156,8 @@ pub(super) struct Door<'b> {
     pub(super) token: Option<&'b Token>,
     /// What was answered in this go or this reading; `None` where each question is asked anew.
     memo: RefCell<Option<Rc<Memo>>>,
+    /// The rows, the pages and the words that are read in passing; `None` but then.
+    passing: RefCell<Option<Rc<Memo>>>,
 }
 
 /// Returns what `memo` holds of `asked`, or asks by `ask` and keeps it there.
@@ -165,7 +174,7 @@ fn kept_or_asked<K: Eq + Hash, V: Clone>(memo: Option<Rc<Memo>>, of: impl Fn(&Me
 impl<'b> Door<'b> {
     /// Returns a door that asks the board each time.
     pub(super) fn new(board: &'b Board, token: Option<&'b Token>) -> Door<'b> {
-        Door { board, token, memo: RefCell::new(None) }
+        Door { board, token, memo: RefCell::new(None), passing: RefCell::new(None) }
     }
 
     /// Returns the same door for one reading, in which nothing is asked for twice, and
@@ -255,6 +264,32 @@ impl<'b> Door<'b> {
         Ok(asked.iter().filter_map(|one| held.get(one).cloned()).collect())
     }
 
+    /// Has the rows, the pages and the words that are read from now on kept apart from what
+    /// the reading keeps, and lets go of those that were; with `false` it ends that.
+    #[cfg(feature = "tree")]
+    pub(super) fn in_passing(&self, passes: bool) {
+        *self.passing.borrow_mut() = passes.then(Rc::default);
+    }
+
+    /// Lets go of the pages and the words that were read in passing.
+    #[cfg(feature = "tree")]
+    pub(super) fn lets_go_of_pages(&self) {
+        if let Some(passing) = &*self.passing.borrow() {
+            passing.images.borrow_mut().clear();
+            passing.words.borrow_mut().clear();
+        }
+    }
+
+    /// Returns what was answered to `asked`, of what is heavy: kept in `memo`, or where it is
+    /// read in passing apart from that.
+    fn heavy<K: Eq + Hash, V: Clone>(&self, memo: Option<Rc<Memo>>, of: impl Fn(&Memo) -> &Held<K, V>, asked: K, ask: impl FnOnce() -> Result<V, Stop>) -> Result<V, Stop> {
+        let Some(passing) = self.passing.borrow().clone() else { return kept_or_asked(memo, of, asked, ask) };
+        if let Some(held) = memo.as_deref().and_then(|memo| of(memo).borrow().get(&asked).cloned()) {
+            return Ok(held);
+        }
+        kept_or_asked(Some(passing), of, asked, ask)
+    }
+
     fn closed(&self) -> Halt {
         match self.token {
             None => guest_closed(),
@@ -268,6 +303,14 @@ impl<'b> Door<'b> {
             Some(answered) => answered.document(frame, || self.sends(frame)),
             None => self.sends(frame),
         }
+    }
+
+    /// Sends one read of what is heavy, whose answer is not kept where it is read in passing.
+    fn ask_heavy(&self, frame: &Value) -> Result<Value, Stop> {
+        if self.passing.borrow().is_none() {
+            return self.ask(frame);
+        }
+        self.answered().and_then(|answered| answered.held(frame)).map_or_else(|| self.sends(frame), Ok)
     }
 
     fn sends(&self, frame: &Value) -> Result<Value, Stop> {
@@ -339,7 +382,51 @@ impl<'b> Door<'b> {
 
     /// Returns the feed's row at `at`.
     pub(super) fn row(&self, at: u64) -> Result<Value, Stop> {
-        kept_or_asked(self.kept(), |memo| &memo.rows, at, || self.asks_row(at))
+        self.heavy(self.kept(), |memo| &memo.rows, at, || self.asks_row(at))
+    }
+
+    /// Reads the rows at the positions `wanted` in pages of the feed, in passing, so that each
+    /// is there when it is asked for. One that no page shows is asked for again by itself.
+    ///
+    /// **Cost.** A page for each [`ROWS_AT_ONCE`] of them where they follow on each other, and
+    /// never more than one for each.
+    #[cfg(feature = "tree")]
+    pub(super) fn rows_ahead(&self, wanted: &[u64]) -> Result<(), Stop> {
+        let Some(passing) = self.passing.borrow().clone() else { return Ok(()) };
+        let memo = self.kept();
+        let is_held = |at: &u64| memo.as_ref().is_some_and(|memo| memo.rows.borrow().contains_key(at)) || passing.rows.borrow().contains_key(at);
+        let mut left: Vec<u64> = wanted.iter().copied().filter(|at| *at > 0 && !is_held(at)).collect();
+        left.sort_unstable();
+        left.dedup();
+        let (mut next, mut limit, mut most) = (0, ROWS_AT_ONCE, ROWS_AT_ONCE);
+        while next < left.len() {
+            let limit_now = limit.min(most).min(2 * (left.len() - next) as u64);
+            let query = ChangesQuery { since: left[next] - 1, limit: Some(limit_now), ..ChangesQuery::default() };
+            let page = match self.board.changes(self.token, &query) {
+                Ok(ChangesAnswer::Page(page)) => page,
+                Ok(ChangesAnswer::TooLarge { fits }) => {
+                    most = fits;
+                    continue;
+                }
+                Ok(ChangesAnswer::Closed) => return Err(self.closed().into()),
+                // What the board has no rows for is told of each by itself.
+                Ok(ChangesAnswer::HistoryReclaimed { .. }) => return Ok(()),
+                Err(Halt::Refused(refused)) if refused.code == "feed_rebuilding" => return Ok(()),
+                Err(halt) => return Err(halt.into()),
+            };
+            // No row stands between the first that was asked for and the last that was given.
+            let end = if page.more { page.last.max(left[next]) } else { u64::MAX };
+            let mut met = 0;
+            for row in page.changes {
+                let Some(at) = row["at"].as_u64().filter(|at| left[next..].binary_search(at).is_ok()) else { continue };
+                passing.rows.borrow_mut().insert(at, row);
+                met += 1;
+            }
+            next += left[next..].partition_point(|at| *at <= end);
+            // Where they stand far apart a long page holds little of what is wanted.
+            limit = (met * 2).clamp(1, ROWS_AT_ONCE);
+        }
+        Ok(())
     }
 
     fn asks_row(&self, at: u64) -> Result<Value, Stop> {
@@ -363,7 +450,7 @@ impl<'b> Door<'b> {
         if count == 0 {
             return Ok(Vec::new());
         }
-        self.once(|memo| &memo.images, (version.to_string(), count, own), || self.asks_image(version, count, own))
+        self.heavy(self.kept_whole(), |memo| &memo.images, (version.to_string(), count, own), || self.asks_image(version, count, own))
     }
 
     fn asks_image(&self, version: &str, count: u64, own: bool) -> Result<Vec<Stretch>, Stop> {
@@ -380,7 +467,7 @@ impl<'b> Door<'b> {
             if sent > MOST_PAGES {
                 return Err(Met::TooMuch(version.to_string()).into());
             }
-            self.ask(frame)
+            self.ask_heavy(frame)
         })?;
         let answer = match pass {
             Pass::Answered(answer) => answer,
@@ -400,7 +487,7 @@ impl<'b> Door<'b> {
     /// Returns the words at `spans` of the places of `version`, each its first place and
     /// how many, one after another.
     pub(super) fn words(&self, version: &str, spans: &[(u64, u64)]) -> Result<Vec<Read>, Stop> {
-        self.once(|memo| &memo.words, (version.to_string(), spans.to_vec()), || self.asks_words(version, spans))
+        self.heavy(self.kept_whole(), |memo| &memo.words, (version.to_string(), spans.to_vec()), || self.asks_words(version, spans))
     }
 
     fn asks_words(&self, version: &str, spans: &[(u64, u64)]) -> Result<Vec<Read>, Stop> {
@@ -410,11 +497,46 @@ impl<'b> Door<'b> {
             cut(&widths, |_| 0),
             |part| frames::retrieve_v_of(version, &part.iter().map(|s| (spans[s.span].0 + s.into, s.width)).collect::<Vec<_>>()),
             |_| version.to_string(),
-            |frame| self.ask(frame),
+            |frame| self.ask_heavy(frame),
             too_large,
             |part, answer| -> Result<bool, Stop> { Ok(answers::delivery_readable(answer, positions(part)).map(|values| out.extend(values.into_iter().map(Read::of))).is_some()) },
         )?;
         Ok(out)
+    }
+
+    /// Reads all the words of each of `versions`, given with how many it has, in lists, in
+    /// passing, so that [`Door::words`] has them when they are asked for. What the board
+    /// refuses of them is asked for again by itself, and told there.
+    #[cfg(feature = "tree")]
+    pub(super) fn words_ahead(&self, versions: &[(String, u64)]) -> Result<(), Stop> {
+        let Some(passing) = self.passing.borrow().clone() else { return Ok(()) };
+        let memo = self.kept_whole();
+        let whole = |(version, count): &(String, u64)| (version.clone(), vec![(1, *count)]);
+        let is_held = |one: &(String, Spans)| memo.as_ref().is_some_and(|memo| memo.words.borrow().contains_key(one)) || passing.words.borrow().contains_key(one);
+        let left: Vec<&(String, u64)> = versions.iter().filter(|one| one.1 > 0 && !is_held(&whole(one))).collect();
+        if left.len() < 2 {
+            return Ok(());
+        }
+        let widths: Vec<u64> = left.iter().map(|one| one.1).collect();
+        let mut out = Vec::new();
+        let read: Result<(), Stop> = read_parts(
+            cut(&widths, |_| 0),
+            |part| frames::retrieve_v_across(&part.iter().map(|s| (left[s.span].0.as_str(), 1 + s.into, s.width)).collect::<Vec<_>>()),
+            |s| left[s.span].0.clone(),
+            |frame| self.ask_heavy(frame),
+            too_large,
+            |part, answer| -> Result<bool, Stop> { Ok(answers::delivery_readable(answer, positions(part)).map(|values| out.extend(values.into_iter().map(Read::of))).is_some()) },
+        );
+        match read {
+            Err(Stop::Met(_)) => return Ok(()),
+            read => read?,
+        }
+        let mut out = out.into_iter();
+        for one in left {
+            let words = out.by_ref().take(one.1 as usize).collect();
+            passing.words.borrow_mut().insert(whole(one), words);
+        }
+        Ok(())
     }
 
     /// Returns the values that stand at `runs` of addresses, whatever page shows them,

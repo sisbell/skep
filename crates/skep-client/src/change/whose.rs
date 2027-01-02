@@ -115,10 +115,14 @@ pub enum NoRecord {
     HasOne,
     /// By what the board serves: no signature was looked at.
     AsServed,
-    /// Each piece that could have named it reads signed, with the names that stand there.
+    /// By the same, and whoever is told of it is told no more than that: where the project has
+    /// moved since a change was sealed, its new state was not held to any signature.
+    NoneShown,
+    /// Every piece of the state reads signed, with every name and its words, and none gives
+    /// the record's path.
     Signed,
-    /// It is not known: what of these does not read signed, as a clause.
-    NotTold(String),
+    /// It is not known: the first of these that does not hold.
+    NotTold(Box<Thing>),
 }
 
 /// The record of a project's judges as it stands in one state.
@@ -239,8 +243,10 @@ pub enum Otherwise {
 pub enum Nobody {
     /// The project holds no record of its judges.
     NoRecord,
-    /// Whether it holds one could not be determined: what stood in the way, as a clause.
-    NotTold(String),
+    /// The board shows none in the project's state, and no signature was looked at for it.
+    NoneShown,
+    /// Whether it holds one could not be determined: what was not shown, or does not hold.
+    NotTold(Box<Thing>),
     /// The record is not read whole (CHANGE-SETS-1246).
     Unread(Unread),
     /// The record does not count, by how it came there (CHANGE-SETS-1206).
@@ -335,6 +341,27 @@ pub enum WhyNot {
     NotNamed,
 }
 
+impl Brought {
+    /// Returns whether who counts by the record is not known: something by which it is told was
+    /// not read, or does not read signed, as where a board keeps something back.
+    pub fn is_not_known(&self) -> bool {
+        matches!(self, Brought::Unknown { .. } | Brought::Otherwise { what: Otherwise::NotSigned(_), .. })
+    }
+}
+
+impl Nobody {
+    /// Returns whether it is not known that the project names no judge who counts: nothing
+    /// then may be said that takes it for so.
+    pub fn is_not_known(&self) -> bool {
+        match self {
+            Nobody::NoRecord => false,
+            Nobody::NoneShown | Nobody::NotTold(_) | Nobody::Unread(Unread::NoState(_)) => true,
+            Nobody::Unread(_) => false,
+            Nobody::NotBrought(brought) => brought.is_not_known(),
+        }
+    }
+}
+
 impl Whose {
     /// Reads whose word counts in the state `found`.
     ///
@@ -364,6 +391,15 @@ impl Whose {
         Ok(Whose { tree: tree.address.clone(), state: found.acted.snapshot.clone(), owner, person, record, none })
     }
 
+    /// Returns this of a state that no signature was looked at of: that no record is shown
+    /// there is then no word that there is none ([`NoRecord::NoneShown`]).
+    pub(super) fn as_far_as_shown(mut self) -> Whose {
+        if self.none == NoRecord::AsServed {
+            self.none = NoRecord::NoneShown;
+        }
+        self
+    }
+
     /// Returns whether any signature was looked at to tell whom the record names.
     pub fn has_looked(&self) -> bool {
         self.record.as_ref().is_some_and(|record| !record.looked.is_empty())
@@ -379,11 +415,12 @@ impl Whose {
     ///
     /// # Errors
     ///
-    /// [`Nobody`]: that there is no record, that it is not read whole, or that it does
-    /// not count, in this order.
+    /// [`Nobody`]: that there is no record, or that this is not known, that it is not read
+    /// whole, or that it does not count, in this order.
     pub fn judges(&self) -> Result<&Judges, Nobody> {
         let record = self.record.as_ref().ok_or_else(|| match &self.none {
-            NoRecord::NotTold(why) => Nobody::NotTold(why.clone()),
+            NoRecord::NotTold(thing) => Nobody::NotTold(thing.clone()),
+            NoRecord::NoneShown => Nobody::NoneShown,
             _ => Nobody::NoRecord,
         })?;
         let says = record.says.as_ref().map_err(|unread| Nobody::Unread(unread.clone()))?;
@@ -615,17 +652,23 @@ impl fmt::Display for Nobody {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Nobody::NoRecord => write!(f, "the project names no judge: it has no file `{PATH}`"),
-            Nobody::NotTold(why) => write!(f, "whether the project has a file `{PATH}`, which names its judges, could not be determined: {why}"),
+            Nobody::NoneShown => write!(f, "the board shows no file `{PATH}` in the project's state, by which the project would name its judges, and no signature was looked at for that"),
+            Nobody::NotTold(thing) => write!(f, "whether the project has a file `{PATH}`, which names its judges, could not be determined: {thing}"),
+            Nobody::Unread(unread @ Unread::NoState(_)) => write!(f, "the project's `{PATH}` is not read, so whom it names as its judges is not known: {unread}"),
             Nobody::Unread(unread) => write!(f, "the project's `{PATH}` is not read, so it names no judge: {unread}"),
             Nobody::NotBrought(brought) => {
-                write!(f, "the project's `{PATH}` names no judge who counts: ")?;
+                match brought.is_not_known() {
+                    true => write!(f, "whether the project's `{PATH}` names a judge who counts is not known, for ")?,
+                    false => write!(f, "the project's `{PATH}` names no judge who counts: ")?,
+                }
                 match brought {
                     Brought::Landed { .. } => f.write_str("it counts"),
                     Brought::NotLanded { without_yes: None } => f.write_str("no landing brought it"),
                     Brought::NotLanded { without_yes: Some(state) } => write!(f, "the landing that made the state {state} changed it without the yes of the person whose project it is"),
                     Brought::Replaced { landed } => write!(f, "it is not the one that last landed on the yes of the person whose project it is, in the state {landed}"),
+                    Brought::Otherwise { snapshot, what: what @ Otherwise::NotSigned(_) } => write!(f, "something that tells it, of the state {snapshot}, does not read signed: {what}"),
                     Brought::Otherwise { snapshot, what } => write!(f, "the act that made the state {snapshot} does not bring one that counts: {what}"),
-                    Brought::Unknown { snapshot, why } => write!(f, "how it came there is not known, for of the state {snapshot} {why}"),
+                    Brought::Unknown { snapshot, why } => write!(f, "of the state {snapshot} {why}"),
                     Brought::Look => f.write_str("the project is private, and nothing lands on it"),
                     Brought::NeverCurrent => f.write_str("this state never was the project's current one"),
                 }

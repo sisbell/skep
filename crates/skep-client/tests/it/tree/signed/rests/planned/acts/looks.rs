@@ -2,10 +2,12 @@
 //! one at a time. No landing is sent then, no signature is made, and the board stands as it did.
 
 use skep_client::change::rests::RetiredSince;
+use skep_client::landing::act::Step;
 use skep_client::sign::signer_from_seed;
 use skep_identity::Fingerprint;
 
 use crate::common::wire_enroll;
+use crate::tree::signed::rests::lies::{gone, letters};
 
 use super::*;
 
@@ -274,6 +276,43 @@ fn a_board_that_answers_the_last_look_otherwise_lands_nothing() {
         });
         assert!(named && matches!(outcome.ended, Ended::KeptOut), "{what}: {:?}", outcome.planned.keeps_out);
         assert_eq!((signatures, of_the_op(&sent, "land").len(), bench.position()), (0, 0, stood), "{what}");
+    }
+    assert!(matches!(bench.acts(&seal).ended, Ended::Landed(_)), "the seal stays good");
+}
+
+/// The board shows the list of judges to the first look and hides it from the last one: by other
+/// words for its path, by which it is not known whether there is one, or by serving nothing of its
+/// name, by which the state does not read. The judge's yes was good at the first look, and nothing
+/// is signed, staged or written.
+#[test]
+fn a_list_that_is_hidden_from_the_last_look_lands_nothing() {
+    let bench = Bench::new();
+    let seal = bench.case.seal.clone();
+    bench.says_yes(&seal);
+    let files = &bench.case.files;
+    let lies_of = [("other words", letters(&files.paths, ".skep-judges.json", ".skep-judged.json"), true), ("not served", gone(&files.held[PATH].path), false)];
+    for (what, lie, reads) in lies_of {
+        let lies = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let is_on = lies.clone();
+        let (board, sent) = bench.through(move |req, asked, on| {
+            let mut answer = on()?;
+            if is_on.load(Ordering::SeqCst) {
+                if let Ok(mut told) = serde_json::from_slice(&answer.body) {
+                    lie(&req.path, asked, &mut told);
+                    answer.body = told.to_string().into_bytes();
+                }
+            }
+            Ok(answer)
+        });
+        let stood = bench.position();
+        let (outcome, signatures) = bench.run_in(&board, &seal, &bench.known(), || lies.store(true, Ordering::SeqCst));
+        if reads {
+            let is_told = |one: &KeepsOut| matches!(one, KeepsOut::Cause(Cause::NoJudge(nobody)) if nobody.is_not_known());
+            assert!(matches!(outcome.ended, Ended::KeptOut) && outcome.planned.keeps_out.iter().any(is_told), "{what}: {:?} {:?}", outcome.ended, why(&outcome.planned));
+        } else {
+            assert!(matches!(outcome.ended, Ended::Stopped { step: Step::LastLook, .. }), "{what}: {:?}", outcome.ended);
+        }
+        assert_eq!((signatures, &outcome.staged, of_the_op(&sent, "land_preview").len(), of_the_op(&sent, "land").len(), bench.position()), (0, &None, 0, 0, stood), "{what}");
     }
     assert!(matches!(bench.acts(&seal).ended, Ended::Landed(_)), "the seal stays good");
 }

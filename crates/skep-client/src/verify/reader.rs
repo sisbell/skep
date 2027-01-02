@@ -38,7 +38,8 @@
 //! the reader, and keeps all that it was answered and each act that it judged: what rests on
 //! several acts asks for each thing once, a publication is judged once however many of its
 //! links are asked about, and no second answer of the board's stands beside the first. It is
-//! for one answer, and a later one is made by a reader of its own.
+//! for one answer, and a later one is made by a reader of its own. Of very many links that it
+//! judges one after another ([`many`]) it keeps no page.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -64,6 +65,9 @@ use crate::board::frames::{self, T_REPLACES};
 use crate::board::{Board, LinkValue, Token, T_ENROLL, T_RETIRE};
 use crate::halt::Halt;
 use crate::publication::StoredIspan;
+
+#[cfg(feature = "tree")]
+mod many;
 
 /// A reader of acts over one board.
 pub struct Reader<'b> {

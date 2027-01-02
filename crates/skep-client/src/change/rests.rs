@@ -21,7 +21,9 @@
 //!   statement; each piece on the way to a file that the change touches and to the record of
 //!   the judges, with every link that such a piece names; and each publication in which the
 //!   words of such a file's path first went out. Where nothing is found at the record's path,
-//!   or at a file's, each piece that could have named it is held, with its names.
+//!   or at a file's, every piece of the state is held, with every name and its words
+//!   (CHANGE-SETS-1567): what does not hold then is told, and the path is among
+//!   [`Rests::not_told`] or the record is [`NoRecord::NotTold`].
 //!
 //! **Everything comes from the one reading that verified it** (SIGNED-OPS-1820). The digest,
 //! each file as it was and would be, its path, its mode and its version, every entry of each
@@ -73,7 +75,7 @@ use line::Kind;
 use reading::{looked_before, Reading};
 use record::Theirs;
 use said::{Judged, Said};
-use thing::{Side, Thing};
+use thing::{Side, Thing, What};
 
 /// What no look of this answer finds, said in every one.
 pub const UNLOOKED: [&str; 2] = [
@@ -120,6 +122,10 @@ pub struct Rests {
     pub files: Vec<Changed>,
     /// Each piece on the way, by what its signature covers.
     pub pieces: Vec<Piece>,
+    /// The path of each file that the change touches, that the board does not show in the
+    /// state, and of which it is not known whether anything stands there. Nothing lands over
+    /// such a one.
+    pub not_told: Vec<String>,
     /// What the record beneath says, where the state names one and it reads signed.
     pub record: Option<Beneath>,
     /// Whom the state's record of the judges names, held to its signatures.
@@ -226,9 +232,12 @@ impl Voice {
 
 impl Rests {
     /// Returns whether each thing that the landing would rest on was looked at and reads
-    /// signed, for the account whose it has to be, and a digest was made.
+    /// signed, for the account whose it has to be, and a digest was made; and whether it is
+    /// known of the record of the judges, and of each file of the change, that it stands in the
+    /// state or that it does not.
     pub fn is_signed(&self) -> bool {
-        self.another_state.is_none() && self.digest.is_ok() && self.amiss().next().is_none()
+        let is_told = self.not_told.is_empty() && !self.whose.as_ref().is_some_and(|whose| matches!(whose.none, NoRecord::NotTold(_)));
+        is_told && self.another_state.is_none() && self.digest.is_ok() && self.amiss().next().is_none()
     }
 
     /// Returns each key that was retired since it signed: that of the seal, and that of each yes
@@ -260,6 +269,7 @@ impl Rests {
             things: Vec::new(),
             files: Vec::new(),
             pieces: Vec::new(),
+            not_told: Vec::new(),
             record: None,
             whose: None,
             takes_from: Vec::new(),
@@ -294,6 +304,23 @@ impl<'b> Asks<'b> {
     /// version that stood before its seal or before words that it takes in or moves; the key
     /// records of each account whose acts are looked at; the judgments of those whose word
     /// counts; and the states back to the landing that brought the record of the judges.
+    ///
+    /// **Where the record, or a file of the change, is not found** in a state that is looked at,
+    /// every name of that state is judged: one request for each file that went out with its
+    /// name, some few lists, and each such file's words, which the signature covers. An older
+    /// state is such a one where the record came in later. Over projects as `skep import` makes
+    /// them, a release build on the board's own machine, with files of some 1,300 bytes:
+    ///
+    /// | | 10 files | 5,000 files |
+    /// |---|---|---|
+    /// | the record is shown | 126 requests, 0.05 s | 245 requests, 4 s |
+    /// | there is none | 92, 0.04 s | 5,334, 17 s |
+    /// | a landing brought it, and the state before had none | 122, 0.06 s | 5,364, 16 s |
+    /// | the change brings a file in, and there is no record | 62, 0.04 s | 5,212, 16 s |
+    ///
+    /// A look at the pieces alone that skep's own division would put the path in, which finds
+    /// no record that another division holds, takes 117, 146 and 89 requests for the last
+    /// three at 10 files, and 235, 265 and 2,352 at 5,000, in 2 to 4 s.
     ///
     /// # Errors
     ///
@@ -346,7 +373,7 @@ impl<'b> Asks<'b> {
         let owner = account_of(&tree).unwrap_or_default();
         let ground = reading.ground(&mut finds, &over, &owner)?;
         let named: Vec<(String, String)> = page.sealed.iter().flat_map(|sealed| &sealed.says.files).map(page::named).collect();
-        let mut pieces = reading.beneath(&ground, &named, &mut things)?;
+        let (mut pieces, not_told) = reading.beneath(&ground, &named, &mut things)?;
         let (made, read) = reading.made(&over, &owner).map_err(Refusal::Halt)?;
         things.extend(read);
         let record = made.as_ref().and_then(|made| {
@@ -394,6 +421,7 @@ impl<'b> Asks<'b> {
             things: once(things),
             files,
             pieces,
+            not_told,
             record,
             whose,
             takes_from,
@@ -409,11 +437,12 @@ impl<'b> Asks<'b> {
         let Some(person) = person_of(&owner) else { return Ok(None) };
         let mut own = Vec::new();
         let at = reading.entry(ground, PATH, &mut own)?;
-        let why = || own.iter().find(|thing| !thing.holds()).map_or_else(|| "what could have named it was not found".to_string(), ToString::to_string);
+        // Where it is not known something that was judged for it does not hold.
+        let amiss = || own.iter().find(|thing| !thing.holds()).cloned().unwrap_or_else(|| Reading::limited(Side::State, What::Snapshot, &ground.snapshot, &owner, reading.acts.nothing_at(&ground.snapshot)));
         let (record, none) = match &at {
             At::Nothing => (None, NoRecord::Signed),
-            At::NotTold if ground.stands(PATH) => (Some(Record { says: unread(finds, ground)?, brought: Brought::Unknown { snapshot: ground.snapshot.clone(), why: why() }, looked: Vec::new() }), NoRecord::HasOne),
-            At::NotTold => (None, NoRecord::NotTold(why())),
+            At::NotTold if ground.stands(PATH) => (Some(Record { says: unread(finds, ground)?, brought: Brought::Unknown { snapshot: ground.snapshot.clone(), why: amiss().to_string() }, looked: Vec::new() }), NoRecord::HasOne),
+            At::NotTold => (None, NoRecord::NotTold(Box::new(amiss()))),
             At::Stands(entry) => {
                 let named = std::iter::once(entry.link.clone()).chain(entry.version.clone());
                 for piece in reading.pieces(ground, named, &mut own)? {
@@ -561,7 +590,7 @@ fn landed(reading: &mut Reading<'_>, finds: &Reader<'_>, edition: &str, over: &s
             None => return Ok(Landed::NotTold(format!("the board names the link {link} and does not serve it"))),
             Some(value) if !is_of_it(&value) => {}
             Some(_) => {
-                let (thing, own) = reading.link_of(Side::State, thing::What::SealedFor, &link, owner).map_err(Refusal::Halt)?;
+                let (thing, own) = reading.link_of(Side::State, What::SealedFor, &link, owner).map_err(Refusal::Halt)?;
                 match own {
                     Some(own) => from.extend(own.from.iter().map(|span| span.start.clone())),
                     None => return Ok(Landed::NotTold(thing.to_string())),

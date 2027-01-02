@@ -429,6 +429,12 @@ whoever shows a change or judges it, and `landing` for whoever lands.
   as it was and would be, with the address of every word that a landing places and of each that
   stood there (`stood`, as the board serves it); each piece on
   the way with every address that it names; and the record's statement, as it is stored.
+- Where the record of the judges, or a file of the change, is not found in the state, every
+  piece of it is held to its signature, with every name and the words of its path, however the
+  state was divided. `whose.none` is then `Signed`, there is no record, or `NotTold`, with the
+  first thing that does not hold: a board may hide one. Of a file, `not_told` has the path.
+  Neither is ever a yes to the whole. Where a project has moved since the change was sealed,
+  `change::standing` looks at no signature of its new state, and `whose.none` is `NoneShown`.
 - `whose` is whom the record of the judges names, and `voices` what each account said whose
   word counts: `yes()`, the judgment of theirs that counts, and `against()`, what keeps the
   change out. Of an accept that does not count, `Lacks` says what is missing.
@@ -441,8 +447,12 @@ whoever shows a change or judges it, and `landing` for whoever lands.
   signed, and at which address a signed thing stood. `rests_on()` gives once a run what every
   word rests on, and what the board can have kept back.
 
-It takes some seven requests for each name in a piece on the way. The other files of the
-project add none, and however many links one act wrote beside one of those, they add a few.
+It takes some seven requests for each name in a piece on the way. Where the record of the
+judges and each file of the change are shown, the other files of the project add none, and
+however many links one act wrote beside one of those, they add a few. Where one of them is not
+found, in this state or in an older one that is looked at, each file of the project adds one
+request and its words: some 90 requests for a project of 10 files, and some 5,300 for one of
+5,000, which takes a quarter of a minute on the board's own machine.
 
 ## What a landing would write
 

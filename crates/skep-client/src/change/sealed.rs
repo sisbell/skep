@@ -506,7 +506,7 @@ pub(super) fn laid(reader: &Reader<'_>, sealed: &Sealed, found: &Found, public: 
     let mut files = Vec::with_capacity(says.files.len());
     for file in &says.files {
         let Some(named) = names.of(&file.file).filter(|named| named.path == file.path && named.version.as_deref() == Some(file.version.as_str())) else {
-            return Ok(Err(NoSeal::unknown("a file that the state beneath does not have so", says)));
+            return Ok(Err(NoSeal::unknown("a file that the state beneath does not have so, as far as the board shows it", says)));
         };
         let FileRead::Whole(beneath) = reader.text_at(&file.version, MAX_FILE_BYTES)?.came.read else {
             return Ok(Err(NoSeal::unknown("a file whose version beneath is no text", says)));

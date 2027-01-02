@@ -7,6 +7,7 @@
 //! …), exercising the real request lifecycle end-to-end.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -19,7 +20,7 @@ use skep_discovery::{FourSet, OrphanReport, SlotSpec, SupClaim, Window};
 use skep_febe::{
     Base, BirthVersion, Deposit, Disposition, DocumentMetadata, EditionClaim, Op, OpKind, OperationSurface,
     PublishDeposits, PublishTarget, RejectCode, Rejection, ReqId, Request, Response, SessionId,
-    Shot, ShotIspan, SlotArg, Stores, SuccessorSpec, IssuedLink, UniversalGrant, UniversalIndexRow,
+    Shot, ShotIspan, SlotArg, Stores, SuccessorSpec, IssuedLink, UniversalGrant, UniversalPlace,
 };
 use skep_kernel::{
     Attestation, BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim,
@@ -137,39 +138,55 @@ pub fn seed_edition_claims(rows: Vec<EditionClaim>) {
     EDITION_CLAIMS.with(|c| *c.borrow_mut() = rows);
 }
 
-thread_local! {
-    /// The STORED rows this world's [`skep_febe::PublicationWorld`] hands the
-    /// any-principal discovery read (PUB-8.47) — the live universal INDEX as
-    /// the engine would enumerate it, content prefix and issuers per row. The
-    /// fold is the engine's composition, so this miniature world carries none
-    /// of its own and answers the empty index unless a test seeds it through
-    /// [`seed_universal_grant_index`]; the FOLD-FILTER that narrows each row
-    /// into a served one (RES-231/264/273/298) is M10's own and is what a test
-    /// seeding this is about. Cleared by [`surface_over`], as
-    /// [`EDITION_CLAIMS`] is.
-    static UNIVERSAL_GRANT_INDEX: RefCell<Vec<UniversalIndexRow>> =
-        const { RefCell::new(Vec::new()) };
+/// One row of this world's any-principal index as it is stored: a content
+/// prefix, and the accounts that shared it with every account.
+///
+/// The seam's obligation is each issuer's: a registered seat.
+#[derive(Clone, Debug)]
+pub struct UniversalIndexRow {
+    pub content_prefix: Address,
+    pub issuers: Vec<Address>,
 }
 
-/// Seed the index rows `Op::UniversalGrants` is answered from, RAW — the
+thread_local! {
+    /// The STORED rows this world's [`skep_febe::PublicationWorld`] answers the
+    /// any-principal discovery read (PUB-8.47) from. The fold is the engine's
+    /// composition, so this miniature world carries none of its own and answers
+    /// the empty index unless a test seeds it through
+    /// [`seed_universal_grant_index`]; the FOLD-FILTER that narrows each place
+    /// into a served row (RES-231/264/273/298) is M10's own and is what a test
+    /// seeding this is about. Cleared by [`surface_over`], as
+    /// [`EDITION_CLAIMS`] is. The rows are leaked, since the seam hands out
+    /// addresses borrowed of the world: a test's few rows, for its one process.
+    static UNIVERSAL_GRANT_INDEX: Cell<Option<&'static BTreeMap<Address, Vec<Address>>>> = const { Cell::new(None) };
+}
+
+/// Seed the index `Op::UniversalGrants` is answered from, RAW — the
 /// index, never the answer set: M10's own narrowing is what a test using
 /// this is about.
 pub fn seed_universal_grant_index(rows: Vec<UniversalIndexRow>) {
-    UNIVERSAL_GRANT_INDEX.with(|g| *g.borrow_mut() = rows);
+    let rows = rows.into_iter().map(|row| (row.content_prefix, row.issuers)).collect();
+    UNIVERSAL_GRANT_INDEX.with(|g| g.set(Some(Box::leak(Box::new(rows)))));
 }
 
 thread_local! {
-    /// How many times this world's universal index has been ENUMERATED — the
-    /// unit the any-principal read's cost is paid in (PUB-8.47: "enumerated
-    /// once per request", and never for the guest). Reset by
-    /// [`surface_over`], as [`UNIVERSAL_GRANT_INDEX`] is.
-    static UNIVERSAL_GRANT_INDEX_ENUMERATIONS: Cell<usize> = const { Cell::new(0) };
+    /// How many times this world's universal index has been WALKED since the
+    /// surface was built, and how many addresses the last walk handed over —
+    /// the unit the any-principal read's cost is paid in (PUB-3078), none of it
+    /// for the guest. Reset by [`surface_over`], as [`UNIVERSAL_GRANT_INDEX`] is.
+    static UNIVERSAL_WALKS: Cell<usize> = const { Cell::new(0) };
+    static UNIVERSAL_PLACES_TAKEN: Cell<usize> = const { Cell::new(0) };
 }
 
-/// How many times M10 has enumerated the universal index since the surface
-/// was built.
-pub fn universal_grant_index_enumerations() -> usize {
-    UNIVERSAL_GRANT_INDEX_ENUMERATIONS.with(Cell::get)
+/// How many times M10 has walked the universal index since the surface was
+/// built.
+pub fn universal_walks() -> usize {
+    UNIVERSAL_WALKS.with(Cell::get)
+}
+
+/// How many addresses the last walk of the universal index handed over.
+pub fn universal_places_taken() -> usize {
+    UNIVERSAL_PLACES_TAKEN.with(Cell::get)
 }
 
 thread_local! {
@@ -205,11 +222,26 @@ impl skep_febe::PublicationWorld for World {
         );
         EDITION_CLAIMS.with(|c| c.borrow().clone())
     }
-    /// The seeded index, each call counted as one ENUMERATION
-    /// ([`universal_grant_index_enumerations`]).
-    fn universal_grant_index(&self) -> Vec<UniversalIndexRow> {
-        UNIVERSAL_GRANT_INDEX_ENUMERATIONS.with(|n| n.set(n.get() + 1));
-        UNIVERSAL_GRANT_INDEX.with(|g| g.borrow().clone())
+    /// The seeded index past the cursor, worked out from its rows anew: where a
+    /// row is stored, and each account that shared a prefix it lies beneath.
+    /// Each walk is counted, and each address taken.
+    fn universal_places<'w>(&'w self, past: Option<&Address>) -> Box<dyn Iterator<Item = UniversalPlace<'w>> + 'w> {
+        UNIVERSAL_WALKS.with(|n| n.set(n.get() + 1));
+        UNIVERSAL_PLACES_TAKEN.with(|n| n.set(0));
+        let mut places: BTreeMap<&'static Address, bool> = BTreeMap::new();
+        for (prefix, issuers) in UNIVERSAL_GRANT_INDEX.with(Cell::get).into_iter().flatten() {
+            places.entry(prefix).or_default();
+            for issuer in issuers.iter().filter(|issuer| *issuer != prefix && skep_namespace::prefix_contains(prefix, issuer)) {
+                places.insert(issuer, true);
+            }
+        }
+        let past = past.cloned();
+        let taken = |_: &UniversalPlace<'_>| UNIVERSAL_PLACES_TAKEN.with(|n| n.set(n.get() + 1));
+        Box::new(places.into_iter().filter(move |(at, _)| past.as_ref().is_none_or(|past| *at > past)).map(|(at, from_above)| UniversalPlace { at, from_above }).inspect(taken))
+    }
+    fn nearest_who_shared_with_all(&self, prefix: &Address) -> Option<&Address> {
+        let issuers = UNIVERSAL_GRANT_INDEX.with(Cell::get)?.get(prefix)?;
+        issuers.iter().filter(|issuer| skep_namespace::prefix_contains(issuer, prefix)).max_by_key(|issuer| issuer.tumbler().len())
     }
     /// The seeded links past the cursor, each one taken counted
     /// ([`issued_links_taken`]).
@@ -404,7 +436,7 @@ pub fn surface_with_memo(
 ) -> OperationSurface<World> {
     seed_edition_claims(Vec::new()); // the empty class, until a test seeds it
     seed_universal_grant_index(Vec::new()); // …the empty universal index, likewise
-    UNIVERSAL_GRANT_INDEX_ENUMERATIONS.with(|n| n.set(0)); // …no enumeration of it counted yet
+    UNIVERSAL_WALKS.with(|n| n.set(0)); // …no walk of it counted yet
     seed_unreadable_world(Vec::new()); // …and a world that admits every read
     OperationSurface::new(Box::new(KernelStores { kernel }), memo_capacity)
 }
@@ -731,6 +763,10 @@ pub fn edition_claims(r: Response) -> Vec<EditionClaim> {
         other => panic!("expected EditionClaims, got {other:?}"),
     }
 }
+
+/// All that is shared with every account in one answer, as a frame that names no
+/// page asks for it.
+pub const WHOLE: Op = Op::UniversalGrants { cur: None, n: None };
 
 /// The SERVED rows of the any-principal discovery read (PUB-8.47), in the
 /// order they came back — covered prefix and issuers per row.

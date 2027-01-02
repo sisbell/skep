@@ -253,7 +253,9 @@ impl fmt::Debug for Op {
             Op::EditionClaims { target } => {
                 f.debug_struct("EditionClaims").field("target", target).finish()
             }
-            Op::UniversalGrants => f.write_str("UniversalGrants"),
+            Op::UniversalGrants { cur, n } => {
+                f.debug_struct("UniversalGrants").field("cur", cur).field("n", n).finish()
+            }
             Op::IssuedGrants { account, cur, n } => {
                 f.debug_struct("IssuedGrants").field("account", account).field("cur", cur).field("n", n).finish()
             }

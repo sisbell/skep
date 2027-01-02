@@ -9,6 +9,7 @@ mod common;
 mod crafted_counts;
 mod dump_visible;
 mod editions;
+mod everybody;
 mod febe_demand;
 mod fires;
 mod folds;

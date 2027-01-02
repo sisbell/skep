@@ -30,6 +30,13 @@
 //!   position before the withdrawal, it is present, `as_of` the position
 //!   asked — and the guest is empty at every position.
 //!
+//! * IT COMES IN PAGES (PUB-3073 to PUB-3079): the same bytes to every bound
+//!   principal for the same asking, from the start, a place and past the end,
+//!   and one empty last page to the guest whatever they ask; nine shares over
+//!   addresses of 1 MB shut nobody out, and no answer is longer than a client
+//!   reads; a share made just behind the reader, again and again, keeps them
+//!   from nothing; and a frame that names no page is answered all or refused.
+//!
 //! Nothing here decides what is SERVED: the daemon applies the same live set
 //! itself at serve (`read_surface.rs` pins that half). This read decides what
 //! a client may DISPLAY, and hands it the set the fold answers from.
@@ -426,5 +433,98 @@ fn a_withdrawn_grants_row_is_gone_at_the_next_read_and_stands_on_op_at_before_it
     grant_at(port, &signed, CLAIMANT_DOC1, &grant);
     assert_eq!(universal_grants(port, Some(&bare)), row, "the retry of the revoke moves nothing");
 
+    sd.shutdown();
+}
+
+/// The frame that asks for `n` rows past `cur`.
+fn page_frame(cur: Option<&str>, n: usize) -> String {
+    serde_json::json!({"op": "universal_grants", "cur": cur, "n": n}).to_string()
+}
+
+/// Every row that `token` is told of, `n` a page, with the bytes of each answer; `between` is
+/// at work after each page but the last.
+fn all_pages(port: u16, token: &str, n: usize, mut between: impl FnMut(usize)) -> (Vec<(String, Vec<String>)>, Vec<usize>) {
+    let (mut rows, mut sizes, mut cur) = (Vec::new(), Vec::new(), None::<String>);
+    loop {
+        let (status, body) = http(port, "POST", "/op", Some(token), page_frame(cur.as_deref(), n).as_bytes());
+        assert_eq!(status, 200);
+        sizes.push(body.len());
+        let v = json(&body);
+        rows.extend(grant_rows(&v));
+        if v["exhausted"] == true {
+            return (rows, sizes);
+        }
+        cur = Some(v["next"].as_str().expect("where the next page begins").to_string());
+        between(sizes.len());
+    }
+}
+
+/// THE SAME PAGE, THE SAME BYTES, for the giver, signed in and bare, and for a stranger: from
+/// the start, from a row, from where nothing stands and from past the end, at the head and at
+/// that position on `/op-at`. The guest gets no row, in one page that is the last, whatever
+/// they ask (PUB-2078, PUB-2079).
+#[test]
+fn a_page_is_the_same_bytes_to_everybody_and_an_empty_last_one_to_a_guest() {
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let stranger = seat_stranger(port, 995);
+    let drafts: Vec<String> = (0..3).map(|_| owner_draft(port, &bare)).collect();
+    for draft in &drafts {
+        deposit_grant(port, &signed, CLAIMANT_DOC1, draft, None);
+    }
+    let at = head_position(port);
+    for cur in [None, Some(drafts[0].as_str()), Some("1.0.1.0.1.0.2.9"), Some("1"), Some("1.9")] {
+        for n in [0, 1, 2, 3, 100] {
+            let frame = page_frame(cur, n);
+            let envelope = format!(r#"{{"at":{at},"frame":{frame}}}"#);
+            let first = http(port, "POST", "/op", Some(&bare), frame.as_bytes()).1;
+            for token in [&bare, &signed, &stranger.session] {
+                assert_eq!(http(port, "POST", "/op", Some(token), frame.as_bytes()).1, first, "{frame}");
+                assert_eq!(http(port, "POST", "/op-at", Some(token), envelope.as_bytes()), (200, first.clone()), "{frame}");
+            }
+            let left: Vec<_> = drafts.iter().filter(|draft| cur.is_none_or(|cur| tumbler_key(draft) > tumbler_key(cur))).map(|draft| r(draft, &[CLAIMANT_ACCOUNT])).collect();
+            let v = json(&first);
+            let n = n.max(1).min(left.len());
+            assert_eq!((grant_rows(&v), v["exhausted"].as_bool()), (left[..n].to_vec(), Some(n == left.len())), "{frame}");
+            for v in [op(port, None, &frame), op_at_ok(port, None, at, &frame)] {
+                assert!(grant_rows(&v).is_empty() && v["exhausted"] == true, "the guest: {v}");
+            }
+        }
+    }
+    sd.shutdown();
+}
+
+/// NINE SHARES OVER ADDRESSES OF 1 MB SHUT NOBODY OUT (PUB-3075): one account's over its own
+/// space, with an ordinary share of somebody else's before them in the order and one after.
+/// Both come, whatever is asked for at a time, also where the one account shares anew just
+/// behind the reader after each page; and no answer is longer than a client reads. Whoever
+/// names no page, as a program from before them does, is refused, and never given a part.
+#[test]
+fn nine_shares_over_addresses_of_a_megabyte_shut_nobody_out() {
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let stranger = seat_stranger(port, 995);
+    let stranger_signed = hire(port, &signed, CLAIMANT_DOC1, &stranger.account, 995, &distinct_key(95));
+    let other = seat_stranger(port, 996);
+    let other_signed = hire(port, &signed, CLAIMANT_DOC1, &other.account, 996, &distinct_key(96));
+    let (before, after) = (owner_draft(port, &bare), create_doc(port, &other.session, &other.account));
+    assert!(tumbler_key(&before) < tumbler_key(&stranger.account) && tumbler_key(&stranger.account) < tumbler_key(&after), "the premise");
+    deposit_grant(port, &signed, CLAIMANT_DOC1, &before, None);
+    deposit_grant(port, &other_signed, &other.doc1, &after, None);
+    let heavy = |k: usize| format!("{}.{k}{}", stranger.account, format!(".{}", "9".repeat(4_096)).repeat(255 - stranger.account.split('.').count()));
+    for k in 1..=9 {
+        deposit_grant(port, &stranger_signed, &stranger.doc1, &heavy(k * 10), None);
+    }
+    let ends = |rows: &[(String, Vec<String>)]| (rows.first().map(|row| row.0.clone()), rows.last().map(|row| row.0.clone()));
+    for n in [1, 4_096] {
+        let (rows, sizes) = all_pages(port, &bare, n, |_| ());
+        assert_eq!((rows.len(), ends(&rows)), (11, (Some(before.clone()), Some(after.clone()))), "{n} a page");
+        assert!(sizes.iter().all(|size| *size <= skep_client::dial::MAX_ANSWER_BYTES), "{sizes:?}");
+    }
+    // One more by the stranger behind the reader, after each page.
+    let (rows, sizes) = all_pages(port, &bare, 2, |page| {
+        deposit_grant(port, &stranger_signed, &stranger.doc1, &format!("{}.0.{}", stranger.account, 5_000 + page), None);
+    });
+    assert_eq!((rows.len(), ends(&rows)), (11, (Some(before), Some(after))), "{} pages", sizes.len());
+    let whole = op(port, Some(&bare), &universal_grants_frame());
+    assert_eq!((&whole["resp"], &whole["code"], &whole["disposition"]), (&serde_json::json!("rejected"), &serde_json::json!("too_many_items"), &serde_json::json!("permanent")));
     sd.shutdown();
 }

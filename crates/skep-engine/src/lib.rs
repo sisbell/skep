@@ -78,9 +78,10 @@
 //!   index entries name, as [`UniversalGrantIndexRow`] and
 //!   [`IssuerGrantIndexRow`] rows — the key set the daemon's change feed
 //!   resolves once per request (PUB-7.22, PUB-7.28); M10's any-principal
-//!   discovery read (PUB-8.47) takes the first through
-//!   `PublicationWorld::universal_grant_index`, raw, and narrows it itself.
-//!   What they enumerate is the fold's stored index — a superset of
+//!   discovery read (PUB-8.47) takes a page off the live any-principal set
+//!   through `PublicationWorld::universal_places`
+//!   ([`World::universal_places`], a walk from a place on), raw, and narrows it
+//!   itself. What they enumerate is the fold's stored index — a superset of
 //!   entitlement, one operative grant behind each entry, since PUB-5.15's
 //!   fourth outcome honors a grant only where the state its `replaces` names
 //!   is its key's current one (the `grants` module states both, and the

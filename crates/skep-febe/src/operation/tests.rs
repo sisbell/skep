@@ -105,8 +105,11 @@ impl crate::PublicationWorld for World {
     // The grant fold is the engine's too; this world carries none, so the
     // live universal index is empty and the arm's shape is what is
     // exercised (the narrowing has its own vectors in `tests/it`).
-    fn universal_grant_index(&self) -> Vec<crate::UniversalIndexRow> {
-        Vec::new()
+    fn universal_places<'w>(&'w self, _: Option<&Address>) -> Box<dyn Iterator<Item = crate::UniversalPlace<'w>> + 'w> {
+        Box::new(std::iter::empty())
+    }
+    fn nearest_who_shared_with_all(&self, _: &Address) -> Option<&Address> {
+        None
     }
     // Nor does it hold any account's grants.
     fn issued_grants<'w>(&'w self, _: &Address, _: Option<&Address>) -> Box<dyn Iterator<Item = crate::IssuedLink> + 'w> {

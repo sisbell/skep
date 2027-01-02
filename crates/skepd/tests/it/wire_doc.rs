@@ -577,9 +577,12 @@ fn fixture(name: &str) -> Response {
                 prefix: a(&[1, 0, 1, 0, 64]),
                 issuers: BTreeSet::from([a(&[1, 0, 1])]),
             }],
+            next: Some(a(&[1, 0, 1, 0, 64])),
+            exhausted: true,
             as_of: Seq(9),
         },
-        "universal_grants_empty" => Response::UniversalGrants { rows: Vec::new(), as_of: Seq(9) },
+        "universal_grants_more" => Response::UniversalGrants { rows: Vec::new(), next: Some(a(&[1, 0, 9, 0, 4160])), exhausted: false, as_of: Seq(9) },
+        "universal_grants_empty" => Response::UniversalGrants { rows: Vec::new(), next: None, exhausted: true, as_of: Seq(9) },
         // What an account has shared: a grant that stands, one that was taken
         // back, and one that counts for nothing; a page that looked at none of
         // them and is not the last; and the account that has shared nothing.

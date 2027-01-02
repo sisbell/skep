@@ -139,18 +139,15 @@ pub struct BirthVersion {
 /// cover it, each an address, as a client is served it. Owned rather than
 /// borrowed, because an answer outlives the snapshot it was read from.
 ///
-/// M10 builds one only by narrowing the world's [`UniversalIndexRow`]s by
-/// the compare [`Op::UniversalGrants`] states, so every issuer listed ω-owns
+/// M10 builds one only by narrowing what the world's index holds by the
+/// compare [`Op::UniversalGrants`] states, so every issuer listed ω-owns
 /// the prefix beside it, and the set a client is handed is the set the
 /// fold's `grant_exists` answers from (RES-231, RES-264, RES-273, RES-298).
 /// Rows come in prefix order. `issuers` is a set — address order and no
 /// repeat are its type's — which the codec renders as the list RES-224's
 /// shape rules: one row per content prefix with the issuers who granted it.
-/// In practice it holds exactly one: ω is a function, and every issuer the
-/// fold indexes is a seat ω answers itself at (the obligation
-/// [`UniversalIndexRow`] states).
+/// It holds exactly one, the prefix's owner (PUB-2082).
 ///
-/// [`UniversalIndexRow`]: crate::UniversalIndexRow
 /// [`Op::UniversalGrants`]: crate::Op::UniversalGrants
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct UniversalGrant {
@@ -348,6 +345,11 @@ const I_ITEM_FRAME: usize = 30;
 /// whether or not the row gives it, and the separator.
 const ISSUED_ROW_FRAME: usize = 144;
 
+/// The frame of one row of what is shared with every account: its two members'
+/// names, the list around its one issuer, the marks around both addresses, and
+/// the separator.
+const UNIVERSAL_ROW_FRAME: usize = 32;
+
 /// What stands for no value in an item of a delivery by identity: `null`.
 const ABSENT_FRAME: usize = 4;
 
@@ -360,15 +362,33 @@ const ANSWER_FRAME: usize = 1024;
 /// between two.
 ///
 /// It is the length of `t`'s `Display`, counted off the components and
-/// built nowhere, but for a component past a machine word, whose text is
-/// made to be measured.
+/// built nowhere.
 fn text_bytes(t: &Tumbler) -> usize {
     t.iter().map(natural_bytes).sum::<usize>() + t.len() - 1
 }
 
 /// Returns how many decimal digits `n` is written in.
+///
+/// A number past a machine word is measured by its logarithm, off its two
+/// highest words and the count of those below. To write it out takes a quarter
+/// of a millisecond at 4,096 digits, and an address may have 256 such numbers.
+/// The logarithm is right to far more than the sixth place at any length that a
+/// request can carry, so where it is that near a whole one, as just before and
+/// at a power of ten, the number is held against that power.
 fn natural_bytes(n: &Nat) -> usize {
-    u64::try_from(n).map_or_else(|_| n.to_string().len(), number_bytes)
+    const WORD: f64 = 18_446_744_073_709_551_616.0; // 2^64
+    let mut words = n.iter_u64_digits();
+    let below = words.len().saturating_sub(2);
+    let (Some(high), Some(low)) = (words.next_back(), words.next_back()) else {
+        return number_bytes(u64::try_from(n).expect("a number of one word at the most"));
+    };
+    let tens = (high as f64 + low as f64 / WORD).log10() + (below + 1) as f64 * WORD.log10();
+    let whole = tens.round();
+    if (tens - whole).abs() > 1e-6 {
+        return tens as usize + 1;
+    }
+    let power = Nat::from(10u32).pow(whole as u32);
+    whole as usize + usize::from(*n >= power)
 }
 
 /// Returns how many decimal digits `n` is written in.
@@ -517,6 +537,13 @@ pub(crate) fn issued_row_weight(row: &IssuedGrant) -> usize {
     let IssuedGrant { at, prefix, opens, grantee, replaces, state } = row;
     let by = if let IssuedState::TakenBack { by } = state { Some(by) } else { None };
     ISSUED_ROW_FRAME + [Some(at), Some(prefix), opens.as_ref(), grantee.as_ref(), replaces.as_ref(), by].into_iter().map(cursor_weight).sum::<usize>()
+}
+
+/// Returns what one row of what is shared with every account weighs: its
+/// frame, the text of its prefix, `prefix` bytes long, and that of each of its
+/// issuers.
+pub(crate) fn universal_row_weight<'a>(prefix: usize, issuers: impl IntoIterator<Item = &'a Address>) -> usize {
+    UNIVERSAL_ROW_FRAME + prefix + issuers.into_iter().map(|issuer| cursor_weight(Some(issuer))).sum::<usize>()
 }
 
 impl LinkRead {
@@ -954,16 +981,22 @@ pub enum Response {
     /// in, preserved through the home filter, so dropping a row never
     /// reorders its neighbours.
     EditionClaims { claims: Vec<EditionClaim>, as_of: Seq },
-    /// universal_grants (PUB-8.47): the fold's live any-principal set.
+    /// universal_grants (PUB-8.47): one page of the fold's live any-principal
+    /// set.
     ///
-    /// It is that set as a client may display it — one row per covered
-    /// content prefix with the issuers who granted it, in prefix order, each
-    /// row fold-filtered ([`UniversalGrant`]); empty where the requester is
-    /// the guest (PUB-5.109), an answer and never a refusal, and the same
-    /// rows for every bound principal. Nothing here decides what is *served*
-    /// — the daemon applies the same live set itself at serve — so the answer
+    /// `rows` holds that set as a client may display it, past the cursor asked
+    /// — one row per covered content prefix with the issuers who granted it,
+    /// in prefix order, each row fold-filtered ([`UniversalGrant`]); none where
+    /// the requester is the guest (PUB-5.109), an answer and never a refusal,
+    /// and the same rows for every bound principal. `next` is the last address
+    /// that the page looked at, a row or none, which the next page is asked
+    /// past, or the request's own cursor where it looked at none; and
+    /// `exhausted` says that nothing is answered past it, so that this page is
+    /// the last. Where it is unset more may follow, however few rows the page
+    /// has, none among them (PUB-3074). Nothing here decides what is *served* —
+    /// the daemon applies the same live set itself at serve — so the answer
     /// changes what a client shows and never what it can read.
-    UniversalGrants { rows: Vec<UniversalGrant>, as_of: Seq },
+    UniversalGrants { rows: Vec<UniversalGrant>, next: Cursor, exhausted: bool, as_of: Seq },
     /// issued_grants (PUB-1289): one page of what an account has shared.
     ///
     /// `rows` holds the account's grants in address order, past the cursor
@@ -1155,10 +1188,11 @@ impl Response {
     /// (wire.md §Transport), which is the most a client of this wire reads
     /// of one answer.
     ///
-    /// Five answers are held to it, each as it is built ([`Response::weight`]):
+    /// Six answers are held to it, each as it is built ([`Response::weight`]):
     /// a `read_link` list is refused `TooManyItems` whole where its entries
     /// pass it; a page of links' values ends before the row that would, and a
-    /// page of an account's grants too, its first row let in; and a
+    /// page of an account's grants and one of what is shared with every
+    /// account too, the first row let in; and a
     /// delivery, by position or by identity, is refused `TooManyItems` whole
     /// at the item that would, saying how many of the positions asked fit
     /// ([`FaultSite::fits`](crate::FaultSite::fits)), its first position let
@@ -1169,8 +1203,8 @@ impl Response {
 
     /// Returns what this answer weighs, where it is one M10 holds to
     /// [`Response::MAX_ANSWER_BYTES`]: a `read_link` list's, a page of links'
-    /// values', a page of an account's grants' and the two deliveries'; `None`
-    /// for every other shape.
+    /// values', a page of an account's grants', one of what is shared with every
+    /// account and the two deliveries'; `None` for every other shape.
     ///
     /// **The weight is M10's count of an answer's bytes**, made without a
     /// byte format: the text M1 writes each tumbler in — the one rendering a
@@ -1178,7 +1212,8 @@ impl Response {
     /// around it, the same for every answer of a shape. A span weighs its
     /// two tumblers' text and 24 bytes; a slot 3; an entry of a link list
     /// 136, a row of a page 56 and its address's text, a row of an account's
-    /// grants 144 and the text of each address it gives; and the answer 1,024,
+    /// grants 144 and the text of each address it gives, and one of what is
+    /// shared with every account 32 and the text of both of its; and the answer 1,024,
     /// with a page's cursor's text beside it. An entry's frame holds its
     /// time at its longest whether or not the transport has filled it, so
     /// the weight an answer is admitted at is the weight it still has once
@@ -1214,6 +1249,9 @@ impl Response {
             Response::LinkValue { links, .. } => Some(ANSWER_FRAME + links.iter().map(LinkRead::weight).sum::<usize>()),
             Response::LinkValuePage { links, next, .. } => {
                 Some(ANSWER_FRAME + cursor_weight(next.as_ref()) + links.iter().map(row_weight).sum::<usize>())
+            }
+            Response::UniversalGrants { rows, next, .. } => {
+                Some(ANSWER_FRAME + cursor_weight(next.as_ref()) + rows.iter().map(|row| universal_row_weight(cursor_weight(Some(&row.prefix)), &row.issuers)).sum::<usize>())
             }
             Response::IssuedGrants { rows, next, .. } => {
                 Some(ANSWER_FRAME + cursor_weight(next.as_ref()) + rows.iter().map(issued_row_weight).sum::<usize>())
@@ -1315,5 +1353,29 @@ impl Response {
             | Response::PublishCost { .. }
             | Response::Rejected(_) => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How long a number is written is told without writing it, and right at every length:
+    /// at each power of ten, just before it and just past it, where the count turns, and at
+    /// numbers between.
+    #[test]
+    fn a_number_is_measured_as_long_as_it_is_written() {
+        let ten = Nat::from(10u32);
+        for digits in (1..60u32).chain([308, 309, 1_000, 2_047, 4_094, 4_095, 4_096, 9_000]) {
+            let power = ten.pow(digits);
+            let near = [&power - 2u32, &power - 1u32, power.clone(), &power + 1u32, &power * 3u32, &power * 9u32 + 7u32];
+            for n in near.iter().chain(&[Nat::from(2u32).pow(digits * 3), Nat::from(7u32).pow(digits)]) {
+                assert_eq!(natural_bytes(n), n.to_string().len(), "{n}");
+            }
+        }
+        for n in [0, 1, 9, 10, u64::MAX - 1, u64::MAX] {
+            assert_eq!(natural_bytes(&Nat::from(n)), n.to_string().len());
+        }
+        assert_eq!(natural_bytes(&(Nat::from(u64::MAX) + 1u32)), 20);
     }
 }

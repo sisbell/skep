@@ -1534,24 +1534,18 @@ fn the_two_feed_enumerations_read_the_fold_s_live_state() {
     // the order the read handed them back in.
     assert!(w.issuers_for(&board.acct_b).is_sorted(), "issuer rows order by issuer");
     assert!(w.universal_grants().is_sorted(), "any-principal rows order by prefix");
-    // …and M10's `PublicationWorld` seam answers in the SAME index rows, owned
-    // — `UniversalGrantIndexRow`'s twin, field for field and in this read's
-    // order, the two-issuer row among them: a row M10 narrows before it
+    // …and M10's `PublicationWorld` seam hands over the SAME index, a place for
+    // each row, in this read's order, and of a place's issuers the nearest that
+    // it lies in, A's own of the two-issuer row: what M10 narrows before it
     // serves anything, and never serves as it stands.
+    use skep_febe::{PublicationWorld, UniversalPlace};
     assert_eq!(
-        <World as skep_febe::PublicationWorld>::universal_grant_index(&w),
-        vec![
-            skep_febe::UniversalIndexRow {
-                content_prefix: board.draft_a.clone(),
-                issuers: vec![board.acct_a.clone()],
-            },
-            skep_febe::UniversalIndexRow {
-                content_prefix: draft_two.clone(),
-                issuers: vec![board.acct_a.clone(), acct_c.clone()],
-            },
-        ],
-        "the seam's owned rows are the engine's index rows, cloned"
+        PublicationWorld::universal_places(&w, None).collect::<Vec<_>>(),
+        [&board.draft_a, &draft_two].map(|at| UniversalPlace { at, from_above: false }),
+        "the seam's places are where the index has its rows"
     );
+    let nearest = |prefix: &Address| PublicationWorld::nearest_who_shared_with_all(&w, prefix).cloned();
+    assert_eq!([&board.draft_a, &draft_two, &board.acct_a].map(nearest), [Some(board.acct_a.clone()), Some(board.acct_a.clone()), None], "and its issuers the index's");
     // The enumerations are the predicate turned inside out — and an entry
     // whose issuer is not the document's owner is listed and opens nothing.
     assert!(w.readable(Some(B), &board.draft_a));
@@ -1646,8 +1640,8 @@ fn a_duplicate_of_a_standing_grant_shares_no_index_entry() {
 }
 
 /// …and closed on the ANY-PRINCIPAL index, the form M10's
-/// `PublicationWorld::universal_grant_index` answers: its trait text promises
-/// every prefix an admitted, unrevoked grant names, and with one operative
+/// `PublicationWorld::universal_places` walks: its trait text promises
+/// every address at which an admitted, unrevoked grant is answered, and with one operative
 /// grant per (issuer, prefix) the index keeps that promise — revoking the one
 /// grant takes the row, and no identical grant survives operative beside it
 /// (this test was `two_any_principal_grants_sharing_an_entry_are_withdrawn_together`;
@@ -1673,7 +1667,7 @@ fn a_duplicate_any_principal_grant_shares_no_universal_entry() {
     let w = world(&engine);
     assert!(w.universal_grants().is_empty(), "the one grant's entry left with it");
     assert!(
-        <World as skep_febe::PublicationWorld>::universal_grant_index(&w).is_empty(),
+        skep_febe::PublicationWorld::universal_places(&w, None).next().is_none(),
         "…and M10's seam answers the index"
     );
     assert!(!w.readable(Some(PrincipalId(9)), &board.draft_a), "the predicate agrees");

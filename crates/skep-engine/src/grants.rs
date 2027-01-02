@@ -144,6 +144,13 @@
 //! gives each would-be grant the state the fold holds for it (the `issued`
 //! child module). It adds no fold state.
 //!
+//! ## What is shared with every account
+//!
+//! [`World::universal_places`] walks the any-principal index from a place on,
+//! in the order in which its shares are answered, which is not the order in
+//! which they are stored (the `universal` child module). It adds no fold
+//! state.
+//!
 //! ## The query indexes
 //!
 //! `grant_exists(doc, p)` walks up from doc through its ancestor prefixes,
@@ -190,6 +197,7 @@ use crate::types::{t_grant, t_replaces};
 use crate::world::World;
 
 mod issued;
+mod universal;
 
 /// One stored row of the fold's any-principal index.
 ///
@@ -200,12 +208,9 @@ mod issued;
 /// documents under the prefix whose ω owner is the issuer, and none at all
 /// where it owns none.
 ///
-/// An index row, and never an answer: the borrowed twin of M10's
-/// `skep_febe::UniversalIndexRow`, the row
-/// `PublicationWorld::universal_grant_index` answers in, which the engine's
-/// impl of that seam builds from this one field for field. What M10 serves is
-/// its other row, `skep_febe::UniversalGrant` — a covered prefix, built only
-/// by narrowing these (RES-231/264/273/298) — so a row of this type is no
+/// An index row, and never an answer. What M10 serves is
+/// `skep_febe::UniversalGrant` — a covered prefix, built only by narrowing
+/// what the index holds (RES-231/264/273/298) — so a row of this type is no
 /// entitlement by itself and never a displayable answer (RES-258, PUB-5.21).
 ///
 /// A named row rather than a pair, because the two grant enumerations are
@@ -256,8 +261,9 @@ impl World {
     /// order, each issuer list in address order. An index shape, never
     /// per-session state: the fold's universal index as rows borrowed from
     /// this world, enumerated once per request off one head snapshot by the
-    /// feed's universal term (a K-way merge of these prefixes' own
-    /// position-index lists, K = this list's length). Revocation is immediate
+    /// feed's universal term (a merge of the position-index lists of the
+    /// documents beneath these prefixes, as wide as those documents are many
+    /// and not as this list is long). Revocation is immediate
     /// here — a revoking record withdraws its grant's entry from the index at
     /// the commit that carries it — so a derivation off this read never serves
     /// withdrawn material (PUB-7.23). Reads the fold's query index, adds no
@@ -272,10 +278,10 @@ impl World {
     /// a row here that opens nothing
     /// (`an_any_principal_grant_from_a_non_owner_opens_nothing` holds one). A
     /// row is therefore no entitlement, and never a displayable answer
-    /// (PUB-5.21). M10's any-principal discovery read narrows each row to
-    /// what its issuer ω-owns (RES-231/264/273/298) before it serves one, and
-    /// the daemon's feed uses the prefixes alone, as key ranges under its
-    /// per-entry mask.
+    /// (PUB-5.21). The daemon's feed uses the prefixes alone, as key ranges
+    /// under its per-entry mask. M10's any-principal discovery read does not
+    /// come here: it takes a page off [`World::universal_places`], and narrows
+    /// what it takes to what its issuer ω-owns (RES-231/264/273/298).
     ///
     /// The rows are index entries, not grants, and they answer the first
     /// sentence exactly: the fold honors at most one grant per (issuer,

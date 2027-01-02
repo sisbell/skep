@@ -894,13 +894,29 @@ pub enum Op {
     /// The any-principal discovery read (PUB-8.47; RES-224).
     ///
     /// It is the grant fold's live universal set, exposed to a bound
-    /// principal as one wire read — one row per content prefix with the
-    /// issuers who granted it to every principal, in prefix order — and empty
-    /// for the guest (PUB-5.109): an answer, never a refusal, since grants
-    /// reach principals alone. No argument: the set is a board population,
-    /// and the answer does not depend on which principal asks, only on guest
-    /// against bound. It names no document, so nothing is consulted and
-    /// nothing withheld.
+    /// principal — one row per content prefix with the issuers who granted it
+    /// to every principal, in prefix order — and empty for the guest
+    /// (PUB-5.109): an answer, never a refusal, since grants reach principals
+    /// alone. It takes how many rows and from where, and no account
+    /// (PUB-2079): the set is a board population, and the answer does not
+    /// depend on which principal asks, only on guest against bound. It names
+    /// no document, so nothing is consulted and nothing withheld: `cur` is a
+    /// place in an order, and says nothing of what stands there.
+    ///
+    /// **A page ends** at `n` rows, `0` read as `1`; at the row or the address
+    /// that would take it past what an answer may weigh
+    /// ([`Response::MAX_ANSWER_BYTES`](crate::Response::MAX_ANSWER_BYTES)), the
+    /// first always let in, and one that is no row weighed as a row's is; or once it has looked at
+    /// [`MAX_UNIVERSAL_PLACES`](crate::MAX_UNIVERSAL_PLACES) addresses, rows or
+    /// none. Any account may share over what is not theirs, which is stored and
+    /// is no row, so a page may be short, or empty, and not be the last
+    /// (PUB-3074). The next page is what is answered past the address that the
+    /// last one gave, whether or not anything stands there (PUB-3076).
+    ///
+    /// **`n` of `None` asks for no page**: for all that is answered past `cur`,
+    /// in one answer. It is that, where one page holds it, and is refused
+    /// `TooManyItems` where one does not, and never a part: whoever asks so
+    /// reads no word that there is more.
     ///
     /// The served row is fold-filtered, never raw (RES-231, RES-264,
     /// RES-273, RES-298): each stored row is narrowed to the prefix its issuer
@@ -925,10 +941,10 @@ pub enum Op {
     ///   sub-account's by ω, so the issuer is not the owner and the fold
     ///   honors the grant for no document.
     ///
-    /// The compare is M3's own walk, one per stored row off the read's
+    /// The compare is M3's own walk, one per address looked at, off the read's
     /// snapshot: no read class and no index is added (PUB-3.48), the fold's
-    /// own universal index is what is read, and the bound is that index's own
-    /// size (PUB-7.45) times that walk.
+    /// own universal index is what is read, and a page's price is the
+    /// addresses it looks at (PUB-3078).
     ///
     /// What it serves is the client's — the arrival face, the any-principal
     /// arm, the back-fill — and never what the daemon *serves*: the feed
@@ -936,7 +952,7 @@ pub enum Op {
     /// client may display and nothing about what it can read (PUB-8.42's
     /// list, not PUB-8.43's bound). Total, like every read that neither names
     /// nor derives a document.
-    UniversalGrants,
+    UniversalGrants { cur: Cursor, n: Option<usize> },
     /// What one account has shared (PUB-1289, PUB-3047 to PUB-3055).
     ///
     /// It is every grant that `account` wrote in its doc 1, each with the
@@ -1343,7 +1359,7 @@ impl Op {
             | Op::OutClaims { .. }
             | Op::EditionClaims { .. }
             | Op::PublishCost { .. }
-            | Op::UniversalGrants
+            | Op::UniversalGrants { .. }
             | Op::IssuedGrants { .. } => true,
             Op::CreateNewDocument { .. }
             | Op::Delegate { .. }
@@ -1432,7 +1448,7 @@ impl Op {
             Op::InClaims { .. } => OpKind::InClaims,
             Op::OutClaims { .. } => OpKind::OutClaims,
             Op::EditionClaims { .. } => OpKind::EditionClaims,
-            Op::UniversalGrants => OpKind::UniversalGrants,
+            Op::UniversalGrants { .. } => OpKind::UniversalGrants,
             Op::IssuedGrants { .. } => OpKind::IssuedGrants,
             Op::PublishCost { .. } => OpKind::PublishCost,
         }
@@ -1451,8 +1467,8 @@ impl Op {
     /// withheld), the lineage probes (`y`/`x` are probe keys, PUB-6.12), the
     /// namespace reads (the owner-of-address read among them: its `addr` is a
     /// registry probe, never a document argument, AUTH-6.37), the any-principal
-    /// discovery read (no argument at all, its rows fold-filtered at its own
-    /// arm, PUB-8.47), the read by identity (each span derives its document
+    /// discovery read (its cursor is a place in an order, and its rows are
+    /// fold-filtered at its own arm, PUB-8.47), the read by identity (each span derives its document
     /// rather than naming one, [`Op::derived_doc_arguments`]), the
     /// doc-metadata list (each document judged in its own entry's place,
     /// [`consult_entries`], so one it may not read refuses that entry and
@@ -1528,7 +1544,7 @@ impl Op {
             | Op::WindowFtt { .. }
             | Op::InClaims { .. }
             | Op::OutClaims { .. }
-            | Op::UniversalGrants
+            | Op::UniversalGrants { .. }
             | Op::IssuedGrants { .. }
             | Op::CreateNewDocument { .. }
             | Op::Delegate { .. }
@@ -1640,7 +1656,7 @@ impl Op {
             | Op::OutClaims { .. }
             | Op::DocMetadata { .. }
             | Op::EditionClaims { .. }
-            | Op::UniversalGrants
+            | Op::UniversalGrants { .. }
             | Op::IssuedGrants { .. }
             | Op::CreateNewDocument { .. }
             | Op::Delegate { .. }
@@ -1808,7 +1824,7 @@ impl Op {
             | Op::DocMetadata { .. }
             | Op::EditionClaims { .. }
             | Op::PublishCost { .. }
-            | Op::UniversalGrants
+            | Op::UniversalGrants { .. }
             | Op::IssuedGrants { .. } => Vec::new(),
         }
     }

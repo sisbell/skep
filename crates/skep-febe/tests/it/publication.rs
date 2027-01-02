@@ -23,7 +23,7 @@ use common::*;
 use skep_arrangement::HasM5;
 use skep_febe::{
     Address, CompareRegion, Op, OpKind, PublishDeposits, PublishTarget, RegionSpec, RejectCode, Ispan,
-    SessionId, Shot, ShotIspan, UniversalGrant, UniversalIndexRow, FROM, TO, TYPE,
+    Response, SessionId, Shot, ShotIspan, UniversalGrant, FROM, TO, TYPE,
 };
 use skep_namespace::{PrincipalId, BOOTSTRAP_PRINCIPAL};
 
@@ -500,7 +500,7 @@ fn assert_served_rows_are_omega_owned(fx: &Fixture, served: &[UniversalGrant]) {
 #[test]
 fn the_any_principal_discovery_read_hands_a_client_the_answer_set_never_the_index() {
     let fx = setup();
-    let read = |session| universal_grants(ex(&fx.febe, session, Op::UniversalGrants));
+    let read = |session| universal_grants(ex(&fx.febe, session, WHOLE));
     let sub = |a: &skep_address::Address, k: u32| -> skep_address::Address {
         let comps = a.tumbler().iter().cloned().chain([nat(k)]);
         skep_address::validate(skep_address::Tumbler::new(comps).expect("nonempty"))
@@ -508,7 +508,7 @@ fn the_any_principal_discovery_read_hands_a_client_the_answer_set_never_the_inde
     };
 
     // The empty index: zero rows, as_of the head — the shape, not a refusal.
-    let r = ex(&fx.febe, fx.user, Op::UniversalGrants);
+    let r = ex(&fx.febe, fx.user, WHOLE);
     assert_eq!(as_of(&r), fx.febe.log_position());
     assert!(universal_grants(r).is_empty(), "no universal grant stands");
 
@@ -574,7 +574,7 @@ fn the_any_principal_discovery_read_hands_a_client_the_answer_set_never_the_inde
     // THE GUEST is answered EMPTY, never refused (PUB-5.109); a SECOND bound
     // principal is handed the same rows: the set is a board population, not
     // the requester's.
-    let r = ex(&fx.febe, SessionId::GUEST, Op::UniversalGrants);
+    let r = ex(&fx.febe, SessionId::GUEST, WHOLE);
     assert_eq!(as_of(&r), fx.febe.log_position(), "an answer, stamped like any read");
     assert!(universal_grants(r).is_empty(), "the guest is outside every grant");
     let other = fx.febe.open_session(OTHER);
@@ -603,13 +603,13 @@ fn the_any_principal_discovery_read_hands_a_client_the_answer_set_never_the_inde
 /// missing seat, and the seeded row did reach the narrowing.
 ///
 /// The seeded row's issuer is no seat, so it lies outside the obligation
-/// [`UniversalIndexRow`] states for every row the world hands over —
+/// `PublicationWorld::universal_places` states for what the world hands over —
 /// deliberately: an unseated issuer is the only input at which the strict
 /// reading of WIDER can be observed at all.
 #[test]
 fn an_unseated_issuer_over_its_own_prefix_is_no_row() {
     let fx = setup();
-    let read = || universal_grants(ex(&fx.febe, fx.user, Op::UniversalGrants));
+    let read = || universal_grants(ex(&fx.febe, fx.user, WHOLE));
     let owner_of = |a: &skep_address::Address| {
         effective_owner(ex(&fx.febe, fx.user, Op::EffectiveOwner { addr: a.clone() }))
     };
@@ -660,7 +660,7 @@ fn an_unseated_issuer_over_its_own_prefix_is_no_row() {
 #[test]
 fn an_unseated_sub_prefix_is_served_until_a_delegation_seats_it() {
     let fx = setup();
-    let read = || universal_grants(ex(&fx.febe, fx.user, Op::UniversalGrants));
+    let read = || universal_grants(ex(&fx.febe, fx.user, WHOLE));
     let seat_of = |a: &skep_address::Address| {
         effective_owner(ex(&fx.febe, fx.user, Op::EffectiveOwner { addr: a.clone() }))
             .map(|(seat, _)| seat)
@@ -703,8 +703,8 @@ fn an_unseated_sub_prefix_is_served_until_a_delegation_seats_it() {
 /// index is enumerated — grants reach principals alone, so a requester no
 /// grant reaches never pays for the store-sized walk, and an unauthenticated
 /// request cannot drive it — while a bound principal's answer is ONE
-/// enumeration off its snapshot (`PublicationWorld::universal_grant_index`:
-/// "enumerated once per request").
+/// walk off its snapshot (`PublicationWorld::universal_places`). Whatever page
+/// the guest asks for, it is empty and the last (PUB-2078).
 #[test]
 fn the_universal_index_is_enumerated_once_for_a_principal_and_never_for_the_guest() {
     let fx = setup();
@@ -713,13 +713,103 @@ fn the_universal_index_is_enumerated_once_for_a_principal_and_never_for_the_gues
         issuers: vec![fx.account.clone()],
     }]);
 
-    let r = ex(&fx.febe, SessionId::GUEST, Op::UniversalGrants);
+    let r = ex(&fx.febe, SessionId::GUEST, WHOLE);
     assert!(universal_grants(r).is_empty(), "the guest is answered empty");
-    assert_eq!(universal_grant_index_enumerations(), 0, "the guest's empty answer walked no index");
+    for (cur, n) in [(None, Some(1)), (Some(node1()), Some(5)), (Some(fx.account.clone()), None)] {
+        match ex(&fx.febe, SessionId::GUEST, Op::UniversalGrants { cur, n }) {
+            Response::UniversalGrants { rows, exhausted, .. } => assert!(rows.is_empty() && exhausted),
+            other => panic!("no page: {other:?}"),
+        }
+    }
+    assert_eq!(universal_walks(), 0, "the guest's empty answer walked no index");
 
-    let served = universal_grants(ex(&fx.febe, fx.user, Op::UniversalGrants));
+    let served = universal_grants(ex(&fx.febe, fx.user, WHOLE));
     assert_eq!(served.len(), 1, "premise: a principal is served the seeded row");
-    assert_eq!(universal_grant_index_enumerations(), 1, "one enumeration per request");
+    assert_eq!((universal_walks(), universal_places_taken()), (1, 1), "one walk per request");
+}
+
+/// The page of what is shared with everybody past `cur`: its rows' addresses, its `next`,
+/// and whether it is the last.
+fn page_of_all(fx: &Fixture, cur: Option<Address>, n: usize) -> (Vec<Address>, Option<Address>, bool) {
+    let answer = ex(&fx.febe, fx.user, Op::UniversalGrants { cur, n: Some(n) });
+    assert!(answer.weight().expect("a weighed answer") <= Response::MAX_ANSWER_BYTES);
+    match answer {
+        Response::UniversalGrants { rows, next, exhausted, .. } => (rows.into_iter().map(|row| row.prefix).collect(), next, exhausted),
+        other => panic!("no page: {other:?}"),
+    }
+}
+
+/// A PAGE ENDS once it has looked at as many addresses as a page may, rows or none, and
+/// says that it is not the last, also where it is empty (PUB-3074). Exactly as many as were
+/// asked for, or as a page looks at, with nothing behind them, are the last page. And
+/// whoever names no page is given all of it or is refused, and never a part.
+#[test]
+fn a_page_of_what_is_shared_with_everybody_says_truly_whether_it_is_the_last() {
+    let fx = setup();
+    let me = fx.account.clone();
+    let stranger = seat_account(&fx.febe, fx.boot, PrincipalId(21), "a second top-level account");
+    let most = u32::try_from(skep_febe::MAX_UNIVERSAL_PLACES).expect("a small number");
+    // Shares by `me` over the stranger's documents, which are stored and are no rows.
+    let none = |count: u32| (1..=count).map(|k| UniversalIndexRow { content_prefix: ghost_doc(&stranger, k), issuers: vec![me.clone()] });
+    let good = ghost_doc(&stranger, most * 2 + 1);
+    let mut rows: Vec<UniversalIndexRow> = none(most * 2).collect();
+    rows.push(UniversalIndexRow { content_prefix: good.clone(), issuers: vec![stranger.clone()] });
+    seed_universal_grant_index(rows);
+    for (cur, end) in [(None, most), (Some(ghost_doc(&stranger, most)), most * 2)] {
+        assert_eq!(page_of_all(&fx, cur, 10), (vec![], Some(ghost_doc(&stranger, end)), false));
+        assert_eq!(universal_places_taken(), skep_febe::MAX_UNIVERSAL_PLACES + 1, "a page looks at no more, however many stand behind");
+    }
+    assert_eq!(page_of_all(&fx, Some(ghost_doc(&stranger, most * 2)), 10), (vec![good.clone()], Some(good.clone()), true));
+    assert_eq!(rejected(ex(&fx.febe, fx.user, WHOLE)).code, RejectCode::TooManyItems);
+
+    let mine = |count: u32| (1..=count).map(|k| UniversalIndexRow { content_prefix: ghost_doc(&me, k), issuers: vec![me.clone()] }).collect::<Vec<_>>();
+    seed_universal_grant_index(mine(most));
+    let (rows, _, last) = page_of_all(&fx, None, usize::MAX);
+    assert_eq!((rows.len(), last), (skep_febe::MAX_UNIVERSAL_PLACES, true));
+    assert_eq!(universal_grants(ex(&fx.febe, fx.user, WHOLE)).len(), skep_febe::MAX_UNIVERSAL_PLACES, "as many as one page holds are given to whoever names none");
+    seed_universal_grant_index(mine(3));
+    assert!(page_of_all(&fx, None, 3).2 && !page_of_all(&fx, None, 2).2, "as many as were asked for and none behind them are the last");
+    assert_eq!(page_of_all(&fx, None, 0).0, [ghost_doc(&me, 1)], "none asked for is one");
+}
+
+/// A PAGE ENDS BY ITS WEIGHT, a row's and that of an address that is none and would be the
+/// one to go on from, and the first address always goes in, so every page gets on and none
+/// is longer than a client reads (PUB-3075).
+#[test]
+fn a_page_of_what_is_shared_with_everybody_ends_by_its_weight_and_always_gets_on() {
+    let fx = setup();
+    let me = fx.account.clone();
+    let stranger = seat_account(&fx.febe, fx.boot, PrincipalId(21), "a second top-level account");
+    let digits = skep_febe::Nat::from(10u32).pow(4_095);
+    // A document's address of about 1 MB, the longest that the wire takes.
+    let long = |account: &Address, k: u32| {
+        let head: Vec<_> = account.tumbler().iter().cloned().chain([nat(0), nat(k)]).collect();
+        let more = 256 - head.len();
+        skep_febe::validate(skep_febe::Tumbler::new(head.into_iter().chain(std::iter::repeat_n(digits.clone(), more))).expect("nonempty")).expect("a document")
+    };
+    // Rows and none, one of each in turn, and an ordinary one behind them all.
+    let mut rows: Vec<UniversalIndexRow> = Vec::new();
+    for k in 1..=10 {
+        rows.push(UniversalIndexRow { content_prefix: long(&me, k), issuers: vec![me.clone()] });
+        rows.push(UniversalIndexRow { content_prefix: long(&stranger, k), issuers: vec![me.clone()] });
+    }
+    let last = ghost_doc(&stranger, 99);
+    rows.push(UniversalIndexRow { content_prefix: last.clone(), issuers: vec![stranger.clone()] });
+    seed_universal_grant_index(rows);
+    let (mut cur, mut seen, mut pages) = (None, Vec::new(), 0);
+    loop {
+        let (rows, next, exhausted) = page_of_all(&fx, cur.clone(), 1_000);
+        assert!(next > cur, "each page gets on");
+        seen.extend(rows);
+        pages += 1;
+        if exhausted {
+            break;
+        }
+        cur = next;
+    }
+    let all: Vec<Address> = (1..=10).map(|k| long(&me, k)).chain([last]).collect();
+    assert!(seen == all, "{} rows of {}", seen.len(), all.len());
+    assert!(pages <= 3, "{pages} pages");
 }
 
 /// THE RE-WINDOW THROUGH THE FRONT DOOR (the link-sets design §5.7; lane

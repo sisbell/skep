@@ -222,7 +222,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
         (Op::InClaims { y: doc(), view: View::Active }, true),
         (Op::OutClaims { x: doc(), view: View::Active }, true),
         (Op::EditionClaims { target: doc() }, true),
-        (Op::UniversalGrants, true),
+        (Op::UniversalGrants { cur: None, n: Some(1) }, true),
         (Op::IssuedGrants { account: doc(), cur: None, n: 1 }, true),
         // The price read: a publication's members, its rendering draft and
         // an `also` draft named, an original among its deposits.
@@ -389,9 +389,10 @@ fn doc_arguments_run_in_declaration_order() {
         op.doc_arguments().is_empty(),
         "a DOCUMENT address asked about is still a probe, never a doc-argument"
     );
-    // PUB-8.47: the any-principal discovery read takes no argument, so
-    // there is nothing to consult; its rows are fold-filtered at its arm.
-    assert!(Op::UniversalGrants.doc_arguments().is_empty());
+    // PUB-8.47: the any-principal discovery read names no document: its
+    // cursor is a place in an order, a document's address among them, so there
+    // is nothing to consult; its rows are fold-filtered at its arm.
+    assert!(Op::UniversalGrants { cur: Some(doc()), n: None }.doc_arguments().is_empty());
     // AUTH-6.38: the frontier read names its document; the read by identity
     // names none — its documents are DERIVED (the test below).
     let op = Op::ContentFrontier { doc: d2.clone() };
@@ -417,7 +418,7 @@ fn doc_arguments_run_in_declaration_order() {
                     | Op::WindowFtt { .. }
                     | Op::InClaims { .. }
                     | Op::OutClaims { .. }
-                    | Op::UniversalGrants
+                    | Op::UniversalGrants { .. }
                     | Op::IssuedGrants { .. }
             );
         assert_eq!(names_a_document, expects, "{:?}: the doc-argument row", op.kind());

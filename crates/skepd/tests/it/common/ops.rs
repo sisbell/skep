@@ -812,13 +812,14 @@ pub fn owner_pair(v: &Value) -> Option<(String, u64)> {
     }
 }
 
-/// The any-principal discovery read (PUB-8.47): no argument.
+/// The any-principal discovery read (PUB-8.47) that names no page: the whole in
+/// one answer, or a refusal.
 pub fn universal_grants_frame() -> String {
     r#"{"op":"universal_grants"}"#.to_string()
 }
 
 /// The rows out of one `universal_grants` answer — `/op`'s or `/op-at`'s —
-/// as `(prefix, issuers)` in the order served. `rows` is ALWAYS present (the
+/// as `(prefix, issuers)` in the order served, a page's or the whole. `rows` is ALWAYS present (the
 /// guest's answer is the empty array under the same tag) and every row is
 /// exactly `prefix` and `issuers`; a shape violation panics here, so every
 /// cell read through this helper pins the shape.

@@ -1793,20 +1793,40 @@ never its home. This may change.
 {"as_of":9,"claims":[{"active":true,"claim":"1.0.1.0.67.0.2.1","home":"1.0.1.0.67","to":[{"start":"1.0.1.0.1","width":"0.0.0.0.1"}]}],"resp":"edition_claims"}
 ```
 
-**`universal_grants`** — universal_grants (§Grants): the grant fold's
-live any-principal set. `rows` is always present: one row per covered
-content prefix, a document or an account, in prefix order. A row's
-`issuers` granted it to every principal, in address order. A guest gets
-`[]` under the same tag: an answer, never a rejection.
+**`universal_grants`** — universal_grants (§Grants): one page of the grant
+fold's live any-principal set. `rows` is always present: one row per
+covered content prefix, a document or an account, in ascending address
+order, all past the cursor. A row's `issuers` granted it to every
+principal: a list of exactly one account, the owner of the prefix. A guest gets
+`[]` under the same tag, in one page that is the last: an answer, never a
+rejection.
+
+`exhausted` is `true` on the last page alone. Where it is `false`, ask for
+the next page with `next` as `cur`, spelled as it came. A page that is not
+the last may hold fewer rows than were asked, or none. `next` is the last
+address that the page looked at: its last row's `prefix`, or a later
+address that is no row. Where it looked at none, it is the cursor that was
+asked, or `null`. A `prefix` and a `next` may each be as long as an
+address can be, 256 numbers of 4,096 digits, which is about 1 MB.
 
 <!-- wire: response universal_grants -->
 ```json
-{"as_of":9,"resp":"universal_grants","rows":[{"issuers":["1.0.1"],"prefix":"1.0.1.0.64"}]}
+{"as_of":9,"exhausted":true,"next":"1.0.1.0.64","resp":"universal_grants","rows":[{"issuers":["1.0.1"],"prefix":"1.0.1.0.64"}]}
 ```
+
+A page that found no row among the addresses it looked at, and is not the
+last:
+
+<!-- wire: response universal_grants_more -->
+```json
+{"as_of":9,"exhausted":false,"next":"1.0.9.0.4160","resp":"universal_grants","rows":[]}
+```
+
+A guest's, and a board's on which nothing is shared with every principal:
 
 <!-- wire: response universal_grants_empty -->
 ```json
-{"as_of":9,"resp":"universal_grants","rows":[]}
+{"as_of":9,"exhausted":true,"next":null,"resp":"universal_grants","rows":[]}
 ```
 
 **`issued_grants`** — issued_grants (§Grants): one page of what an
@@ -2384,7 +2404,9 @@ Content and provenance reads (§Content & provenance reads):
   - a window's page of values whose first row alone would weigh more
     than an answer may (§Link discovery reads);
   - a line read of a document that holds more than
-    `MAX_COMPARE_OPERAND_BLOCKS`² = 16777216 content ispans.
+    `MAX_COMPARE_OPERAND_BLOCKS`² = 16777216 content ispans;
+  - a universal-grants read that names no page, where one page does not
+    hold all that it asks for (§Grants).
 
 All are permanent.
 
@@ -6316,17 +6338,77 @@ positions at `p` in `d` orphan? Nothing is written. → `orphans`.
 
 - It answers the grant fold's live universal set. That is each content
   prefix a live grant with an EMPTY `to` names (§The read predicate),
-  with the issuers who granted it.
-- One row per prefix, in prefix order. Each issuer list is in address
-  order.
-- It takes no argument. Every bound principal is answered the same rows.
-- A guest is answered `rows: []`, an answer and never a rejection.
+  with its issuer.
+- It comes in pages. `cur` and `n` are a window's: up to `n` rows past the
+  address `cur`. `cur` is `null` at the start. `0` for `n` reads as `1`.
+- To read all of it, ask with `cur` `null` and an `n`, such as 4096. While
+  `exhausted` is `false`, ask again with the page's `next` as `cur`. A page
+  that is short, or that has no rows, is not the last unless `exhausted` is
+  `true`. Every `next` is past the one before it, so the pages end.
+- Give `next` back as it came, as text. Any account may share over an
+  address whose numbers are far past 64 bits. So a reader that cannot hold
+  such a number passes over its row, and goes on.
+- A page ends at `n` rows; once it has looked at 4,096 addresses
+  (`MAX_UNIVERSAL_PLACES`), rows or none; or before the address that would
+  take the answer past 8,454,144 bytes (`MAX_ANSWER_BYTES`), head and body.
+  An address that is no row is counted there as a row's is.
+  The first address is always in, so no grant stops the pages behind it.
+- One row per prefix, in ascending address order: number by number, and an
+  address before those beneath it. All that is answered at one address is
+  one row, on one page.
+- It names no account. Every bound principal is answered the same rows for
+  the same asking, the issuer and a stranger alike.
+- A guest is answered `rows: []`, in one page that is the last, whatever it
+  asks for: an answer and never a rejection. So to a guest the answer does
+  not say that nothing is shared.
+- **Look for the death signal on every page** (§Sessions). Where a session
+  ends between two pages, the next one is answered as a guest's: empty, and
+  the last. That is no end of the list. A page with the signal did not come.
+- Each page is of the board as it stands when that page is asked for. A
+  grant that stands from the first page to the last comes once, and none
+  comes twice. One that is written meanwhile comes if it lies past the
+  place where you are, and one that was revoked behind you is not told.
+  Where an address is given to another account meanwhile, a grant over it
+  that its former owner wrote is no row from then on.
+- For all of one moment, ask every page at one position. Ask the first on
+  `/op`, and each later one on `/op-at` at the `as_of` that the first
+  carried; or ask all of them on `/op-at`. There the rows are those of that
+  position: the grants that stood then, by who owned what then.
+- If a page does not come, you do not have the list. What came before it
+  stands up to the `cur` of that page, and past that nothing is known. Do
+  not take it for the whole, nor a grant that it lacks for a revoked one.
+- `cur` may be any address, whether or not anything stands there.
+- Without `n` the frame names no page. It is then answered all that lies
+  past `cur` in one page that is the last, or refused `too_many_items`
+  (`permanent`) where one page does not hold that. It is never answered a
+  part.
 - A row's prefix is the covered one. It is the grant's `from` where
   `effective_owner` answers the issuer for it, or the issuer's own
   account where the `from` is wider. A grant over a document under
   another account is no row.
+- A page that looked at such a grant may name its address in `next`. That
+  says that a grant names the address, which everybody may read in its
+  issuer's first document, and nothing of what stands there.
 - A revoked grant's row is gone at the next read.
+- It takes no permit (§Link discovery reads).
 - It is served on `/op-at` too, as of any committed position.
+- A board whose skepd is older than the pages refuses `cur` and `n` as
+  `malformed`. Without them it answers the whole, with no `exhausted` and no
+  `next` beside the rows.
+
+<!-- wire: request universal_grants -->
+```json
+{"cur":null,"n":4096,"op":"universal_grants"}
+```
+
+The next page, past the last address that the page before looked at:
+
+<!-- wire: request universal_grants -->
+```json
+{"cur":"1.0.9.0.4160","n":4096,"op":"universal_grants"}
+```
+
+All of it in one answer, or a refusal:
 
 <!-- wire: request universal_grants -->
 ```json

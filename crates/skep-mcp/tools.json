@@ -2905,10 +2905,20 @@
     },
     {
       "name": "universal_grants",
-      "description": "The any-principal discovery read, of what is PRIVASHED (a draft opened by grant to every bound principal, never a guest, and still a draft): the grant fold's LIVE universal set — every content prefix an admitted, unrevoked grant with an EMPTY to names, a document or an account — with the issuers who granted it, one row per prefix in prefix order. Takes no argument; every bound principal is answered the same rows, and a guest none. Revocation is immediate. Response: universal_grants.",
+      "description": "What is PRIVASHED: every document or account open by grant to every bound principal, never a guest, one row a prefix in address order, with its issuer, narrowed to what the issuer owns. IT COMES IN PAGES: call with n (say 200), and while exhausted is false call again with cur: next. A short or empty page is NOT the last unless exhausted is true: a page ends after 4096 addresses looked at, rows or none, or by the weight of its answer. next may be very long (any account may share over an address of 1 MB): give it back exactly, however long. Each page is of the board as it then stands; for all of one moment send every page as_of the first page's as_of. Without n you get the whole list or the refusal too_many_items, never a part. Every bound principal is answered the same rows, a guest none. A revoked grant's row is gone at the next read. Response: universal_grants {rows [{prefix, issuers}], next, exhausted}.",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "cur": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9]+(\\.[0-9]+)*$",
+            "description": "Cursor: null or absent = start; an address = resume strictly past it, whether or not anything stands there. The next of the page before, exactly as it came."
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Page size: up to n rows, at most 4096 a page whatever n says. Absent: no page is asked for, and the answer is the whole list, or the refusal too_many_items where one page does not hold it."
+          },
           "as_of": {
             "type": "integer",
             "minimum": 0,

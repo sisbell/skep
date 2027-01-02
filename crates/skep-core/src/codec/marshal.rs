@@ -678,7 +678,10 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
         Op::EditionClaims { target } => {
             (op_name(OpKind::EditionClaims), vec![("target", j_addr(target))])
         }
-        Op::UniversalGrants => (op_name(OpKind::UniversalGrants), Vec::new()),
+        // A page's `cur` is written at the start too, as a window's is; a frame
+        // that names no page carries no `n`, as it was asked.
+        Op::UniversalGrants { cur, n: Some(n) } => (op_name(OpKind::UniversalGrants), vec![("cur", j_cursor(cur)), ("n", j_usize(*n))]),
+        Op::UniversalGrants { cur, n: None } => (op_name(OpKind::UniversalGrants), cur.iter().map(|cur| ("cur", j_addr(cur))).collect()),
         Op::IssuedGrants { account, cur, n } => (
             op_name(OpKind::IssuedGrants),
             vec![("account", j_addr(account)), ("cur", j_cursor(cur)), ("n", j_usize(*n))],
@@ -915,10 +918,17 @@ pub(super) fn response_bytes(r: &Response) -> Vec<u8> {
         }
         // The any-principal discovery read (PUB-8.47): one row per covered
         // content prefix with the issuers who granted it, in prefix order;
-        // `rows` is always present and empty for the guest — an answer.
-        Response::UniversalGrants { rows, as_of } => {
-            ("universal_grants", vec![("rows", j_universal_grants(rows)), ("as_of", j_seq(*as_of))])
-        }
+        // `rows` is always present and empty for the guest — an answer —
+        // and `next` and `exhausted` as a `page`'s window carries them.
+        Response::UniversalGrants { rows, next, exhausted, as_of } => (
+            "universal_grants",
+            vec![
+                ("rows", j_universal_grants(rows)),
+                ("next", j_cursor(next)),
+                ("exhausted", Value::Bool(*exhausted)),
+                ("as_of", j_seq(*as_of)),
+            ],
+        ),
         // What an account has shared (PUB-1289): a row a grant, in address
         // order, and `next` and `exhausted` as a `page`'s window carries them.
         Response::IssuedGrants { rows, next, exhausted, as_of } => (

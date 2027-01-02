@@ -2622,6 +2622,25 @@ fn the_held_references_name_the_shells_hand_over_and_a_burst_kept_in_memory_alon
     );
 }
 
+/// What is shared with everybody comes in pages, and its card says how to read them all.
+///
+/// The schema takes a cursor and a count, and owes neither; the card says that a short page
+/// is not the last, what ends one, and that no page named is the whole or a refusal.
+#[test]
+fn the_card_of_what_is_shared_with_everybody_says_how_to_read_every_page() {
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let schema = &catalog.tools.iter().find(|t| t["name"] == "universal_grants").expect("the card")["inputSchema"];
+    let members: Vec<&String> = schema["properties"].as_object().expect("properties").keys().collect();
+    assert_eq!(members, ["as_of", "cur", "n"]);
+    assert!(schema.get("required").is_none(), "a call owes none");
+    let said = card(&catalog, "universal_grants");
+    for spelled in ["IT COMES IN PAGES", "while exhausted is false call again with cur: next", "A short or empty page is NOT the last unless exhausted is true", "give it back exactly, however long", "the whole list or the refusal too_many_items, never a part", "send every page as_of the first page's as_of"] {
+        assert!(said.contains(spelled), "the card says `{spelled}`: {said}");
+    }
+    let Value::Object(asked) = json!({"cur": "1.0.1", "n": 16}) else { panic!("an object") };
+    assert_eq!(wire_frame("universal_grants", asked), json!({"op": "universal_grants", "cur": "1.0.1", "n": 16}));
+}
+
 /// The reads of many links say what they answer.
 ///
 /// The two windows' schemas name `values`, a boolean no call owes, and the

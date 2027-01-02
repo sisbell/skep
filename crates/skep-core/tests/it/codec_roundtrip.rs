@@ -775,10 +775,12 @@ fn all_requests() -> Vec<Request> {
         rq(None, Op::DocMetadata { docs: vec![d1(), d2(), d1()] }),
         rq(None, Op::DocMetadata { docs: Vec::new() }),
         rq(None, Op::EditionClaims { target: d1() }),
-        // The any-principal discovery read (PUB-8.47): no argument, with and
-        // without the idempotency id.
-        rq(None, Op::UniversalGrants),
-        rq(Some("poll-1"), Op::UniversalGrants),
+        // The any-principal discovery read (PUB-8.47): one that names no page,
+        // and pages from the start and from a place, with and without the
+        // idempotency id.
+        rq(None, Op::UniversalGrants { cur: None, n: None }),
+        rq(Some("poll-1"), Op::UniversalGrants { cur: None, n: Some(64) }),
+        rq(None, Op::UniversalGrants { cur: Some(a(&[1, 0, 1])), n: Some(0) }),
         rq(None, Op::IssuedGrants { account: a(&[1, 0, 1]), cur: None, n: 64 }),
         rq(Some("list-1"), Op::IssuedGrants { account: a(&[1, 0, 1]), cur: Some(a(&[1, 0, 1, 0, 1, 0, 2, 7])), n: 0 }),
     ];
@@ -1676,12 +1678,12 @@ fn the_owner_of_address_read_parses_strictly_and_answers_the_pair_or_neither() {
     assert_eq!(keys, ["as_of", "prefix", "principal", "resp"], "the absent answer keeps its shape");
 }
 
-/// The any-principal discovery read on the wire (PUB-8.47). THE OP: no
-/// argument at all — `{"op":"universal_grants"}`, the idempotency `id`
-/// admitted as on every read — and any other field is a parse fault, as
-/// everywhere. THE ANSWER: `rows`, ALWAYS present, one object per served
+/// The any-principal discovery read on the wire (PUB-8.47). THE OP:
+/// bare, `{"op":"universal_grants"}`, which names no page; or `cur` and `n`, a
+/// window's; the idempotency `id` admitted as on every read — and any other
+/// field is a parse fault, as everywhere. THE ANSWER: `rows`, ALWAYS present, one object per served
 /// prefix carrying exactly `prefix` and `issuers`, in the order M10 served
-/// them; the guest's empty answer is `rows: []` under the same tag, never a
+/// them, with `next` and `exhausted` beside them; the guest's empty answer is `rows: []` under the same tag, never a
 /// rejection and never an omitted key.
 #[test]
 fn the_universal_grants_read_parses_bare_and_answers_rows_always_present() {
@@ -1694,7 +1696,19 @@ fn the_universal_grants_read_parses_bare_and_answers_rows_always_present() {
         let req = parse_ok(&codec, frame.as_bytes());
         assert!(req.op.is_read(), "{frame}: a read");
         assert!(req.op.doc_arguments().is_empty(), "{frame}: no document argument");
-        assert!(matches!(req.op, Op::UniversalGrants), "{frame} parsed to another op");
+        assert!(matches!(req.op, Op::UniversalGrants { cur: None, n: None }), "{frame} parsed to another op");
+    }
+    // A page: `cur` absent and `null` alike its start, and `n` read only where it stands.
+    for (frame, cur, n) in [
+        (r#"{"op":"universal_grants","cur":null,"n":5}"#, None, Some(5)),
+        (r#"{"op":"universal_grants","n":0}"#, None, Some(0)),
+        (r#"{"op":"universal_grants","cur":"1.0.1","n":5}"#, Some(a(&[1, 0, 1])), Some(5)),
+        (r#"{"op":"universal_grants","cur":"1.0.1"}"#, Some(a(&[1, 0, 1])), None),
+    ] {
+        match parse_ok(&codec, frame.as_bytes()).op {
+            Op::UniversalGrants { cur: read, n: asked } => assert_eq!((read, asked), (cur, n), "{frame}"),
+            other => panic!("{frame}: {other:?}"),
+        }
     }
     for bad in [
         r#"{"op":"universal_grants","doc":"1.0.1.0.1"}"#,
@@ -1702,12 +1716,16 @@ fn the_universal_grants_read_parses_bare_and_answers_rows_always_present() {
         r#"{"op":"universal_grants","prefix":"1.0.1"}"#,
         r#"{"op":"universal_grants","rows":[]}"#,
         r#"{"op":"universal_grants","addr":null}"#,
+        r#"{"op":"universal_grants","cur":"1.0.x","n":1}"#,
+        r#"{"op":"universal_grants","cur":7,"n":1}"#,
+        r#"{"op":"universal_grants","n":-1}"#,
+        r#"{"op":"universal_grants","n":"5"}"#,
     ] {
         assert!(codec.parse(bad.as_bytes()).is_err(), "{bad} must not parse");
     }
 
-    let marshal = |rows: Vec<UniversalGrant>| -> Value {
-        serde_json::from_slice(&codec.marshal(&Response::UniversalGrants { rows, as_of: Seq(9) }))
+    let marshal = |rows: Vec<UniversalGrant>, next: Option<Address>, exhausted: bool| -> Value {
+        serde_json::from_slice(&codec.marshal(&Response::UniversalGrants { rows, next, exhausted, as_of: Seq(9) }))
             .expect("marshal emits JSON")
     };
     assert_eq!(
@@ -1717,9 +1735,11 @@ fn the_universal_grants_read_parses_bare_and_answers_rows_always_present() {
                 prefix: a(&[1, 0, 2, 1]),
                 issuers: BTreeSet::from([a(&[1, 0, 2]), a(&[1, 0, 2, 1])]),
             },
-        ]),
+        ], Some(a(&[1, 0, 9])), false),
         serde_json::json!({
             "as_of": 9,
+            "exhausted": false,
+            "next": "1.0.9",
             "resp": "universal_grants",
             "rows": [
                 {"issuers": ["1.0.1"], "prefix": "1.0.1.0.64"},
@@ -1729,10 +1749,10 @@ fn the_universal_grants_read_parses_bare_and_answers_rows_always_present() {
         "rows in the order served, each exactly `prefix` and `issuers`"
     );
     // Empty: `rows` PRESENT and empty — never omitted, the tag unchanged.
-    let empty = marshal(Vec::new());
-    assert_eq!(empty, serde_json::json!({"as_of": 9, "resp": "universal_grants", "rows": []}));
+    let empty = marshal(Vec::new(), None, true);
+    assert_eq!(empty, serde_json::json!({"as_of": 9, "exhausted": true, "next": null, "resp": "universal_grants", "rows": []}));
     let keys: Vec<&str> = empty.as_object().expect("an object").keys().map(String::as_str).collect();
-    assert_eq!(keys, ["as_of", "resp", "rows"], "the empty answer keeps its shape");
+    assert_eq!(keys, ["as_of", "exhausted", "next", "resp", "rows"], "the empty answer keeps its shape");
 }
 
 /// `delegate` REFUSES a `new_id` outside the wire's exactly-representable
@@ -2460,10 +2480,12 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                     prefix: d2(),
                     issuers: BTreeSet::from([a(&[1, 0, 1])]),
                 }],
+                next: Some(d2()),
+                exhausted: true,
                 as_of: Seq(9),
             },
         ),
-        ("universal_grants_empty", Response::UniversalGrants { rows: Vec::new(), as_of: Seq(9) }),
+        ("universal_grants_empty", Response::UniversalGrants { rows: Vec::new(), next: None, exhausted: true, as_of: Seq(9) }),
         (
             "issued_grants",
             Response::IssuedGrants {

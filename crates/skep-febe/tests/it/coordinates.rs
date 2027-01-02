@@ -150,7 +150,7 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         Op::OutClaims { x: l2, view: View::Active },
         Op::DocMetadata { docs: vec![draft.clone()] },
         Op::EditionClaims { target: draft.clone() },
-        Op::UniversalGrants,
+        Op::UniversalGrants { cur: None, n: None },
         Op::IssuedGrants { account: fx.account.clone(), cur: None, n: 1 },
     ];
 

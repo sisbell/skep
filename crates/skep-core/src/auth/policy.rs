@@ -281,7 +281,7 @@ fn typed_links(op: &Op) -> TypedLinks<'_> {
         | Op::NextAccountPrefix { .. }
         | Op::PrincipalPrefix { .. }
         | Op::EffectiveOwner { .. }
-        | Op::UniversalGrants
+        | Op::UniversalGrants { .. }
         | Op::IssuedGrants { .. }
         | Op::Insert { .. }
         | Op::Delete { .. }

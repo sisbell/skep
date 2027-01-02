@@ -32,8 +32,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   grant-typed records as values, seeded at load, folded on every
   link deposit, never checkpointed. The fold also enumerates the
   change feed's grant keys (`World::universal_grants`,
-  `World::issuers_for`), and the stored index M10's any-principal
-  discovery read narrows. `World::issued_grants` walks the grants one
+  `World::issuers_for`). `World::universal_places` walks what is
+  shared with every account from any address on, in the order it is
+  answered in, and `World::nearest_who_shared_with_all` says who of
+  those that share one address so may own it: M10's any-principal discovery read
+  takes its pages off the two. `World::issued_grants` walks the grants one
   account wrote, each with the state the fold gives it, for M10's read of
   what an account has shared.
 - **The edition-claim lookup** — `World::edition_claims`, the

@@ -2786,7 +2786,7 @@ pub fn write_meta(op: &Op) -> Option<FrameMeta> {
         | Op::PrincipalPrefix { .. }
         | Op::EffectiveOwner { .. }
         | Op::PublishCost { .. }
-        | Op::UniversalGrants
+        | Op::UniversalGrants { .. }
         | Op::IssuedGrants { .. }
         | Op::ReadLink { .. }
         | Op::FollowLink { .. }

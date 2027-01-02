@@ -29,7 +29,7 @@ use skep_retrieval::{ComparePage, DeliveryItem, Overweight, Query, MAX_DELIVERY_
 use super::door::{consult_entries, consult_read, home_readable};
 use super::{OperationSurface, WriteCtx};
 use crate::lower::{lower_paged_read, lower_read, lower_txn};
-use crate::publication::{birth_version, covered_universal_grants, is_an_account, issued_page, require_registered_document, IssuedPage};
+use crate::publication::{birth_version, is_an_account, issued_page, require_registered_document, universal_page, Page};
 use crate::reject::{rejection, FaultSite, RejectCode, Rejection};
 use crate::request::{AskedIspan, Op};
 use crate::response::{
@@ -436,7 +436,7 @@ where
             | Op::DocMetadata { .. }
             | Op::EditionClaims { .. }
             | Op::PublishCost { .. }
-            | Op::UniversalGrants
+            | Op::UniversalGrants { .. }
             | Op::IssuedGrants { .. } => Err(rejection(kind, RejectCode::Malformed)),
         }
     }
@@ -976,19 +976,23 @@ where
                     .collect();
                 Ok(Response::EditionClaims { claims, as_of })
             }
-            // PUB-8.47: the guest is answered before the index is enumerated,
-            // so the index is not walked for a requester no grant reaches. For
-            // a bound principal: one enumeration off this snapshot, narrowed by
-            // `covered_universal_grants` with ω asked of the same snapshot's
-            // registry. Index rows and served rows are two types, so the index
-            // cannot reach the wire unnarrowed. What the answer promises is
-            // `Op::UniversalGrants`'s contract.
-            Op::UniversalGrants => {
-                let rows = match principal {
-                    None => Vec::new(),
-                    Some(_) => covered_universal_grants(world.m3(), world.universal_grant_index()),
+            // PUB-8.47: the guest is answered before the index is asked, so it
+            // is not walked for a requester no grant reaches (PUB-2078). For a
+            // bound principal: a lazy walk off this snapshot, which
+            // `universal_page` narrows, with ω asked of the same snapshot's
+            // registry, and ends. Places of the index and served rows are two
+            // types, so the index cannot reach the wire unnarrowed. Whoever
+            // names no page is given all or is refused, never a part. What the
+            // answer promises is `Op::UniversalGrants`'s contract.
+            Op::UniversalGrants { cur, n } => {
+                let Page { rows, next, exhausted } = match principal {
+                    None => Page { rows: Vec::new(), next: cur, exhausted: true },
+                    Some(_) => universal_page(world, cur, n.unwrap_or(usize::MAX)),
                 };
-                Ok(Response::UniversalGrants { rows, as_of })
+                if n.is_none() && !exhausted {
+                    return Err(rejection(kind, RejectCode::TooManyItems));
+                }
+                Ok(Response::UniversalGrants { rows, next, exhausted, as_of })
             }
             // PUB-1289: the world walks the one account's records with the
             // fold's states, lazily; the page, and who owns what a grant
@@ -1000,7 +1004,7 @@ where
                     return Err(rejection(kind, RejectCode::NotAnAccount));
                 }
                 let links = world.issued_grants(&account, cur.as_ref());
-                let IssuedPage { rows, next, exhausted } = issued_page(m3, &account, links, cur, n);
+                let Page { rows, next, exhausted } = issued_page(m3, &account, links, cur, n);
                 Ok(Response::IssuedGrants { rows, next, exhausted, as_of })
             }
             // ── the publication's price (→ M7) ──

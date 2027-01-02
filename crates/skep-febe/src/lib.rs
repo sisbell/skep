@@ -35,13 +35,13 @@
 //! count and the arranged-at position of the arrangement a reader reads),
 //! [`Op::EditionClaims`]
 //! (the world's edition-claim class under the door's home rule) and
-//! [`Op::UniversalGrants`] (the grant fold's live universal index narrowed
-//! by M3's ω). Each says at its arm what it assembles, and what the three
+//! [`Op::UniversalGrants`] (a page of the grant fold's live universal index,
+//! narrowed by M3's ω). Each says at its arm what it assembles, and what the three
 //! need that no store computes for them is the `publication` card's. That
 //! card holds the one rule M10 performs on another component's behalf: the
 //! any-principal read's fold-filter re-derives the grant fold's issuer test
-//! as a projection over rows, because the world hands its universal index
-//! raw ([`PublicationWorld::universal_grant_index`]). A fourth read of a
+//! as a projection over the index, because the world hands its universal index
+//! raw ([`PublicationWorld::universal_places`]). A fourth read of a
 //! publication, [`Op::PublishCost`], is forwarded and not composed: its
 //! answer is M7's whole — the price M7's own refusal reads
 //! (`skep_links::price_publication_reads`), computed over that snapshot.
@@ -151,8 +151,9 @@
 //! [`Stores`] factory. Two capabilities of that world are M10's own seams,
 //! and are two because they answer unrelated questions: [`ReadableWorld`],
 //! the world's own read predicate, which the surface answers through unless a
-//! [`ReadPredicate`] is supplied, and [`PublicationWorld`], the two class
-//! lookups [`Op::EditionClaims`] and [`Op::UniversalGrants`] ask.
+//! [`ReadPredicate`] is supplied, and [`PublicationWorld`], the class
+//! lookups [`Op::EditionClaims`], [`Op::UniversalGrants`] and
+//! [`Op::IssuedGrants`] ask.
 //! The whole of that contract — the world, its two capabilities, the rows the
 //! second hands over, and the factory — is written in one module, `world`,
 //! save the read predicate's obligations, which [`ReadPredicate`] states.
@@ -221,8 +222,8 @@ pub use session::SessionId;
 // (signed ops): the one function the dispatch and the composer both resolve
 // a successor's V-specs through, so the two cannot disagree.
 pub use successor::{successor_link, Judgment};
-pub use publication::MAX_ISSUED_LINKS;
-pub use world::{FebeWorld, IssuedGrantRecord, IssuedLink, PublicationWorld, ReadableWorld, Stores, UniversalIndexRow};
+pub use publication::{MAX_ISSUED_LINKS, MAX_UNIVERSAL_PLACES};
+pub use world::{FebeWorld, IssuedGrantRecord, IssuedLink, PublicationWorld, ReadableWorld, Stores, UniversalPlace};
 
 // Every upstream type or constructor named on the request/response path, plus
 // two of the budgets a request is held to, re-exported so a caller of

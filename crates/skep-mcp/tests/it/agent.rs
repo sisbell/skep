@@ -298,6 +298,39 @@ fn a3_every_tool_is_listed_and_a_publish_lands_a_version() {
     assert!(mcp.finish().success());
 }
 
+/// A3: what is shared with everybody is read page by page through its tool, as its card says,
+/// past an address of 1 MB that is given back as it came; and with no page named the answer is
+/// the whole or a refusal, never a part.
+#[test]
+fn a3_what_is_shared_with_everybody_is_read_through_its_pages_past_a_heavy_address() {
+    let fixture = Fixture::alone("a3-everybody");
+    let mut mcp = Launch::over(&fixture, 1).spawn();
+    mcp.initialize();
+    let heavy = |k: usize| format!("{CLAIMANT_ACCOUNT}.{k}{}", format!(".{}", "9".repeat(4_096)).repeat(252));
+    let drafts = [draft_of(&mut mcp, CLAIMANT_ACCOUNT), draft_of(&mut mcp, CLAIMANT_ACCOUNT)];
+    let mut shared: Vec<String> = drafts.to_vec();
+    shared.push(heavy(700));
+    shared.push(format!("{CLAIMANT_ACCOUNT}.800"));
+    for prefix in &shared {
+        fixture.share_with_everybody(prefix);
+    }
+    for n in [1, 3, 200] {
+        let (mut told, mut cur, mut pages) = (Vec::new(), Value::Null, 0);
+        loop {
+            let page = mcp.call_json("universal_grants", json!({"cur": cur, "n": n}));
+            told.extend(page["rows"].as_array().expect("rows").iter().map(|row| row["prefix"].as_str().expect("a prefix").to_string()));
+            pages += 1;
+            if page["exhausted"] == true {
+                break;
+            }
+            cur = page["next"].clone();
+        }
+        assert!(told == shared, "{n} a page: {} rows in {pages} pages", told.len());
+        assert_eq!(pages, shared.len().div_ceil(n), "{n} a page");
+    }
+    assert_eq!(mcp.call_json("universal_grants", json!({}))["rows"].as_array().map(Vec::len), Some(4));
+}
+
 /// A3: the price with no panel, through the adapter, in both its forms.
 ///
 /// A draft staged from an edition and written: `publication_price` answers

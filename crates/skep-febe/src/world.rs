@@ -94,32 +94,46 @@ pub trait PublicationWorld {
     /// [`ReadPredicate`]: crate::ReadPredicate
     fn edition_claims(&self, target: &Address) -> Vec<EditionClaim>;
 
-    /// Returns the live any-principal index (PUB-8.47, PUB-7.22).
+    /// Returns each address past `past` at which the live any-principal index
+    /// has something to answer, in address order, each once (PUB-8.47,
+    /// PUB-3073, PUB-3076).
     ///
-    /// It is the grant fold's universal index as [`UniversalIndexRow`]s —
-    /// every content prefix an admitted, unrevoked any-principal grant names,
-    /// with the issuers who granted it — in prefix order, each issuer list in
-    /// address order. The engine's `World::universal_grants`, cloned out of
-    /// its borrow.
+    /// Two things put an address among them: a standing share with every
+    /// account stored there, whoever wrote it; and a share stored above it,
+    /// over a prefix wider than its giver's own account, where the address is
+    /// that account. The walk is read as it is taken, so that a page pays for
+    /// the addresses it takes and for none behind them (PUB-3078), and `past`
+    /// is cut at and never looked up. Principal-blind: the guest's empty answer
+    /// is the front door's, which takes no walk for one.
     ///
-    /// The index, and never the answer set (RES-258): the world hands over the
-    /// stored rows, and the front door serves the covered ones, narrowing
-    /// every row to the prefix its issuer ω-owns, by ω over the row's prefix
-    /// off the same snapshot ([`Op::UniversalGrants`] states the compare;
-    /// RES-231, RES-264, RES-273, RES-298). So this seam answers in its own
-    /// row type and a client is served another ([`UniversalGrant`]): the
-    /// edition-claim lookup's rows are answer rows the front door *drops* per
-    /// caller and never rewrites, while these are index rows it *transforms*,
-    /// alike for every caller. Each row keeps the one obligation
-    /// [`UniversalIndexRow`] states. No index is added and no read class:
-    /// this is the fold's own index, enumerated once per bound principal's
-    /// request and never for the guest's, and its bound is that index's own
-    /// size (PUB-7.45). Principal-blind — the guest's empty answer is the
-    /// front door's.
+    /// **The index, and never the answer set** (RES-258). An address that the
+    /// first alone puts there is a row only where its ω owner is one of those
+    /// who shared it, which the front door asks
+    /// ([`PublicationWorld::nearest_who_shared_with_all`]; [`Op::UniversalGrants`]
+    /// states the compare). Any account may write a share over what is not
+    /// theirs, and such a record handed to a client as it stands would read as
+    /// though a stranger had opened it (PUB-5.21's "must never").
+    ///
+    /// **What an implementer owes.** The rows are served in the order of this
+    /// walk and each from one address of it, so both its order and that no
+    /// address comes twice are relied on. So is this: every giver is a
+    /// registered seat, a prefix M3's principal registry holds, and ω answers
+    /// it at its own address. The fold takes each giver as ω of a grant's home
+    /// and the registry only grows, so the engine meets it by construction;
+    /// nothing on this side of the seam checks it.
     ///
     /// [`Op::UniversalGrants`]: crate::Op::UniversalGrants
-    /// [`UniversalGrant`]: crate::UniversalGrant
-    fn universal_grant_index(&self) -> Vec<UniversalIndexRow>;
+    fn universal_places<'w>(&'w self, past: Option<&Address>) -> Box<dyn Iterator<Item = UniversalPlace<'w>> + 'w>;
+
+    /// Returns, of the accounts with a standing share of exactly `prefix` with
+    /// every account, the nearest that `prefix` is or lies in; `None` where none
+    /// of them is one.
+    ///
+    /// The index's word, and a few looks in it, however many accounts have
+    /// shared over the one address. Each of them is a registered seat, so ω of
+    /// `prefix` is this one or none of them; which of the two is the front
+    /// door's to ask.
+    fn nearest_who_shared_with_all(&self, prefix: &Address) -> Option<&Address>;
 
     /// Returns the grants-class links of `account`'s doc 1 past `past`, in
     /// address order, each with the grant it is and the fold's state of it
@@ -149,8 +163,8 @@ pub struct IssuedLink {
 /// What a grant of an account's doc 1 says, and the fold's state of it.
 ///
 /// A record as it was written, and never an answer: M10 narrows it by who owns
-/// what it names before a client sees it, as it narrows a
-/// [`UniversalIndexRow`], and serves an [`IssuedGrant`](crate::IssuedGrant).
+/// what it names before a client sees it, as it does a [`UniversalPlace`], and
+/// serves an [`IssuedGrant`](crate::IssuedGrant).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IssuedGrantRecord {
     /// The document or the account that the grant names.
@@ -164,49 +178,22 @@ pub struct IssuedGrantRecord {
     pub state: IssuedState,
 }
 
-/// One stored row of the grant fold's live any-principal index (PUB-8.47).
+/// One address at which the grant fold's live any-principal index has
+/// something to answer, as [`PublicationWorld::universal_places`] hands it
+/// over.
 ///
-/// It is a row as [`PublicationWorld::universal_grant_index`] hands it over
-/// (PUB-7.22): a content prefix as the index keys it, and the issuers whose
-/// index entries name it. Owned, so the seam carries no lifetime of the world
-/// behind it: the narrowing takes the rows by value and moves each issuer
-/// into the served row it lands in.
-///
-/// A row of the index, never of an answer (RES-258). Coverage is containment
-/// ∩ the issuer's own documents (PUB-5.9), and the fold applies the ownership
-/// half at its probe (`grant_exists`'s issuer compare, PUB-7.3) and never at
-/// indexing, so a row is a superset of entitlement: it may list several
-/// issuers, and an issuer may own nothing under the prefix. Handed to a
-/// client as it stands, a stranger's record over a stranger's document would
-/// render as a board-wide face (PUB-5.21's "must never"). The front door
-/// narrows every row before a client sees one ([`Op::UniversalGrants`]
-/// states the compare), and what it serves is the other row type,
-/// [`UniversalGrant`] — so a row of this type has no way into a response.
-///
-/// **What an implementer owes.** The engine hands rows over in prefix order,
-/// each issuer list in address order without a repeat — the fold's own shape
-/// — and the narrowing relies on neither, grouping and ordering what it
-/// serves for itself. It relies on one fact, and the served guarantee —
-/// every issuer listed ω-owns the prefix beside it — rests on it: **every
-/// issuer is a registered seat**, a prefix M3's principal registry holds, so
-/// ω answers the issuer at its own address. The fold takes each issuer as ω
-/// of a grant's home and the registry only grows, so the engine meets it by
-/// construction; nothing on this side of the seam checks it. An issuer that
-/// is no seat would be served at its own account wherever a stored prefix is
-/// wider than it, as though it owned what ω gives to another seat.
-///
-/// [`Op::UniversalGrants`]: crate::Op::UniversalGrants
-/// [`UniversalGrant`]: crate::UniversalGrant
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct UniversalIndexRow {
-    /// The content prefix as the index keys it.
-    ///
-    /// It is a document or an account address.
-    pub content_prefix: Address,
-    /// The issuers whose index entries name it.
-    ///
-    /// They come in address order, each a registered seat.
-    pub issuers: Vec<Address>,
+/// A place in the index, never a row of an answer (RES-258): what is served is
+/// [`UniversalGrant`](crate::UniversalGrant), and a place becomes one only by
+/// who owns it. Borrowed, since an address may be as long as a request can
+/// carry and a page looks at many that are no rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UniversalPlace<'w> {
+    /// The address: a document's or an account's.
+    pub at: &'w Address,
+    /// Whether the address is an account that has shared something wider than
+    /// itself, which opens what that account owns and is answered here. A share
+    /// may be stored at the address as well.
+    pub from_above: bool,
 }
 
 /// The world the front door dispatches over.

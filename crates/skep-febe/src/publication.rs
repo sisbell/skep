@@ -21,8 +21,9 @@
 //! * [`Op::EditionClaims`] takes the world's edition-claim class and keeps
 //!   the rows whose home the caller reads — [`require_registered_document`]
 //!   is the refusal that bounds it;
-//! * [`Op::UniversalGrants`] takes the grant fold's live universal index and
-//!   narrows it by M3's ω — [`covered_universal_grants`] is the narrowing;
+//! * [`Op::UniversalGrants`] takes the walk of the grant fold's live universal
+//!   index from a place on, narrows each address of it by M3's ω, and ends the
+//!   page — [`universal_page`]; [`owner_who_shared`] is the narrowing;
 //! * [`Op::IssuedGrants`] takes the walk of one account's grants, narrows each
 //!   by who owns what it names, and ends the page — [`issued_page`];
 //!   [`is_an_account`] is its refusal.
@@ -42,9 +43,9 @@
 //! is the one rule M10 performs on another component's behalf anywhere (the
 //! crate doc names it beside M10's publication reads): the fold-filter
 //! re-derives the grant fold's issuer test (`grant_exists`'s compare) as a
-//! projection over rows. It sits here because the world hands its universal
-//! index raw ([`PublicationWorld::universal_grant_index`]), so the narrowing
-//! a client's answer needs falls to the front door.
+//! projection over the index. It sits here because the world hands its
+//! universal index raw ([`PublicationWorld::universal_places`]), so the
+//! narrowing a client's answer needs falls to the front door.
 //!
 //! This module has no test of its own. `birth_version` is tested directly in
 //! `operation/tests.rs`, which builds a version chain through the surface, and
@@ -56,25 +57,25 @@
 //! [`Op::EditionClaims`]: crate::Op::EditionClaims
 //! [`Op::UniversalGrants`]: crate::Op::UniversalGrants
 //! [`Op::IssuedGrants`]: crate::Op::IssuedGrants
-//! [`PublicationWorld::universal_grant_index`]: crate::PublicationWorld::universal_grant_index
+//! [`PublicationWorld::universal_places`]: crate::PublicationWorld::universal_places
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use skep_address::Address;
 use skep_arrangement::M5State;
-use skep_namespace::{prefix_contains, M3State};
+use skep_namespace::{prefix_contains, HasM3, M3State};
 
 use crate::reject::{rejection, RejectCode, Rejection};
 use crate::request::OpKind;
-use crate::response::{cursor_weight, issued_row_weight, BirthVersion, IssuedGrant, IssuedState, Response, UniversalGrant};
-use crate::world::{IssuedGrantRecord, IssuedLink, UniversalIndexRow};
+use crate::response::{cursor_weight, issued_row_weight, universal_row_weight, BirthVersion, IssuedGrant, IssuedState, Response, UniversalGrant};
+use crate::world::{IssuedGrantRecord, IssuedLink, PublicationWorld, UniversalPlace};
 
 /// Refuses `doc` unless it is a registered document (`DocNotRegistered`).
 ///
 /// It is the registration refusal M10 originates, for the two publication
 /// reads that take a document ([`Op::DocMetadata`], each document of its
 /// list, refused in its place; [`Op::EditionClaims`]; the third,
-/// [`Op::UniversalGrants`], takes no argument at all) and for the
+/// [`Op::UniversalGrants`], names none) and for the
 /// content-frontier read ([`Op::ContentFrontier`]). Every other read's
 /// `*NotRegistered` is its store's, raised where the store meets the address;
 /// these three reach no single store that could raise one, so the check is
@@ -145,52 +146,96 @@ pub(crate) fn birth_version(m3: &M3State, m5: &M5State, doc: &Address) -> Option
     Some(BirthVersion { addr, extent })
 }
 
-/// Narrows the universal index's stored rows to the served rows (PUB-8.47).
+/// One page of a list of grants, before it is an answer.
+pub(crate) struct Page<Row> {
+    /// The rows, in the list's order.
+    pub(crate) rows: Vec<Row>,
+    /// The last address looked at, a row's or none's, or the cursor asked
+    /// where none was.
+    pub(crate) next: Option<Address>,
+    /// Whether the walk has nothing past the last address looked at.
+    pub(crate) exhausted: bool,
+}
+
+/// How many addresses one page of [`Op::UniversalGrants`] looks at, rows or
+/// none (PUB-3074).
 ///
-/// It is the fold-filter of the any-principal discovery read: the world's
-/// [`UniversalIndexRow`]s — the stored rows of the grant fold's live
-/// universal index — narrowed to the [`UniversalGrant`]s a client is served.
-/// It realizes the compare [`Op::UniversalGrants`] states (RES-231, RES-264,
-/// RES-273, RES-298), one branch per arm and each branch labelled with its
-/// arm: ω of the stored prefix — M3's
-/// [`effective_owner_prefix`](M3State::effective_owner_prefix), longest-match,
-/// the walk the fold's own owner memo is taken by at the mint — against each
-/// issuer of the row.
-///
-/// Rows group by the served prefix — two stored rows can narrow to one, their
-/// issuers gathered into the one set the served row carries — and come back
-/// in prefix order, so the served shape stands: one row per content prefix
-/// with the issuers who granted it. That every served row carries exactly
-/// one issuer, and that the issuer ω-owns the prefix beside it, rests on the
-/// obligation [`UniversalIndexRow`] states — every issuer a registered seat —
-/// which this takes as given and does not check: the wider arm serves the
-/// issuer's own account, and only a seat is its own ω. No read class and no
-/// index (PUB-3.48): the compare is M3's own walk, one per stored row off the
-/// snapshot the arm holds, so the cost is the index's own size (PUB-7.45)
-/// times that walk. The two widenings RES-298 declines are declined here
-/// too: the wider arm never serves the stored prefix, and the exact arm is
-/// ω's compare, never an "or contains" test.
+/// It is also the most rows a page can hold. As many as [`MAX_ISSUED_LINKS`],
+/// for the same reasons: what people share is one page, and a page past any
+/// number of shares that are no rows stays some milliseconds' work.
 ///
 /// [`Op::UniversalGrants`]: crate::Op::UniversalGrants
-pub(crate) fn covered_universal_grants(
-    m3: &M3State,
-    stored: Vec<UniversalIndexRow>,
-) -> Vec<UniversalGrant> {
-    let mut served: BTreeMap<Address, BTreeSet<Address>> = BTreeMap::new();
-    for UniversalIndexRow { content_prefix, issuers } in stored {
-        let owner = m3.effective_owner_prefix(&content_prefix);
-        for issuer in issuers {
-            let covered = if owner == Some(&issuer) {
-                content_prefix.clone() // ω answers the issuer for the stored prefix: unchanged
-            } else if prefix_contains(&content_prefix, &issuer) && content_prefix != issuer {
-                issuer.clone() // wider than the issuer's account: the account
-            } else {
-                continue; // ω answers another seat, or none: no row
-            };
-            served.entry(covered).or_default().insert(issuer);
+pub const MAX_UNIVERSAL_PLACES: usize = 4096;
+
+/// Takes one page of what is shared with every account, past `cur`
+/// ([`Op::UniversalGrants`] says how a page ends).
+///
+/// The first address is let in whatever it weighs, so each page gets on
+/// (PUB-3075). It never is past the budget in fact: a row gives its address
+/// and its owner's, which is no longer, and beside them stands the same
+/// address to go on from, each of them as long as a request can carry at the
+/// most.
+///
+/// An address that is no row is weighed as a row's is. It may be the one that
+/// the next page is told to go on from, and it can be as long: with the
+/// addresses of a page bounded by their weight as by their number, a page past
+/// shares over the longest ones that are no rows stays as cheap as one of rows.
+///
+/// [`Op::UniversalGrants`]: crate::Op::UniversalGrants
+pub(crate) fn universal_page<W: HasM3 + PublicationWorld>(world: &W, cur: Option<Address>, n: usize) -> Page<UniversalGrant> {
+    let n = n.max(1);
+    let mut rows: Vec<UniversalGrant> = Vec::new();
+    let (mut last, mut exhausted) = (None, true);
+    let mut weight = Response::EMPTY_WEIGHT;
+    for (looked, place) in world.universal_places(cur.as_ref()).enumerate() {
+        // One address past the page was read, which is how the page knows that
+        // it is not the last.
+        if rows.len() == n || looked == MAX_UNIVERSAL_PLACES {
+            exhausted = false;
+            break;
         }
+        let issuer = owner_who_shared(world, place);
+        let text = cursor_weight(Some(place.at));
+        let with_it = weight + universal_row_weight(text, issuer);
+        if with_it + text > Response::MAX_ANSWER_BYTES && looked > 0 {
+            exhausted = false;
+            break;
+        }
+        weight = with_it;
+        rows.extend(issuer.map(|issuer| UniversalGrant { prefix: place.at.clone(), issuers: BTreeSet::from([issuer.clone()]) }));
+        last = Some(place.at);
     }
-    served.into_iter().map(|(prefix, issuers)| UniversalGrant { prefix, issuers }).collect()
+    Page { rows, next: last.cloned().or(cur), exhausted }
+}
+
+/// Returns the owner of the address at `place` where that account is among
+/// those who shared what lies there with every account, and `None` where it is
+/// not, so that the place is no row (PUB-8.47).
+///
+/// It is the fold-filter of the any-principal discovery read, and realizes the
+/// compare [`Op::UniversalGrants`] states (RES-231, RES-264, RES-273, RES-298).
+/// The wider arm is the account at the place that shared over a prefix above
+/// it: what it opens is what it owns, so it is answered at its own address and
+/// the prefix is never served. That it ω-owns its own address is the
+/// obligation [`PublicationWorld::universal_places`] states, which this takes
+/// as given. The exact arm is ω of the address, where it shared exactly that. A
+/// place of both arms has one owner, and is one row (PUB-3073).
+///
+/// **Nobody can make it dear.** ω is the nearest seat above the address, and
+/// each who shared is a seat, so of those who shared the nearest above it alone
+/// can be ω ([`PublicationWorld::nearest_who_shared_with_all`]). Whether it is
+/// one is asked of that account: that it holds its seat ([`is_an_account`]),
+/// and that no seat is nearer ([`M3State::is_owned_from`]), a lookup each. So
+/// neither who else has shared over the address nor how many accounts the board
+/// has is gone through.
+///
+/// [`Op::UniversalGrants`]: crate::Op::UniversalGrants
+fn owner_who_shared<'w, W: HasM3 + PublicationWorld>(world: &'w W, place: UniversalPlace<'w>) -> Option<&'w Address> {
+    if place.from_above {
+        return Some(place.at);
+    }
+    let m3 = world.m3();
+    world.nearest_who_shared_with_all(place.at).filter(|nearest| is_an_account(m3, nearest) && m3.is_owned_from(nearest, place.at))
 }
 
 /// How many links of the grants class one page of [`Op::IssuedGrants`] looks
@@ -213,16 +258,6 @@ pub(crate) fn is_an_account(m3: &M3State, account: &Address) -> bool {
     m3.account_seat(account).is_some_and(|(seat, _)| seat == account)
 }
 
-/// One page of what an account has shared, before it is an answer.
-pub(crate) struct IssuedPage {
-    /// The rows, in address order.
-    pub(crate) rows: Vec<IssuedGrant>,
-    /// The last link looked at, or the cursor asked where none was.
-    pub(crate) next: Option<Address>,
-    /// Whether no link of the class stands past the last one looked at.
-    pub(crate) exhausted: bool,
-}
-
 /// Takes one page off `links`, the grants-class links of `issuer`'s doc 1 past
 /// `cur` ([`Op::IssuedGrants`] says how a page ends).
 ///
@@ -238,9 +273,9 @@ pub(crate) fn issued_page(
     links: impl Iterator<Item = IssuedLink>,
     cur: Option<Address>,
     n: usize,
-) -> IssuedPage {
+) -> Page<IssuedGrant> {
     let n = n.max(1);
-    let mut page = IssuedPage { rows: Vec::new(), next: cur, exhausted: true };
+    let mut page = Page { rows: Vec::new(), next: cur, exhausted: true };
     let mut weight = Response::EMPTY_WEIGHT;
     for (looked, IssuedLink { at, grant }) in links.enumerate() {
         // One link past the page was read, which is how the page knows that it
@@ -267,7 +302,7 @@ pub(crate) fn issued_page(
 /// Returns the row of one grant of `issuer`'s: the record, narrowed by who
 /// owns what it names.
 ///
-/// The compare is [`covered_universal_grants`]', for one issuer that is known
+/// The compare is [`owner_who_shared`]'s, for one issuer that is known
 /// ahead, so each half of it is one lookup ([`M3State::is_owned_from`]) and no
 /// walk of the registry: a page's price is its own links' (PUB-3054).
 fn issued_row(m3: &M3State, issuer: &Address, at: Address, record: IssuedGrantRecord) -> IssuedGrant {

@@ -986,9 +986,10 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         "in_claims" => Op::InClaims { y: fields.addr("y")?, view: fields.view("view")? },
         "out_claims" => Op::OutClaims { x: fields.addr("x")?, view: fields.view("view")? },
         "edition_claims" => Op::EditionClaims { target: fields.addr("target")? },
-        // No argument (PUB-8.47): `finish` refuses any field beside `op` and
-        // the idempotency `id`, as everywhere.
-        "universal_grants" => Op::UniversalGrants,
+        // What is shared with every account (wire.md §Grants): `cur` and `n` as
+        // a window's are, but `n` may be left out, which asks for no page and
+        // is not read as any number (PUB-8.47).
+        "universal_grants" => Op::UniversalGrants { cur: fields.cursor("cur")?, n: fields.usize_opt("n")? },
         // What an account has shared (wire.md §Grants): `cur` and `n` as a
         // window's are.
         "issued_grants" => Op::IssuedGrants { account: fields.addr("account")?, cur: fields.cursor("cur")?, n: fields.usize("n")? },
@@ -1161,6 +1162,20 @@ impl Fields {
 
     fn usize(&mut self, k: &'static str) -> PResult<usize> {
         self.field(k, p_usize)
+    }
+
+    /// Takes an optional count.
+    ///
+    /// Absent and explicit `null` alike read `None`.
+    ///
+    /// # Errors
+    ///
+    /// A [`PErr`] naming the field where it is present and no count.
+    fn usize_opt(&mut self, k: &'static str) -> PResult<Option<usize>> {
+        match self.take_opt(k) {
+            None => Ok(None),
+            Some(v) => p_usize(&v).map(Some).map_err(|e| PErr(format!("field '{k}': {e}"))),
+        }
     }
 
     /// Takes a required well-known slot, by its document number.

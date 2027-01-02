@@ -26,7 +26,7 @@ use skep_kernel::{RebuildError, Seq, WorldState};
 use skep_links::{HasLinks, LinkRec, LinkState};
 use skep_namespace::{HasM3, M3Rec, M3State};
 
-use crate::grants::{self, Grants, UniversalGrantIndexRow};
+use crate::grants::{self, Grants};
 use crate::publication::{self, Drafts};
 
 /// The one concrete world: every store's authoritative slice, composed.
@@ -912,37 +912,27 @@ impl skep_febe::PublicationWorld for World {
         World::edition_claims(self, target)
     }
 
-    /// Returns the live any-principal set as M10's capability (PUB-8.47).
+    /// Returns where the any-principal index has something to answer past
+    /// `past`, as M10's capability (PUB-8.47, PUB-3076).
     ///
-    /// It is [`World::universal_grants`]'s rows (RES-224) — the stored prefix
-    /// and its issuers, the inherent read being the real one — cloned out of
-    /// their borrow from the engine's [`UniversalGrantIndexRow`] into its
-    /// owned twin, M10's `UniversalIndexRow`, one index row for another, in
-    /// the order that read hands them back. Each row is destructured whole,
-    /// so a field added to the engine's row fails to compile here until this
-    /// seam accounts for it. Raw, as the lookup above is: the fold-filter that
-    /// narrows a served row to the prefix its issuer ω-owns
-    /// (RES-231/264/273/298) is M10's own, at the read's arm, and nothing
-    /// about a row's coverage is decided on this side of the seam.
+    /// It is [`World::universal_places`]'s walk, boxed: lazy on this side of
+    /// the seam as on the other, since it is M10 that ends a page. The
+    /// narrowing to what an issuer ω-owns (RES-231/264/273/298) is M10's own,
+    /// at the read's arm, and nothing about it is decided on this side.
     ///
-    /// M10's trait promises every content prefix an admitted, unrevoked
-    /// any-principal grant names, and this seam keeps that promise: the fold
-    /// honors one grant per (issuer, prefix) key at a time, so no two
-    /// operative grants share an index entry and revoking one leaves no
-    /// survivor unlisted, which
-    /// `a_duplicate_any_principal_grant_shares_no_universal_entry` pins
-    /// through this impl. Stated here, where M10 reads: the index holds no
-    /// count and needs none (`crate::grants` states why).
-    fn universal_grant_index(&self) -> Vec<skep_febe::UniversalIndexRow> {
-        World::universal_grants(self)
-            .into_iter()
-            .map(|UniversalGrantIndexRow { content_prefix, issuers }| {
-                skep_febe::UniversalIndexRow {
-                    content_prefix: content_prefix.clone(),
-                    issuers: issuers.into_iter().cloned().collect(),
-                }
-            })
-            .collect()
+    /// Every address at which an admitted, unrevoked any-principal grant is
+    /// answered is among them: the fold honors one grant per (issuer, prefix)
+    /// key at a time, so revoking one leaves no survivor unlisted
+    /// (`a_duplicate_any_principal_grant_shares_no_universal_entry`;
+    /// `crate::grants` states why).
+    fn universal_places<'w>(&'w self, past: Option<&Address>) -> Box<dyn Iterator<Item = skep_febe::UniversalPlace<'w>> + 'w> {
+        Box::new(World::universal_places(self, past))
+    }
+
+    /// Returns the nearest account above `prefix` among those who share exactly
+    /// it with every account: [`World::nearest_who_shared_with_all`].
+    fn nearest_who_shared_with_all(&self, prefix: &Address) -> Option<&Address> {
+        World::nearest_who_shared_with_all(self, prefix)
     }
 
     /// Returns what one account has shared as M10's capability (PUB-1289).

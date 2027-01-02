@@ -126,13 +126,13 @@ pub trait Codec {
     /// `find_links_ftt` returns the whole matched set where `window_ftt`
     /// pages it.
     ///
-    /// [`Op::UniversalGrants`] has that shape unconditionally. It takes no
-    /// argument at all, so its frame is the bare op name, and its cost for a
-    /// bound principal is the grant fold's live universal index — whose size
-    /// the depositors choose, and which grows with the store — times one
-    /// registry walk per stored row, the ω compare the narrowing makes. Nor
-    /// has it a paged form: the whole covered set comes back in one response,
-    /// which is the one thing about it a transport can bound.
+    /// [`Op::UniversalGrants`] has a minimal frame too, and needs no cap of
+    /// this layer's: its cost for a bound principal is one page's, the
+    /// addresses it looks at and one registry walk for each, and its answer is
+    /// held to [`Response::MAX_ANSWER_BYTES`](crate::Response::MAX_ANSWER_BYTES),
+    /// however much the depositors have shared with every principal. A frame
+    /// that names no page is answered as much as one page holds or is refused,
+    /// at the same cost.
     ///
     /// Shape is not the implementer's: `Address`, `Span` and `Tumbler`
     /// validate in their own constructors (and re-enter them on deserialize),

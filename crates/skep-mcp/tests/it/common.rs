@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGua
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use skep_client::board::{Answer, Board, Opened, SessionBody};
+use skep_client::board::{frames, Answer, Board, Opened, SessionBody};
 use skep_client::ceremony::claim::{self, ClaimOutcome, NotebookOptions};
 use skep_client::ceremony::enroll::{enroll, EnrollOptions};
 use skep_client::ceremony::retire::{retire, RetireOptions};
@@ -358,6 +358,31 @@ impl Fixture {
         let Written::Line { line, .. } = written else { panic!("a line stood already") };
         session.close().expect("closed");
         line.to_string()
+    }
+
+    /// Shares `prefix` with every account, by the claimant's own act: any address
+    /// that the board takes, one that the adapter composes no frame for among them.
+    pub fn share_with_everybody(&self, prefix: &str) {
+        use skep_address::{validate, Address, Nat, Tumbler};
+        use skep_client::ceremony::handshake::{handshake, Site};
+        use skep_client::sign::sig_hex;
+        use skep_identity::{entry_body_make_link, entry_frame, unit_span, DocTerm, EntrySlot, LinkSlots};
+        let any = |text: &str| -> Address { validate(Tumbler::new(text.split('.').map(|n| n.parse::<Nat>().expect("a number"))).expect("a tumbler")).expect("an address") };
+        let (board, store) = (self.board(), FileStore::open(&self.store));
+        let key = store.key_path(&Fingerprint::parse_hex(&self.fingerprint).expect("the claimant's fingerprint"));
+        let signer = store.signer(&KeySelector::Path(&key)).expect("the claimant's hand");
+        let session = handshake(&board, skep_client::board::Scope::Content, &*signer, 1, Site::Session).expect("a session");
+        let (from, ty) = ([unit_span(&any(prefix))], [unit_span(&any(frames::T_GRANT))]);
+        let body = entry_body_make_link(LinkSlots { from: EntrySlot(&from), to: EntrySlot(&[]), ty: EntrySlot(&ty) });
+        let alg = signer.public_key().alg();
+        let bytes = entry_frame(alg, board.board_term().expect("the head").expect("a claimed board"), &any(CLAIMANT_ACCOUNT), DocTerm::One(&any(CLAIMANT_DOC1)), &body);
+        let mut frame = frames::make_link(CLAIMANT_DOC1, &[prefix], &[], frames::T_GRANT, None);
+        frame["attest"] = json!({"alg": alg, "sig": sig_hex(&signer.sign(&bytes))});
+        match board.op(Some(session.token()), &frame).expect("the exchange") {
+            Answer::Document(v) => assert_eq!(v["resp"], "ack_addr", "{v}"),
+            Answer::Closed => panic!("the session was closed"),
+        }
+        session.close().expect("closed");
     }
 
     /// Returns the claimant's key's private seed, in hex, off its key file.

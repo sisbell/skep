@@ -136,21 +136,21 @@ the export asks before it writes one, for the `skep` command's `change new`:
 | `change::update` (behind `merge` too) | a change moved to its project's current state: `update(board, token, change) → Came::{Moved(Moved {kept, from, at, before, files, places, apart, paths, landed, others, strays, not_looked}), There(Kept)}`, new drafts first and one write of the change's document last; each place that was left out as it is `Shown`, with its `Place`, all three texts, and each act of the project that altered it (`ActOn`), a landing among them with the change that it brought in, by its title and its maker, or why that is not known (`brought`, `Brought`); or `NotMoved {why, wrote}`, `Why::Stops` with every `Cause` there is, `Why::NotKnown` where no answer said whether the last write was made; and `seal_of`, the change's newest seal. `update::again::again(board, token, reader, kept, only) → Vec<Again {place, path, shown, since, now}>`, each place that is not settled yet as the move showed it, from the change's document, and what became of it since (`Since`). What was left out of a file whole is an `Apart`, and `update::apart::all(reader, kept, only)` shows it again; `paths` says what became of each file that the change brings in, takes out or has lost (`Became`), `landed` each landing of a seal of its own that it let go of, the oldest first, and `others` what came and went that it does nothing with |
 | `change::back` | what takes a move back, and what is said while one left something out: `way_back(reader, &Kept) → Result<Back {at, as_of, state}, Closed>`, read off the board's past; `takes_back(reader, address, at) → Option<TakesBack>`, by which the restore of a change's document is held to each of its drafts; `way_back_from_a_removal(reader, &Kept, documents)`, the same for the write that took files out, while it is the last; and `LeftOut::{of, is_back_first, said}` |
 | `change::whole` | whether every draft of a change stands as its document has it, and nothing is left out: `whole(reader, address) → Kept`, or `NotWhole` with the files that an edit was stopped in, or `NotWhole::LeftOut`; `Kept::since`, what has moved since it was read; and `Kept::title` |
-| `change::foreseen` (behind `merge` too) | what the seal of a change would make public, told before anything is: `summary(text)`, a summary's form; `foresee(&Asked {board, token, account, kept, found, current, summary, own, commit}, reader) → Foreseen {account, change, tree, label, state, files, as_beneath, prior, links, last_landed, checked, digest}`, with the seal itself composed, `title_shown` and `summary_shown`, `None` where a secret stands in one, `stops`, what is said where the check stops it, and `made`; `Prior`, the seal that this one would take the place of; or `NotForeseen::{Paths, Follows, Nothing, Edition, PublicElsewhere, NotRead, Quotes, Record, TooMuch, Title, LeftOut, Moved, Refused}`, why a seal would refuse the change; `edition_of`, the page on which a change was handed in; `made_by(…, digest)`, the seal that a yes was given to; and `Foreseen::altered_since(&before) → Vec<Altered>`, what would go public otherwise than by an earlier statement. It writes nothing |
+| `change::foreseen` (behind `merge` too) | what the seal of a change would make public, told before anything is: `summary(text)`, a summary's form; `foresee(&Asked {board, token, account, kept, found, current, summary, own, commit}, reader) → Foreseen {account, change, tree, label, state, files, as_beneath, prior, links, last_landed, checked, digest}`, with the seal itself composed, each file as `Touched` with what the change does to it (`Is::{Edited, New, Gone}`), `title_shown`, `summary_shown` and `path_shown`, `None` where a secret stands in one, `stops`, what is said where the check stops it, and `made`; `Prior`, the seal that this one would take the place of, with whether it says all that this one would but for what its form has no room for, and the files that are another than by its SHA-256; or `NotForeseen::{Follows, Nothing, Edition, PublicElsewhere, NotRead, Quotes, Record, TooMuch, Title, LeftOut, Moved, Refused}`, why a seal would refuse the change; `edition_of`, the page on which a change was handed in; `made_by(…, digest)`, the seal that a yes was given to; and `Foreseen::altered_since(&before) → Vec<Altered>`, what would go public otherwise than by an earlier statement. It writes nothing |
 | `change::foreseen::lines` | how many lines of a file come in, go out and move, `Lines {come, go, moved, is_exact}`: git's figures, by the least number of lines that make the one text into the other |
-| `change::sealing` (behind `merge` too) | a change handed in: `hand_in(&By {board, token, account, signer}, reader, kept, &Foreseen) → HandedIn {seal, edition, at, links, linked_in, was_found, not_named}`, which sends what was foreseen and nothing else, once it is proven to give the change back byte for byte; `Stopped {why, step, links}` else, with `may_stand`, whether it is not known. A no that counts is looked for just before a further seal is published, `Why::Declined` and `Why::NotLooked` where nothing goes out for it; `document_of_links(reader, account, tree)`, the public document in which an account keeps its links for a project; `names_the_edition`; and `edited_since(…, &Sealed) → Vec<Since>`, what is in no seal, each with what became of the file (`Altered`) |
-| `change::sealed` | a change that was handed in, as anybody reads it, with no account too: `of_the_project(reader, tree)`, the page of each change that was handed in there, by its own maker's link alone; `newest(reader, edition)`, the version that counts; `read(reader, version) → Sealed {version, edition, says, title, summary}`, or `NoSeal`; `files(reader, &Sealed) → Vec<Laid {path, file, bytes, executable}>`, each file as the change would make it; `look(reader, &Sealed) → (Found, Look {files: Vec<Both {path, file, before, after}>, digest})`, the state beneath, and each file as it was and as it would be with the digest of those very bytes, by the one function that every reader of a seal goes by (*The digest of what was read of a seal*, below); `at(reader, address) → At`, what stands at an address that somebody gave for a seal, a private document of somebody else's told as nothing; and `sealed::says`, the form of what a seal says, `Says` (*What a seal says*, below) |
+| `change::sealing` (behind `merge` too) | a change handed in: `hand_in(&By {board, token, account, signer}, reader, kept, &Foreseen) → HandedIn {seal, edition, at, links, linked_in, was_found, not_named}`, which sends what was foreseen and nothing else, once it is proven to give the change back byte for byte; `Stopped {why, step, links}` else, with `may_stand`, whether it is not known. A no that counts is looked for just before a further seal is published, `Why::Declined` and `Why::NotLooked` where nothing goes out for it; `document_of_links(reader, account, tree)`, the public document in which an account keeps its links for a project; `names_the_edition`; and `edited_since(…, &Sealed) → Vec<Since>`, what is in no seal, each with what became of the file (`Altered`), one that was let go of or put back among them |
+| `change::sealed` | a change that was handed in, as anybody reads it, with no account too: `of_the_project(reader, tree)`, the page of each change that was handed in there, by its own maker's link alone; `newest(reader, edition)`, the version that counts; `read(reader, version) → Sealed {version, edition, says, title, summary}`, or `NoSeal`; `files(reader, &Sealed) → Vec<Laid {path, file, bytes, executable}>`, each file as the change would make it, a new one too; `look(reader, &Sealed) → (Found, Look {files: Vec<Both {path, file, before, after}>, digest})`, the state beneath, and each file as it was and as it would be, `None` on the side where a new or a gone one is not there, with the digest of those very bytes, by the one function that every reader of a seal goes by (*The digest of what was read of a seal*, below); `at(reader, address) → At`, what stands at an address that somebody gave for a seal, a private document of somebody else's told as nothing, and a seal that brings files in or takes some out apart from the others (`At::WithPaths`), since no build shows, judges or lands one yet. Each file is held to the SHA-256 that the seal gives, and where one differs there is neither a file nor a digest (`NoSeal::Another`, CHANGE-SETS-1576); and `sealed::says`, the form of what a seal says, `Says` (*What a seal says*, below) |
 | `change::shown` (behind `merge`) | what a sealed change does to each file, made of a `Look` with nothing read: `files(&Sealed, &Look, waits) → Vec<File>`, in the order in which they are listed (`Rank`), each with its lines counted here and whether the seal has them so, its comparison by identity, and the words that it takes in from another document (`Brought`) |
 | `change::standing` | where a sealed change stands: `read(board, reader, &Sealed, &Look) → Standing {current, whose, label, causes, turn, said, earlier, earlier_yes, others, rests}`, every `Cause` that keeps it out now, those among them that `change::rests` finds (`rests`, its whole answer), whose act comes next (`Turn`), what each account that is no stranger says of it with the reason, what counts still of an earlier seal, the last yes of each to an earlier one, which counts for this one no more, and how many links strangers have written on it (`Others`); and `before(board, reader, found, change, newest) → Before {whose, judges, last_acted, declined, asked}`, what a further seal goes by: each no and each asking that counts, whose yes would count, and when a judge last gave a word; `declined(board, reader, newest) → Option<Declined {person, each}>`, the look for a no alone; and `spoken(board, reader, seal) → Spoken {seal, words, not_known, comments, others}`, what was said of a seal, with `since(&before)`, what of it an earlier look had not, `comment`, what one of them says, and `given_at`, when a judgment was given |
-| `change::foreseen::beside` | what a project's folder holds beside a change: `beside(root, record, made) → Beside {by_hand, behind, unread}`, the files edited there by hand apart from those that the change went on with after its last export; a look, which writes nothing and takes no lock |
+| `change::foreseen::beside` | what a project's folder holds beside a change: `beside(root, record, made) → Beside {by_hand, new_by_hand, lacks, still_has, behind, unread}`, the files edited there by hand apart from those that the change went on with after its last export, those that it brings in and the folder lacks or has otherwise, and those that it takes out and the folder has still; `new_here(root, statement, record, names, made)`, the files that an import would take and nobody has; each a look, which writes nothing and takes no lock |
 | `change::document` | the form of a change's document, `Document {state, title, edition, places, left, removed, added, files}`: `values`, what it holds, and `of`, which reads it whole or names the `Fault` (*The document of a change*, below) |
 | `change::judges` | the record in which a project names its judges: `PATH`, `.skep-judges.json`, the one path in every project; `Judges {judges, auditor, person_files, person_folders}`, with `text`, the file as it is written, and `of`, which reads it whole or names what it `Met` (*The record of a project's judges*, below) |
 | `change::whose` | whose word counts on a change: `Whose::read(reader, found)`, by the record as it stands in one state, with how it came there (`Brought`). Where anything has landed, that is held to signatures (CHANGE-SETS-1435): the states back to the landing that brought the record, the link to its seal, the seal, the person's yes with the digest that it names, and the words of the record, which the seal has to hold byte for byte. Of a landing in one commit the link is one that its signature covers, and `verify::line` tells the seal: it has to have the digest that the landing's record gives (`Otherwise::AnotherSeal`). `Record::looked` has each with its word, `Brought::Otherwise` says what is otherwise, `Brought::Unknown` what could not be determined, and `has_looked()` and `has_looked_at(address)` whether any signature was looked at, and that of one act. Where nothing has landed none is. `judges()`, whom it names, or why nobody (`Nobody`), and `none`, how it is known that there is no record (`NoRecord`); `word_of(board, account, change) → Word {is, yes, no_counts}`, each reason why a yes does not count among it (`WhyNot`), a maker that is no account's address among those, by the keys as they are now or, with `Change::before`, as they were before a landing; `words_of_the_judges`, the same of each judge, for whether anybody could let the change in; and `person_of(owner)`, the person whose project it is, by the owner's address alone |
 | `change::judged` | what one account says of a seal: `holding(reader, Of {seal, account, is_the_person, before}) → Holding`, the public judgment that nothing corrects, with those beside it and those that were corrected; `history`, the same with the links of what corrects each, also where nothing holds any more; `statement(reader, &Judgment)`, what its words say was read, and `judged::says`, the form of that, `Says` (*What a judgment says was read*, below); `Signed`, whether it reads signed, which neither of the two looks at |
 | `change::rests` | what a landing of a sealed change would rest on, held to its signatures by one reading (*What a landing would rest on*, below): `Asks::new(board, token).about(seal, state) → Rests`, and `rests_on()`, what is said once a run |
-| `landing` | what the landing of a sealed change would write, or why it cannot land, with nothing sent (*What a landing would write*, below): `plan(&Asked {board, token, account, seal, own, known, commit}) → Planned {sealed, standing, keeps_out, landing, known, checked, older_records, rests_on}`, or `NoPlan::{NoSeal, NotTheOwners, Refused}`; `landing::composed::Landing {record, statement, versions, links, …}`, whose `parts(draft, stands)` are the request's |
+| `landing` | what the landing of a sealed change would write, or why it cannot land, with nothing sent (*What a landing would write*, below): `plan(&Asked {board, token, account, seal, own, known, commit}) → Planned {sealed, standing, keeps_out, landing, known, checked, older_records, rests_on}`, or `NoPlan::{NoSeal, AnotherText, NotTheOwners, Refused}`; `landing::composed::Landing {record, statement, versions, links, …}`, whose `parts(draft, stands)` are the request's |
 | `landing::act` (behind `merge` too) | the landing itself (*The landing*, below): `first_look(&Asked) → Planned`, and `land(&Asked, signer, first) → Outcome {planned, staged, ended}`, `Ended::{Landed(Landed {state, at, was_found, read_back, since, kept}), Unchanged, KeptOut, Differs, Refused {why, was_sent}, NotKnown {why, is_halted}, Stopped {why, step, is_halted, is_lost}}`; `landing::foretold::Differs`, by what the board's word beforehand is another thing; `landing::since::Meanwhile`, what came between the last look and the commit, and `ahead_of`, the same for a later run |
-| `change::judging` (behind `merge`) | a word on a sealed change: `reason(text)`, a reason's form; `weigh(&Asked {by, seal, verdict, reason, reads, own, commit}, reader) → Weighed {sealed, look, standing, word, corrects, stands, hands, links, checked, says, digest}`, all that whoever judges is told first, held to the digest of each look that is handed over, with nothing written; or `NotJudged::{NoSeal, AnotherRead, Lists, ListsNotKnown, NewRecord, Earlier, Secret, NotKept, Refused}`; `give(&Asked, reader, &Weighed) → Given {link, page, at, links, links_made, was_found}`, which publishes the reason, what stands ahead of it and the link in one publication, or `Stopped {why, step, links, wrote}`; `Weighed::held() → Held {causes, earlier, not_known}`, what the yes to it is held to beside the word itself, which at a no and an asking is no word of another account's; `altered_since(&before) → Vec<Altered>`, what of that is another than in an earlier statement; and `met`, how the change stands once the word does |
+| `change::judging` (behind `merge`) | a word on a sealed change: `reason(text)`, a reason's form; `weigh(&Asked {by, seal, verdict, reason, reads, own, commit}, reader) → Weighed {sealed, look, standing, word, corrects, stands, hands, links, checked, says, digest}`, all that whoever judges is told first, held to the digest of each look that is handed over, with nothing written; or `NotJudged::{NoSeal, AnotherText, AnotherRead, Lists, ListsNotKnown, NewRecord, Earlier, Secret, NotKept, Refused}`; `give(&Asked, reader, &Weighed) → Given {link, page, at, links, links_made, was_found}`, which publishes the reason, what stands ahead of it and the link in one publication, or `Stopped {why, step, links, wrote}`; `Weighed::held() → Held {causes, earlier, not_known}`, what the yes to it is held to beside the word itself, which at a no and an asking is no word of another account's; `altered_since(&before) → Vec<Altered>`, what of that is another than in an earlier statement; and `met`, how the change stands once the word does |
 | `tree::to_git` | the landings of a published project put into a git repository, each as one commit (TREE-RECORD-2044 to TREE-RECORD-2080): `run(board, reader, &Asked {tree, upto, branch, folder, is_dry}) → Answer`, onto a branch that is checked out nowhere, with no hook run; `Answer`, with each commit that was `Made`, the word by which its landing's signature reads, the `Owner` whom the settings name, and `notes`, what may want an act; or a `Stop`: `No`, a refusal with what it `is`, its `ways` past it and its `facts`, nothing written, or `Late`, one that came once the objects went over, with the branch where it stood; `to_git::message`, a commit's message and the two keys in it that are for good, `STATE` and `ACCEPTED_BY`, with `Names`, what the last line gives, spelled and read; and `setting_of(board, account)`, the setting that gives the e-mail address of another person |
 | `tree::typed` | the lines that an import, a list of trees and an export hand on to be typed, each from any folder: `Typed`, over a folder's whole path and a commit's id, with the `Settings` that stand behind each and what else the run goes by (`Besides`), which a line for a folder with no record of skep's names too; `for_another`, a line for somebody else, who is given the board where they reach it and nothing else; `makes`, `goes_on`, `gives_up`, `trees` and the rest; and `pattern_of`, the pattern that leaves one path out |
 
@@ -163,10 +163,10 @@ its members in this order and no other. The first is the head:
 | member | JSON type | what it says |
 |---|---|---|
 | `type` | string | `works-on` |
-| `schema` | number | `1`; `2` once the change was handed in; `3` while a move has left something out of it that is not settled, handed in or not; `4` while it brings a file in or takes one out, and `5` while a move has left a whole file out of it that is not settled, each whatever else is so of it |
+| `schema` | number | `1`; `2` once the change was handed in; `3` while a move has left something out of it that is not settled, handed in or not; `4` while it brings a file in or takes one out, `5` while a move has left a whole file out of it that is not settled, and `6` while it edits a file that it had itself imported, each whatever else is so of it |
 | `state` | string | the state that the change is over, by its snapshot's address |
 | `title` | object | where its title stands in the maker's staging draft: `address`, a string, the first position, and `width`, a number, how many |
-| `edition` | string | at schema `2`, and at `3`, `4` and `5` of a change that was handed in: the public page whose versions are the change's seals, by its address (CODE-ORGANIZATION-1124) |
+| `edition` | string | at schema `2`, and at `3`, `4`, `5` and `6` of a change that was handed in: the public page whose versions are the change's seals, by its address (CODE-ORGANIZATION-1124) |
 
 The head of a change that was handed in:
 
@@ -174,7 +174,7 @@ The head of a change that was handed in:
 {"type":"works-on","schema":2,"state":"1.0.1.0.64.0.2.9","title":{"address":"1.0.1.0.70.0.1.1","width":13},"edition":"1.0.1.0.75"}
 ```
 
-Behind it, at the schemas `3`, `4` and `5` alone, stands one entry for each place at which a move left an
+Behind it, at the schemas `3` to `6` alone, stands one entry for each place at which a move left an
 edit out (CODE-ORGANIZATION-1139). It gives lines by the addresses of their words and
 quotes none (CHANGE-SETS-1067): a list of stretches, each its first address and how many.
 From these alone all three texts of the place are read again, whatever became of a draft.
@@ -201,7 +201,7 @@ A change of which a move left one edit out:
 {"type":"file","file":"1.0.1.0.66","draft":"1.0.1.0.74","position":433}
 ```
 
-Then, at schema `5` alone, stands one entry for each file that a move left out whole
+Then, at the schemas `5` and `6` alone, stands one entry for each file that a move left out whole
 (CODE-ORGANIZATION-1139), since what met there shows in no line (CHANGE-SETS-1062):
 
 | member | JSON type | what it says |
@@ -226,7 +226,7 @@ the maker's word. A change of which a move left three files out:
 {"type":"file","file":"1.0.1.0.66","draft":"1.0.1.0.74","position":433}
 ```
 
-Then, at the schemas `4` and `5` alone, stands one entry for each file that the change takes
+Then, at the schemas `4` to `6` alone, stands one entry for each file that the change takes
 out of the project (CODE-ORGANIZATION-1123):
 
 | member | JSON type | what it says |
@@ -267,9 +267,18 @@ Last stands one entry for each file that the change edits:
 | `file` | string | the file's own document in the project, by its address |
 | `draft` | string | the private draft that holds the file as the change has it |
 | `position` | number | the position of the board at which that draft stood: the last write in it that the change counts. Where the draft has changed since, the change is not whole |
+| `imported` | list | at schema `6` alone, and of a file that an import into this change brought words into: the same as of a file brought in. The change had brought the file in, and a landing of it made that one the project's since; what the import typed is told all the same (CODE-ORGANIZATION-1409) |
 
 ```json
 {"type":"works-on","schema":1,"state":"1.0.1.0.64.0.2.9","title":{"address":"1.0.1.0.70.0.1.1","width":13}}
+{"type":"file","file":"1.0.1.0.66","draft":"1.0.1.0.72","position":412}
+```
+
+A change that was handed in and has landed, and edits a file that it had imported:
+
+```json
+{"type":"works-on","schema":6,"state":"1.0.1.0.64.0.2.9","title":{"address":"1.0.1.0.70.0.1.1","width":13},"edition":"1.0.1.0.75"}
+{"type":"file","file":"1.0.1.0.68","draft":"1.0.1.0.80","position":451,"imported":[["1.0.1.0.70.0.1.40",120],["1.0.1.0.70.0.1.200",6]]}
 {"type":"file","file":"1.0.1.0.66","draft":"1.0.1.0.72","position":412}
 ```
 
@@ -328,29 +337,63 @@ summary, and each new word of the files. What the version holds past the positio
 its publication placed (`doc_metadata`'s `placed`) was added later and is no part of the
 seal (CHANGE-SETS-1015).
 
-The statement is one JSON object with no space in it, its members in this order and no
-other; their names are for good (CODE-ORGANIZATION-1149):
+The statement has two forms, each with a number of its own. Every seal of this build is of
+the second. One of the first stands for good all the same, and is read, judged and landed as
+ever. Either is one JSON object with no space in it, its members in this order and no
+other; their names are for good (CODE-ORGANIZATION-1149). The second form:
 
 | member | JSON type | what it says |
 |---|---|---|
 | `type` | string | `seal` |
-| `schema` | number | `1` |
+| `schema` | number | `2` |
 | `maker` | string | the account that handed the change in |
 | `state` | string | the state of the project that the change is over, by its snapshot's address |
 | `read_at` | number | the position of the board at which the change was read: a later edit is not in the seal |
 | `title` | list | where the title stands in this version: the first position, from 1, and how many |
 | `summary` | list | where the summary does |
-| `files` | list | each file that the change changes, by path |
+| `files` | list | each file that the change edits, brings in or takes out, by path |
+| `exclude` | list | each `--exclude` pattern that the imports which brought anything into the change were given, in their order; an empty list says that there was none |
+| `per_byte` | list | each `--per-byte` path of those, likewise |
 | `ran` | string | `nothing`: that skep ran no build and no test over the change |
 | `by` | string | the build that wrote it |
 
-A file has `path`, what the project calls it; `file`, its own document; `version`, the
-version that the state holds; `executable`, whether it may be run; `lines`, with `in`,
-`out` and `moved`, numbers, `exact`, whether the first two are the least there can be, and
-`moves`, a list of `[from, to, count]`, the lines that stand elsewhere in the changed file;
-and `parts`, the file as the change has it, stretch by stretch: `["kept", at, width]`,
-positions of that version; `["new", at, width]`, positions of this version of the edition;
-`["public", address, width]`, words that another document published.
+A file says first what becomes of it, and has the members of that kind, in this order:
+
+| `is` | its other members |
+|---|---|
+| `edited` | `path`, `file`, `version`, `executable`, `sha256_before`, `sha256_after`, `lines`, `parts` |
+| `new`, which the change brings in | `path`, `executable`, `sha256_after`, `parts` |
+| `gone`, which it takes out | `path`, `file`, `version`, `sha256_before` |
+
+`path` is what the project calls it, or is to call it; `file` its own document; `version` the
+version that the state holds, which of a gone file is what goes; `executable`, a boolean,
+whether it may be run with the change, and of a gone one the state says whether it could.
+`sha256_before` and `sha256_after` are the SHA-256 of its bytes as they were in that state and
+as they will be, each of what the maker's client read, in 64 lowercase hexadecimal digits: of a
+gone picture of the picture's own bytes. `lines` has `in`, `out` and `moved`, numbers, `exact`,
+whether the first two are the least there can be, and `moves`, a list of `[from, to, count]`,
+the lines that stand elsewhere in the changed file. `parts` is the file as the change has it,
+stretch by stretch, put one behind the other; an empty list is an empty file:
+
+- `["kept", at, width]`: positions of that version, from 1, which a new file has none of;
+- `["new", at, width]`: positions of this version of the edition, from 1, whose words the maker
+  typed in skep;
+- `["imported", at, width]`: the same, of words that an import typed (CHANGE-SETS-1196);
+- `["public", address, width]`: words that another document published, by their first address.
+
+Words that two files hold stand on the page once, and both name them there. No path and no
+document is named twice, but that a file which goes and a new one can share a path; the one that
+goes then stands first. Here such a pair, an edited file, and a new one of which the maker
+typed a part:
+
+```json
+{"type":"seal","schema":2,"maker":"1.0.1","state":"1.0.1.0.64.0.2.9","read_at":412,"title":[2,13],"summary":[17,19],"files":[{"is":"gone","path":"logo.png","file":"1.0.1.0.67","version":"1.0.1.0.67.3","sha256_before":"0f4636c78f65d3639ece5a064b5ae753e3408614a14fb18ab4d7540d2c248543"},{"is":"new","path":"logo.png","executable":false,"sha256_after":"5bcddf5a5ab967a1bcd34c88dec6340df70e8decf17c5243225754f74af7e9bc","parts":[["imported",38,11]]},{"is":"edited","path":"src/b.txt","file":"1.0.1.0.66","version":"1.0.1.0.66.1","executable":false,"sha256_before":"0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f","sha256_after":"a81c31ac62620b9215a14ff00544cb07a55b765594f3ab3be77e70923ae27cf1","lines":{"in":1,"out":1,"moved":0,"exact":true,"moves":[]},"parts":[["kept",1,1],["new",65,2]]},{"is":"new","path":"src/new.txt","executable":false,"sha256_after":"8b856fc00dfee09a5556ffd8d2969cbc582ae1a5a0353dc4e755c4207819a1f0","parts":[["imported",49,7],["new",57,7],["imported",56,1]]}],"exclude":[],"per_byte":[],"ran":"nothing","by":"skep-client 0.1.0 (of no commit)"}
+```
+
+The first form has the number `1`, no `exclude` and no `per_byte`, and knows edited files
+alone. Such a file has no `is` and neither SHA-256, and no part is called `imported`. Of what it
+has no room for it is silent, which whoever shows one says, and which is no fault in it
+(CODE-ORGANIZATION-1400):
 
 ```json
 {"type":"seal","schema":1,"maker":"1.0.1","state":"1.0.1.0.64.0.2.9","read_at":412,"title":[2,13],"summary":[17,19],"files":[{"path":"src/b.txt","file":"1.0.1.0.66","version":"1.0.1.0.66.1","executable":true,"lines":{"in":2,"out":1,"moved":1,"exact":true,"moves":[[1,3,1]]},"parts":[["kept",1,6],["new",38,4],["public","1.0.1.0.70.0.1.9",5]]}],"ran":"nothing","by":"skep-client 0.1.0 (of no commit)"}

@@ -99,7 +99,7 @@ fn what_a_change_brings_in_is_written_and_what_it_takes_out_goes() {
     assert_eq!(on_disk(&folder), holds);
     // It is counted as any file's, and the change is whole then.
     let position = states.rig.metadata(&draft)["arranged_at"].as_u64().expect("a position");
-    change.kept().enter(states.rig.board, &states.rig.token, &[Entry { file: draft.clone(), draft: draft.clone(), position }]).expect("entered");
+    change.kept().enter(states.rig.board, &states.rig.token, &[Entry { file: draft.clone(), draft: draft.clone(), position, imported: Vec::new() }]).expect("entered");
     change.shows(&change.goes_on(&folder), Ending::Done, &folder, 0);
     assert_eq!(fs::read(folder.join("new/deep/a.txt")).expect("it stands"), b"one\nthree\n");
 

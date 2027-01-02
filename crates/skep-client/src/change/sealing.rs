@@ -7,8 +7,9 @@
 //!
 //! **The proof comes first** ([`proven`], CODE-ORGANIZATION-1399). What the seal says is
 //! laid over the state beneath, by the same code that a reader of it runs, and each file
-//! is held to the change as it was read, by its bytes and by whether it may be run. Where
-//! one differs nothing is sent.
+//! is held to the change as it was read, by its bytes, by the SHA-256 of them and by whether it
+//! may be run: a new one too, and of a gone one that it goes. Where
+//! one differs, or the one of the two has a file that the other lacks, nothing is sent.
 //!
 //! **The writes, in their order.**
 //!
@@ -52,8 +53,9 @@ use skep_identity::{entry_body_empty, ContentFreeOp};
 use super::edit::Asks;
 use super::foreseen::composed::{spelled, Composed};
 use super::foreseen::lines::others;
-use super::foreseen::{edition_of, made_by, Foreseen, Ready};
-use super::sealed::{self, Sealed};
+use super::foreseen::{edition_of, made_by, AsRead, Foreseen, Is, Ready};
+use super::sealed::says::{Edited, File, Gone, New};
+use super::sealed::{self, sha256, Sealed};
 use super::standing::{ahead::documents_of_links, declined, landed::is_in, Declined, InProject, NotRead};
 use super::{acked_addr, acked_at, id, read, types_all, write, Kept, NotEntered, Unread, Unwritten, TRIES};
 use crate::address::document_of;
@@ -177,13 +179,23 @@ impl Stopped {
 fn proven(composed: &Composed, ready: &Ready) -> Result<(), String> {
     let page = composed.page();
     let files = &composed.says.files;
-    for (k, own) in ready.files.iter().enumerate() {
-        let is_so = files.get(k).is_some_and(|file| file.path == own.path && file.executable == own.executable && sealed::put_together(&file.parts, &own.beneath, &page, &own.public).as_deref() == Some(&own.words));
-        if !is_so {
-            return Err(own.path.clone());
-        }
+    if let Some(own) = ready.files.iter().enumerate().find_map(|(k, own)| files.get(k).is_none_or(|file| !is_so(file, own, &page)).then_some(own)) {
+        return Err(own.path.clone());
     }
-    files.get(ready.files.len()).map_or(Ok(()), |file| Err(file.path.clone()))
+    files.get(ready.files.len()).map_or(Ok(()), |file| Err(file.path().to_string()))
+}
+
+/// Returns whether `file`, over the version beneath and the page `page`, is what was read of
+/// the change.
+fn is_so(file: &File, own: &AsRead, page: &[u8]) -> bool {
+    let gives = |parts| sealed::put_together(parts, &own.beneath, page, &own.public).as_deref() == Some(&own.words);
+    let is_it = file.path() == own.path && file.beneath() == own.stands.as_ref().map(|(document, version)| (document.as_str(), version.as_str()));
+    is_it && match (file, own.is) {
+        (File::Edited(Edited { executable, sha256: Some(sums), parts, .. }), Is::Edited) => *executable == own.executable && sums.before == sha256(&own.beneath) && sums.after == sha256(&own.words) && gives(parts),
+        (File::New(New { executable, sha256: sum, parts, .. }), Is::New) => *executable == own.executable && *sum == sha256(&own.words) && gives(parts),
+        (File::Gone(Gone { sha256: sum, .. }), Is::Gone) => *sum == sha256(&own.beneath),
+        _ => false,
+    }
 }
 
 /// Alters what was composed, for a test of the proof.
@@ -194,6 +206,10 @@ pub enum Alter {
     AByte,
     /// Whether the first file may be run is the other way round.
     Executable,
+    /// The SHA-256 of the first edited file as it was is another.
+    Sum,
+    /// The first file that goes is left out.
+    WithoutTheGone,
 }
 
 /// [`hand_in`], what was composed altered first.
@@ -206,7 +222,15 @@ pub fn hand_in_altered(by: &By<'_>, reader: &mut Reader<'_>, kept: &Kept, forese
                 let new = ready.composed.pieces.iter_mut().find(|piece| matches!(piece.is, super::foreseen::composed::Is::File(..)));
                 new.into_iter().for_each(|piece| piece.words[0] ^= 1);
             }
-            Alter::Executable => ready.composed.says.files.iter_mut().take(1).for_each(|file| file.executable = !file.executable),
+            Alter::Executable => ready.composed.says.files.iter_mut().take(1).for_each(|file| if let File::Edited(Edited { executable, .. }) | File::New(New { executable, .. }) = file { *executable = !*executable }),
+            Alter::Sum => {
+                let first = ready.composed.says.files.iter_mut().find_map(|file| if let File::Edited(Edited { sha256, .. }) = file { sha256.as_mut() } else { None });
+                first.into_iter().for_each(|sums| sums.before = sha256(b"another"));
+            }
+            Alter::WithoutTheGone => {
+                let gone = ready.composed.says.files.iter().position(|file| matches!(file, File::Gone(_)));
+                gone.into_iter().for_each(|k| drop(ready.composed.says.files.remove(k)));
+            }
         }
     }
     hand_in(by, reader, kept, &foreseen)
@@ -466,7 +490,7 @@ pub fn names_the_edition(by: &By<'_>, reader: &Reader<'_>, change: &str, edition
     Err(why)
 }
 
-/// A file that was edited since a change was handed in.
+/// A file of which a change has something else by now than it had as it was handed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Since {
     /// Its path, or its document where the state has no such file.
@@ -491,15 +515,21 @@ pub enum Altered {
     BroughtIn,
     /// It was taken out. Its lines are not counted.
     TakenOut,
+    /// The seal brings it in, and the change lets go of it since.
+    LetGo,
+    /// The seal alters it or takes it out, and the change does nothing to it since.
+    PutBack,
 }
 
-/// Reads what was edited in the change at `change` since `sealed` was handed in: each
-/// file whose draft reads otherwise by now than the seal has it, one with an edit that was
-/// stopped among them (CHANGE-SETS-1016, CHANGE-SETS-1028). So is each file that the change
-/// brings in or takes out, since no seal of this build says either.
+/// Reads what was done in the change at `change` since `sealed` was handed in: each
+/// file that reads otherwise by now than the seal has it, one with an edit that was
+/// stopped among them (CHANGE-SETS-1016, CHANGE-SETS-1028); each that was brought in or taken
+/// out since; and each of which the seal says something that the change does no more. A file
+/// that stands as the seal has it is not among them, a new one and a gone one neither.
 ///
-/// **Cost.** The change's document and one `doc_metadata` for its drafts; and for each
-/// draft that was written in since, its text and the reads of what the seal has.
+/// **Cost.** The change's document and one `doc_metadata` for its drafts; and, where any was
+/// written in since or the files are not the same, the reads of what the seal has and the text
+/// of each such draft.
 ///
 /// # Errors
 ///
@@ -515,51 +545,57 @@ pub fn edited_since(by: &By<'_>, reader: &mut Reader<'_>, change: &str, sealed: 
     if kept.document().state != sealed.says.state {
         return Err(format!("the change was moved to the state {} of the project since, so its files hold lines of the project's too that this seal does not have", kept.document().state));
     }
-    let own = &kept.document().files;
-    let named: Vec<crate::tree::names::File> = own.iter().map(|file| crate::tree::names::File { path: String::new(), link: String::new(), document: file.draft.clone(), version: None, executable: None }).collect();
+    let document = kept.document();
+    let drafts: Vec<crate::change::document::File> = document.drafts().collect();
+    let named: Vec<crate::tree::names::File> = drafts.iter().map(|file| crate::tree::names::File { path: String::new(), link: String::new(), document: file.draft.clone(), version: None, executable: None }).collect();
     let changed = reader.changed_at(&named.iter().collect::<Vec<_>>()).map_err(said)?;
-    let written: Vec<_> = own.iter().zip(changed).filter(|(_, at)| at.is_none_or(|at| at > sealed.says.read_at)).collect();
-    if written.is_empty() && !kept.document().has_paths() {
-        return Ok(Vec::new());
-    }
-    let laid = sealed::files(reader, sealed).map_err(said)?.map_err(|no| format!("the seal {} does not read ({no:?})", sealed.version))?;
-    let found = reader.at_address(&kept.document().state).map_err(said)?;
-    let asks = Asks { board: by.board, token: by.token, at: None };
-    let mut since = Vec::new();
-    for (file, at) in written {
-        let named = found.state.names().of(&file.file);
-        let path = named.map_or_else(|| file.file.clone(), |named| named.path.clone());
-        let was = match (laid.iter().find(|laid| laid.file == file.file), named.and_then(|named| named.version.as_deref())) {
-            (Some(laid), _) => laid.bytes.clone(),
-            (None, Some(version)) => match reader.text_at(version, crate::media::MAX_FILE_BYTES).map_err(said)?.came.read {
-                FileRead::Whole(bytes) => bytes,
-                _ => Vec::new(),
-            },
-            (None, None) => Vec::new(),
-        };
-        let now = match draft::read(&asks, &file.draft) {
-            Ok(Ok(read)) => read.text.bytes,
-            Ok(Err(_)) => return Err(format!("the draft of {path} does not read")),
-            Err(halt) => return Err(halt.in_a_line()),
-        };
-        let is_whole = at.is_some_and(|at| at <= file.position);
-        if now != was || !is_whole {
-            let (lines, gone) = others(&was, &now);
-            since.push(Since { path, lines, gone, is_whole, what: Altered::Edited });
+    let is_later = |at: &Option<u64>| at.is_none_or(|at| at > sealed.says.read_at);
+    // What the seal does that the change does no more: what it has is another thing by now.
+    let edits = |document_of_it: &str| document.files.iter().any(|own| own.file == document_of_it);
+    let takes_out = |document_of_it: &str| document.removed.iter().any(|own| own.file == document_of_it);
+    let brings = |path: &str| document.added.iter().any(|own| own.path == path);
+    let nothing = |path: &str, what| Since { path: path.to_string(), lines: Vec::new(), gone: 0, is_whole: true, what };
+    let mut since: Vec<Since> = sealed.says.files.iter().filter_map(|file| match file {
+        File::New(new) => (!brings(&new.path)).then(|| nothing(&new.path, Altered::LetGo)),
+        File::Edited(Edited { path, file, .. }) => (!edits(file) && !takes_out(file)).then(|| nothing(path, Altered::PutBack)),
+        // One that is edited since is told with its lines.
+        File::Gone(Gone { path, file, .. }) => (!takes_out(file) && !drafts.iter().zip(&changed).any(|(own, at)| own.file == *file && is_later(at))).then(|| nothing(path, Altered::PutBack)),
+    }).collect();
+    let goes = |document_of_it: &str| sealed.says.files.iter().any(|file| matches!(file, File::Gone(gone) if gone.file == document_of_it));
+    since.extend(document.removed.iter().filter(|removed| !goes(&removed.file)).map(|removed| nothing(&removed.path, Altered::TakenOut)));
+    let written: Vec<_> = drafts.iter().zip(changed).filter(|(_, at)| is_later(at)).collect();
+    if !written.is_empty() {
+        let laid = sealed::files(reader, sealed).map_err(said)?.map_err(|no| format!("the seal {} does not read: {no}", sealed.version))?;
+        let found = reader.at_address(&document.state).map_err(said)?;
+        let asks = Asks { board: by.board, token: by.token, at: None };
+        for (file, at) in written {
+            let new = document.added.iter().find(|added| added.draft == file.file);
+            let named = found.state.names().of(&file.file);
+            let path = new.map(|new| new.path.clone()).or_else(|| named.map(|named| named.path.clone())).unwrap_or_else(|| file.file.clone());
+            let sealed_so = laid.iter().find(|laid| match new {
+                Some(new) => laid.file.is_none() && laid.path == new.path,
+                None => laid.file.as_deref() == Some(file.file.as_str()),
+            });
+            let was = match (sealed_so, named.and_then(|named| named.version.as_deref())) {
+                (Some(laid), _) => laid.bytes.clone(),
+                (None, Some(version)) => match reader.text_at(version, crate::media::MAX_FILE_BYTES).map_err(said)?.came.read {
+                    FileRead::Whole(bytes) => bytes,
+                    _ => Vec::new(),
+                },
+                (None, None) => Vec::new(),
+            };
+            let now = match draft::read(&asks, &file.draft) {
+                Ok(Ok(read)) => read.text.bytes,
+                Ok(Err(_)) => return Err(format!("the draft of {path} does not read")),
+                Err(halt) => return Err(halt.in_a_line()),
+            };
+            let (is_whole, comes) = (at.is_some_and(|at| at <= file.position), new.is_some() && sealed_so.is_none());
+            if now != was || !is_whole || comes {
+                let (lines, gone) = others(&was, &now);
+                since.push(Since { path, lines, gone, is_whole, what: if comes { Altered::BroughtIn } else { Altered::Edited } });
+            }
         }
     }
-    let document = kept.document();
-    let brought: Vec<crate::tree::names::File> = document.added.iter().map(|added| crate::tree::names::File { path: added.path.clone(), link: String::new(), document: added.draft.clone(), version: None, executable: None }).collect();
-    let changed = reader.changed_at(&brought.iter().collect::<Vec<_>>()).map_err(said)?;
-    for (added, at) in document.added.iter().zip(changed) {
-        let now = match draft::read(&asks, &added.draft) {
-            Ok(Ok(read)) => read.text.bytes,
-            Ok(Err(_)) => return Err(format!("the draft of {} does not read", added.path)),
-            Err(halt) => return Err(halt.in_a_line()),
-        };
-        since.push(Since { path: added.path.clone(), lines: others(b"", &now).0, gone: 0, is_whole: at.is_some_and(|at| at <= added.position), what: Altered::BroughtIn });
-    }
-    since.extend(document.removed.iter().map(|removed| Since { path: removed.path.clone(), lines: Vec::new(), gone: 0, is_whole: true, what: Altered::TakenOut }));
     since.sort_by(|one, other| one.path.cmp(&other.path));
     Ok(since)
 }

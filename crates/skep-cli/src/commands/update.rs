@@ -361,7 +361,12 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
         several => Some(format!("{} seals of this change have landed, the oldest first: {}. What they brought is the project's, and the change holds only what is in none of them.", several.len(), several.iter().map(|landed| format!("{}, which made the state {}", landed.seal, landed.state)).collect::<Vec<_>>().join("; then "))),
     });
     if is_all {
-        said.push(format!("The change is private, as before, and the project {tree} stays as it is, for everybody."));
+        let is_private = match &seal {
+            Ok(None) => "The change is private, as before",
+            Ok(Some(_)) => "What the change was handed in with stays public, and what is in no seal is private, as before",
+            Err(_) => "What is in no seal of the change is private, as before",
+        };
+        said.push(format!("{is_private}; and the project {tree} stays as it is, for everybody."));
     } else {
         said.extend(match &back {
             Some(back) => [of_the_way_back(change, back, reading), "An edit of any file in the change closes that way.".to_string()].to_vec(),
@@ -387,9 +392,10 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, kept: &Kept, mov
         said.extend(back.as_ref().map(|back| of_the_way_back(change, back, reading)));
         said.extend(back_not_read.map(|why| format!("Whether the change was moved before, and can be taken back from that, was not read ({why}).")));
         let line = exports(reading, change);
+        let seals = format!("; and then `skep seal -m <summary> --change {change}{}`, which hands it in once you have said yes to what that makes public.", reading.settings.words());
         said.push(if does_nothing(kept.document()) { format!("The change does nothing now that the project does not have: there is nothing in it to hand in. `skep edit-text` and `skep import` go on with it, and `{line}` brings a folder of the project to this state.") } else { format!("What comes next: `{line}`, in a folder of the project, to build and to test the change over this state{}", match &paths {
-            Some(all) => format!(". This build of skep cannot hand it in, since it {all}: a later one can."),
-            None => format!("; and then `skep seal -m <summary> --change {change}{}`, which hands it in once you have said yes to what that makes public.", reading.settings.words()),
+            Some(all) => format!("{seals} This build of skep cannot show, judge or land it then, since it {all}: a later one can."),
+            None => seals,
         }) });
         line
     } else {

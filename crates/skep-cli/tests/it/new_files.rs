@@ -71,7 +71,7 @@ fn new_files_come_into_the_change_and_are_files_of_it_from_then_on() {
     let was = crate::common::tree(&made.folder).into_iter().filter(|(path, _)| !path.to_string_lossy().contains(".skep-folder")).collect::<Vec<_>>();
     let (before, project) = (document(&made, &change), made.file("a.txt"));
     let run = here(&made, &["import", "new.rs", "deep/er/note.txt", "empty", "latin.txt", "./new.rs"]);
-    says(&run, 0, &["done: 4 new files came into the change", "new    new.rs  ", "All of the change is private still", "This build of skep cannot hand the change in, since it brings in", "imported by your account", "What is typed into the files here from now on is not in the change", "To take it out of the change again: `skep restore "]);
+    says(&run, 0, &["done: 4 new files came into the change", "new    new.rs  ", "All of the change is private still", "this build of skep cannot show, judge or land such a change yet", "imported by your account", "What is typed into the files here from now on is not in the change", "To take it out of the change again: `skep restore "]);
     assert!(run.out.contains(&change) && !run.err.contains("NOT whole"), "{run:?}");
     let after = document(&made, &change);
     assert_eq!(after.added.iter().map(|added| added.path.as_str()).collect::<Vec<_>>(), ["new.rs", "deep/er/note.txt", "empty", "latin.txt"]);
@@ -463,21 +463,20 @@ fn a_change_that_is_written_while_it_is_read_is_read_again() {
     assert!(!run.err.contains("does not know") && !run.err.contains("knows whole"), "{run:?}");
 }
 
-/// A change that brings a file in is refused by name where this build cannot take it, with
-/// nothing written, and is moved to a later state; and the sentence that no new file comes
-/// into one is gone.
+/// A change that brings a file in is moved to a later state, and what `seal` says of it ahead
+/// of a yes names the file as new; and the sentence that no new file comes into one is gone.
 #[test]
-fn a_change_with_a_new_file_is_moved_and_handed_in_by_nothing_yet() {
+fn a_change_with_a_new_file_is_moved_and_waits_for_a_yes_as_any_other() {
     let made = in_the_folder(&[("new.rs", ONE.as_bytes())]);
     says(&here(&made, &["edit-text", "a.txt", "--old", "red", "--new", "blue"]), 0, &[]);
     let seal = here(&made, &["seal", "-m", "x", "--dry-run"]);
-    says(&seal, 0, &["`skep import <file>"]);
+    says(&seal, 0, &["New in this folder, and not in the change, so it would not go out: new.rs. What brings it in: `skep import new.rs --change "]);
     assert!(!format!("{seal:?}").contains("puts no new file"), "{seal:?}");
     says(&here(&made, &["import", "new.rs"]), 0, &[]);
     made.stand.asked(|board, token| later_state(&made.stand.store, board, token, &made.project, None));
     let stood = head(&made.stand);
-    for args in [&["seal", "-m", "x"][..], &["seal", "-m", "x", "--dry-run"]] {
-        says(&here(&made, args), 3, &["it brings in new.rs", "Nothing was written."]);
+    for (args, code) in [(&["seal", "-m", "x"][..], 3), (&["seal", "-m", "x", "--dry-run"], 0)] {
+        says(&here(&made, args), code, &["new.rs: NEW", "since it brings in new.rs", "Nothing was written."]);
     }
     assert_eq!(head(&made.stand), stood);
     says(&here(&made, &["change", "update"]), 0, &["new.rs: brought in by the change, as before"]);

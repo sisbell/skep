@@ -23,16 +23,20 @@ Options:
 What to know:
   It says first all that would be public: the account, the title, the summary,
   the project and the state beneath, each file with how many lines come in, go
-  out and move, the link by which everybody finds the change from its project,
-  and the page for your links that is made where you have none; that nobody can
-  take it back; what the check for secrets found, by its kind and its place and
-  never by its words; where somebody has judged the last seal, whose word that is
-  and what it says; and last what speaks against it now: an older seal, which
-  this one ends, or that has landed; a later state of the project; that skep
-  itself ran no test over it; and, in the project's folder, each file
-  whose words are others than the change has, with the line that brings the
-  folder level. New files in the folder are not looked for. Then it waits for
-  your yes to exactly that: the word seal, typed at a terminal, or
+  out and move, a new one and one that goes named as such, the link by which
+  everybody finds the change from its project, and the page for your links that
+  is made where you have none; that nobody can take it back; what the check for
+  secrets found, by its kind and its place and never by its words; where
+  somebody has judged the last seal, whose word that is and what it says; and
+  last what speaks against it now: an older seal, which this one ends, or that
+  has landed; a later state of the project; that skep itself ran no test over
+  it; each file that the change brings in or takes out, since this build cannot
+  show, judge or land such a change yet; and, in the project's folder, each file
+  whose words are others than the change has, each that the change brings in and
+  the folder lacks, and each that it takes out and the folder has still, with
+  the line that brings the folder level; and the files that are new there and in
+  no change, the first 20 by name, with the line that brings them in. Then it
+  waits for your yes to exactly that: the word seal, typed at a terminal, or
   --yes=<digest>. If you seal because somebody asked you to, an agent say, put
   what it says to that person first, where they are there, and give the yes once
   they have said it. Where anything that would be public is another by then, or
@@ -42,6 +46,9 @@ What to know:
   asking for something altered neither: it is told once the new seal stands.
   Where the yes came by --yes, all that was said of that seal is told, each with
   when, since which of it you had read is not known.
+  The seal says for good of each new word whether `skep import` typed it, and the
+  SHA-256 of each file as it was and as it will be: whoever goes by the seal
+  stops where the board gives another text.
   Where the project came from a git repository, `skep to-git` can put the change
   there once it has landed: the title and the summary then become the message of
   the commit, for good, and what a judge says does not.
@@ -65,13 +72,16 @@ What to know:
 
 The same line again:
   Where nothing was edited and the summary is the same it finds the seal, prints
-  stands and its address, and writes nothing. After a stop, with the same yes,
+  stands and its address, and writes nothing, also where an older build wrote
+  that seal. Where that one gives a SHA-256 that is not of the text as it is
+  read now, a new one goes out, and it says why. After a stop, with the same yes,
   it finds its seal or hands the change in: never twice.
 
 What it reads:
   Six requests to open and close a session, some thirty of the project and the
   change, and some eight for each file; and in the folder each file that skep
-  wrote there. It writes four times, the first time in a project six.
+  wrote there, and the new ones that it names. It writes four times, the first
+  time in a project six.
 
 @busy
 

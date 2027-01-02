@@ -43,7 +43,7 @@ use super::word::{Covers, FileDiffers, Judged, LinkRead, Met, Place, RecordFault
 use crate::address::document_of;
 use crate::board::frames::{T_REPLACES, T_SNAPSHOT};
 use crate::board::{LinkSpan, LinkValue};
-use crate::change::sealed::{self, NoSeal};
+use crate::change::sealed;
 use crate::media::MAX_FILE_BYTES;
 use crate::meta::{content, Link};
 use crate::publication::StoredIspan;
@@ -1098,13 +1098,13 @@ impl Project<'_, '_> {
         let none = |why: String| Ok(Seal::NotCompared { seal: seal.clone(), why: NotCompared::NoDigest(why) });
         let read = match sealed::read(&self.trees, &seal) {
             Ok(Ok(sealed)) => sealed::look(&mut self.trees, &sealed),
-            Ok(Err(no)) => return none(no_seal(&no)),
+            Ok(Err(no)) => return none(no.to_string()),
             Err(refusal) => Err(refusal),
         };
         match read {
             Ok(Ok((_, look))) if look.digest == recorded => Ok(Seal::TheSame { seal, digest: recorded }),
             Ok(Ok((_, look))) => Ok(Seal::Another { seal, recorded, served: look.digest }),
-            Ok(Err(no)) => none(no_seal(&no)),
+            Ok(Err(no)) => none(no.to_string()),
             Err(refusal @ (Refusal::Halt(_) | Refusal::SessionEnded)) => Err(refusal.into()),
             Err(refusal) => none(refusal.to_string()),
         }
@@ -1196,13 +1196,4 @@ fn covered_link(address: &str, judged: Judged) -> Result<LinkRead, Met> {
         Covers::Landing { landing, .. } => landing.links.iter().find(|link| link.address == address).cloned(),
     };
     found.ok_or_else(|| Met::ServedOtherwise(address.to_string()))
-}
-
-/// Returns why an address gives no seal, for a person.
-fn no_seal(no: &NoSeal) -> String {
-    match no {
-        NoSeal::NoVersion => "it is no version of a public document".to_string(),
-        NoSeal::NoSeal => "it does not say that it is a seal".to_string(),
-        NoSeal::Unknown(fault) => fault.to_string(),
-    }
 }

@@ -34,7 +34,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::sealed::says::{Part, Place};
-use super::sealed::{published, Both, Look, Sealed};
+use super::sealed::{published, Look, OfAnEdit, Sealed};
 use crate::board::Image;
 use crate::media::MAX_FILE_BYTES;
 use crate::publication::StoredIspan;
@@ -147,8 +147,12 @@ struct Side<'s> {
 /// # Errors
 ///
 /// What fails of a read.
+///
+/// **Precondition.** Neither seal brings a file in or takes one out: this build compares no
+/// such file ([`At::WithPaths`](super::sealed::At::WithPaths)).
 pub fn since(reader: &mut Reader<'_>, older: (&Sealed, &Look), newer: (&Sealed, &Look)) -> Result<Since, Refusal> {
-    let mut documents: Vec<(&str, &str)> = newer.1.files.iter().chain(&older.1.files).map(|file| (file.file.as_str(), file.path.as_str())).collect();
+    debug_assert!(older.0.says.paths().is_empty() && newer.0.says.paths().is_empty(), "a file that is compared nowhere");
+    let mut documents: Vec<(&str, &str)> = [newer, older].into_iter().flat_map(|(sealed, look)| look.edits(sealed)).map(|file| (file.says.file.as_str(), file.says.path.as_str())).collect();
     documents.sort_by(|one, other| one.0.cmp(other.0));
     documents.dedup_by(|one, other| one.0 == other.0);
     let (mut files, mut alike) = (Vec::new(), Vec::new());
@@ -188,8 +192,7 @@ fn summaries(was: &[u8], is: &[u8]) -> Value {
 
 /// Reads the side of the seal `of` of the file `document`.
 fn side<'s>(reader: &mut Reader<'_>, (sealed, look): (&Sealed, &'s Look), document: &str) -> Result<Side<'s>, Refusal> {
-    let own = look.files.iter().zip(&sealed.says.files).find(|(both, _)| both.file == document);
-    if let Some((Both { before, after, .. }, says)) = own {
+    if let Some(OfAnEdit { says, before, after }) = look.edits(sealed).find(|file| file.says.file == document) {
         return Ok(Side { version: Some(says.version.clone()), beneath: before.bytes.clone(), ran: before.executable, bytes: after.bytes.clone(), runs: after.executable, parts: says.parts.clone(), places: &look.places, is_in: true });
     }
     let found = reader.at_address(&sealed.says.state)?;
@@ -272,7 +275,7 @@ fn laid(parts: &[Part], beneath: &Image, page: &Image) -> Option<Image> {
     for part in parts {
         let (of, Place { at, width }) = match part {
             Part::Kept(place) => (beneath, *place),
-            Part::New(place) => (page, *place),
+            Part::New(place) | Part::Imported(place) => (page, *place),
             Part::Public { .. } => {
                 let StoredIspan { chain, first, width } = published(part)?;
                 pieces.push((chain, first, width));

@@ -32,7 +32,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::address::{account_of, document_of};
-use crate::change::sealed::{self, At, Look, NoSeal, Sealed};
+use crate::change::sealed::{self, At, Look, NoSeal, Sealed, Side};
 use crate::sheet::shell_path;
 use crate::tree::plan::said::sentence;
 use crate::tree::read::{Found, Notice, Reader};
@@ -70,6 +70,8 @@ pub struct SealRead {
     pub title: Vec<u8>,
     /// The digest of what was read of it (CHANGE-SETS-1479).
     pub digest: String,
+    /// What it does not say by its form.
+    pub silence: Option<&'static str>,
     /// The files that it changes, by path.
     pub changes: Vec<String>,
     /// The project's current state, where that is another than the one beneath the change.
@@ -165,6 +167,7 @@ impl Run<'_> {
         let sealed = self.sealed_at(&reader, address)?;
         let (Found { acted, state, others }, Look { files, digest, .. }) = sealed::look(&mut reader, &sealed)?.map_err(|no| match no {
             NoSeal::Unknown(met) => not_whole(address, &met),
+            NoSeal::Another(another) => Stop::refused(format!("Of the seal {address}: {another}. So nothing of it is written.")),
             NoSeal::NoVersion | NoSeal::NoSeal => not_whole(address, &"it reads otherwise than it did a moment ago"),
         })?;
         let tree = acted.tree.address.clone();
@@ -179,11 +182,14 @@ impl Run<'_> {
                 is_own: self.account.map(|account| account == sealed.says.maker),
                 title: sealed.title.clone(),
                 digest,
+                silence: sealed.says.form.silence(),
                 changes: files.iter().map(|file| file.path.clone()).collect(),
                 current,
             }),
         });
-        let may_run: BTreeMap<String, bool> = files.iter().map(|file| (file.path.clone(), file.after.executable)).collect();
+        // One that brings a file in or takes one out is refused above.
+        let texts: Vec<(String, Side)> = files.into_iter().filter_map(|file| Some((file.path, file.after?))).collect();
+        let may_run: BTreeMap<String, bool> = texts.iter().map(|(path, side)| (path.clone(), side.executable)).collect();
         let found = Found { state: state.with_modes(&may_run, address), acted, others };
         let target = Base { snapshot: found.acted.snapshot.clone(), position: found.state.at(), change: None };
         self.answer.snapshot = Some(target.clone());
@@ -206,7 +212,7 @@ impl Run<'_> {
             passed: Vec::new(),
             made_by: MadeBy::Export,
         };
-        let lay = Lay { seal: address.to_string(), texts: files.into_iter().map(|file| (file.path, file.after.bytes)).collect() };
+        let lay = Lay { seal: address.to_string(), texts: texts.into_iter().map(|(path, side)| (path, side.bytes)).collect() };
         let wants = Wants { state: &found.state, commit: statement.and_then(|statement| statement.commit), laid: None, sealed: Some(&lay) };
         let ended = self.written(&wants, taken, Some(&config), &BTreeMap::new(), &mut reader);
         self.tells_of_every_copy(Some((found.state.names(), true)));
@@ -230,6 +236,7 @@ impl Run<'_> {
                 let is = if is_a_page { "is the page of a change, and not one of its seals" } else { "is no seal, and the page that it names is that of a change" };
                 format!("{address} {is}: a change can be sealed again, so a seal is named by its own address. The newest is {newest}. Look at that one before you go by it: `skep change show {newest}{}`.", self.answer.typed.settings.words())
             }
+            At::WithPaths(sealed) => format!("{} This build of skep cannot write that out yet, so nothing of it is written: a part would pass for the whole. A later build can.", sealed.of_its_paths()),
             At::NotKnown { version, met } if version == address => return Err(not_whole(address, &met)),
             At::NotKnown { version, met } => sentence(&format!("{address} is no seal. The newest version of its page, {version}, says that it is one, and {met}")),
             At::Public | At::Private | At::Nothing if is_a_page => format!("{address} is no seal: a seal is one version of the public page on which a change was handed in, with an address such as {address}.1, which `skep seal` gave to whoever handed it in."),

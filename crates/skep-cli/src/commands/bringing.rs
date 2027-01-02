@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use skep_client::allow::Lines;
+use skep_client::board::Token;
 use skep_client::change::bring::{put, weigh, Beside, Bringing, Comes, Held, NotPut, Put, Stops, Why};
 use skep_client::change::foreseen::edition_of;
 use skep_client::change::document::Removed;
@@ -224,7 +225,7 @@ impl Line<'_, '_> {
             let passed = self.checked(&new).map_err(|unread| unread.knowing(facts()))?;
             let returns: Vec<&Removed> = weighed.iter().filter_map(|(_, comes)| if let Comes::Back(removed) = comes { Some(removed) } else { None }).collect();
             let writes = !(new.is_empty() && returns.is_empty());
-            let sealed_in = if !writes { None } else { self.sealed_in(&within).map_err(|unread| unread.knowing(facts()))? };
+            let sealed_in = self.sealed_in(&within).map_err(|unread| unread.knowing(facts()))?;
             let plan = self.plan(&within, &weighed, &recorded, passed, sealed_in.as_deref());
             if self.c.is_a_dry_run() {
                 return self.tells_the_plan(&within, &weighed, &plan);
@@ -416,10 +417,11 @@ impl Line<'_, '_> {
             let trusts = self.reading.board().health().ok().map(|health| health.local_trust());
             before.push(format!("What is brought in is private, and stays on the board for good: no act takes a word off it. Who can read it there: {}. Everybody else can count your private documents, and learns nothing of what they say. `--dry-run` shows what would come in, and sends nothing.", who_reads(trusts)));
         }
-        if let Some(edition) = sealed_in {
+        // What was done before by this very line can be in that seal.
+        if let Some(edition) = sealed_in.filter(|_| weighed.iter().any(|(_, comes)| matches!(comes, Comes::New(_) | Comes::Back(_)))) {
             beside.push(format!("The change was handed in before, in {edition}. That seal does not hold what {} now. It can be judged as it is, and it is no seal of the change as it will be.", if is_new { "comes in" } else { "is done" }));
         }
-        Plan { before: beside.iter().cloned().chain(before).collect(), beside }
+        Plan { before: beside.iter().cloned().chain(before).collect(), beside, sealed_in: sealed_in.map(str::to_string) }
     }
 
     /// Returns a row for each file, and what a document says of each. `put` are those that
@@ -504,8 +506,11 @@ impl Line<'_, '_> {
         said.extend(put.filter(|put| !put.spare.is_empty()).map(|put| format!("This run had made its own draft of that by then, which no change names: {}. It is private, and stays.", put.spare.join(", "))));
         said.extend(not_entered);
         said.extend(after.not_whole(self.reading));
-        said.push(format!("All of the change is private still{}: nobody is shown it before the change is handed in, and the project {} stays as it is, for everybody.", if count > 0 { ", what came in now among it" } else { "" }, within.tree()));
-        said.extend(after.is_not_sealed(self.reading));
+        said.push(match &plan.sealed_in {
+            Some(edition) => format!("What the change was handed in with is public, in {edition}, and stays so.{} The project {} stays as it is, for everybody.", if has_written { " What this line did is private, until the change is handed in again." } else { "" }, within.tree()),
+            None => format!("All of the change is private still{}: nobody is shown it before the change is handed in, and the project {} stays as it is, for everybody.", if count > 0 { ", what came in now among it" } else { "" }, within.tree()),
+        });
+        said.extend(after.is_not_landed(self.reading));
         if count > 0 {
             said.push("The words that came in are told from now on as imported by your account, and not as written by it. What wrote them nothing says.".to_string());
             let name = put.and_then(|put| put.files.first()).map(|added| self.typed(&added.path)).unwrap_or_default();
@@ -620,6 +625,84 @@ struct Plan {
     beside: Vec<String>,
     /// The same, with what sending them means, ahead of the first write.
     before: Vec<String>,
+    /// The page on which the change was handed in, where it was.
+    sealed_in: Option<String>,
+}
+
+/// A file of a folder that is in no change, with what this command would do with it.
+pub(super) struct WouldCome {
+    /// Its path, from the project's root; `None` where it is not to be spelled.
+    pub(super) path: Option<String>,
+    /// Its size.
+    pub(super) size: u64,
+    /// Why it would be refused, as a clause; `None` where it would come in.
+    pub(super) stopped_by: Option<String>,
+}
+
+/// Tells of each of `paths`, files of the folder at `root` that an import of it lists, whether
+/// `skep import` would bring it into the change `within`, with nothing sent. `recorded` is what
+/// the folder's record says.
+///
+/// # Errors
+///
+/// What keeps all of it from being told, as a clause.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn would_come(c: &CommandLine, reading: &Reading, token: &Token, account: &str, within: &In, root: &Path, recorded: &[Recorded], paths: &[Vec<u8>]) -> Result<Vec<WouldCome>, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let stores = c.key_stores().map_err(|usage| usage.0)?;
+    let own = store_of(c).map_err(|_| "the store of keys does not open".to_string())?.own_secrets();
+    let typed: Vec<PathBuf> = paths.iter().map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path))).collect();
+    let found = find_files(root, &typed, &stores).map_err(|apart| apart_said(&apart))?;
+    let base = reading.inside.as_ref().and_then(|inside| inside.config.base.as_ref());
+    let into = Bringing { kept: &within.kept, found: &within.found, laid: within.has(), folder: Some((root, base, recorded)) };
+    let files: Vec<&Named> = found.files.iter().filter_map(|(_, file)| file.as_ref().ok()).collect();
+    let reader = Reader::new(reading.board(), Some(token));
+    let mut comes = weigh(&reader, &into, &files).map_err(|refusal| refusal.to_string())?.into_iter();
+    let lines = std::cell::OnceCell::new();
+    let is_met = |file: &Named| looked_through(&[file], &own, token, || lines.get_or_init(|| Lines::read_for(reading.board(), token, account)).clone()).is_err();
+    let all = found.files.iter().map(|(typed, file)| {
+        let path = typed.to_string_lossy().into_owned();
+        // The name by itself, of whatever stands there: one that holds a secret is not spelled.
+        let is_in_its_name = is_met(&Named { path: path.clone(), at: root.join(typed), bytes: Vec::new(), may_run: false });
+        let path = (!is_in_its_name).then_some(path);
+        let file = match file {
+            Ok(file) => file,
+            Err(not) => {
+                let why = match not {
+                    NotTaken::NoName => "its name is no UTF-8 text".to_string(),
+                    NotTaken::Symlink(_) => "it is a symlink, or leads through one".to_string(),
+                    not => not_taken(root, typed, not).why,
+                };
+                return WouldCome { path, size: 0, stopped_by: Some(why) };
+            }
+        };
+        let stops = match comes.next() {
+            Some(Comes::Not(why)) => Some(in_short(reading, &why)),
+            _ => None,
+        };
+        let too_long = (file.bytes.len() as u64 > MOST_BYTES).then(|| format!("it has {} bytes, and no hand-in takes more than {MOST_BYTES} bytes of new words", file.bytes.len()));
+        let secret = if is_in_its_name { Some("what looks like a secret stands in its name") } else { is_met(file).then_some("what looks like a secret stands in it") };
+        WouldCome { path, size: file.bytes.len() as u64, stopped_by: stops.or(too_long).or(secret.map(str::to_string)) }
+    });
+    Ok(all.collect())
+}
+
+/// Returns why a file does not come in, as a clause that gives no way on.
+fn in_short(reading: &Reading, why: &Stops) -> String {
+    let all = |paths: &[String]| paths.iter().map(|path| named(reading.typed(path).as_bytes())).collect::<Vec<_>>().join(", ");
+    match why {
+        Stops::Differs { .. } => "other words stand at its path".to_string(),
+        Stops::Mode | Stops::MayRun => "it may be run, and this build cannot bring that in with it".to_string(),
+        Stops::NoText => "it is no text".to_string(),
+        Stops::Symlink => "the project has a symlink at that path".to_string(),
+        Stops::Folder => "the project has a folder at that path".to_string(),
+        Stops::Inside(above) => format!("there is a file at {}, where a folder would have to be", named(reading.typed(above).as_bytes())),
+        Stops::TakenOut { .. } => "the change takes another file out there".to_string(),
+        Stops::TakenOutSince(_) => "the project has taken out the file that stood there when this one was written".to_string(),
+        Stops::NotYet(_) => "it is a file of a later state of the project than the one that the change is over".to_string(),
+        Stops::OfAnother(other) => format!("it is the file that another change brings in, {other}"),
+        Stops::Renamed(gone) => format!("it holds the very bytes of {}, which this folder lacks, so it is most likely that file renamed, and this build gives no file another name", all(gone)),
+    }
 }
 
 /// Returns what came in, as a sentence names it: so many new files, and so many of the

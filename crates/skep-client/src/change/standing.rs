@@ -493,10 +493,10 @@ pub(crate) fn waits_for_the_person(whose: &Whose, path: &str, document: &str) ->
     path == PATH || whose.judges().is_ok_and(|says| says.person_files.iter().any(|file| file.path == path || file.document == document) || says.person_folders.iter().any(beneath))
 }
 
-/// Returns whether `sealed` changes the record of the judges and nothing else
-/// (CHANGE-SETS-1204).
-pub(crate) fn is_of_the_record_alone(sealed: &Sealed) -> bool {
-    !sealed.says.files.is_empty() && sealed.says.files.iter().all(|file| file.path == PATH)
+/// Returns whether `sealed` changes the record of the judges and nothing else: also where it
+/// brings that in or takes it out (CHANGE-SETS-1204).
+pub fn is_of_the_record_alone(sealed: &Sealed) -> bool {
+    !sealed.says.files.is_empty() && sealed.says.files.iter().all(|file| file.path() == PATH)
 }
 
 /// Returns the files and folders, by their paths, that a record of the judges which counts
@@ -610,7 +610,7 @@ pub(crate) fn over(board: &Board, reader: &mut Reader<'_>, sealed: &Sealed, rest
         }
         causes.extend(missing);
     }
-    let waiting: Vec<String> = named_files.iter().filter(|file| waits_for_the_person(&whose, &file.path, &file.file)).map(|file| file.path.clone()).collect();
+    let waiting: Vec<String> = named_files.iter().filter(|file| waits_for_the_person(&whose, file.path(), file.beneath().map_or("", |(document, _)| document))).map(|file| file.path().to_string()).collect();
     if !waiting.is_empty() && !accepts(&person) {
         lacks.push(person.clone());
         causes.push(Cause::NoYesOfThePerson { by: person.clone(), files: waiting });
@@ -668,10 +668,15 @@ fn yes_lacks(voice: &Voice) -> Vec<Cause> {
     voice.said.judged.iter().flatten().filter_map(lacks).collect()
 }
 
-/// Tells what the change does that no landing takes in yet (CHANGE-SETS-1388): a file that may
+/// Tells what the change does that no landing takes in yet (CHANGE-SETS-1388): a file that it
+/// brings in or takes out; one that may
 /// be run afterwards and could not before, or the other way about; and a change by which every
 /// file stays as it was, or that names none.
 fn not_taken_in(rests: &Rests) -> Option<Cause> {
+    if let Some(paths) = rests.sealed.as_ref().map(|sealed| sealed.says.paths()).filter(|paths| !paths.is_empty()) {
+        let each = |paths: &[&str], what: &'static str| paths.iter().map(|path| (path.to_string(), what)).collect::<Vec<_>>();
+        return Some(Cause::NotTakenIn([each(&paths.new, "it brings in a new file"), each(&paths.gone, "it takes the file out")].concat()));
+    }
     if rests.digest.is_ok() && rests.files.is_empty() {
         return Some(Cause::NotTakenIn(Vec::new()));
     }
@@ -787,11 +792,12 @@ fn newer(reader: &Reader<'_>, sealed: &Sealed) -> Result<Option<Cause>, Refusal>
 /// Finds the files that have a version which no state names (CHANGE-SETS-1335).
 fn versions(reader: &Reader<'_>, found: &Found, sealed: &Sealed) -> Result<Option<Cause>, Refusal> {
     let files = &sealed.says.files;
-    let documents: Vec<String> = files.iter().map(|file| file.file.clone()).collect();
+    // A new one has no document yet.
+    let (paths, documents): (Vec<&str>, Vec<String>) = files.iter().filter_map(|file| Some((file.path(), file.beneath()?.0.to_string()))).unzip();
     let heads = reader.heads(&documents)?;
-    let others = files.iter().zip(heads).filter_map(|(file, head)| {
-        let named = found.state.names().of(&file.file)?.version.as_ref()?;
-        head.filter(|head| head != named).map(|head| (file.path.clone(), head))
+    let others = paths.into_iter().zip(&documents).zip(heads).filter_map(|((path, document), head)| {
+        let named = found.state.names().of(document)?.version.as_ref()?;
+        head.filter(|head| head != named).map(|head| (path.to_string(), head))
     });
     let mut strays = Vec::new();
     for (path, version) in others.collect::<Vec<_>>() {

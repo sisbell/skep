@@ -609,9 +609,9 @@ fn what_is_no_seal_is_refused_and_a_hidden_change_is_told_to_its_maker_alone() {
     assert!(run.code == 2 && run.err.contains("`more` is one too many"), "{run:?}");
 }
 
-/// A board that gives a file as it was otherwise to one reader gives them another digest,
-/// with the lines that they were shown; and a seal that this build does not know whole is
-/// named, with nothing of it shown and no digest.
+/// A board that gives a file as it was otherwise to one reader is found by the SHA-256 that the
+/// seal gives: nothing is shown, and there is no digest; and a seal that this build does not
+/// know whole is named, with nothing of it shown and no digest.
 #[test]
 fn another_answer_of_the_board_is_another_digest_and_what_is_not_known_is_none() {
     let made = Made::new();
@@ -640,14 +640,14 @@ fn another_answer_of_the_board_is_another_digest_and_what_is_not_known_is_none()
         answer.replace(from, to)
     }) as Box<dyn Fn(String) -> String + Send>;
     alters(version, swaps("one red door", "one RED door"));
-    let other = told(&as_a_guest(stand, &[&seal, "--json"]));
-    assert!(other["digest"] != honest["digest"] && other["files"][0]["rows"].to_string().contains("one RED door"), "{other}");
+    let other = as_a_guest(stand, &[&seal, "--json"]);
+    assert!(other.code == 3 && other.err.contains("a.txt as it was before the change") && !other.out.contains("one RED door") && document_of(&other)["files"] == json!([{"path": "a.txt", "which": "as_it_was"}]), "{other:?}");
     let twice = |answer: String| {
-        let (from, upto) = (answer.find(r#"\"files\":["#).unwrap() + 11, answer.find(r#"],\"ran\""#).unwrap());
+        let (from, upto) = (answer.find(r#"\"files\":["#).unwrap() + 11, answer.find(r#"],\"exclude\""#).unwrap());
         format!("{},{}", &answer[..upto], &answer[from..])
     };
     for (by, met) in [
-        (swaps(r#"\"schema\":1"#, r#"\"schema\":2"#), "its schema is `2`"),
+        (swaps(r#"\"schema\":2"#, r#"\"schema\":3"#), "its schema is `3`"),
         (swaps(r#"\"ran\":\"nothing\""#, r#"\"ran\":\"all of it\""#), "what it says was run"),
         (swaps(r#"\"read_at\""#, r#"\"read_as\""#), "`read_as`"),
         (swaps(r#"[\"kept\",1,4]"#, r#"[\"kept\",18446744073709551615,2]"#), "a part of a file that is not there"),

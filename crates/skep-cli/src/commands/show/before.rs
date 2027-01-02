@@ -30,6 +30,9 @@ pub(in crate::commands) struct Before {
     edited: BTreeMap<String, Result<bool, String>>,
     /// When each yes to an earlier seal was given, by its link, where the board says it.
     given: BTreeMap<String, u64>,
+    /// Those of the two seals above that this build compares with none, since they bring files
+    /// in or take some out (SOURCE-CLIENT-1845).
+    not_compared: Vec<String>,
 }
 
 impl Before {
@@ -54,7 +57,10 @@ impl Before {
             Some((judged.judgment.link.clone(), time))
         };
         let given = standing.earlier_yes.iter().filter_map(when).collect();
-        Ok(Before { seal: sealed.before(), judged, edited, given })
+        let seal = sealed.before();
+        let has_paths = |seal: &&String| matches!(sealed::read(reader, seal), Ok(Ok(older)) if !older.says.paths().is_empty());
+        let not_compared = seal.iter().chain(&judged).filter(has_paths).cloned().collect();
+        Ok(Before { seal, judged, edited, given, not_compared })
     }
 
     /// Returns whether the maker has edited a file since `seal`, where that is known.
@@ -77,14 +83,15 @@ impl Before {
     /// Returns the line that shows what the seal alters, against the last one that whoever
     /// asks has judged, and else against the one before it.
     fn command(&self, place: &Place<'_>) -> Option<String> {
-        self.judged.as_ref().or(self.seal.as_ref()).map(|older| line(place, older))
+        self.judged.as_ref().or(self.seal.as_ref()).filter(|older| !self.not_compared.contains(older)).map(|older| line(place, older))
     }
 
     /// Returns what is said of it beside the seal's own address, a line each.
     pub(in crate::commands) fn lines(&self, place: &Place<'_>) -> Vec<String> {
         let Some(seal) = &self.seal else { return Vec::new() };
-        let mut said = vec![format!("before:   {seal}, the seal that this one took the place of. What is altered since, file by file, with what the maker did told apart from what came from the project: `{}`", line(place, seal))];
-        said.extend(self.judged.as_ref().filter(|judged| *judged != seal).map(|judged| format!("yours:    {judged}, the last one that you gave a word on. What is altered since that one: `{}`", line(place, judged))));
+        let since = |older: &String, what: &str| if self.not_compared.contains(older) { "It brings files in or takes some out, and this build of skep compares no such seal".to_string() } else { format!("{what}: `{}`", line(place, older)) };
+        let mut said = vec![format!("before:   {seal}, the seal that this one took the place of. {}", since(seal, "What is altered since, file by file, with what the maker did told apart from what came from the project"))];
+        said.extend(self.judged.as_ref().filter(|judged| *judged != seal).map(|judged| format!("yours:    {judged}, the last one that you gave a word on. {}", since(judged, "What is altered since that one"))));
         said
     }
 
@@ -128,9 +135,13 @@ fn line(place: &Place<'_>, older: &str) -> String {
 
 /// Tells whether the maker has edited a file since the older seal `seal`.
 fn is_edited(reader: &mut Reader<'_>, seal: &str, newer: (&Sealed, &Look)) -> Result<bool, String> {
-    let met = |no: sealed::NoSeal| if let sealed::NoSeal::Unknown(met) = no { met.to_string() } else { format!("{seal} did not read as a seal") };
+    let met = |no: sealed::NoSeal| no.to_string();
     let told = |refusal: Refusal| refusal.to_string();
     let older = sealed::read(reader, seal).map_err(told)?.map_err(met)?;
+    let paths = older.says.paths();
+    if !paths.is_empty() {
+        return Err(format!("{}, and this build compares no such seal", paths.said()));
+    }
     let (_, look) = sealed::look(reader, &older).map_err(told)?.map_err(met)?;
     since(reader, (&older, &look), newer).map(|since| since.is_edited()).map_err(told)
 }

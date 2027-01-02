@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use super::foreseen::lines::{counted, Lines};
 use super::sealed::says::{Moved, Part, Place};
-use super::sealed::{published, Both, Look, Sealed};
+use super::sealed::{published, Look, OfAnEdit, Sealed};
 use crate::board::Image;
 use crate::publication::StoredIspan;
 use crate::text::compare::held;
@@ -91,9 +91,12 @@ impl File {
 
 /// Tells what `sealed` does to each of the files of `look`, in the order in which they are
 /// listed; `waits` says of a path and a document whether it waits for the person's own yes.
+///
+/// **Precondition.** The seal brings no file in and takes none out: this build shows neither,
+/// and whoever asks has stopped at one ([`At::WithPaths`](super::sealed::At::WithPaths)).
 pub fn files(sealed: &Sealed, look: &Look, waits: impl Fn(&str, &str) -> bool) -> Vec<File> {
-    let one = |(both, says): (&Both, &super::sealed::says::File)| {
-        let Both { path, file, before, after } = both;
+    debug_assert!(sealed.says.paths().is_empty(), "a file that is shown nowhere");
+    let one = |OfAnEdit { says, before, after }: OfAnEdit<'_>| {
         let (lines, moves) = counted(&before.bytes, &after.bytes);
         let told = &says.lines;
         let is_told_so = (told.come, told.go, told.moved, told.is_exact) == (lines.come, lines.go, lines.moved, lines.is_exact) && told.moves == moves;
@@ -104,8 +107,8 @@ pub fn files(sealed: &Sealed, look: &Look, waits: impl Fn(&str, &str) -> bool) -
             let whole = |side: &str, bytes: &[u8]| Image::tiled((!bytes.is_empty()).then(|| (side.to_string(), 1, bytes.len() as u64)));
             held((&whole("before", &before.bytes)?, &before.bytes), (&whole("after", &after.bytes)?, &after.bytes))
         });
-        let mut told = File { path: path.clone(), document: file.clone(), rank: Rank::BySize, lines, moves, is_told_so, executable, compared: compared.unwrap_or_default(), is_apart, brought: brought(sealed, look, &says.parts, &after.bytes) };
-        told.rank = if waits(path, file) {
+        let mut told = File { path: says.path.clone(), document: says.file.clone(), rank: Rank::BySize, lines, moves, is_told_so, executable, compared: compared.unwrap_or_default(), is_apart, brought: brought(sealed, look, &says.parts, &after.bytes) };
+        told.rank = if waits(&says.path, &says.file) {
             Rank::ThePersons
         } else if told.size() == 0 || executable.0 != executable.1 {
             Rank::NoNewLine
@@ -114,7 +117,7 @@ pub fn files(sealed: &Sealed, look: &Look, waits: impl Fn(&str, &str) -> bool) -
         };
         told
     };
-    let mut files: Vec<File> = look.files.iter().zip(&sealed.says.files).map(one).collect();
+    let mut files: Vec<File> = look.edits(sealed).map(one).collect();
     files.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| b.size().cmp(&a.size())).then_with(|| a.path.cmp(&b.path)));
     files
 }
@@ -128,7 +131,7 @@ fn images(before: u64, parts: &[Part]) -> Option<(Image, Image)> {
     let was = Image::tiled((before > 0).then(|| (kept.clone(), 1, before)))?;
     let of = |part: &Part| match part {
         Part::Kept(Place { at, width }) => Some((kept.clone(), *at, *width)),
-        Part::New(Place { at, width }) => Some((new.clone(), *at, *width)),
+        Part::New(Place { at, width }) | Part::Imported(Place { at, width }) => Some((new.clone(), *at, *width)),
         Part::Public { .. } => published(part).map(|StoredIspan { chain, first, width }| (chain, first, width)),
     };
     Some((was, Image::tiled(parts.iter().map(of).collect::<Option<Vec<_>>>()?)?))
@@ -156,7 +159,7 @@ fn brought(sealed: &Sealed, look: &Look, parts: &[Part], after: &[u8]) -> Vec<Br
         match part {
             Part::Kept(place) => takes(place.width, None),
             Part::Public { .. } => takes(part.width(), published(part).and_then(|words| words.document())),
-            Part::New(Place { at, width }) => {
+            Part::New(Place { at, width }) | Part::Imported(Place { at, width }) => {
                 // The page itself can quote.
                 let ispans = look.places.ispans();
                 let first = ispans.partition_point(|ispan| ispan.ordinal + ispan.width <= *at);
@@ -174,8 +177,8 @@ fn brought(sealed: &Sealed, look: &Look, parts: &[Part], after: &[u8]) -> Vec<Br
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::change::sealed::says::{Counted, File as Says, Says as Statement};
-    use crate::change::sealed::{put_together, Side};
+    use crate::change::sealed::says::{Counted, Edited, File as Says, Form, Says as Statement};
+    use crate::change::sealed::{put_together, Both, Side};
 
     /// A seal of `files`, each its text before, its parts and whether it may be run then,
     /// over the page `page`, whose words from `quoted` on stand in another document.
@@ -185,14 +188,14 @@ mod tests {
         let after: Vec<Vec<u8>> = files.iter().map(|(_, before, parts, _)| put_together(parts, before.as_bytes(), page.as_bytes(), &vec![b"quoted\n".to_vec(); parts.len()]).unwrap()).collect();
         let says = files.iter().zip(&after).enumerate().map(|(k, ((path, before, parts, executable), after))| {
             let (Lines { come, go, moved, is_exact }, moves) = counted(before.as_bytes(), after);
-            Says { path: path.to_string(), file: own(k), version: format!("{}.1", own(k)), executable: *executable, lines: Counted { come, go, moved, is_exact, moves }, parts: parts.clone() }
+            Says::Edited(Edited { path: path.to_string(), file: own(k), version: format!("{}.1", own(k)), executable: *executable, sha256: None, lines: Counted { come, go, moved, is_exact, moves }, parts: parts.clone() })
         });
-        let says = Statement { maker: "1.0.1".to_string(), state: "1.0.1.0.64.0.2.9".to_string(), read_at: 1, title: place(2, 1), summary: place(3, 1), files: says.collect(), by: String::new() };
+        let says = Statement { form: Form::First, exclude: Vec::new(), per_byte: Vec::new(), maker: "1.0.1".to_string(), state: "1.0.1.0.64.0.2.9".to_string(), read_at: 1, title: place(2, 1), summary: place(3, 1), files: says.collect(), by: String::new() };
         let both = files.iter().zip(after).enumerate().map(|(k, ((path, before, _, executable), after))| Both {
             path: path.to_string(),
-            file: own(k),
-            before: Side { bytes: before.as_bytes().to_vec(), executable: false },
-            after: Side { bytes: after, executable: *executable },
+            file: Some(own(k)),
+            before: Some(Side { bytes: before.as_bytes().to_vec(), executable: false }),
+            after: Some(Side { bytes: after, executable: *executable }),
         });
         let width = page.len() as u64 + 1;
         let pieces = [("1.0.1.0.70.0.1", 1, quoted - 1), ("1.0.3.0.9.0.1", 5, width + 1 - quoted)];
@@ -245,7 +248,8 @@ mod tests {
             ("moved", before, vec![kept(14, 15), kept(1, 13)], false),
             ("keys", before, all(1), false),
         ]);
-        sealed.says.files[0].lines.come = 1;
+        let Says::Edited(large) = &mut sealed.says.files[0] else { unreachable!() };
+        large.lines.come = 1;
         let files = files(&sealed, &look, |path, _| path == "keys");
         assert_eq!(files.iter().map(|file| (file.path.as_str(), file.rank, file.size())).collect::<Vec<_>>(), [
             ("keys", Rank::ThePersons, 1),

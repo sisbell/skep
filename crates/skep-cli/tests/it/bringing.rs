@@ -120,14 +120,12 @@ fn every_command_takes_both_in_or_stops_by_name() {
     }
 
     let show = here(&made, &["change", "show"]);
-    says(&show, 0, &["It edits 1 file, brings in 1 file and takes out 1 file", "+2\ta second line", "-3\tthird", "+1\tone blue door", "This build of skep cannot hand the change in, since it brings in new/note.txt and takes out src/c.txt"]);
+    says(&show, 0, &["It edits 1 file, brings in 1 file and takes out 1 file", "+2\ta second line", "-3\tthird", "+1\tone blue door", "`skep seal` hands it in with that, and this build of skep cannot show, judge or land such a change yet"]);
     says(&here(&made, &["change", "mend"]), 0, &["whole: the change counts all that stands in the 2 files that it edits or brings in", "The change brings in new/note.txt and takes out src/c.txt."]);
     says(&here(&made, &["change", "update"]), 0, &["nothing to move", "brings in new/note.txt and takes out src/c.txt"]);
 
-    for args in [&["seal", "-m", "It stuck.", "--dry-run"][..], &["seal", "-m", "It stuck."], &["seal", "-m", "It stuck.", &format!("--yes={}", "0a".repeat(32))]] {
-        let run = here(&made, args);
-        says(&run, 3, &["it brings in new/note.txt, and it takes out src/c.txt", "public for good", "Nothing was written."]);
-        assert_eq!(run.err.matches("Nothing was written.").count(), 1, "{run:?}");
+    for (args, code) in [(&["seal", "-m", "It stuck.", "--dry-run"][..], 0), (&["seal", "-m", "It stuck."], 3), (&["seal", "-m", "It stuck.", &format!("--yes={}", "0a".repeat(32))], 3)] {
+        says(&here(&made, args), code, &["new/note.txt: NEW", "src/c.txt: GONE", "since it brings in new/note.txt, and it takes out src/c.txt", "Nothing was written."]);
     }
     let judged = skep(&["judge", &change, "--accept", "-m", "Good.", &format!("--read={}", "0a".repeat(32)), "--board", &made.stand.at, "--dir", s(&made.stand.store)], &[], None);
     says(&judged, 3, &[&format!("no seal stands at {change}"), "Nothing was written."]);
@@ -141,7 +139,7 @@ fn every_command_takes_both_in_or_stops_by_name() {
     says(&here(&made, &["export"]), 0, &["moves the change there."]);
     assert_eq!(head(&made.stand), stood);
     let before = made.stand.asked(|board, token| read(&Reader::new(board, Some(token)), &change).unwrap().document().clone());
-    says(&here(&made, &["change", "update"]), 0, &["with every edit", "new/note.txt: brought in by the change, as before", "src/c.txt: taken out by the change, as before", "This build of skep cannot hand it in, since it brings in new/note.txt and takes out src/c.txt"]);
+    says(&here(&made, &["change", "update"]), 0, &["with every edit", "new/note.txt: brought in by the change, as before", "src/c.txt: taken out by the change, as before", "hands it in once you have said yes", "This build of skep cannot show, judge or land it then, since it brings in new/note.txt and takes out src/c.txt"]);
     let after = made.stand.asked(|board, token| read(&Reader::new(board, Some(token)), &change).unwrap().document().clone());
     assert_eq!((&after.added, &after.removed, &after.files), (&before.added, &before.removed, &before.files));
     assert_ne!(after.state, before.state);
@@ -171,7 +169,7 @@ fn a_file_that_was_brought_in_is_edited_and_settled_as_any_other() {
     says(&shown, 0, &["NOT whole: 1 of the 2 files that it edits or brings in is in doubt", "+1\tby another", "--keep new/note.txt"]);
     says(&made.on(&change, &["change", "mend", "--anew", "new/note.txt", "--as-of", &at.to_string()]), 3, &["has no text to make the file again from", "Nothing was written."]);
     says(&made.on(&change, &["change", "mend", "--keep", "src/c.txt", "--as-of", &at.to_string()]), 3, &["takes src/c.txt out of the project"]);
-    says(&made.on(&change, &["change", "mend", "--keep", "new/note.txt", "--as-of", &at.to_string()]), 0, &["kept new/note.txt", "is whole", "cannot hand the change in"]);
+    says(&made.on(&change, &["change", "mend", "--keep", "new/note.txt", "--as-of", &at.to_string()]), 0, &["kept new/note.txt", "is whole", "hands it in, once you have said yes", "cannot show, judge or land such a change yet"]);
     assert!(made.is_whole(&change));
     assert_eq!(made.reads(&change, "new/note.txt"), "by another\na first line\na last line\n");
 }
@@ -213,8 +211,8 @@ fn a_seal_from_before_tells_what_came_since() {
     takes_out(&made, &change, "src/c.txt");
     brings(&made, &change, "new.txt", NEW);
     let again = made.on(&change, &[&line[..], &[&yes]].concat());
-    says(&again, 0, &["stands", "new.txt (brought in as a new file; lines 1, 2)", "src/c.txt (taken out of the project by the change)", "goes into no seal of this build"]);
-    says(&made.on(&change, &["seal", "-m", "Once more."]), 3, &["it brings in new.txt, and it takes out src/c.txt"]);
+    says(&again, 0, &["stands", "new.txt (brought in as a new file; lines 1, 2)", "src/c.txt (taken out of the project by the change)", "It goes out by a further seal alone."]);
+    says(&made.on(&change, &["seal", "-m", "Once more."]), 3, &["new.txt: NEW", "src/c.txt: GONE", "This seal ends the last one"]);
 }
 
 /// A file made by hand at the path of an entry of each kind outlives each export: one that

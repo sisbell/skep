@@ -535,7 +535,7 @@ fn a_document_in_a_strangers_form_is_named_and_not_written() {
     let change = begun(&new(&stand, &["--hidden", "-m", "kept", "--tree", &project]));
     let (board, token) = stand.past_the_door();
     let reader = Reader::new(&board, Some(&token));
-    let file = |n: u64, position: u64| File { file: format!("1.0.1.0.{}", 100 + n), draft: format!("1.0.1.0.{}", 200 + n), position };
+    let file = |n: u64, position: u64| File { file: format!("1.0.1.0.{}", 100 + n), draft: format!("1.0.1.0.{}", 200 + n), position, imported: Vec::new() };
     let empty = read(&reader, &change).unwrap();
     let one = empty.enter(&board, &token, &[file(1, 7), file(2, 8)]).unwrap();
     let same = |a: &skep_client::change::Kept, b: &skep_client::change::Kept| assert_eq!(a.document(), b.document());
@@ -556,7 +556,7 @@ fn a_document_in_a_strangers_form_is_named_and_not_written() {
         asked(&board, Some(&token), &frames::edit(&change, &[frames::minted_atoms(at, 1, &[value.to_string()])], now, None));
     };
     for (at, own, other, met) in [
-        (1, &head_of, head_of.replace("\"schema\":1", "\"schema\":6"), Met::Schema(Some("6".to_string()))),
+        (1, &head_of, head_of.replace("\"schema\":1", "\"schema\":7"), Met::Schema(Some("7".to_string()))),
         (1, &head_of, head_of.replace("\"title\"", "\"given_up\":true,\"title\""), Met::Member("given_up".to_string())),
         (1, &head_of, head_of.replace(&format!("\"{}\"", two.document().state), "7"), Met::Value("state")),
         (2, &entry, entry.replace("\"position\":9", "\"position\":\"9\""), Met::Value("position")),

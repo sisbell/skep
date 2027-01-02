@@ -161,15 +161,15 @@ mod tests {
 
     fn worked<T>(with: impl FnOnce(Read<'_>) -> T) -> T {
         let says = Says::of(STATEMENT.as_bytes()).expect("a seal's statement");
-        let after: Vec<Vec<u8>> = says.files.iter().zip(BENEATH).map(|(file, beneath)| put_together(&file.parts, beneath, PAGE, &[b"hi".to_vec()][..usize::from(matches!(file.parts.first(), Some(Part::Public { .. })))]).unwrap()).collect();
+        let after: Vec<Vec<u8>> = says.files.iter().zip(BENEATH).map(|(file, beneath)| put_together(file.parts(), beneath, PAGE, &[b"hi".to_vec()][..usize::from(matches!(file.parts().first(), Some(Part::Public { .. })))]).unwrap()).collect();
         assert_eq!((on(PAGE, says.title), on(PAGE, says.summary)), (&b"ab"[..], &b"ok"[..]));
         assert_eq!(after, [&b"hi"[..], b"caf\xe8!\n", b""]);
         let files = says.files.iter().zip(BENEATH).zip(&after).map(|((file, before), after)| File {
-            path: &file.path,
+            path: file.path(),
             before: Some(Side { bytes: before, executable: false }),
-            after: Some(Side { bytes: after, executable: file.executable }),
+            after: Some(Side { bytes: after, executable: file.edited().unwrap().executable }),
         });
-        with(Read { seal: "1.0.2.0.70.2", base: Some(("1.0.2.0.70.1", 12)), places: &places(), statement: STATEMENT.as_bytes(), page: PAGE, files: files.collect(), stands: says.files.iter().map(|file| file.path.as_str()).collect() })
+        with(Read { seal: "1.0.2.0.70.2", base: Some(("1.0.2.0.70.1", 12)), places: &places(), statement: STATEMENT.as_bytes(), page: PAGE, files: files.collect(), stands: says.files.iter().map(|file| file.path()).collect() })
     }
 
     /// The design's worked example, whole: the bytes that go into the hash, and the digest.

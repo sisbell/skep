@@ -53,7 +53,7 @@ use skep_client::tree::read::Reader;
 use super::reading::{document_text, ended, inert, is_an_address, joined, named, prints, text_or_hex, On, Reading, Unread};
 use super::seal::statement::counted;
 use super::show::before::Before;
-use super::show::told::{cause_of, landed_of, path_of, retired, seal_signed, turn_of, Place};
+use super::show::told::{another_text, cause_of, landed_of, of_its_imports, path_of, retired, seal_signed, turn_of, with_paths, Place};
 use super::{clipped, store_of, talk, Stop};
 use crate::args::{built_from, CommandLine, Usage};
 
@@ -209,9 +209,11 @@ fn no_plan(reading: &Reading, seal: &str, account: Option<&str>, no: NoPlan) -> 
         NoPlan::NoSeal(at) => match *at {
             At::OfAChange { newest } => refused(format!("{seal} is no seal: a change was handed in on that page, and can be handed in there again, so the seal itself is named. Its newest is {newest}: `skep change show {newest}{words}` shows it."), json!({"is": "no_seal", "newest_seal": newest})),
             At::NotKnown { version, met } => refused(format!("not yet: the seal {version} holds what this build of skep does not know: {met}. So it was not read whole, and nothing of it lands. A build that knows this can land it; or its maker hands the change in again without it."), json!({"is": "not_known", "version": version, "met": met.to_string()})),
+            At::WithPaths(sealed) => with_paths(&sealed, "not yet: ", "land that", "nothing of it lands, and nothing is sent back to its maker").also([&NOTHING.to_string()]),
             At::Public => refused(format!("what stands at {seal} is public, and is no seal: nothing there says that a change was handed in."), json!({"is": "no_seal"})),
             _ => refused(format!("no seal stands at {seal}. A seal is named by the address that `skep seal` gave."), json!({"is": "nothing_to_read"})),
         },
+        NoPlan::AnotherText(version, another) => another_text(&version, &another, "not yet: ", "nothing of it lands, and nothing is sent back to its maker").also([&NOTHING.to_string()]),
         NoPlan::NotTheOwners(whose) => not_the_owners(reading, account, &whose),
         NoPlan::Refused(refusal) => {
             let reader = Reader::new(reading.board(), None);
@@ -237,18 +239,20 @@ fn which(planned: &Planned) -> String {
 
 // ── it would land ─────────────────────────────────────────────────────────
 
-/// Returns how the text beneath a file was held, as a clause.
-fn held(beneath: Option<Beneath>) -> &'static str {
+/// Returns how the text beneath a file was held, as a clause:
+/// where the seal gives its SHA-256, by `is_in_the_seal`, it was held to that whatever else there is.
+fn held(beneath: Option<Beneath>, is_in_the_seal: bool) -> &'static str {
     match beneath {
         Some(Beneath::Signed) => "it was held to its signatures",
         Some(Beneath::Recorded) => "it was held to the SHA-256 in the record of an earlier act of the project",
         Some(Beneath::Kept) => "it was held to the SHA-256 that this machine has of it",
         Some(Beneath::None) => "no file stood there",
+        Some(Beneath::NotLookedAt) | None if is_in_the_seal => "it was held to the SHA-256 that the seal gives, and to nothing else",
         Some(Beneath::NotLookedAt) | None => "it was held to nothing",
     }
 }
 
-fn of_a_file(version: &Version, landed: Option<&FileLanded>) -> String {
+fn of_a_file(version: &Version, landed: Option<&FileLanded>, is_in_the_seal: bool) -> String {
     let (gone, come) = version.words;
     format!(
         "  {}: the next version of {}, made over {}. {} {} and {} {}, at {}. The text beneath: {}.",
@@ -260,7 +264,7 @@ fn of_a_file(version: &Version, landed: Option<&FileLanded>) -> String {
         counted(come, "byte", "bytes"),
         if come == 1 { "comes" } else { "come" },
         counted(version.stretches.len() as u64, "place", "places"),
-        held(landed.and_then(|landed| landed.beneath))
+        held(landed.and_then(|landed| landed.beneath), is_in_the_seal)
     )
 }
 
@@ -278,15 +282,18 @@ fn of_a_link(landing: &Landing, is: &LinkIs, names: usize) -> String {
 fn not_looked_for(planned: &Planned, landing: Option<&Landing>) -> Vec<String> {
     let mut said = vec![NOT_RUN.to_string()];
     let unheld: Vec<String> = landing.iter().flat_map(|landing| &landing.record.files).filter(|file| file.beneath == Some(Beneath::NotLookedAt)).map(|file| path_of(&file.path)).collect();
+    let gives_sums = planned.sealed.says.form.says_all();
     let beneath = if unheld.is_empty() {
         "Each was held to a SHA-256 that a record of the project, or this machine, has of it.".to_string()
     } else {
-        format!("In these files, whose text was held to nothing, a false one that was shown to the judge and here alike would not have been found: {}. It shows once the true text is served, since the file then differs from the record.", unheld.join(", "))
+        format!("In these files, whose text was held to {}, a false one that was shown to {} and here alike would not have been found: {}. It shows once the true text is served, since the file then differs from the record.", if gives_sums { "the SHA-256 that the seal gives and to nothing else" } else { "nothing" }, if gives_sums { "the change's maker, to the judge" } else { "the judge" }, unheld.join(", "))
     };
     said.push(format!("Nobody looked whether the text beneath each changed file reads signed. {beneath}"));
     said.extend(planned.older_records.as_ref().map(|why| format!("The records of the project's older acts do not hold together, so none of them holds the text beneath a file, and that is why such a text was held to less. {why}")));
     said.push(UNLOOKED[1].to_string());
     said.extend(planned.rests_on.map(str::to_string));
+    said.extend(planned.sealed.says.form.silence().map(str::to_string));
+    said.extend(of_its_imports(&planned.sealed));
     said.push("This build does not look for what the change waits for, nor whether something in it was flagged for a second look. That is no word that there is none.".to_string());
     said
 }
@@ -299,7 +306,7 @@ fn would_land(c: &CommandLine, reading: &Reading, planned: &Planned, landing: &L
     said.push(String::new());
     said.push(format!("It would write {}:", counted(landing.versions.len() as u64, "file", "files")));
     let landed = |path: &str| landing.record.files.iter().find(|file| file.path == path);
-    said.extend(landing.versions.iter().map(|version| of_a_file(version, landed(&version.path))));
+    said.extend(landing.versions.iter().map(|version| of_a_file(version, landed(&version.path), planned.sealed.says.form.says_all())));
     said.push(format!("and {}:", counted(landing.links.len() as u64, "link", "links")));
     said.extend(landing.links.iter().map(|link| of_a_link(landing, &link.is, link.to.len())));
     said.push("and one record, a new public page of yours, which holds these words and no others:".to_string());
@@ -580,8 +587,10 @@ mod tests {
     /// Each way in which the text beneath a file can have been held has words of its own.
     #[test]
     fn how_a_text_was_held_is_told_apart() {
-        let all = [Beneath::Signed, Beneath::Recorded, Beneath::Kept, Beneath::NotLookedAt, Beneath::None].map(|one| held(Some(one)));
+        let all = [Beneath::Signed, Beneath::Recorded, Beneath::Kept, Beneath::NotLookedAt, Beneath::None].map(|one| held(Some(one), false));
         assert_eq!(all.iter().collect::<std::collections::BTreeSet<_>>().len(), all.len());
-        assert_eq!(held(None), held(Some(Beneath::NotLookedAt)));
+        assert_eq!(held(None, false), held(Some(Beneath::NotLookedAt), false));
+        // The SHA-256 that the seal gives is told where nothing else held it.
+        assert!(held(None, true).contains("that the seal gives") && held(Some(Beneath::Kept), true) == held(Some(Beneath::Kept), false));
     }
 }

@@ -291,7 +291,7 @@ impl Run<'_> {
                 acked_addr(&answer).map(str::to_string).zip(acked_at(&answer)).ok_or_else(|| Why::Unwritten(Unwritten::Unknown("its answer names no address".to_string())))?
             }
         };
-        match kept.enter(self.board, self.token, &[File { file: self.target.file.to_string(), draft: draft.clone(), position }]) {
+        match kept.enter(self.board, self.token, &[File { file: self.target.file.to_string(), draft: draft.clone(), position, imported: Vec::new() }]) {
             Ok(_) => {}
             // It is read again, and then names this draft, or another, or none.
             Err(NotEntered::Moved | NotEntered::Unwritten(Unwritten::Unknown(_))) => self.spare = Some((draft, position)),

@@ -18,8 +18,8 @@ What to know:
   Each file is out in the change alone, in private. The project has it, for
   everybody, until the change lands, and the file in your folder stands until
   `skep export` writes the change there: that takes it out of the folder, or
-  moves it aside where you had edited it, and says so. This build hands in no
-  change that takes a file out, and lands none.
+  moves it aside where you had edited it, and says so. `skep seal` hands such a
+  change in, and this build cannot show, judge or land one yet.
   A file that the change itself had brought in, by `skep import <file>`, is let
   go: the change has nothing of it any more. The one in your folder is then your
   own again, and no export takes it away.

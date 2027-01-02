@@ -187,3 +187,4 @@ mod trees;
 mod unsealed;
 mod unanswered;
 mod updating;
+mod with_files;

@@ -33,9 +33,11 @@ pub(super) fn before(run: &Run<'_>, reader: &mut Reader<'_>, within: &In) -> Res
         Some(version) => sealed::read(reader, &version).map_err(|refusal| refused(refusal, reader))?.ok(),
         None => None,
     };
-    let names = within.found.state.names();
-    let files = &within.kept.document().files;
-    let is_of_the_record_alone = !files.is_empty() && !within.kept.document().has_paths() && files.iter().all(|own| names.of(&own.file).is_some_and(|file| file.path == PATH));
+    // One that comes in or goes counts as one that is edited.
+    let (names, document) = (within.found.state.names(), within.kept.document());
+    let edited = document.files.iter().map(|own| names.of(&own.file).map_or("", |file| file.path.as_str()));
+    let mut paths = edited.chain(document.added.iter().map(|added| added.path.as_str())).chain(document.removed.iter().map(|removed| removed.path.as_str())).peekable();
+    let is_of_the_record_alone = paths.peek().is_some() && paths.all(|path| path == PATH);
     let change = Change { maker: run.account.to_string(), is_of_the_record_alone, ..Change::default() };
     let current = within.later.as_ref().unwrap_or(&within.found);
     let before = standing::before(run.reading.board(), reader, current, &change, newest.as_ref()).map_err(|not| match not {
@@ -88,7 +90,7 @@ pub(super) fn whose_yes(before: &Before) -> String {
     let person = &before.whose.person;
     match &before.judges {
         Err(nobody) => {
-            let more = if *nobody == Nobody::NoRecord { " This build hands in no change that brings a file in, so a project has to have that file from its import on." } else { "" };
+            let more = if *nobody == Nobody::NoRecord { " This build lands no change that brings a file in, so a project has to have that file from its import on." } else { "" };
             format!("Nobody's yes would count as a judge's now, for {nobody}. A judge counts only once a change of that file has landed, on the yes of the person whose project it is, {person}.{more}")
         }
         Ok(words) => {
@@ -126,6 +128,6 @@ pub(super) fn facts(before: &Before) -> Value {
 pub(super) fn of_the_seal(run: &Run<'_>, sealed: &Sealed) -> Option<Before> {
     let mut reader = Reader::new(run.reading.board(), Some(run.token));
     let found = reader.current(sealed.project()?).ok()?;
-    let change = Change { maker: sealed.says.maker.clone(), is_of_the_record_alone: sealed.says.files.iter().all(|file| file.path == PATH), ..Change::default() };
+    let change = Change { maker: sealed.says.maker.clone(), is_of_the_record_alone: standing::is_of_the_record_alone(sealed), ..Change::default() };
     standing::before(run.reading.board(), &mut reader, &found, &change, None).ok()
 }

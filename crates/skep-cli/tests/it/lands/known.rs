@@ -50,7 +50,7 @@ fn a_second_machine_that_knows_nothing_lands_and_remembers() {
     let told = lands("red", "blue", &there);
     let record = record_in(&told);
     assert_eq!((record.base_held, record.files[0].beneath), (BaseHeld::NothingKept, Some(Beneath::NotLookedAt)), "{told}");
-    assert!(told["said"].to_string().contains("This machine had kept nothing that the state beneath could be held to") && told["said"].to_string().contains("In these files, whose text was held to nothing"), "{told}");
+    assert!(told["said"].to_string().contains("This machine had kept nothing that the state beneath could be held to") && told["said"].to_string().contains("In these files, whose text was held to the SHA-256 that the seal gives and to nothing else"), "{told}");
     let record = record_in(&lands("blue", "pink", &there));
     assert_eq!((record.base_held, record.files[0].beneath), (BaseHeld::Kept, Some(Beneath::Recorded)));
     // The first machine goes on from what the second one landed.

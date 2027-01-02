@@ -689,7 +689,7 @@ impl Run<'_> {
     /// Sorts a file that the change brings in; `None` where its draft moved meanwhile.
     fn brought_in(&self, reader: &Reader<'_>, sorted: &mut Sorted<'_>, added: &Added) -> Result<Option<()>, Why> {
         if let Some((landing, file)) = sorted.landings.and_then(|landings| landings.brought_in(&added.path)) {
-            let own = File { file: file.document.clone(), draft: added.draft.clone(), position: added.position };
+            let own = File { file: file.document.clone(), draft: added.draft.clone(), position: added.position, imported: added.imported.clone() };
             sorted.paths.push(PathMoved { path: added.path.clone(), what: What::Added, document: added.draft.clone(), became: Became::Landed });
             return self.held(reader, sorted, &own, &added.path, None, file.version.as_deref().map(|version| (landing, version)));
         }
@@ -986,6 +986,9 @@ impl Sorted<'_> {
     /// Sorts a file that the change takes out.
     fn taken_out(&mut self, removed: &Removed) {
         let Removed { file, path, draft } = removed;
+        if let Some(why) = self.landings.and_then(|landings| landings.goes_otherwise(file)) {
+            return self.causes.push(Cause::NotLaid { file: file.clone(), path: path.clone(), why });
+        }
         let older = self.old.state.names().of(file).and_then(|file| file.version.as_deref());
         let landed = self.landings.and_then(|landings| landings.altered(file, None));
         let base = landed.map(|(_, version)| version).or(older);

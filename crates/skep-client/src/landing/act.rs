@@ -308,7 +308,7 @@ impl Run<'_> {
             Ok(last) => last,
             Err(NoPlan::Refused(refusal)) => return Err(self.failed(refusal, Step::LastLook)),
             // What was a seal of this project a moment ago is none by now.
-            Err(NoPlan::NoSeal(_) | NoPlan::NotTheOwners(_)) => {
+            Err(NoPlan::NoSeal(_) | NoPlan::AnotherText(..) | NoPlan::NotTheOwners(_)) => {
                 self.planned.keeps_out.push(KeepsOut::ReadOtherwise(vec!["what was sealed"]));
                 self.turns();
                 return Err(Ended::KeptOut);

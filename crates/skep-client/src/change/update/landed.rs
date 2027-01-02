@@ -25,8 +25,10 @@
 //!
 //! **What it did** is read off the two states, the one ahead of it and the one that it made,
 //! and not off the seal: which files it altered, brought in and took out. Each text that the
-//! seal gives is held to what the landing put there, and where the two differ the file is
-//! laid over nothing.
+//! seal gives is held to what the landing put there, a new file's too, and each file that went
+//! to those that the seal takes out. Where the two differ the file is
+//! laid over nothing. A seal of the first form has no room for a file that came or went, so of
+//! those nothing is asked there.
 //!
 //! **Each word that landed is the published one** ([`Words`], CODE-ORGANIZATION-1137). In the
 //! change's drafts a new word stands by the address that it was typed at, and in the project
@@ -43,6 +45,7 @@ use super::Cause;
 use crate::address::account_of;
 use crate::board::frames::T_SEALED_FOR;
 use crate::change::foreseen::{edition_of, records};
+use crate::change::sealed::says::{File as Says, Form};
 use crate::change::sealed::{self, Laid, NoSeal};
 use crate::change::sealed_for::{is_of, SealedFor, Seals};
 use crate::change::Kept;
@@ -58,8 +61,10 @@ pub(super) struct Landing {
     before: Found,
     /// The state that it made.
     pub(super) made: Found,
-    /// Each file as the seal gives it.
+    /// Each file as the seal gives it, but for those that it takes out.
     sealed: Vec<Laid>,
+    /// Those, by their documents; `None` where its form has no room for them.
+    sealed_out: Option<Vec<String>>,
     /// The position at which the seal was published, where the board says it.
     sealed_at: Option<u64>,
     /// Whether the seal is over the state that the change is over: else the change was moved
@@ -103,6 +108,11 @@ impl Landings {
         self.0.iter().any(|landing| landing.took_out(document))
     }
 
+    /// Returns why it is not gone by that one took the file `document` out, as a clause.
+    pub(super) fn goes_otherwise(&self, document: &str) -> Option<String> {
+        self.0.iter().find_map(|landing| landing.goes_otherwise(document))
+    }
+
     /// Returns the documents of the files that they did anything to.
     pub(super) fn touched(&self) -> BTreeSet<String> {
         self.0.iter().flat_map(Landing::touched).map(|(document, _)| document).collect()
@@ -112,7 +122,7 @@ impl Landings {
 impl Landing {
     fn is_gone_by(&self, document: &str, begun: Option<u64>) -> bool {
         let is_older = begun.zip(self.sealed_at).is_none_or(|(begun, sealed)| begun <= sealed);
-        (self.is_of_this_state && is_older) || !self.sealed.iter().any(|file| file.file == document)
+        (self.is_of_this_state && is_older) || !self.sealed.iter().any(|file| file.file.as_deref() == Some(document))
     }
 
     /// Returns whether its seal was made from the change as it stands here.
@@ -148,15 +158,27 @@ impl Landing {
     }
 
     /// Returns why the change is not laid over `bytes`, which the landing put into the file
-    /// `document` that stood before, as a clause; `None` where they are just what the seal
-    /// gives.
+    /// `document`, as a clause; `None` where they are just what the seal gives.
     pub(super) fn is_another(&self, document: &str, bytes: &[u8]) -> Option<String> {
-        self.before.state.names().of(document)?;
-        match self.sealed.iter().find(|file| file.file == document) {
+        let (sealed, did) = if self.before.state.names().of(document).is_some() {
+            (self.sealed.iter().find(|file| file.file.as_deref() == Some(document)), "altered it")
+        } else {
+            self.sealed_out.as_ref()?;
+            let path = &self.made.state.names().of(document)?.path;
+            (self.sealed.iter().find(|file| file.file.is_none() && file.path == *path), "brought it in")
+        };
+        match sealed {
             Some(file) if file.bytes == bytes => None,
             Some(_) => Some(format!("the landing of the seal {} put other words into it than the seal gives, so what was edited since cannot be told", self.seal)),
-            None => Some(format!("the landing of the seal {} altered it, and the seal does not say so", self.seal)),
+            None => Some(format!("the landing of the seal {} {did}, and the seal does not say so", self.seal)),
         }
+    }
+
+    /// Returns why it is not gone by that the landing took the file `document` out, as a clause;
+    /// `None` where the seal says so, or has no room to.
+    fn goes_otherwise(&self, document: &str) -> Option<String> {
+        let out = self.sealed_out.as_ref().filter(|_| self.took_out(document))?;
+        (!out.iter().any(|file| file == document)).then(|| format!("the landing of the seal {} took it out, and the seal does not say so", self.seal))
     }
 }
 
@@ -218,6 +240,7 @@ pub(super) fn of(reader: &mut Reader<'_>, seals: &mut Seals<'_>, kept: &Kept, ol
                 before: states[k - 1].clone(),
                 made: states[k].clone(),
                 sealed,
+                sealed_out: (read.says.form == Form::Second).then(|| read.says.files.iter().filter_map(|file| if let Says::Gone(gone) = file { Some(gone.file.clone()) } else { None }).collect()),
                 sealed_at: read.at,
                 is_of_this_state: read.says.state == old.acted.snapshot,
                 words: Rc::clone(&words),
@@ -226,6 +249,7 @@ pub(super) fn of(reader: &mut Reader<'_>, seals: &mut Seals<'_>, kept: &Kept, ol
             Err(no) => {
                 let why = match no {
                     NoSeal::Unknown(fault) => format!("the seal that it landed, {seal}, does not read: {fault}"),
+                    NoSeal::Another(another) => format!("of the seal that it landed, {seal}: {another}"),
                     NoSeal::NoVersion | NoSeal::NoSeal => format!("what it landed, {seal}, does not read as a seal"),
                 };
                 causes.push(Cause::NotTold { state: states[k].acted.snapshot.clone(), why });

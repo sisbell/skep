@@ -6,8 +6,10 @@
 //! other, also by a change that stands as it stood before the first; and ONLY A LINK THAT THE
 //! LANDING'S SIGNATURE COVERS says that a seal landed (CHANGE-SETS-1395).
 //!
-//! No command hands such a change in yet, nor lands one: its seal is written here from the
-//! change's own drafts, and it is landed by the board's one commit.
+//! No command lands such a change yet: its seal is written here from the change's own drafts,
+//! in either form of one, and it is landed by the board's one commit. A seal of the first form
+//! has no room for a file that came or went, and is silent on it; each text that one of the
+//! second gives is held to what the landing put there, a new file's too, and so is what goes.
 
 use skep_client::board::frames::T_PATH;
 use skep_client::change::document::What;
@@ -45,9 +47,15 @@ fn runs(words: &[String]) -> Vec<(String, u64)> {
 
 impl Bench {
     /// Hands the change in as it stands, behind `prior`: a page with the title, the summary
-    /// and each new word, out of the draft that they were typed in. Its statement names the
-    /// files that are edited, which is all that this build's form of it can say.
+    /// and each new word, out of the draft that they were typed in. Its statement is of the
+    /// first form, and names the files that are edited alone.
     fn seals(&self, prior: Option<&str>) -> Seal {
+        self.seals_in(says::Form::First, prior)
+    }
+
+    /// The same by a statement of the form `form`.
+    fn seals_in(&self, form: says::Form, prior: Option<&str>) -> Seal {
+        let sum = |text: &str| sha256(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         let (kept, rig) = (self.kept(), &self.rig);
         let document = kept.document();
         let found = self.reader().at_address(&document.state).unwrap();
@@ -80,13 +88,24 @@ impl Bench {
                     _ => parts.push(if kept { says::Part::Kept(says::Place { at, width: 1 }) } else { says::Part::New(says::Place { at, width: 1 }) }),
                 }
             }
-            files.push(says::File { path: file.path.clone(), file: own.file.clone(), version, executable: false, lines: says::Counted { come: 1, go: 1, moved: 0, is_exact: true, moves: Vec::new() }, parts });
+            let sums = says::Sha256 { before: sum(&self.text(&version)), after: sum(&self.text(&own.draft)) };
+            files.push(says::File::Edited(says::Edited { path: file.path.clone(), file: own.file.clone(), version, executable: false, sha256: form.says_all().then_some(sums), lines: says::Counted { come: 1, go: 1, moved: 0, is_exact: true, moves: Vec::new() }, parts }));
             edited.push((file.path.clone(), words));
         }
         let added: Vec<(String, Vec<String>)> = document.added.iter().map(|added| (added.path.clone(), self.addresses(&added.draft))).collect();
-        added.iter().for_each(|(_, words)| page.extend(words.iter().filter(|word| is_new(word)).cloned()));
+        for ((path, words), own) in added.iter().zip(&document.added) {
+            let at = page.len() as u64 + 3;
+            page.extend(words.iter().filter(|word| is_new(word)).cloned());
+            let parts = vec![says::Part::Imported(says::Place { at, width: words.len() as u64 })];
+            files.push(says::File::New(says::New { path: path.clone(), executable: false, sha256: sum(&self.text(&own.draft)), parts }));
+        }
+        for own in &document.removed {
+            let version = found.state.names().of(&own.file).unwrap().version.clone().unwrap();
+            files.push(says::File::Gone(says::Gone { path: own.path.clone(), file: own.file.clone(), sha256: sum(&self.text(&version)), version }));
+        }
+        files.retain(|file| form.says_all() || file.edited().is_some());
         // The summary is one word, which stands behind the statement in the draft.
-        let statement = says::Says { maker: ACCOUNT.to_string(), state: document.state.clone(), read_at: kept.as_of(), title: says::Place { at: 2, width: title.len() as u64 }, summary: says::Place { at: title.len() as u64 + 2, width: 1 }, files, by: "a test".to_string() }.value();
+        let statement = says::Says { form, exclude: Vec::new(), per_byte: Vec::new(), maker: ACCOUNT.to_string(), state: document.state.clone(), read_at: kept.as_of(), title: says::Place { at: 2, width: title.len() as u64 }, summary: says::Place { at: title.len() as u64 + 2, width: 1 }, files, by: "a test".to_string() }.value();
         let count: u64 = rig.metadata(&staging)["own_count"].as_str().unwrap().parse().unwrap();
         rig.plain(&frames::insert_values(&staging, count + 1, &[frames::Content::Atom(&statement), frames::Content::Text("w")], self.head(), None));
         let typed = self.addresses(&staging)[count as usize..].to_vec();
@@ -273,11 +292,17 @@ impl Bench {
 
 /// A change that edits, brings in and takes out, as it was sealed and landed.
 fn landed() -> (Bench, Seal, String) {
+    landed_in(says::Form::First, |_| {})
+}
+
+/// The same by a seal of the form `form`, `alters` what of it the landing does.
+fn landed_in(form: says::Form, alters: impl FnOnce(&mut Seal)) -> (Bench, Seal, String) {
     let mut bench = Bench::new(&[("a", TEXT), ("gone", "g\n"), ("later", TEXT), ("put/back", "p\n")]);
     bench.edits("a", "two", "2 and a bit");
     bench.brings(&[("new/one", TEXT), ("new/two", "second\n")]);
     bench.takes_out(&["gone", "put/back"]);
-    let seal = bench.seals(None);
+    let mut seal = bench.seals_in(form, None);
+    alters(&mut seal);
     let state = bench.lands_at_once(&seal);
     (bench, seal, state)
 }
@@ -288,7 +313,13 @@ fn landed() -> (Bench, Seal, String) {
 /// holds is handed in and landed in its turn, after which it does nothing.
 #[test]
 fn what_has_landed_is_let_go_and_what_was_edited_since_is_all_that_is_left() {
-    let (mut bench, seal, landed) = landed();
+    for form in [says::Form::First, says::Form::Second] {
+        lets_go_of_what_landed(form);
+    }
+}
+
+fn lets_go_of_what_landed(form: says::Form) {
+    let (mut bench, seal, landed) = landed_in(form, |_| {});
     bench.edits("a", "five", "5");
     bench.edits("later", "one", "1");
     bench.edits_own("new/one", "three", "3");
@@ -314,7 +345,7 @@ fn what_has_landed_is_let_go_and_what_was_edited_since_is_all_that_is_left() {
     bench.takes_back(&was);
     assert_eq!(bench.moves().kept.document().files.len(), 3);
 
-    let second = bench.seals(Some(&seal.version));
+    let second = bench.seals_in(form, Some(&seal.version));
     bench.lands_at_once(&second);
     let moved = bench.moves();
     let now = bench.kept();
@@ -449,6 +480,31 @@ fn a_landing_that_is_not_known_stops_the_move() {
     let landed = bench.lands_at_once(&of_this);
     bench.lands("a", &[New("6\n"), Lines(1, 1)]);
     assert!(matches!(&bench.stops()[..], [Cause::NotTold { state, why }] if *state == landed && why.contains("it does not read as a seal")), "{:?}", bench.stops());
+}
+
+/// A landing that put other words into a new file than the seal gives, that brought one in of
+/// which the seal says nothing, or took out a file that the seal leaves, is none that the
+/// change is laid over: the move stops, and names the file. A seal of the first form has no
+/// room for any of it, so there nothing is asked.
+#[test]
+fn a_new_and_a_gone_file_are_held_to_what_the_seal_gives_of_them() {
+    let others = |seal: &mut Seal| {
+        let first = seal.added[0].1[..4].to_vec();
+        seal.added[0].1.extend(first);
+    };
+    let (bench, ..) = landed_in(says::Form::Second, others);
+    assert!(matches!(&bench.stops()[..], [Cause::NotLaid { path, why, .. }] if path == "new/one" && why.contains("other words")), "{:?}", bench.stops());
+    let (bench, ..) = landed_in(says::Form::First, others);
+    bench.moves();
+
+    // The change takes one out since, which the seal did not say, and the landing took it too.
+    let mut bench = Bench::new(&[("a", TEXT), ("gone", "g\n")]);
+    bench.edits("a", "two", "2");
+    let mut seal = bench.seals_in(says::Form::Second, None);
+    bench.takes_out(&["gone"]);
+    seal.removed.push("gone".to_string());
+    bench.lands_at_once(&seal);
+    assert!(matches!(&bench.stops()[..], [Cause::NotLaid { path, why, .. }] if path == "gone" && why.contains("took it out, and the seal does not say so")), "{:?}", bench.stops());
 }
 
 impl Bench {
@@ -659,4 +715,31 @@ fn the_projects_side_is_named_by_the_change_that_landed() {
     let [act] = &place.acts[..] else { panic!("{:?}", place.acts) };
     assert_eq!(act.brought, Some(Ok(Brought { seal: seal.version, edition, title: b"Mend the door".to_vec(), maker: ACCOUNT.to_string() })));
     bench.shows_again(&moved.places);
+}
+
+/// A file that the change had brought in, let go of and brought in anew after its seal is an
+/// edit of the project's once that seal has landed; and the change goes on saying which of its
+/// words an import typed (CODE-ORGANIZATION-1409), also once it is edited and moved again. One
+/// of which nothing was done since keeps nothing.
+#[test]
+fn a_file_brought_in_anew_after_its_seal_keeps_what_an_import_typed() {
+    let (mut bench, ..) = landed_in(says::Form::Second, |_| {});
+    bench.takes_out(&["new/one"]);
+    let anew = TEXT.replace("four", "4");
+    bench.brings(&[("new/one", anew.as_str())]);
+    let typed = bench.kept().document().added.iter().find(|added| added.path == "new/one").unwrap().imported.clone();
+    assert_eq!(typed.iter().map(|span| span.width).sum::<u64>(), anew.len() as u64);
+    let moved = bench.moves();
+    assert!(moved.places.is_empty() && moved.apart.is_empty(), "{moved:?}");
+    let file = bench.at("new/one").2.clone();
+    let own = |bench: &Bench| bench.kept().document().files.iter().find(|own| own.file == file).cloned().expect("it is edited");
+    assert_eq!((own(&bench).imported, bench.text(&bench.draft("new/one"))), (typed.clone(), anew));
+    assert_eq!((bench.kept().document().files.len(), bench.kept().document().added.len()), (1, 0));
+
+    bench.edits("new/one", "five", "5");
+    assert_eq!(own(&bench).imported, typed);
+    bench.writes("new/one", &[Lines(1, 6), New("SEVEN\n")]);
+    bench.state(statement::ACT_COMMIT, &[]);
+    bench.moves();
+    assert_eq!(own(&bench).imported, typed);
 }

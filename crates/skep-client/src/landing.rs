@@ -70,8 +70,8 @@ use std::rc::Rc;
 use crate::address::account_of;
 use crate::board::{Board, LinkValue, Token};
 use crate::change::judges::PATH;
-use crate::change::rests::{Asks, Changed, Rests, RetiredSince, Stretch};
-use crate::change::sealed::{self, At, Sealed};
+use crate::change::rests::{Asks, Changed, NoDigest, Rests, RetiredSince, Stretch};
+use crate::change::sealed::{self, Another, At, NoSeal, Sealed};
 use crate::change::standing::{self, Cause, InProject, Mends, Since, Standing};
 use crate::change::whose::person_of;
 use crate::leak_gate::{OwnSecrets, Said, Stopped};
@@ -110,6 +110,9 @@ pub struct Asked<'a> {
 pub enum NoPlan {
     /// What stands there is no seal that this build knows whole.
     NoSeal(Box<At>),
+    /// Files of the seal, which this names, have another text than the one whose SHA-256 it
+    /// gives. Nothing is landed then, and nothing sent back.
+    AnotherText(String, Another),
     /// Another account owns the project, and so lands in it.
     NotTheOwners(Box<NotTheOwners>),
     /// A read failed, or the board refused it.
@@ -286,7 +289,7 @@ impl Planned {
     /// Returns whether it changes the list of who judges the project: the landing's record does
     /// not hold the person's yes to that yet.
     pub fn changes_the_judges(&self) -> bool {
-        self.sealed.says.files.iter().any(|file| file.path == PATH)
+        self.sealed.says.files.iter().any(|file| file.path() == PATH)
     }
 }
 
@@ -334,6 +337,12 @@ fn planned(asked: &Asked<'_>) -> Result<Planned, NoPlan> {
             other => NoPlan::NoSeal(Box::new(other)),
         });
     };
+    if !sealed.says.paths().is_empty() {
+        return Err(NoPlan::NoSeal(Box::new(At::WithPaths(Box::new(sealed)))));
+    }
+    if let Err(NoDigest::NoSeal(NoSeal::Another(another))) = &rests.digest {
+        return Err(NoPlan::AnotherText(sealed.version, another.clone()));
+    }
     let tree = sealed.project().unwrap_or_default().to_string();
     let owner = account_of(&tree).unwrap_or_default();
     let (Some(token), true) = (token, account == Some(owner.as_str())) else {

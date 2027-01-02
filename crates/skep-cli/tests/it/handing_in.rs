@@ -74,7 +74,7 @@ pub fn sealed_at(run: &Run) -> String {
 
 /// Everything public on the board as somebody with no account reads it: each version of
 /// each document with what it holds, and each link.
-fn public(stand: &Stand) -> BTreeMap<String, String> {
+pub fn public(stand: &Stand) -> BTreeMap<String, String> {
     stand.asked(|board, _| {
         let documents: Vec<String> = (1..90).map(|n| format!("1.0.1.0.{n}")).collect();
         let answer = asked(board, None, &frames::doc_metadata(&documents));
@@ -109,7 +109,7 @@ pub fn second_program(stand: &Stand) -> impl Fn(&[&str]) -> Run + Send + 'static
 }
 
 /// What is public by now and was not before.
-fn news(stand: &Stand, before: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+pub fn news(stand: &Stand, before: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     public(stand).into_iter().filter(|(at, what)| before.get(at) != Some(what)).collect()
 }
 
@@ -730,7 +730,7 @@ fn a_merge_in_a_change_comes_out_by_the_lines_that_a_seal_gives() {
 }
 
 /// Runs `act` under the key that claimed the board of `stand`.
-fn with_the_key(stand: &Stand, act: impl FnOnce(&By<'_>, &mut Reader<'_>)) {
+pub fn with_the_key(stand: &Stand, act: impl FnOnce(&By<'_>, &mut Reader<'_>)) {
     let (board, token): (Board, Token) = stand.past_the_door();
     let files = FileStore::open(&stand.store);
     let fingerprint = files.all_bindings().unwrap().iter().find_map(|binding| if let skep_client::store::Binding::Enrollment { principal: 1, fingerprint, .. } = binding { Some(*fingerprint) } else { None }).expect("the claim bound its key");

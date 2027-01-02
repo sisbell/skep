@@ -52,7 +52,7 @@ use super::foreseen::composed::spelled;
 use super::judged::says::{word_of, Says};
 use super::judged::{history, statement, History, Holding, Judgment, NotTold, Of, Verdict};
 use super::judges::{Judges, PATH};
-use super::sealed::{self, At, Look, NoSeal, Sealed};
+use super::sealed::{self, Another, At, Look, NoSeal, Sealed};
 use super::sealing::{document_of_links, links_made, By, Links, Step, Why};
 use super::standing::{self, new_record, Cause, Earlier, InProject, NotKnown, Reason, Standing, MAX_REASON_BYTES};
 use super::whose::{Change, Is, Word};
@@ -258,6 +258,8 @@ impl Weighed {
 pub enum NotJudged {
     /// What stands there is no seal that this build knows whole.
     NoSeal(Box<At>),
+    /// Files of it have another text than the one whose SHA-256 it gives.
+    AnotherText(Another),
     /// Its own read of the seal gives another digest than one that was handed over.
     AnotherRead,
     /// The project's record of its judges counts, and lists these files and folders for the
@@ -330,6 +332,7 @@ fn weighed(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Weighed, NotJud
         NoSeal::Unknown(met) => NotJudged::NoSeal(Box::new(At::NotKnown { version: sealed.version.clone(), met })),
         // It read as one a moment ago, and the board gave it otherwise by now.
         NoSeal::NoVersion | NoSeal::NoSeal => NotJudged::AnotherRead,
+        NoSeal::Another(another) => NotJudged::AnotherText(another),
     })?;
     if reads.is_empty() || reads.iter().any(|read| *read != look.digest) {
         return Err(NotJudged::AnotherRead);
@@ -345,7 +348,8 @@ fn weighed(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Weighed, NotJud
             return Err(NotJudged::ListsNotKnown(unread.to_string()));
         }
     }
-    let hands = look.files.iter().find(|file| file.path == PATH).map(|file| Hands { before: new_record(&file.before.bytes), after: new_record(&file.after.bytes) });
+    // One that came in or went was stopped at above.
+    let hands = look.edits(&sealed).find(|file| file.says.path == PATH).map(|file| Hands { before: new_record(&file.before.bytes), after: new_record(&file.after.bytes) });
     if let (Verdict::Accepted, Some(Hands { after: Err(met), .. })) = (verdict, &hands) {
         return Err(NotJudged::NewRecord(met.clone()));
     }

@@ -251,7 +251,7 @@ fn both_commands_give_one_digest_for_a_seal_of_every_kind() {
         let look = stand.asked(|board, _| {
             let mut reader = Reader::new(board, None);
             let sealed = sealed::read(&reader, seal).unwrap().unwrap();
-            parts.push(sealed.says.files.iter().map(|file| file.parts.clone()).collect::<Vec<_>>());
+            parts.push(sealed.says.files.iter().map(|file| file.parts().to_vec()).collect::<Vec<_>>());
             sealed::look(&mut reader, &sealed).unwrap().unwrap().1
         });
         for (who, keys) in [("guest", stand.dir.path().join("no-keys")), ("maker", stand.store.clone())] {
@@ -265,7 +265,8 @@ fn both_commands_give_one_digest_for_a_seal_of_every_kind() {
             let stands = files(&into);
             for file in &look.files {
                 let (mode, bytes) = &stands[Path::new(&file.path)];
-                assert_eq!((bytes, mode & 0o100 != 0), (&file.after.bytes, file.after.executable), "{seal}, {who}: {}", file.path);
+                let after = file.after.as_ref().unwrap();
+                assert_eq!((bytes, mode & 0o100 != 0), (&after.bytes, after.executable), "{seal}, {who}: {}", file.path);
             }
         }
         assert!(!digests.contains(&look.digest), "{seal}");

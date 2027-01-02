@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 use skep_client::address::document_of;
-use skep_client::change::foreseen::Foreseen;
+use skep_client::change::foreseen::{Foreseen, Is};
 use skep_client::change::sealed::{self, Sealed};
 use skep_client::change::sealing::{edited_since, Altered, HandedIn, Since};
 use skep_client::change::standing::landed::is_in;
@@ -14,7 +14,8 @@ use super::super::in_change::{find, In};
 use super::super::reading::{document_text, joined, named, prints, Unread};
 use super::super::show::told::{in_since, landed_of};
 use super::super::talk;
-use super::statement::{behind, folder_of, of_the_folder, waits, STILL};
+use super::folder::{folder_of, of_the_folder};
+use super::statement::{behind, counted, waits, STILL};
 use super::{judges, meanwhile, Run};
 
 /// How many lines of a file are named by their numbers.
@@ -36,6 +37,8 @@ fn since(run: &Run<'_>, sealed: Result<&Sealed, String>) -> (Vec<String>, Value)
             Altered::Edited => {}
             Altered::BroughtIn => of.push("brought in as a new file".to_string()),
             Altered::TakenOut => of.push("taken out of the project by the change".to_string()),
+            Altered::LetGo => of.push("a new file in this seal, which the change brings in no more".to_string()),
+            Altered::PutBack => of.push("put back: the change does nothing to it any more, and this seal does".to_string()),
         }
         if !lines.is_empty() {
             let numbers = lines.iter().take(LINES).map(u64::to_string).collect::<Vec<_>>().join(", ");
@@ -49,10 +52,7 @@ fn since(run: &Run<'_>, sealed: Result<&Sealed, String>) -> (Vec<String>, Value)
         }
         format!("{} ({})", typed(path), of.join("; "))
     };
-    let mut said = vec![format!("Edited in the change after it was read for this seal, so in no seal, and private: {}. It goes out by a further seal alone.", since.iter().map(one).collect::<Vec<_>>().join(", "))];
-    if since.iter().any(|since| since.what != Altered::Edited) {
-        said.push("A file that the change brings in or takes out goes into no seal of this build: a later one seals it.".to_string());
-    }
+    let mut said = vec![format!("{} in the change after it was read for this seal, so in no seal, and private: {}. It goes out by a further seal alone.", if since.iter().all(|since| since.what == Altered::Edited) { "Edited" } else { "Altered" }, since.iter().map(one).collect::<Vec<_>>().join(", "))];
     if since.iter().any(|since| !since.is_whole) {
         said.push(format!("The change is not whole now, and no further seal takes it so. What is in doubt, and how it is settled, is shown by `skep change mend --change {}{}`", run.change, run.reading.settings.words()));
     }
@@ -62,6 +62,8 @@ fn since(run: &Run<'_>, sealed: Result<&Sealed, String>) -> (Vec<String>, Value)
             Altered::Edited => {}
             Altered::BroughtIn => of["what"] = json!("brought_in"),
             Altered::TakenOut => of["what"] = json!("taken_out"),
+            Altered::LetGo => of["what"] = json!("let_go"),
+            Altered::PutBack => of["what"] = json!("put_back"),
         }
         of
     };
@@ -87,8 +89,12 @@ fn further(run: &Run<'_>) -> String {
     format!("To hand in what is edited later: `skep seal -m <summary> --change {}{}`", run.change, run.reading.settings.words())
 }
 
-/// The line by which anybody is shown the seal, and what became of it.
-fn shows(run: &Run<'_>, seal: &str) -> String {
+/// The line by which anybody is shown the seal, and what became of it; or that this build has
+/// none for a seal that brings files in or takes some out.
+fn shows(run: &Run<'_>, seal: &str, is_shown: bool) -> String {
+    if !is_shown {
+        return format!("No build of skep shows what this seal does yet, or takes a word on it, since it brings files in or takes some out: `skep change show`, `skep judge` and `skep land` name them and stop. Its words are on the board, at {seal}, for everybody. All that is in the change now: `skep diff --change {}{}`", run.change, run.reading.settings.words());
+    }
     format!("What whoever judges it is shown, and where it stands: `skep change show {seal}{}`", run.reading.settings.words())
 }
 
@@ -111,10 +117,15 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
     if *was_found {
         said.push("No answer came to the publication. It was looked for, and stands, once.".to_string());
     }
-    let files = foreseen.files.len();
+    let (new, gone) = (foreseen.count(Is::New), foreseen.count(Is::Gone));
+    let is_shown = new + gone == 0;
+    let files = |count: usize, many: &str| counted(count as u64, &format!("{many}file"), &format!("{many}files"));
+    let mut does: Vec<String> = Some(foreseen.count(Is::Edited)).filter(|edited| *edited > 0).map(|edited| format!("what the change does to {}", files(edited, ""))).into_iter().collect();
+    does.extend((new > 0).then(|| format!("{}, with {} path{} and all {} words", files(new, "new "), if new == 1 { "its" } else { "their" }, if new == 1 { "" } else { "s" }, if new == 1 { "its" } else { "their" })));
+    does.extend((gone > 0).then(|| format!("that {} {} out of the project", files(gone, ""), if gone == 1 { "goes" } else { "go" })));
     said.push(format!(
-        "All that the statement of this line named, ahead of the publication, is public now, for good: your account, the title, the summary, what the change does to {}, and what the seal says beside these for programs. Everybody can read it, link to it and quote it, and nothing takes it back.",
-        if files == 1 { "1 file".to_string() } else { format!("{files} files") }
+        "All that the statement of this line named, ahead of the publication, is public now, for good: your account, the title, the summary, {}, and what the seal says beside these for programs. Everybody can read it, link to it and quote it, and nothing takes it back.",
+        does.join(", ")
     ));
     if foreseen.prior.is_none() {
         said.push(match links {
@@ -137,7 +148,7 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
 
     let sealed = match sealed::read(&reader, seal) {
         Ok(Ok(sealed)) => Ok(sealed),
-        Ok(Err(no)) => Err(format!("the seal did not read ({no:?})")),
+        Ok(Err(no)) => Err(format!("the seal did not read: {no}")),
         Err(refusal) => Err(refusal.to_string()),
     };
     let (edited, in_no_seal) = since(run, sealed.as_ref().map_err(Clone::clone));
@@ -149,14 +160,14 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
         said.push("Whether the project has a later state by now was not read. Where it has, the change cannot land as it is sealed: `skep change update` moves it there.".to_string());
     }
     if run.reading.inside.is_some() {
-        said.extend(of_the_folder(run.reading, within, &folder_of(run.reading, foreseen)));
+        said.extend(of_the_folder(run.reading, within, foreseen, &folder_of(run, within, foreseen)));
     }
-    said.push(waits(&foreseen.tree, run.account, Some(before)));
+    said.push(waits(&foreseen.tree, run.account, Some(before), is_shown));
     said.push(judges::last_acted(before));
     said.push("Any other change of the project that lands first leaves this one to be moved to the new state and sealed again.".to_string());
     said.push(STILL.to_string());
     said.push("skep itself ran nothing over it, and that is all that the seal says of it: what you ran skep does not know. This build did not look whether anything of it is signed.".to_string());
-    said.push(shows(run, seal));
+    said.push(shows(run, seal, is_shown));
     said.push(further(run));
     said.extend(unnamed.as_deref().map(not_named));
     let facts = json!({
@@ -188,11 +199,15 @@ pub(super) fn handed_in(run: &Run<'_>, within: &In, before: &Before, foreseen: &
 /// Where whoever reads the output takes no more of it.
 pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: bool) -> Result<(), Unread> {
     let Sealed { version, edition, .. } = sealed;
+    let is_shown = sealed.says.paths().is_empty();
     let mut said = vec![if by_a_yes {
         format!("The change {} was handed in by this very yes already. Its seal is {version}, a version of the public page {edition}, and it stands. Nothing was published now, and no second yes is asked for.", run.change)
     } else {
         format!("The seal {version} of the change {} stands, and says all that a new one would: no file was edited since, and the summary is the same. So nothing was published, and nothing is to be.", run.change)
     }];
+    if !sealed.says.form.says_all() {
+        said.push("It was written by an older build, in a form that has no room for two things, and does not say them: the SHA-256 of each file, and what an import left out. That is no fault in it, and no reason for a new seal.".to_string());
+    }
     // What is in the project is waited for by nobody.
     let landed = is_in(&mut Reader::new(run.reading.board(), Some(run.token)), sealed);
     let is_landed = matches!(landed, Ok(InProject::Since(_)));
@@ -229,10 +244,10 @@ pub(super) fn stands(run: &Run<'_>, sealed: &Sealed, is_newest: bool, by_a_yes: 
     let unnamed = if run.c.is_a_dry_run() { None } else { run.names(edition) };
     let before = judges::of_the_seal(run, sealed);
     if !is_landed {
-        said.push(waits(sealed.project().unwrap_or_default(), run.account, before.as_ref()).replacen("Once it is handed in, the", "The", 1));
+        said.push(waits(sealed.project().unwrap_or_default(), run.account, before.as_ref(), is_shown).replacen("Once it is handed in, the", "The", 1));
         said.extend(before.as_ref().map(judges::last_acted));
     }
-    said.push(shows(run, version));
+    said.push(shows(run, version, is_shown));
     // No seal takes a change that a move left something out of.
     said.extend((!has_left_out).then(|| further(run)));
     said.extend(unnamed.as_deref().map(not_named));

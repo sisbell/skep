@@ -369,7 +369,9 @@ impl Kept {
             }
             match next.files.iter().position(|own| own.file == file.file) {
                 Some(k) => {
-                    next.files[k] = file.clone();
+                    // What an import typed stays so, whatever is done to the file since.
+                    let imported = std::mem::take(&mut next.files[k].imported);
+                    next.files[k] = File { imported, ..file.clone() };
                     if k < self.document.files.len() {
                         replaced.insert(k);
                     }

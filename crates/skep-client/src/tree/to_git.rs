@@ -568,6 +568,10 @@ impl Makes<'_, '_, '_, '_> {
             Some(SealedFor::Nothing) | None => return Err(not_known("no link that was made with it leads from its record to a seal".to_string())),
         };
         let sealed = sealed::read(self.states.reader, &seal)?.map_err(|no| not_known(refused::no_seal(&no)))?;
+        let paths = sealed.says.paths();
+        if !paths.is_empty() {
+            return Err(No::new("files_come_or_go", format!("the landing {snapshot} is of the seal {seal}, and {}. This build of skep cannot take that into a commit yet, and a commit without it would stand so for good. A later build can", paths.said())).into());
+        }
         // The words that the judge had before them, and no others.
         let digest = sealed::look(self.states.reader, &sealed)?.map_err(|no| not_known(refused::no_seal(&no)))?.1.digest;
         if digest != hex::encode(&landed.read) {

@@ -165,17 +165,17 @@ impl Line<'_, '_> {
         for _ in 0..TRIES {
             let within = self.within(change).map_err(|unread| unread.also(&nothing))?;
             let weighed = self.weighed(&within).map_err(|unread| unread.knowing(within.facts(self.reading, None)))?;
+            let (before, was_handed_in) = self.said_before(&within, &weighed).map_err(|unread| unread.knowing(within.facts(self.reading, None)).also(&nothing))?;
             if weighed.iter().all(|(_, goes)| matches!(goes, Goes::Held(_))) {
-                return self.tells(&within, &[], &Put { paths: weighed, gone: Vec::new(), back: None });
+                return self.tells(&within, &[], was_handed_in, &Put { paths: weighed, gone: Vec::new(), back: None });
             }
-            let before = self.said_before(&within, &weighed).map_err(|unread| unread.knowing(within.facts(self.reading, None)).also(&nothing))?;
             before.iter().for_each(talk);
             let made = self.under.with(|session| {
                 let reader = Reader::new(self.reading.board(), Some(session.token()));
                 put(self.reading.board(), session.token(), &reader, change, &within.found, &weighed)
             });
             match made {
-                Ok(put) => return self.tells(&within, &before, &put),
+                Ok(put) => return self.tells(&within, &before, was_handed_in, &put),
                 Err(Why::AnotherState) => talk(format!("The change {change} was moved to another state of the project meanwhile, so the paths are looked at once more, over that one.")),
                 Err(why) => return Err(self.not_taken(&within, why).knowing(within.facts(self.reading, None))),
             }
@@ -226,20 +226,24 @@ impl Line<'_, '_> {
         Stopping { path: self.typed(path), why, is }
     }
 
-    /// Returns what is said ahead of the write: that what was handed in before does not hold
-    /// it (SOURCE-CLIENT-1507).
-    fn said_before(&self, within: &In, weighed: &[(String, Goes)]) -> Result<Vec<String>, Unread> {
+    /// Returns what is said ahead of the write, that what was handed in before does not hold
+    /// it (SOURCE-CLIENT-1507), with whether anything was.
+    fn said_before(&self, within: &In, weighed: &[(String, Goes)]) -> Result<(Vec<String>, bool), Unread> {
         let edition = self.under.with(|session| {
             let reader = Reader::new(self.reading.board(), Some(session.token()));
             edition_of(&reader, &within.kept).map_err(|refusal| self.reading.refused(&reader, refusal))
         })?;
-        let Some(edition) = edition else { return Ok(Vec::new()) };
+        let Some(edition) = edition else { return Ok((Vec::new(), false)) };
         let document = within.kept.document();
         let lets_go = weighed.iter().filter(|(_, goes)| matches!(goes, Goes::LetGo { .. })).count();
         let takes_out = weighed.iter().any(|(_, goes)| matches!(goes, Goes::Out(_)));
+        // Where the line does nothing anew, what it did before can be in that seal.
+        if !takes_out && lets_go == 0 {
+            return Ok((Vec::new(), true));
+        }
         let is_empty = !takes_out && document.files.is_empty() && document.removed.is_empty() && document.added.len() == lets_go;
         let then = if is_empty { "This leaves nothing in the change, so no new seal can be made of it: only whoever judges or lands the change can keep the older one out." } else { "It is no seal of the change as it will be: for that the change has to be handed in again." };
-        Ok(vec![format!("The change was handed in before, in {edition}. That seal does not hold what this line does, and it can still be judged and landed as it is. {then}")])
+        Ok((vec![format!("The change was handed in before, in {edition}. That seal does not hold what this line does, and it can still be judged and landed as it is. {then}")], true))
     }
 
     // ── what is said ──────────────────────────────────────────────────
@@ -275,7 +279,7 @@ impl Line<'_, '_> {
     ///
     /// Where whoever reads the output takes no more of it: the files are out all the same, and
     /// that is said.
-    fn tells(&self, within: &In, before: &[String], put: &Put) -> Result<(), Unread> {
+    fn tells(&self, within: &In, before: &[String], was_handed_in: bool, put: &Put) -> Result<(), Unread> {
         let (change, words) = (within.change(), self.reading.settings.words());
         let now = self.within(change).ok();
         let after = now.as_ref().unwrap_or(within);
@@ -318,7 +322,8 @@ impl Line<'_, '_> {
 
         if !outs.is_empty() {
             let (all, it) = (self.all(outs.iter().map(|(path, ..)| *path), ", "), if outs.len() == 1 { "it" } else { "them" });
-            said.push(format!("{all}: out in the change {change} alone, which is private. The project {} has {it} still, for everybody, until the change lands, and this build of skep lands no such change yet.", within.tree()));
+            let is_private = if was_handed_in { "and private, but for what a seal of the change says of it already" } else { "which is private" };
+            said.push(format!("{all}: out in the change {change} alone, {is_private}. The project {} has {it} still, for everybody, until the change lands, and this build of skep lands no such change yet.", within.tree()));
             let paths: Vec<&str> = outs.iter().map(|(path, ..)| *path).collect();
             let (same, other, nothing) = (that(&|path| is_here[path] == Here::Same, &paths), that(&|path| is_here[path] == Here::Other, &paths), that(&|path| is_here[path] == Here::Nothing, &paths));
             let line = if is_in { format!("skep export{words}") } else { exports(self.reading, change) };
@@ -348,7 +353,7 @@ impl Line<'_, '_> {
                 _ if recorded.iter().any(|entry| entry.path == **path && !entry.somebodys && entry.change.as_deref() == Some(change)) => " The file here was not touched. An export wrote it, so the next one takes it out of this folder, or moves it aside where it was edited here.".to_string(),
                 _ => " The file here was not touched, and is your own again: no export takes it out.".to_string(),
             };
-            said.push(format!("The change itself had brought {name} in, and has let it go: nothing in it says that it was there, and the project never had it. Its text stays in the private draft {draft}: `skep read-lines {draft}{words}` shows it.{here}"));
+            said.push(format!("The change itself had brought {name} in, and has let it go: nothing in it says that it was there, and the project never had it. Its text stays in the private draft {draft}: `skep read-lines {draft}{words}` shows it.{}{here}", if was_handed_in { " What a seal of the change says of it stays public all the same." } else { "" }));
             said.extend(stays.as_ref().map(|stays| format!("The change goes on taking out the file that the project has at {name}, {}.", stays.file)));
         }
         said.push("Nothing of this leaves the board: what was published of a file stays readable for good, and the rest of it stays there, private. Where a secret stands in either, make it useless where it was issued.".to_string());
@@ -362,7 +367,7 @@ impl Line<'_, '_> {
         said.extend(after.beside(self.reading, &outs.iter().map(|(_, out, _)| out.removed.file.as_str()).collect::<Vec<_>>()));
         let document = after.kept.document();
         said.extend((now.is_some() && document.files.is_empty() && !document.has_paths()).then(|| "Nothing is left in the change.".to_string()));
-        said.extend(after.is_not_sealed(self.reading));
+        said.extend(after.is_not_landed(self.reading));
         said.extend(now.is_none().then(|| format!("Whether the change is whole was not read: `{}` says it.", within.line(self.reading, "change mend", "", ""))));
         let account = self.under.with(|session| session.account().to_string());
         said.push(format!("This was done as the account {account}, {}.", self.reading.named_by.told()));

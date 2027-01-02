@@ -12,6 +12,11 @@
 //! else names its address, an account above the maker's that could read the drafts among
 //! them, gets the very answer that they get where nothing stands.
 //!
+//! **What is not shown.** A seal that brings files in or takes some out is refused with each of
+//! those by its name, and nothing else of the change is told: this build shows neither yet
+//! (SOURCE-CLIENT-1845). One of which a file is another than by the SHA-256 that it gives is
+//! refused with that file and its side (CHANGE-SETS-1576).
+//!
 //! **The answer is one text on stdout,** in this order (`told`): what it is; where it
 //! stands, with every cause that keeps it out and whose act comes next; what was said of
 //! it, and of an earlier seal of it (`before`); what skep has not looked at, and what is left to the reader; the digest of what was
@@ -114,6 +119,7 @@ fn goes(c: &CommandLine, reading: &Reading, address: &str) -> Result<(), Unread>
             At::Private | At::Nothing => return Err(nothing(address, account)),
             At::OfAChange { newest } => return Err(another(reading, &format!("{address} is no seal. {} a change was handed in on", if is_a_document(address) { "It is the page that" } else { "The page that it names is one that" }), &newest)),
             At::NotKnown { version, met } => return Err(not_known(address, &version, &met.to_string())),
+            At::WithPaths(sealed) => return Err(told::with_paths(&sealed, "", "show that", "nothing of it is shown, and no digest is made")),
             At::Public => return Err(Unread::refused(format!("what stands at {address} is public, and is no seal: nothing there says that a change was handed in. A seal is named by the address that `skep seal` gave.")).knowing(json!({"is": "no_seal"}))),
         };
         gives(c, reading, reader, account, &sealed)?;
@@ -162,6 +168,11 @@ fn own(reading: &Reading, reader: &mut Reader<'_>, account: &str, address: &str)
             Err(another(reading, &format!("{address} is your change itself, and no seal. It was handed in"), &newest).also([&more]).also(&left_out))
         }
         At::NotKnown { version, met } => Err(not_known(address, &version, &met.to_string())),
+        At::WithPaths(sealed) => {
+            let more = format!("{address} is your change itself, and that is its newest seal. All that is in the change now: `skep diff --change {address}{}`", reading.settings.words());
+            let left_out = if kept.has_left_out() { in_change::find(reading, reader, account, address, false)?.left_out(reading) } else { Vec::new() };
+            Err(told::with_paths(&sealed, "", "show that", "nothing of it is shown, and no digest is made").also([&more]).also(&left_out))
+        }
         _ => Err(Unread::refused(format!("your change {address} was published on the page {edition}, and what stands there is no seal that this build of skep reads, so whether it is handed in is not known.")).knowing(json!({"is": "not_known"}))),
     }
 }
@@ -171,6 +182,7 @@ fn gives(c: &CommandLine, reading: &Reading, reader: &mut Reader<'_>, account: O
     let look = match sealed::look(reader, sealed).map_err(|refusal| reading.refused(reader, refusal))? {
         Ok((_, look)) => look,
         Err(NoSeal::Unknown(met)) => return Err(not_known(&sealed.version, &sealed.version, &met.to_string())),
+        Err(NoSeal::Another(another)) => return Err(told::another_text(&sealed.version, &another, "", "nothing of it is shown, and no digest is made")),
         Err(_) => return Err(not_known(&sealed.version, &sealed.version, "it reads otherwise than it did a moment ago")),
     };
     let standing = standing::read(reading.board(), reader, sealed, &look).map_err(|refusal| reading.refused(reader, refusal))?;

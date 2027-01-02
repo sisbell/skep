@@ -2,6 +2,9 @@
 //! hides: in whatever way, and however the state is divided into pieces, it is never told that
 //! nothing stands there. Nor is it of an older state, by which it is told how the list came.
 
+use skep_client::change::sealed::says;
+use skep_client::tree::known::sha256;
+
 use super::lies::{gone, letters, snapshots, unsigned};
 use super::*;
 
@@ -301,8 +304,17 @@ fn a_judge_who_was_taken_out_counts_in_no_hidden_history() {
     }
 }
 
-/// A file that the change touches, as the list: an old one that is hidden, and a new one over a
-/// path where the state has another file. Where nothing stands there that is known.
+/// Hands in, by the form that has room for it, a change that does `file` and nothing else; what
+/// it brings in is the one line `x`.
+fn sealed_of(files: &Files, file: says::File) -> String {
+    let place = |at, width| says::Place { at, width };
+    let statement = says::Says { form: says::Form::Second, exclude: Vec::new(), per_byte: Vec::new(), maker: files.rig.account.clone(), state: files.now().to_string(), read_at: 1, title: place(2, 1), summary: place(3, 1), files: vec![file], by: "a test".to_string() }.value();
+    files.rig.version(&files.rig.document(), None, None, &[Run::New { atom: Some(&statement), text: "tsx\n" }])
+}
+
+/// A file that the change touches, as the list: an old one that is hidden, one that the change
+/// takes out, and a new one over a path where the state has another file, in either form of a
+/// seal. Where nothing stands there that is known.
 #[test]
 fn a_hidden_file_of_the_change_is_named_and_nothing_lands_over_it() {
     let mut files = Files::new(Rig::new(), &FILES);
@@ -311,13 +323,20 @@ fn a_hidden_file_of_the_change_is_named_and_nothing_lands_over_it() {
     let brings = |path: &'static str| crate::tree::by_hand::Changes { path, file: file.clone(), version: version.clone(), executable: false, parts: vec![Part::New("x\n")], moves: Vec::new() };
     let old = files.rig.seals(None, files.now(), &[files.changes("docs/b.txt", vec![Part::New("x\n")])]);
     let [new, free] = ["docs/b.txt", "docs/free.txt"].map(|path| files.rig.seals(None, files.now(), &[brings(path)]));
-    for (seal, is_signed) in [(&old, true), (&new, false), (&free, false)] {
+    let sum = |text: &str| sha256(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let [brought, brought_free] = ["docs/b.txt", "docs/free.txt"].map(|path| sealed_of(&files, says::File::New(says::New { path: path.to_string(), executable: false, sha256: sum("x\n"), parts: vec![says::Part::New(says::Place { at: 4, width: 2 })] })));
+    let held = &files.held["docs/b.txt"];
+    let goes = sealed_of(&files, says::File::Gone(says::Gone { path: "docs/b.txt".to_string(), file: held.file.clone(), version: held.version.clone(), sha256: sum("b\n") }));
+    for seal in [&brought, &brought_free, &goes] {
+        assert!(over(&files, files.rig.board, seal).sealed.is_some_and(|sealed| !sealed.says.paths().is_empty()), "it reads as a seal");
+    }
+    for (seal, is_signed) in [(&old, true), (&new, false), (&free, false), (&brought, false), (&brought_free, false), (&goes, false)] {
         let honest = over(&files, files.rig.board, seal);
         assert!(honest.not_told.is_empty() && wrong(&honest).is_empty() && honest.is_signed() == is_signed, "{:?}", wrong(&honest));
     }
     for (what, lie) in ways(&files, "docs/b.txt") {
         let board = files.rig.lying(lie);
-        for seal in [&old, &new] {
+        for seal in [&old, &new, &brought, &goes] {
             let rests = over(&files, &board, seal);
             assert!(rests.not_told == ["docs/b.txt"] && rests.amiss().next().is_some() && !rests.is_signed(), "{what}: {:?} {:?}", rests.not_told, wrong(&rests));
         }

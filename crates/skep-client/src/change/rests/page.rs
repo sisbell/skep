@@ -16,7 +16,7 @@ use super::thing::{Amiss, Side, Thing, What};
 use crate::address::document_of;
 use crate::board::Image;
 use crate::change::sealed::says::{File, Moved, Part, Place};
-use crate::change::sealed::{self, published, NoSeal, Sealed, Side as Bytes};
+use crate::change::sealed::{self, published, NoSeal, OfAnEdit, Sealed, Side as Bytes};
 use crate::publication::StoredIspan;
 use crate::tree::read::{Found, Reader, Refusal};
 use crate::verify::word::{FirstWentOut, Publication, Word};
@@ -95,7 +95,7 @@ impl fmt::Display for NoDigest {
         match self {
             NoDigest::NoSeal(NoSeal::NoVersion) => f.write_str("no version of a public document stands there"),
             NoDigest::NoSeal(NoSeal::NoSeal) => f.write_str("it does not say that it is a seal"),
-            NoDigest::NoSeal(NoSeal::Unknown(met)) => write!(f, "{met}"),
+            NoDigest::NoSeal(no) => write!(f, "{no}"),
             NoDigest::NotRead(what) => f.write_str(what),
         }
     }
@@ -126,10 +126,10 @@ impl Page {
         let Ok(sealed) = &self.sealed else { return Vec::new() };
         let of = |part: &Part| match part {
             Part::Kept(_) => Vec::new(),
-            Part::New(place) => clipped(&self.runs, *place),
+            Part::New(place) | Part::Imported(place) => clipped(&self.runs, *place),
             Part::Public { .. } => published(part).into_iter().collect(),
         };
-        sealed.says.files.iter().flat_map(|file| &file.parts).flat_map(of).filter(|span| span.document().as_ref() != Some(&sealed.edition)).collect()
+        sealed.says.files.iter().flat_map(File::parts).flat_map(of).filter(|span| span.document().as_ref() != Some(&sealed.edition)).collect()
     }
 }
 
@@ -165,7 +165,7 @@ impl Reading<'_> {
             }
         };
         if let Ok(sealed) = &sealed {
-            for span in sealed.says.files.iter().flat_map(|file| &file.parts).filter_map(published) {
+            for span in sealed.says.files.iter().flat_map(File::parts).filter_map(published) {
                 if let Entry::Vacant(free) = taken.entry(key(&span)) {
                     free.insert(self.words_taken(&span, &mut things, &mut met)?);
                 }
@@ -233,6 +233,11 @@ impl Reading<'_> {
             Ok(sealed) => sealed,
             Err(no) => return Ok(Err(NoDigest::NoSeal(no.clone()))),
         };
+        // No landing of this build takes one in, so no yes to such a change counts here.
+        let paths = sealed.says.paths();
+        if !paths.is_empty() {
+            return Ok(Err(NoDigest::NotRead(format!("{}, and this build of skep cannot take that in yet", paths.said()))));
+        }
         let files = told(sealed::laid(finds, sealed, found, &mut |finds, spans| {
             let words = |span: &StoredIspan| page.taken.get(&key(span)).and_then(|out| out.words.as_deref()).map(<[_]>::concat);
             // Words whose publication is not signed are told as they are served: the thing
@@ -248,17 +253,17 @@ impl Reading<'_> {
             Ok(look) => look,
             Err(no) => return Ok(Err(NoDigest::NoSeal(no))),
         };
-        let changed = look.files.into_iter().zip(&sealed.says.files).map(|(both, file)| {
-            let moved = moved(&file.parts, &file.lines.moves, &both.before.bytes);
+        let changed = look.edits(sealed).map(|OfAnEdit { says: file, before, after }| {
+            let moved = moved(&file.parts, &file.lines.moves, &before.bytes);
             let parts = file.parts.iter().zip(moved).map(|(part, is_moved)| match part {
                 Part::Kept(from) if is_moved => Stretch::Moved { from: *from, words: Vec::new() },
                 Part::Kept(from) => Stretch::Stays(*from),
-                Part::New(place) => Stretch::New { words: clipped(&page.runs, *place) },
+                Part::New(place) | Part::Imported(place) => Stretch::New { words: clipped(&page.runs, *place) },
                 Part::Public { .. } => Stretch::Quoted { words: published(part).unwrap_or(StoredIspan { chain: String::new(), first: 0, width: 0 }) },
             });
-            Changed { path: both.path, file: both.file, version: file.version.clone(), before: both.before, after: both.after, parts: parts.collect(), stood: None }
+            Changed { path: file.path.clone(), file: file.file.clone(), version: file.version.clone(), before: before.clone(), after: after.clone(), parts: parts.collect(), stood: None }
         });
-        Ok(Ok((changed.collect(), look.digest)))
+        Ok(Ok((changed.collect(), look.digest.clone())))
     }
 
     /// Finds the address of each word of the version beneath a changed file; and of each that
@@ -394,9 +399,10 @@ fn moved(parts: &[Part], moves: &[Moved], before: &[u8]) -> Vec<bool> {
     is_moved
 }
 
-/// Returns what of a seal's file names the file: its document and its path.
+/// Returns what of a seal's file names the file: its document, nothing where the change brings
+/// it in, and its path.
 pub(super) fn named(file: &File) -> (String, String) {
-    (file.file.clone(), file.path.clone())
+    (file.beneath().map(|(document, _)| document.to_string()).unwrap_or_default(), file.path().to_string())
 }
 
 #[cfg(test)]

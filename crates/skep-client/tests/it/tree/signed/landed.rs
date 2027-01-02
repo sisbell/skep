@@ -17,7 +17,7 @@ use std::num::NonZeroU64;
 use sha2::{Digest, Sha256};
 use skep_client::board::frames::T_SEALED_FOR;
 use skep_client::change::sealed;
-use skep_client::change::sealed::says::{Counted, File as SealedFile, Part, Place as At, Says};
+use skep_client::change::sealed::says::{Counted, Edited, File as SealedFile, Form, Part, Place as At, Says};
 use skep_client::tree::read::Reader as Trees;
 use skep_client::verify::word::{FileDiffers, Landing as Covered, LandingUnfit, NotDeterminable, RecordFault, WhyUnfit};
 use skep_identity::{entry_body_land, LandedEnd, LandedLink, Landing, LinkHome, MadeDocument, NextVersion};
@@ -225,9 +225,9 @@ impl Ground {
             page += text;
             begin.insert(path.to_string(), at);
             let parts = if text.is_empty() { Vec::new() } else { vec![Part::New(At { at, width: text.len() as u64 })] };
-            files.push(SealedFile { path: path.to_string(), file: stands.document.clone(), version: stands.version.clone(), executable: stands.runs.is_some(), lines: Counted { come: 1, go: 1, moved: 0, is_exact: true, moves: Vec::new() }, parts });
+            files.push(SealedFile::Edited(Edited { sha256: None, path: path.to_string(), file: stands.document.clone(), version: stands.version.clone(), executable: stands.runs.is_some(), lines: Counted { come: 1, go: 1, moved: 0, is_exact: true, moves: Vec::new() }, parts }));
         }
-        let says = Says { maker: rig.account.clone(), state: before.state.clone(), read_at: before.at, title: At { at: 2, width: 1 }, summary: At { at: 3, width: summary.len() as u64 }, files, by: "a test".to_string() };
+        let says = Says { form: Form::First, exclude: Vec::new(), per_byte: Vec::new(), maker: rig.account.clone(), state: before.state.clone(), read_at: before.at, title: At { at: 2, width: 1 }, summary: At { at: 3, width: summary.len() as u64 }, files, by: "a test".to_string() };
         let edition = rig.document();
         let seal = rig.version(&edition, None, None, &[Run::New { atom: Some(&says.value()), text: &page }]);
         let mut trees = Trees::new(rig.board, None);

@@ -64,10 +64,10 @@ impl Rig {
             });
             let parts = parts.collect();
             let lines = says::Counted { come: 1, go: 0, moved: file.moves.len() as u64, is_exact: true, moves: file.moves.clone() };
-            says::File { path: file.path.to_string(), file: file.file.clone(), version: file.version.clone(), executable: file.executable, lines, parts }
+            says::File::Edited(says::Edited { path: file.path.to_string(), file: file.file.clone(), version: file.version.clone(), executable: file.executable, sha256: None, lines, parts })
         });
         let files = named.collect();
-        let says = says::Says { maker: self.account.clone(), state: state.to_string(), read_at: 1, title: place(0, title.len()), summary: place(title.len(), summary.len()), files, by: "a test".to_string() };
+        let says = says::Says { form: says::Form::First, exclude: Vec::new(), per_byte: Vec::new(), maker: self.account.clone(), state: state.to_string(), read_at: 1, title: place(0, title.len()), summary: place(title.len(), summary.len()), files, by: "a test".to_string() };
         (says.value(), page)
     }
 

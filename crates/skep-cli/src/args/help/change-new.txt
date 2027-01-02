@@ -18,8 +18,8 @@ Options:
 What to know:
   Its files are edited by `skep edit-text`, each line given the address that
   this prints; the answer has the line for a first edit. `skep import <file>`
-  brings a new file in, and `skep rm <path>` takes one out; this build hands in
-  no change that does either.
+  brings a new file in, and `skep rm <path>` takes one out; a change that does
+  either is handed in by `skep seal`, and this build lands none yet.
   It is over the project's current state, also where your folder shows an older
   one. The folder is not touched, and is not in the change until `skep export
   --change` writes it there; the answer gives that line.

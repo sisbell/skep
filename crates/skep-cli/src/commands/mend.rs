@@ -342,7 +342,7 @@ fn since(c: &CommandLine, reading: &Reading, under: &Under<'_>, name: &str, draf
 /// Shows a file in doubt, with the lines that settle it.
 fn shown(c: &CommandLine, reading: &Reading, under: &Under<'_>, within: &In, name: &str, look: &Look) -> Result<Shown, Unread> {
     let Look { doubt, why, written, kept_at, as_counted } = look;
-    let Held { file, draft, position: counted } = &doubt.file;
+    let Held { file, draft, position: counted, .. } = &doubt.file;
     let version = within.found.state.names().of(file).and_then(|file| file.version.clone());
     let brought_in = within.brought_in(file);
     let when = match (doubt.changed_at, written) {
@@ -589,10 +589,8 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, change: &str, wo
         Ok(within) => {
             let not_whole = within.not_whole(reading);
             if not_whole.is_empty() {
-                said.push(format!("The change {change} is whole. `{}` writes it out, to build and to test it, `{}` shows all that it did{}", exports(reading, within.change()), within.line(reading, "diff", "", ""), match within.is_not_sealed(reading) {
-                    Some(not) => format!(". {not}"),
-                    None => format!(", and `{}` hands it in, once you have said yes to what that makes public.", within.line(reading, "seal", "", " -m <summary>")),
-                }));
+                said.push(format!("The change {change} is whole. `{}` writes it out, to build and to test it, `{}` shows all that it did{}", exports(reading, within.change()), within.line(reading, "diff", "", ""), format_args!(", and `{}` hands it in, once you have said yes to what that makes public.", within.line(reading, "seal", "", " -m <summary>"))));
+                said.extend(within.is_not_landed(reading));
             }
             said.extend(not_whole);
             // A seal over a state that is past could never land.

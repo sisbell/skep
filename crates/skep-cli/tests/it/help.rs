@@ -225,7 +225,7 @@ fn every_line_on_a_project_does_what_the_help_says() {
     let elsewhere = lines.ends(0, "skep change new --hidden -m \"<title>\" --tree <tree> --board <origin>", &home, &root);
     assert!(elsewhere.out.starts_with("begun "), "{elsewhere:?}");
     let begun = lines.ends(0, "skep change new --hidden -m \"<title>\"", &home, &here);
-    // A new file comes into the other one, which this build then hands in no more.
+    // A new file comes into the other one.
     put(&here, "new.txt", b"a bell\n");
     lines.fill("change", address(&elsewhere.out));
     lines.fill("file", "new.txt");

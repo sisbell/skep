@@ -658,8 +658,8 @@ fn drafts_of(door: &Door<'_>, links: &Links, is: impl Fn(&Work) -> bool) -> Resu
 /// that it edits and brings in, what it had edited in one that it takes out, and what a move
 /// left out of it whole, which are as private as before.
 fn files_of(document: &Document) -> Vec<document::File> {
-    let out = document.removed.iter().filter_map(|removed| Some(document::File { file: removed.file.clone(), draft: removed.draft.clone()?, position: 0 }));
-    let left = document.left.iter().filter_map(|left| Some(document::File { file: left.key().to_string(), draft: left.draft.clone()?, position: 0 }));
+    let out = document.removed.iter().filter_map(|removed| Some(document::File { file: removed.file.clone(), draft: removed.draft.clone()?, position: 0, imported: Vec::new() }));
+    let left = document.left.iter().filter_map(|left| Some(document::File { file: left.key().to_string(), draft: left.draft.clone()?, position: 0, imported: Vec::new() }));
     document.drafts().chain(out).chain(left).collect()
 }
 
@@ -1158,7 +1158,6 @@ impl KeptIn {
             (None, Of::File { change, copied_from: Some(own), left_by_a_move: true, taken_out: false, .. }) => format!("It goes out by no line. What the change has of the file is in {own} now, and that goes out when you hand the change in, by `skep seal -m <summary> --change {change}`."),
             (None, Of::File { taken_out: true, .. }) => "It goes out by no line, and by no seal: the change takes the file out of the project now.".to_string(),
             (None, Of::Change { .. }) => format!("It goes out when you hand the change in, by `skep seal -m <summary> --change {}`.", self.document),
-            (None, Of::File { change, file, .. }) if self.is_new(file) => format!("It goes out when you hand the change {change} in, which this build cannot do while the change brings a file in: a later build can, by `skep seal`."),
             (None, Of::File { change, .. }) => format!("It goes out when you hand the change in, by `skep seal -m <summary> --change {change}`."),
             (None, _) => "What is in a change goes out when you hand that one in, by `skep seal -m <summary> --change <change>`.".to_string(),
         }

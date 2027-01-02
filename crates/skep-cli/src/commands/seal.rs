@@ -23,7 +23,8 @@
 //! **The same line again** (CHANGE-SETS-1029). A `--yes` whose seal went out finds that
 //! seal, asks for nothing and says what was edited since, also where that edit was itself
 //! stopped. A change of which the last seal says all, its summary among it, is handed in no
-//! second time (CHANGE-SETS-1195).
+//! second time (CHANGE-SETS-1195): also where that seal is an older build's, whose form has no
+//! room for all that this one's has. That is said of it.
 //!
 //! **What it prints** once the change is handed in is `sealed` and the address of the seal,
 //! which is a version of the change's edition (SOURCE-CLIENT-1722); where a seal stood
@@ -41,7 +42,11 @@
 //! nothing goes out. A no is looked for again just before the seal is published, whatever was
 //! read before.
 //!
-//! **What the folder holds refuses nothing** (CHANGE-SETS-1022), and neither does a later
+//! **New and gone files** are handed in with the rest, each named as what it is. No build shows,
+//! judges or lands such a change yet: that stands with what speaks against a seal now
+//! (CHANGE-SETS-1194), and no answer sends anybody to a line that would stop at it.
+//!
+//! **What the folder holds refuses nothing** (`folder`, CHANGE-SETS-1022), and neither does a later
 //! state of the project: both are said before, and again in the answer, since either can
 //! have come between.
 //!
@@ -56,7 +61,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 use skep_client::address::account_of;
-use skep_client::change::foreseen::{foresee, made_by, summary, Altered, Asked, Foreseen, NotForeseen, SummaryFault, MAX_SUMMARY_BYTES};
+use skep_client::change::foreseen::{foresee, made_by, summary, Altered, Asked, Foreseen, Is, NotForeseen, SummaryFault, MAX_SUMMARY_BYTES};
 use skep_client::change::judges::PATH;
 use skep_client::change::sealed::Sealed;
 use skep_client::change::sealing::{hand_in, names_the_edition, By, Step, Stopped, Why};
@@ -74,11 +79,13 @@ use crate::args::{built_from, CommandLine, Usage};
 use crate::terminal::Terminal;
 
 mod answer;
+mod folder;
 mod judges;
 mod meanwhile;
 pub(super) mod statement;
 
-use statement::{folder_of, prints_it, says_it, Owed};
+use folder::folder_of;
+use statement::{prints_it, says_it, Owed};
 
 /// How the line is typed.
 const FORM: &str = "skep seal -m <summary>";
@@ -179,7 +186,7 @@ impl Run<'_> {
                 let sealed = sealed.map_err(|_| Unread::refused(format!("the seal {} did not read. {NOTHING}", prior.version)))?;
                 return answer::stands(self, &sealed, true, false);
             }
-            let folder = folder_of(reading, &foreseen);
+            let folder = folder_of(self, &within, &foreseen);
             let shown = says_it(self, &within, &before, &foreseen, &folder);
             let Some(digest) = foreseen.digest.clone() else {
                 prints_it(self.c, reading, &shown, Owed::Refused)?;
@@ -226,7 +233,12 @@ impl Run<'_> {
 
     /// Returns what of the statement `now` is another than in `then`, a line each.
     fn altered(&self, now: &Foreseen, then: &Foreseen) -> Vec<String> {
-        let typed = |path: &str| named(self.reading.typed(path).as_bytes());
+        let typed = |path: &str| if now.is_unspelled(path) || then.is_unspelled(path) { folder::UNSPELLED.to_string() } else { named(self.reading.typed(path).as_bytes()) };
+        let done = |is: Is| match is {
+            Is::Edited => "changed",
+            Is::New => "brought in",
+            Is::Gone => "taken out",
+        };
         let one = |altered: &Altered| match altered {
             Altered::Prior(_, Some(now)) => format!("the change was handed in meanwhile, by the seal {now}: a further seal would end that one"),
             Altered::Prior(Some(then), None) => format!("the last seal, {then}, is found no more"),
@@ -235,13 +247,13 @@ impl Run<'_> {
             Altered::Landed(_) => "whether the last seal has landed is not known by now".to_string(),
             Altered::State(state) => format!("the change was moved: it is over the state {state} now"),
             Altered::Title => "the title is another".to_string(),
-            Altered::Comes(path) => format!("{} is changed now, and was not", typed(path)),
-            Altered::Goes(path) => format!("{} is changed no more", typed(path)),
+            Altered::Comes(path, is) => format!("{} is {} now, and was not", typed(path), done(*is)),
+            Altered::Goes(path, is) => format!("{} is {} no more", typed(path), done(*is)),
             Altered::File(path) => format!("{} is changed otherwise than it was", typed(path)),
         };
         let mut said: Vec<String> = now.altered_since(then).iter().map(|altered| format!("  - {}.", one(altered))).collect();
         if said.is_empty() {
-            said.push("  - Every file reads as it did, and which words of them would go out as new ones is another.".to_string());
+            said.push("  - Every file reads as it did, and which words of them would go out as new ones, or are told as imported, is another.".to_string());
         }
         said
     }
@@ -348,22 +360,14 @@ fn not_foreseen(reading: &Reading, reader: &Reader<'_>, within: &In, no: NotFore
             format!("a seal would refuse the change {change}: its project {} has come to follow the branch {} of a git repository, by the record of its current state, so the project's files are git's to write, and no change made in skep can go into it while that is so.", within.tree(), named(&branch)),
             json!({"is": "follows_a_branch", "branch": String::from_utf8_lossy(&branch)}),
         ),
-        NotForeseen::Paths { added, removed } => {
-            let those = |what: &str, paths: &[String]| (!paths.is_empty()).then(|| format!("{what} {}", paths.iter().map(|path| typed(path)).collect::<Vec<_>>().join(", ")));
-            let each: Vec<String> = those("it brings in", &added).into_iter().chain(those("it takes out", &removed)).collect();
-            refused(
-                format!("this build of skep does not hand the change {change} in: {}. No seal of this build can say that, so the change would go out without it, and what is sealed is public for good. The change stays as it is, private and whole, and a later build can hand it in.", each.join(", and ")),
-                json!({"is": "adds_or_takes_out_files", "brings_in": added, "takes_out": removed}),
-            )
-        }
         NotForeseen::Nothing { as_beneath, sealed } => {
             let why = match as_beneath.as_slice() {
-                [] => "it edits no file".to_string(),
+                [] => "it edits no file, brings none in and takes none out".to_string(),
                 files => format!("each file that was edited in it reads as the state beneath has it, {}", files.iter().map(|path| typed(path)).collect::<Vec<_>>().join(", ")),
             };
             let first = within.line(reading, "edit-text", "<path>", " --old <words> --new <words>");
             // What was handed in before is ended by a newer seal alone.
-            let stands = sealed.as_ref().map(|sealed| format!(" Its last seal, {sealed}, stands all the same: it is public, says what it said, and can still be judged and landed.")).unwrap_or_default();
+            let stands = sealed.as_ref().map(|sealed| format!(" Its last seal, {sealed}, stands all the same: it is public, says what it said, and can still be judged and landed. Only whoever judges or lands the change can keep it out.")).unwrap_or_default();
             refused(format!("a seal would refuse the change {change}, since there is nothing in it: {why}.{stands} A file is edited in it by `{first}`"), json!({"is": "nothing_in_it", "as_beneath": as_beneath, "seal": sealed}))
         }
         NotForeseen::Edition { address, met } => refused(

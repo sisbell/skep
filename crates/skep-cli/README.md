@@ -868,8 +868,9 @@ line by one write, its last. So a run that is stopped leaves the change as it wa
 same line finishes it, with each file there once; a private draft that no change names may
 stay behind, and is named. The folder's record then says of each file that it was the
 person's own, by which no export takes it away. The answer names the change and the account,
-and the line that takes the files out of it again. This build hands in no change that brings
-a file in: `seal` names the files and writes nothing.
+and the line that takes the files out of it again. Where the change was handed in before, it
+says that what that seal holds is public. `seal` hands a change with new files in, and no
+build lands one yet.
 
 `skep rm <path> ... --change <change>` takes files out of the project, in the change
 (SOURCE-CLIENT-1137). Each is typed by its path; a folder and a symlink are refused. All
@@ -896,8 +897,11 @@ mended by its path as any other, though `change mend --anew` has no text to make
 lines as gone, and `read-lines` and `edit-text` refuse it, with the line that reads what the
 project has. `list-tree`, typed in the folder of such a change, lists the project, and beneath
 it a row `removed` or `added` for each. `export` writes the one and takes the other away.
-`seal` names each such path, writes nothing and ends 3, and `judge` takes no
-change that is not sealed. A change whose paths do not go with its state, as with a file where
+`seal` hands the change in with them, and its seal names each as new or as gone. No other
+command goes by such a seal yet: `change show`, `judge`, `land`, `export --seal`, `diff` of two
+seals and `to-git` each name every such file, say that this build cannot take it in, and end 3
+with nothing shown, written or judged; with `--json` `is` is `files_come_or_go`, beside
+`brings_in` and `takes_out`. A change whose paths do not go with its state, as with a file where
 that has a folder, stops each of them. With `--json` the document has `brings_in` and
 `takes_out`; of `diff` and `change show` each such file has `what`, `brought_in` or
 `taken_out`.
@@ -1156,9 +1160,14 @@ of the change, or with `--change <change>`; the summary has one line or several.
 It says first all that would be public, in one statement. What would go out stands first,
 as it would stand: the board, the account, the title, the summary, the project, the state beneath,
 and each file with how many lines come in, go out and move, and which moved
-(CHANGE-SETS-1019). The figures are git's: what comes in is what git shows by a `+`, what
+(CHANGE-SETS-1019). A file that the change brings in is named as new and one that it takes out
+as gone, each with its lines; a gone one that has none to count, as a picture, with what it was.
+The figures are git's: what comes in is what git shows by a `+`, what
 goes out by a `-`, and a line that moves is one of each, told by its words alone. A file
-that was edited and reads as the state has it is named, and nothing of it goes out. The
+that was edited and reads as the state has it is named, and nothing of it goes out. What the
+seal says beside this for programs is named too: of each new word whether an import typed it
+(CHANGE-SETS-1196), and the SHA-256 of each file as it was and as it will be
+(CODE-ORGANIZATION-1149). The
 link by which everybody finds the change from its project is named, with the public page
 that keeps this account's links for the project, which is made where there is none
 (CHANGE-SETS-1281). Then it says that everybody could read all of it for good, and in how
@@ -1174,14 +1183,17 @@ digest is not over those, nor over anything else that others do or say (CHANGE-S
 
 Last stands all that speaks against a seal now (CHANGE-SETS-1369): that it ends the seal
 before it, which can then never land (CHANGE-SETS-1368), or that this one has landed, which
-voids a yes that was given before (CHANGE-SETS-1364); a later state of the project;
-that skep itself ran nothing over it; and, in the project's
-folder, two things that are told apart (CHANGE-SETS-1021): each file that was edited there
-by hand and is not so in the change, and each whose words in the change are not in the
-folder, since they were edited, or put back, after its last `export`. What was tested
-there is then not what goes out, and the line that brings the folder level is given.
-Neither refuses anything (CHANGE-SETS-1022). Files that are new in the folder are not
-looked for, which is said.
+voids a yes that was given before (CHANGE-SETS-1364); each file that the change brings in or
+takes out, since this build cannot show, judge or land such a change yet (CHANGE-SETS-1194);
+a later state of the project; that skep itself ran nothing over it; and, in the project's
+folder, what is told apart there (CHANGE-SETS-1021, CHANGE-SETS-1505): each file that was
+edited there by hand and is not so in the change; each whose words in the change are not in
+the folder, since they were edited, or put back, after its last `export`; each that the change
+brings in and the folder lacks; each that it takes out and the folder has still; and the files
+that are new there and in no change, as an import would list them, the first 20 by name
+and then how many more. With each stands the line that mends it: of a new file the `import`
+that brings it in or, where `import` would refuse it, why. What was tested there is then not
+what goes out. None of it refuses anything or makes the yes another (CHANGE-SETS-1022).
 
 **The yes** is given to that very statement: the word `seal`, typed at a terminal, or
 `--yes=<digest>`. Off a terminal with neither the statement is printed on stdout and the
@@ -1198,7 +1210,10 @@ public now, by what link it is found, what was edited meanwhile and is in no sea
 done. The drafts stay private and as they were. Sealed again, the change gets a newer
 version, in which nothing stands that it has no longer; with nothing edited and the same
 summary the line prints `stands` and the seal's address, and writes nothing
-(CHANGE-SETS-1195).
+(CHANGE-SETS-1195). So it is too over a seal of an older build, whose form has no room for the
+SHA-256 of its files nor for what an import left out: the line says that it does not say these.
+Over a seal that gives a SHA-256 which is not that of the text as it is read now, a new one
+goes out, and the statement says why.
 
 **What others said meanwhile** is told once a further seal stands (CHANGE-SETS-1529): each word
 on the seal that it ended that came since the statement was read at this terminal, with its
@@ -1235,10 +1250,12 @@ digest is given, and it ends 3.
 
 With `--json` it is one document, whose `outcome` is `sealed`; `stands`; `foreseen`, at
 `--dry-run`; `waits_for_a_yes`; `restated`; `secret`; `refused`, with `is`, the cause; or
-`unknown`. A statement has `files`, each with its `lines`; `checked`; `digest`;
-`ends_the_seal`, the seal before it; `folder`, with `edited_by_hand`, `behind_the_change`
+`unknown`. A statement has `files`, each with `is`, `edited`, `new` or `gone`, and its `lines`, `null` where it has none; `checked`; `digest`;
+`ends_the_seal`, the seal before it; `folder`, with `edited_by_hand`, `new_edited_by_hand`, `lacks_the_new`,
+`still_has_the_gone`, `new_here`, `new_here_more`, `behind_the_change`
 and `level`; and `against`. An answer has `seal`, `edition`, `document_of_links`,
-`in_no_seal`, each file that was edited since with its `lines`,
+`in_no_seal`, each file that was edited since with its `lines`, and with `what` where it was
+brought in, taken out, let go of or put back,
 `can_land_over_the_current_state`, and `said_meanwhile`, with the `seal` before, its `words` and
 `comments`, and `since_the_statement`, `false` where these are all that stand. Both have `judges`, each with whether its yes counts,
 `no_judge_counts`, why nobody's does, `judges_last_acted` and `asked_for_by`.

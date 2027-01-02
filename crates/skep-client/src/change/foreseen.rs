@@ -9,8 +9,7 @@
 //! else is sent.
 //!
 //! **What is refused** ([`NotForeseen`]) is what a seal is to refuse: a change on a
-//! project that follows a git branch, one that brings a file in or takes one out, which no
-//! seal of this build says (SOURCE-CLIENT-1845), one that changes nothing, one that holds what this
+//! project that follows a git branch, one that changes nothing, one that holds what this
 //! build does not read or words of a draft that is nobody's to publish here
 //! (CHANGE-SETS-1025), one with a merge in it, whose open places no look here would
 //! meet, one that would put in place a record of the judges which nobody could read whole
@@ -19,10 +18,23 @@
 //! change is whole and whose it is, its caller has asked; that it is as it was read is
 //! asked once more at the end (TREE-RECORD-1885).
 //!
+//! **A new file and a gone one** stand beside the edited ones, each named as such
+//! ([`Is`], CHANGE-SETS-1019). Of a new one all words that no other document published are
+//! new. Of a gone one the version that goes is read, a picture too, and none of its words goes
+//! out: nor that the change had edited it before, which a private draft holds still.
+//!
+//! **Which new words an import typed** the change's document tells, for each file that an
+//! import brought words into, by where they stand in the staging draft
+//! (CODE-ORGANIZATION-1409). A word is known by its address, so it is an imported one in
+//! whichever file of the change it stands, and one typed beside it in skep is not
+//! (CHANGE-SETS-1196).
+//!
 //! **A file that reads as the state has it is left out.** Words that were edited and put
 //! back change no file, though they were typed again. So they are no part of what goes
 //! out, are named ([`Foreseen::as_beneath`]), and a change of nothing else changes
-//! nothing. An earlier seal that had such a file says nothing of the newer one.
+//! nothing. An earlier seal that had such a file says nothing of the newer one. So is a new
+//! file that reads just as the one that goes at its path, and may be run as that one may: both
+//! are left out, and named as one (CHANGE-SETS-1504).
 //!
 //! **What is new** is told by where a word stands, and never by how it reads. A file's
 //! draft quotes its new words from the maker's staging draft (CODE-ORGANIZATION-1129), or
@@ -32,6 +44,11 @@
 //! public already, or was in the file before. A new word that an earlier seal of this
 //! change published is public too, and the board's own record of that publication says
 //! under which address (CODE-ORGANIZATION-1137).
+//!
+//! **What an older form has no room for makes no new seal.** A seal of the first form gives no
+//! SHA-256. Where that alone sets it apart from the one that would go out, it says the same
+//! ([`Prior::says_the_same`]). One that gives a SHA-256 which is not that of the text read here
+//! does not, whatever else is alike ([`Prior::another`], CHANGE-SETS-1576).
 //!
 //! **An earlier seal** ([`Foreseen::prior`]) is found by the change's document, or by the
 //! record that its title left when it was published (CHANGE-SETS-1423): so also where a run
@@ -54,9 +71,11 @@
 //! **The digest moves with what would go public, and with no state of other things**
 //! (CHANGE-SETS-1364): the board, the account, the change, the seal that this one takes the
 //! place of, the state, the title, the summary, and each file by its path, by the words of
-//! others that it holds and by the bytes of the new ones. So words that were typed twice
+//! others that it holds and by the bytes of the new ones, each with whether an import typed it,
+//! and by the SHA-256 of both its sides. So words that were typed twice
 //! give one digest, and what a folder holds, or a later state of the project, gives no
-//! other.
+//! other. That of a seal of the first form is spelled as the builds that wrote such a one
+//! spelled it, so the yes to it is found again.
 //!
 //! **What others say of the last seal is no part of it** (CHANGE-SETS-1364). The statement
 //! tells its maker of each word there, and a word that comes or goes moves no digest: whoever
@@ -79,7 +98,8 @@ use crate::board::frames::{self, addrs_end, link_entry, Content, PriceFrame, Pub
 use crate::board::{sole_entry, Board, Image, ImageIspan, Rejection, Token};
 use crate::halt::Halt;
 use crate::hex;
-use crate::leak_gate::{agent_first, judged_by, look_past, Answer as Checked, Matter, OwnSecrets, Out, Place, Said, Stopped, Thing, ToAllow, Unjudged};
+use crate::leak_gate::{agent_first, judged_by, look_at_name, look_past, Answer as Checked, Matter, Own, OwnSecrets, Out, Place, Said, Stopped, Thing, ToAllow, Unjudged};
+use crate::media::MAX_FILE_BYTES;
 use crate::publication::enumerate::MAX_WIRE_ISPANS;
 use crate::publication::price::REQUEST_BODY_BYTES;
 use crate::publication::StoredIspan;
@@ -90,16 +110,17 @@ use crate::tree::plan::digest::{Digest, SEALS};
 use crate::tree::plan::statement::by;
 use crate::tree::read::{too_large, Asked as Links, Found, Reader, Refusal};
 use crate::tree::record::Hash;
+use crate::tree::source::class::is_text;
 use crate::tree::source::shown;
 use crate::tree::typed::Settings;
 
 use super::edit::Asks;
-use super::sealed::says::{Moved, Part, Says};
+use super::sealed::says::{Edited, File as SaysFile, Form, Gone, Moved, New, Part, Says};
 use super::judges::PATH;
-use super::sealed::{self, NoSeal, Sealed};
+use super::sealed::{self, NoSeal, Sealed, Which};
 use super::standing::new_record;
 use super::standing::landed::{is_in, InProject};
-use super::{Kept, NoTitle};
+use super::{paths, Kept, NoTitle};
 
 pub mod beside;
 pub(in crate::change) mod composed;
@@ -109,7 +130,7 @@ pub mod lines;
 mod tests;
 
 use beside::Made;
-use composed::{composed, spelled, Comes, Composed, Is, Published};
+use composed::{composed, spelled, Comes, Composed, Imported, Is as IsPiece, Published};
 use lines::Lines;
 
 /// The most bytes that a summary may have.
@@ -134,6 +155,10 @@ const THE_SUMMARY: &str = "the summary";
 /// What the seal's own statement is called where one stands in that: it holds names and
 /// numbers alone.
 const THE_NAMES: &str = "the names that the seal gives";
+
+/// What the path of a new file is called where one stands in that, about its number.
+const THE_PATH: &str = "the path of file ";
+const OF_THE_CHANGE: &str = " of the change";
 
 // ── a summary ─────────────────────────────────────────────────────────────
 
@@ -212,8 +237,8 @@ pub struct Foreseen {
     pub state: String,
     /// Each file that it changes, by path.
     pub files: Vec<Touched>,
-    /// The paths of the files that were edited in the change and read as the state has
-    /// them: nothing of those goes out.
+    /// The paths of the files that were edited in the change, or taken out and brought in
+    /// anew, and read as the state has them: nothing of those goes out.
     pub as_beneath: Vec<String>,
     /// The seal that this one would take the place of.
     pub prior: Option<Prior>,
@@ -233,6 +258,9 @@ pub struct Foreseen {
     pub(super) staging: String,
     /// What each of the files that read as the state has them is.
     beneath: Vec<Made>,
+    /// The places in `files` of those in whose path the check for secrets met something: it is
+    /// spelled nowhere.
+    unspelled: BTreeSet<usize>,
     /// The seal itself; `None` where the check stops it.
     pub(super) ready: Option<Box<Ready>>,
 }
@@ -246,12 +274,20 @@ pub struct Prior {
     pub edition: String,
     /// How many positions its own publication put there.
     pub(super) extent: u64,
-    /// Whether it says all that this one would: then nothing is to be handed in.
+    /// Whether it says all that this one would, but for what its form has no room for: then
+    /// nothing is to be handed in.
     pub says_the_same: bool,
+    /// The form that it has.
+    pub form: Form,
+    /// The files of it that are another here than by the SHA-256 that it gives, each with the
+    /// side.
+    pub another: Vec<(String, Which)>,
     /// Whether the files are as it has them, all of them and no other.
     pub same_files: bool,
     /// Whether it is over the same state.
     pub same_state: bool,
+    /// Whether it has the same summary.
+    pub same_summary: bool,
     /// The paths of the files that it has and that this one would not.
     pub no_longer: Vec<String>,
     /// Whether it is in the project already: a landing voids the yes that was given to end it
@@ -289,6 +325,9 @@ pub(super) struct Ready {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct AsRead {
     pub(super) path: String,
+    pub(super) is: Is,
+    /// Its document and the version that the state holds.
+    pub(super) stands: Option<(String, String)>,
     pub(super) beneath: Vec<u8>,
     pub(super) words: Vec<u8>,
     pub(super) executable: bool,
@@ -296,22 +335,49 @@ pub(super) struct AsRead {
     pub(super) public: Vec<Vec<u8>>,
 }
 
-/// A file that a change changes.
+/// What a change does to a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Is {
+    /// It takes the file out. Of two at one path this one stands first.
+    Gone,
+    /// It alters it.
+    Edited,
+    /// It brings it in.
+    New,
+}
+
+impl Is {
+    /// Returns the word by which a seal and a document spell it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Is::Gone => "gone",
+            Is::Edited => "edited",
+            Is::New => "new",
+        }
+    }
+}
+
+/// A file that a change does anything to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Touched {
     /// Its path, from the project's root.
     pub path: String,
-    /// Its document.
-    pub document: String,
-    /// The version that the state holds.
-    pub version: String,
-    /// The draft that holds it as the change has it.
-    pub draft: String,
-    /// How many lines come, go and move.
-    pub lines: Lines,
-    /// The hash of its bytes as the change has it.
+    /// What the change does to it.
+    pub is: Is,
+    /// Its document; `None` of a new one.
+    pub document: Option<String>,
+    /// The version that the state holds; `None` of a new one.
+    pub version: Option<String>,
+    /// The draft that holds it as the change has it; `None` of a gone one.
+    pub draft: Option<String>,
+    /// How many lines come, go and move; `None` of a gone one that has none to count, as a
+    /// picture.
+    pub lines: Option<Lines>,
+    /// The hash of its bytes as the change has it; of a gone one, as it was.
     pub hash: Hash,
-    /// Whether it may be run.
+    /// How many bytes those are.
+    pub bytes: u64,
+    /// Whether it may be run; of a gone one, whether it could.
     pub executable: bool,
 }
 
@@ -323,16 +389,8 @@ pub enum NotForeseen {
         /// The branch, by its full name.
         branch: Vec<u8>,
     },
-    /// It brings files in or takes files out, and a seal of this build says neither: it would
-    /// go out without them, for good.
-    Paths {
-        /// The paths that it brings files in at.
-        added: Vec<String>,
-        /// The paths of the files that it takes out.
-        removed: Vec<String>,
-    },
-    /// The change changes nothing: it edits no file, or these alone, which read as the
-    /// state has them.
+    /// The change changes nothing: it edits no file, brings none in and takes none out, or
+    /// these alone, which read as the state has them.
     Nothing {
         /// Their paths.
         as_beneath: Vec<String>,
@@ -394,8 +452,9 @@ impl From<Halt> for NotForeseen {
 #[derive(Debug, Clone)]
 pub(in crate::change) struct Read {
     pub(in crate::change) touched: Touched,
-    /// The bytes of the version beneath.
+    /// The bytes of the version beneath; nothing of a new file.
     pub(in crate::change) before: Vec<u8>,
+    /// Those that it is to have; nothing of a gone one.
     pub(in crate::change) words: Vec<u8>,
     /// Each stretch of it, in order.
     pub(in crate::change) stretches: Vec<Stretch>,
@@ -444,13 +503,14 @@ impl Stretch {
 ///
 /// **Cost.** The reads of the record of the project's current state and of its label;
 /// one query for an earlier seal, and that seal's own reads where there is one; two images
-/// and two texts for each file; one `doc_metadata` for the drafts, and one for the
+/// and two texts for each edited file, one of each for a new one, and the bytes of each that
+/// goes; one `doc_metadata` for the drafts, and one for the
 /// documents that other words stand in; the price of the publication; the change's own
 /// reads again; and the owner's lines, where the check for secrets found anything.
 ///
 /// # Errors
 ///
-/// In this order: [`NotForeseen::LeftOut`]; [`NotForeseen::Paths`]; [`NotForeseen::Follows`];
+/// In this order: [`NotForeseen::LeftOut`]; [`NotForeseen::Follows`];
 /// [`NotForeseen::Title`]; [`NotForeseen::Edition`], [`NotForeseen::PublicElsewhere`]; [`NotForeseen::NotRead`]; [`NotForeseen::Quotes`];
 /// [`NotForeseen::Nothing`]; [`NotForeseen::Record`]; [`NotForeseen::TooMuch`]; [`NotForeseen::Moved`]; and what
 /// fails of a read, where it does. A secret is no error: it is told with all the rest
@@ -462,11 +522,6 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
     let Asked { board, token, account, kept, found, current, summary, own, commit } = *asked;
     if kept.has_left_out() {
         return Err(NotForeseen::LeftOut);
-    }
-    // Ahead of every other look: what is sealed is public for good.
-    let document = kept.document();
-    if document.has_paths() {
-        return Err(NotForeseen::Paths { added: document.added.iter().map(|added| added.path.clone()).collect(), removed: document.removed.iter().map(|removed| removed.path.clone()).collect() });
     }
     let current = reader.made(current)?;
     if let Some(branch) = current.statement.and_then(|statement| statement.reference) {
@@ -482,7 +537,8 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
     if all.is_empty() {
         return Err(NotForeseen::Nothing { as_beneath: as_beneath.into_iter().map(|made| made.path).collect(), sealed: earlier.map(|sealed| sealed.version) });
     }
-    if let Some(met) = all.iter().find(|file| file.touched.path == PATH).and_then(|file| new_record(&file.words).err()) {
+    // One that goes puts none in place.
+    if let Some(met) = all.iter().find(|file| file.touched.path == PATH && file.touched.is != Is::Gone).and_then(|file| new_record(&file.words).err()) {
         return Err(NotForeseen::Record(met));
     }
     let mut published = Published::default();
@@ -500,20 +556,25 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
         }
     }
     let by = by(commit);
-    let composed = composed(&composed::Of { maker: account, state: &found.acted.snapshot, read_at: kept.as_of, by: &by, title: (stands, &title), summary, summary_stands, files: &all, published: &published });
+    let composed = composed(&composed::Of { maker: account, state: &found.acted.snapshot, read_at: kept.as_of, by: &by, title: (stands, &title), summary, summary_stands, files: &all, published: &published, imported: &Imported::of(kept.document()) });
     let page = composed.page();
     let content = SaysToAll::of(&composed.says, &page);
     let landed = earlier.as_ref().map(|sealed| is_in(reader, sealed)).transpose()?.unwrap_or(InProject::No);
     let landed_word = landed_word(&landed);
     let prior = earlier.map(|sealed| {
         let own = SaysToAll::of(&sealed.says, sealed.page());
-        let has = |path: &String| composed.says.files.iter().any(|file| file.path == *path);
+        // What its form has no room for is no reason to take its place.
+        let content = SaysToAll::in_the_form(&composed.says, &page, sealed.says.form);
+        let has = |path: &str| composed.says.files.iter().any(|file| file.path() == path);
         Prior {
             extent: sealed.page().len() as u64 + 1,
             says_the_same: own == content,
-            same_files: own.files == content.files,
+            same_files: own.files.len() == content.files.len() && own.files.iter().zip(&content.files).all(|(own, now)| own.reads_as(now)),
             same_state: own.state == content.state,
-            no_longer: sealed.says.files.iter().map(|file| &file.path).filter(|path| !has(path)).cloned().collect(),
+            same_summary: own.summary == content.summary,
+            another: own.another(&content),
+            form: sealed.says.form,
+            no_longer: sealed.says.files.iter().map(SaysFile::path).filter(|path| !has(path)).map(str::to_string).collect(),
             version: sealed.version,
             edition: sealed.edition,
             is_in: landed,
@@ -526,11 +587,12 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
         return Err(NotForeseen::Moved);
     }
     let lines = || OwnersLines::read_for(board, token, account);
-    let sections = Sections::of(&title, summary, &all);
-    let place = |at: Range<u64>| sections.place(at.start);
+    let unspelled = unspelled(own.beside(Some(token)), &all);
+    let sections = Sections::of(&title, summary, &all, &unspelled);
+    let place = |at: Range<u64>| sections.place(&all, at.start);
     let of_the_files = look_past(Matter::of_a_record(&place, sections.things(), own).under(token), lines);
     // As it will stand, each word beside those that it stands beside there.
-    let on_the_page = |at: Range<u64>| place_on(&composed, &all, at.start);
+    let on_the_page = |at: Range<u64>| place_on(&composed, &all, &unspelled, at.start);
     let of_the_page = look_past(Matter::of_a_record(&on_the_page, composed.things(&statement), own).under(token), lines);
     let term = board.board_term()?.map(|term| hex::encode(&term.chain));
     let named = NamedBy { term: term.as_deref(), board, account, change: kept.address() };
@@ -539,7 +601,7 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
             let said = of_the_files.said();
             let digest = named.digest(prior.as_ref().map(|prior| prior.version.as_str()), landed_word, &content);
             let publics = publics(reader, &composed.says)?;
-            let files = all.iter().zip(publics).map(|(file, public)| AsRead { path: file.touched.path.clone(), beneath: file.before.clone(), words: file.words.clone(), executable: file.touched.executable, public }).collect();
+            let files = all.iter().zip(publics).map(|(file, public)| AsRead { path: file.touched.path.clone(), is: file.touched.is, stands: file.touched.document.clone().zip(file.touched.version.clone()), beneath: file.before.clone(), words: file.words.clone(), executable: file.touched.executable, public }).collect();
             (Ok(said), Some(Box::new(Ready { composed: composed.clone(), files, of_the_files, of_the_page, digest })))
         }
         (Err(stopped), _) | (Ok(_), Err(stopped)) => (Err(Box::new(stopped)), None),
@@ -562,6 +624,7 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
         digest: ready.as_ref().map(|ready| ready.digest.clone()),
         staging,
         beneath: as_beneath,
+        unspelled,
         ready,
     })
 }
@@ -570,9 +633,9 @@ pub fn foresee(asked: &Asked<'_>, reader: &mut Reader<'_>) -> Result<Foreseen, N
 fn publics(reader: &Reader<'_>, says: &Says) -> Result<Vec<Vec<Vec<u8>>>, Refusal> {
     let mut out = Vec::with_capacity(says.files.len());
     for file in &says.files {
-        let public: Vec<StoredIspan> = file.parts.iter().filter_map(sealed::published).collect();
+        let public: Vec<StoredIspan> = file.parts().iter().filter_map(sealed::published).collect();
         let slots: Vec<&[StoredIspan]> = public.iter().map(std::slice::from_ref).collect();
-        out.push(if slots.is_empty() { Vec::new() } else { reader.words(&file.path, 0, &slots)? });
+        out.push(if slots.is_empty() { Vec::new() } else { reader.words(file.path(), 0, &slots)? });
     }
     Ok(out)
 }
@@ -680,38 +743,97 @@ impl<'m> AllMade<'m> {
 /// way, however its words stand on the page.
 #[derive(PartialEq, Eq)]
 struct SaysToAll {
+    form: Form,
     state: String,
     title: Vec<u8>,
     summary: Vec<u8>,
-    files: Vec<(String, String, String, bool, Vec<Laid>)>,
+    files: Vec<OfAFile>,
+    exclude: Vec<String>,
+    per_byte: Vec<String>,
+}
+
+/// What it says of a file.
+#[derive(Clone, PartialEq, Eq)]
+struct OfAFile {
+    is: Is,
+    path: String,
+    /// Its document and the version beneath.
+    stands: Option<(String, String)>,
+    executable: bool,
+    parts: Vec<Laid>,
+    /// The SHA-256 of each of its sides, where the seal gives one.
+    sums: [Option<String>; 2],
 }
 
 /// A stretch of a file, by what it says and not by where that stands on a page.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Laid {
     Kept(u64, u64),
     New(Vec<u8>),
+    Imported(Vec<u8>),
     Public(String, u64),
+}
+
+impl OfAFile {
+    fn of(file: &SaysFile, page: &[u8], form: Form) -> OfAFile {
+        let mut parts: Vec<Laid> = Vec::new();
+        for part in file.parts() {
+            match (part, parts.last_mut()) {
+                (Part::New(place), Some(Laid::New(words))) | (Part::Imported(place), Some(Laid::Imported(words))) => words.extend(sealed::on(page, *place)),
+                (Part::Imported(place), Some(Laid::New(words))) if form == Form::First => words.extend(sealed::on(page, *place)),
+                (Part::Imported(place), _) if form == Form::Second => parts.push(Laid::Imported(sealed::on(page, *place).to_vec())),
+                (Part::New(place) | Part::Imported(place), _) => parts.push(Laid::New(sealed::on(page, *place).to_vec())),
+                (Part::Kept(place), _) => parts.push(Laid::Kept(place.at, place.width)),
+                (Part::Public { address, width }, _) => parts.push(Laid::Public(address.clone(), *width)),
+            }
+        }
+        let (is, executable, sums) = match file {
+            SaysFile::Edited(Edited { executable, sha256, .. }) => (Is::Edited, *executable, [sha256.as_ref().map(|sums| sums.before.clone()), sha256.as_ref().map(|sums| sums.after.clone())]),
+            SaysFile::New(New { executable, sha256, .. }) => (Is::New, *executable, [None, Some(sha256.clone())]),
+            SaysFile::Gone(Gone { sha256, .. }) => (Is::Gone, false, [Some(sha256.clone()), None]),
+        };
+        OfAFile { is, path: file.path().to_string(), stands: file.beneath().map(|(file, version)| (file.to_string(), version.to_string())), executable, parts, sums: if form == Form::First { [None, None] } else { sums } }
+    }
+
+    /// Returns whether it does to the file what `other` does, whatever SHA-256 each gives.
+    fn reads_as(&self, other: &OfAFile) -> bool {
+        OfAFile { sums: [None, None], ..self.clone() } == OfAFile { sums: [None, None], ..other.clone() }
+    }
+
+    /// Returns which side of the file is another than here, by the SHA-256 of what was read here,
+    /// `now`: where the two give the same words another SHA-256 is another text.
+    fn is_another(&self, now: &OfAFile) -> Option<Which> {
+        let differs = |k: usize| self.sums[k].is_some() && self.sums[k] != now.sums[k];
+        if self.path != now.path || self.stands != now.stands {
+            None
+        } else if self.stands.is_some() && now.sums[0].is_some() && differs(0) {
+            Some(Which::Before)
+        } else {
+            (self.reads_as(now) && differs(1)).then_some(Which::After)
+        }
+    }
 }
 
 impl SaysToAll {
     fn of(says: &Says, page: &[u8]) -> SaysToAll {
+        SaysToAll::in_the_form(says, page, says.form)
+    }
+
+    /// Returns what of `says` a seal of the form `form` has room for.
+    fn in_the_form(says: &Says, page: &[u8], form: Form) -> SaysToAll {
         let on = |place| sealed::on(page, place).to_vec();
-        let laid = |parts: &[Part]| {
-            let mut out: Vec<Laid> = Vec::new();
-            for part in parts {
-                match (part, out.last_mut()) {
-                    (Part::New(place), Some(Laid::New(words))) => words.extend(on(*place)),
-                    (Part::New(place), _) => out.push(Laid::New(on(*place))),
-                    (Part::Kept(place), _) => out.push(Laid::Kept(place.at, place.width)),
-                    (Part::Public { address, width }, _) => out.push(Laid::Public(address.clone(), *width)),
-                }
-            }
-            out
-        };
-        SaysToAll { state: says.state.clone(), title: on(says.title), summary: on(says.summary), files: says.files.iter().map(|file| (file.path.clone(), file.file.clone(), file.version.clone(), file.executable, laid(&file.parts))).collect() }
+        SaysToAll { form, state: says.state.clone(), title: on(says.title), summary: on(says.summary), files: says.files.iter().map(|file| OfAFile::of(file, page, form)).collect(), exclude: says.exclude.clone(), per_byte: says.per_byte.clone() }
+    }
+
+    /// Returns each file that is another by `now`, with the side.
+    fn another(&self, now: &SaysToAll) -> Vec<(String, Which)> {
+        self.files.iter().filter_map(|own| now.files.iter().find_map(|now| own.is_another(now)).map(|which| (own.path.clone(), which))).collect()
     }
 }
+
+/// The word ahead of what the digest of a seal of the second form is of. That of one of the
+/// first stands without it, as it did when such seals were made.
+const SECOND_FORM: &str = "form 2";
 
 /// What a digest is of beside what the seal says.
 struct NamedBy<'n> {
@@ -734,72 +856,110 @@ impl NamedBy<'_> {
         if let Some(landed) = landed {
             digest.field(landed);
         }
+        if content.form == Form::Second {
+            digest.field(SECOND_FORM);
+        }
         digest.field(&content.state);
         digest.field(&content.title);
         digest.field(&content.summary);
-        digest.list(content.files.iter(), |digest, (path, file, version, executable, parts)| {
-            for field in [path, file, version] {
-                digest.field(field);
+        digest.list(content.files.iter(), |digest, file| file.into(digest, content.form));
+        if content.form == Form::Second {
+            for options in [&content.exclude, &content.per_byte] {
+                digest.list(options.iter(), |digest, option| digest.field(option));
             }
-            digest.number(u64::from(*executable));
-            digest.list(parts.iter(), |digest, part| match part {
-                Laid::New(words) => {
-                    digest.number(0);
-                    digest.field(words);
-                }
-                Laid::Kept(at, width) => {
-                    digest.number(1);
-                    digest.number(*at);
-                    digest.number(*width);
-                }
-                Laid::Public(address, width) => {
-                    digest.number(2);
-                    digest.field(address);
-                    digest.number(*width);
-                }
-            });
-        });
+        }
         digest.end()
+    }
+}
+
+impl OfAFile {
+    fn into(&self, digest: &mut Digest, form: Form) {
+        let OfAFile { is, path, stands, executable, parts, sums } = self;
+        if form == Form::Second {
+            digest.field(is.word());
+        }
+        digest.field(path);
+        let stands = stands.as_ref();
+        match form {
+            // Each file of the first form has both.
+            Form::First => stands.into_iter().flat_map(|(file, version)| [file, version]).for_each(|one| digest.field(one)),
+            Form::Second => [stands.map(|(file, _)| file.as_str()), stands.map(|(_, version)| version.as_str())].into_iter().chain(sums.iter().map(Option::as_deref)).for_each(|one| digest.maybe(one)),
+        }
+        digest.number(u64::from(*executable));
+        digest.list(parts.iter(), |digest, part| match part {
+            Laid::New(words) => {
+                digest.number(0);
+                digest.field(words);
+            }
+            Laid::Kept(at, width) => {
+                digest.number(1);
+                digest.number(*at);
+                digest.number(*width);
+            }
+            Laid::Public(address, width) => {
+                digest.number(2);
+                digest.field(address);
+                digest.number(*width);
+            }
+            Laid::Imported(words) => {
+                digest.number(3);
+                digest.field(words);
+            }
+        });
     }
 }
 
 // ── the files ─────────────────────────────────────────────────────────────
 
-/// What the files that a change edits came to, by path.
+/// What the files of a change came to, by path.
 struct Came {
-    /// Those that it changes.
+    /// Those that it does anything to.
     changed: Vec<Read>,
     /// Those that read as the state has them.
     as_beneath: Vec<Made>,
 }
 
-/// Reads the files that the change edits.
+/// A file that a change holds in a draft, before it is read.
+struct Held<'h> {
+    path: &'h str,
+    draft: &'h str,
+    /// As the state has it, with its version there; `None` of one that the change brings in.
+    stands: Option<(&'h Named, &'h str)>,
+}
+
+/// Reads the files that the change edits, those that it brings in and those that it takes out.
 fn files_of(asked: &Asked<'_>, reader: &Reader<'_>, staging: &str) -> Result<Came, NotForeseen> {
-    let names = asked.found.state.names();
-    let (mut edited, mut strange) = (Vec::new(), Vec::new());
-    for own in &asked.kept.document().files {
+    let (names, document) = (asked.found.state.names(), asked.kept.document());
+    let (mut held, mut strange) = (Vec::new(), Vec::new());
+    for own in &document.files {
         match names.of(&own.file).and_then(|named| Some((named, named.version.as_deref()?))) {
-            Some((named, version)) => edited.push((named, version, own.draft.as_str())),
+            Some((named, version)) => held.push(Held { path: &named.path, draft: &own.draft, stands: Some((named, version)) }),
             None => strange.push((own.file.clone(), "the state that the change is over has no such file".to_string())),
         }
     }
-    edited.sort_by(|(one, ..), (other, ..)| one.path.cmp(&other.path));
-    let drafts: Vec<&str> = edited.iter().map(|(.., draft)| *draft).collect();
+    held.extend(document.added.iter().map(|added| Held { path: &added.path, draft: &added.draft, stands: None }));
+    held.sort_by(|one, other| one.path.cmp(other.path));
+    // A path that is taken, and a file that stands elsewhere than the change says.
+    if let Err(clashes) = paths::laid(document, asked.found) {
+        strange.extend(clashes.into_iter().map(|clash| (clash.path, clash.why)));
+    }
+    let drafts: Vec<&str> = held.iter().map(|held| held.draft).collect();
     let answers = metadata_answers(&drafts, |frame| reader.op(frame), too_large).map_err(Refusal::from)?;
     let merged = answers.iter().map(|answer| sole_entry(answer).is_some_and(|entry| entry["merge"].is_object()));
     let older = answers.iter().map(|answer| older(reader, sole_entry(answer))).collect::<Result<Vec<_>, _>>()?;
     let (mut came, mut quotes) = (Came { changed: Vec::new(), as_beneath: Vec::new() }, Vec::new());
-    for (((named, version, draft), merged), older) in edited.into_iter().zip(merged).zip(&older) {
+    for ((file, merged), older) in held.into_iter().zip(merged).zip(&older) {
+        let Held { path, draft, stands } = file;
         if merged {
-            strange.push((named.path.clone(), format!("a merge was put into it, and a merge can leave places that nobody settled, for which this build does not look here. `skep merge --undo {draft} --kind <kind>` takes the merge out again, by the kind that it was made with. Where the draft was written in since, `skep restore` puts it back as it stood before the merge, and `skep merge --withdraw {draft} --kind <kind>` then takes the mark of the merge off it. The change does not count either before `skep change mend` has given the line for it")));
+            strange.push((path.to_string(), format!("a merge was put into it, and a merge can leave places that nobody settled, for which this build does not look here. `skep merge --undo {draft} --kind <kind>` takes the merge out again, by the kind that it was made with. Where the draft was written in since, `skep restore` puts it back as it stood before the merge, and `skep merge --withdraw {draft} --kind <kind>` then takes the mark of the merge off it. The change does not count either before `skep change mend` has given the line for it")));
             continue;
         }
         let own: Vec<&str> = [staging, draft].into_iter().chain(older.iter().map(String::as_str)).collect();
-        match file_of(asked, reader, &own, named, version, draft)? {
+        match file_of(asked, reader, &own, path, stands, draft)? {
             Ok(Ok(read)) => came.changed.push(*read),
             Ok(Err(made)) => came.as_beneath.push(made),
-            Err(NotOne::Strange(met)) => strange.push((named.path.clone(), met)),
-            Err(NotOne::Quotes(documents)) => quotes.extend(documents.into_iter().map(|document| (named.path.clone(), document))),
+            Err(NotOne::Strange(met)) => strange.push((path.to_string(), met)),
+            Err(NotOne::Quotes(documents)) => quotes.extend(documents.into_iter().map(|document| (path.to_string(), document))),
         }
     }
     if !strange.is_empty() {
@@ -808,7 +968,30 @@ fn files_of(asked: &Asked<'_>, reader: &Reader<'_>, staging: &str) -> Result<Cam
     if !quotes.is_empty() {
         return Err(NotForeseen::Quotes(quotes));
     }
+    for removed in &document.removed {
+        let gone = goes(asked, reader, &removed.path)?;
+        // One that comes in just as the one at its path goes alters nothing.
+        let same = came.changed.iter().position(|new| new.touched.is == Is::New && new.touched.path == gone.touched.path && new.touched.executable == gone.touched.executable && new.words == gone.before);
+        match same {
+            Some(k) => {
+                let Touched { path, hash, executable, .. } = came.changed.remove(k).touched;
+                came.as_beneath.push(Made { path, is: Is::Edited, hash, executable });
+            }
+            None => came.changed.push(gone),
+        }
+    }
+    came.changed.sort_by(|one, other| (&one.touched.path, one.touched.is).cmp(&(&other.touched.path, other.touched.is)));
+    came.as_beneath.sort_by(|one, other| one.path.cmp(&other.path));
     Ok(came)
+}
+
+/// Reads the file at `path` that the change takes out: as it was, whatever it holds.
+fn goes(asked: &Asked<'_>, reader: &Reader<'_>, path: &str) -> Result<Read, NotForeseen> {
+    let read = reader.bytes(asked.found, path, MAX_FILE_BYTES)?;
+    let (file, before) = (read.file, read.bytes);
+    let lines = is_text(&before).then(|| lines::counted(&before, b"").0);
+    let touched = Touched { path: path.to_string(), is: Is::Gone, document: Some(file.document.clone()), version: file.version.clone(), draft: None, lines, hash: Hash::of(&before), bytes: before.len() as u64, executable: file.executable.is_some() };
+    Ok(Read { touched, before, words: Vec::new(), stretches: Vec::new(), moves: Vec::new() })
 }
 
 /// Returns the drafts that the change had of a file before it was moved, the newest first:
@@ -833,13 +1016,13 @@ enum NotOne {
     Quotes(BTreeSet<String>),
 }
 
-/// Reads one file: as the change has it or, where that is what the state has, what that is.
-/// Its new words stand in one of `of_the_change`.
+/// Reads one file that the change holds in `draft`: as the change has it or, where that is what
+/// the state has, what that is. `stands` is the file in the state, where it is there. Its new
+/// words stand in one of `of_the_change`.
 #[allow(clippy::type_complexity)]
-fn file_of(asked: &Asked<'_>, reader: &Reader<'_>, of_the_change: &[&str], named: &Named, version: &str, draft: &str) -> Result<Result<Result<Box<Read>, Made>, NotOne>, NotForeseen> {
+fn file_of(asked: &Asked<'_>, reader: &Reader<'_>, of_the_change: &[&str], path: &str, stands: Option<(&Named, &str)>, draft: &str) -> Result<Result<Result<Box<Read>, Made>, NotOne>, NotForeseen> {
     let asks = Asks { board: asked.board, token: asked.token, at: None };
-    let mut sides = Vec::with_capacity(2);
-    for address in [version, draft] {
+    let side = |address: &str| -> Result<Result<(Vec<u8>, Image), NotOne>, NotForeseen> {
         let text = match draft::read(&asks, address)? {
             Ok(read) => read.text,
             Err(answer) => return Ok(Err(NotOne::Strange(cause_of(&answer)))),
@@ -848,24 +1031,45 @@ fn file_of(asked: &Asked<'_>, reader: &Reader<'_>, of_the_change: &[&str], named
             let met = if gap.kind == "withheld" { "it holds words that the board does not let you read, so it could not be shown to be whole".to_string() } else { format!("it holds something that is no text, at position {}", gap.ordinal) };
             return Ok(Err(NotOne::Strange(met)));
         }
-        let image = match image(&asks, address, address)? {
-            Ok((image, _)) if image.extent() == text.bytes.len() as u64 => image,
-            Ok(_) => return Err(NotForeseen::Moved),
-            Err(answer) => return Ok(Err(NotOne::Strange(cause_of(&answer)))),
-        };
-        sides.push((text.bytes, image));
-    }
-    let [(before, was), (words, now)] = <[_; 2]>::try_from(sides).unwrap_or_else(|_| unreachable!("a version and a draft were read"));
-    let (hash, executable) = (Hash::of(&words), named.executable.is_some());
-    if before == words {
-        return Ok(Ok(Err(Made { path: named.path.clone(), hash, executable })));
+        match image(&asks, address, address)? {
+            Ok((image, _)) if image.extent() == text.bytes.len() as u64 => Ok(Ok((text.bytes, image))),
+            Ok(_) => Err(NotForeseen::Moved),
+            Err(answer) => Ok(Err(NotOne::Strange(cause_of(&answer)))),
+        }
+    };
+    let (before, was) = match stands {
+        Some((_, version)) => match side(version)? {
+            Ok(side) => side,
+            Err(not) => return Ok(Err(not)),
+        },
+        None => (Vec::new(), Image::default()),
+    };
+    let (words, now) = match side(draft)? {
+        Ok(side) => side,
+        Err(not) => return Ok(Err(not)),
+    };
+    let named = stands.map(|(named, _)| named);
+    // No act of this build brings in a file that may be run.
+    let (hash, executable) = (Hash::of(&words), named.is_some_and(|named| named.executable.is_some()));
+    if named.is_some() && before == words {
+        return Ok(Ok(Err(Made { path: path.to_string(), is: Is::Edited, hash, executable })));
     }
     let stretches = match stretches_of(reader, &was, &now, of_the_change)? {
         Ok(stretches) => stretches,
         Err(documents) => return Ok(Err(NotOne::Quotes(documents))),
     };
     let (lines, moves) = lines::counted(&before, &words);
-    let touched = Touched { path: named.path.clone(), document: named.document.clone(), version: version.to_string(), draft: draft.to_string(), lines, hash, executable };
+    let touched = Touched {
+        path: path.to_string(),
+        is: if named.is_some() { Is::Edited } else { Is::New },
+        document: named.map(|named| named.document.clone()),
+        version: stands.map(|(_, version)| version.to_string()),
+        draft: Some(draft.to_string()),
+        lines: Some(lines),
+        hash,
+        bytes: words.len() as u64,
+        executable,
+    };
     Ok(Ok(Ok(Box::new(Read { touched, before, words, stretches, moves }))))
 }
 
@@ -982,7 +1186,7 @@ fn kept_chain(kept: &Kept) -> String {
 
 /// All that would go public, one behind the other with one empty value between two of
 /// them, by which no text runs on into the next.
-struct Sections<'s>(Vec<Section<'s>>);
+struct Sections<'s>(Vec<Section<'s>>, &'s BTreeSet<usize>);
 
 struct Section<'s> {
     /// The first position of it.
@@ -995,13 +1199,39 @@ struct Section<'s> {
 enum Of<'s> {
     Title,
     Summary,
-    File(&'s Read),
+    /// The path of a new file, by its place among the files: no one else's page gives it yet.
+    Path(usize),
+    File(usize, &'s Read),
+}
+
+/// Finds the files in whose path the check for secrets meets something, or cannot tell, by
+/// their places in `all`.
+fn unspelled(own: Own<'_>, all: &[Read]) -> BTreeSet<usize> {
+    let is_met = |file: &Read| look_at_name(own, file.touched.path.as_bytes()).map_or(true, |found| !found.is_empty());
+    all.iter().enumerate().filter(|(_, file)| is_met(file)).map(|(k, _)| k).collect()
+}
+
+/// Returns how the file at the place `k` is called in the place of a path that is spelled
+/// nowhere.
+fn not_spelled(k: usize) -> String {
+    format!("file {} of the change, whose path is not spelled here", k + 1)
+}
+
+/// Returns the place of what stands at `into` of the words of the file at the place `k`.
+fn in_a_file(all: &[Read], unspelled: &BTreeSet<usize>, k: usize, into: usize) -> Place {
+    let Read { touched, words, .. } = &all[k];
+    let line = 1 + words[..into.min(words.len())].iter().filter(|byte| **byte == b'\n').count() as u64;
+    let path = if unspelled.contains(&k) { not_spelled(k) } else { shown(touched.path.as_bytes()) };
+    Place::File { path, line: Some(line), commit: None }
 }
 
 impl<'s> Sections<'s> {
-    fn of(title: &'s [u8], summary: &'s str, all: &'s [Read]) -> Sections<'s> {
+    /// None of the words of a file that goes is among them: they go nowhere.
+    fn of(title: &'s [u8], summary: &'s str, all: &'s [Read], unspelled: &'s BTreeSet<usize>) -> Sections<'s> {
         let mut from = 1;
-        let each = [(Of::Title, title), (Of::Summary, summary.as_bytes())].into_iter().chain(all.iter().map(|file| (Of::File(file), file.words.as_slice())));
+        let files = || all.iter().enumerate().filter(|(_, file)| file.touched.is != Is::Gone);
+        let paths = files().filter(|(_, file)| file.touched.is == Is::New).map(|(k, file)| (Of::Path(k), file.touched.path.as_bytes()));
+        let each = [(Of::Title, title), (Of::Summary, summary.as_bytes())].into_iter().chain(paths).chain(files().map(|(k, file)| (Of::File(k, file), file.words.as_slice())));
         Sections(
             each.map(|(of, words)| {
                 let section = Section { from, of, words };
@@ -1009,6 +1239,7 @@ impl<'s> Sections<'s> {
                 section
             })
             .collect(),
+            unspelled,
         )
     }
 
@@ -1018,8 +1249,8 @@ impl<'s> Sections<'s> {
         let mut things = Vec::new();
         for Section { from, of, words } in &self.0 {
             match of {
-                Of::Title | Of::Summary => things.push((*from, Thing::Text(words), true)),
-                Of::File(file) => things.extend(file.stretches.iter().map(|stretch| (from + stretch.at.start as u64, Thing::Text(&file.words[stretch.at.clone()]), stretch.is_new()))),
+                Of::Title | Of::Summary | Of::Path(_) => things.push((*from, Thing::Text(words), true)),
+                Of::File(_, file) => things.extend(file.stretches.iter().map(|stretch| (from + stretch.at.start as u64, Thing::Text(&file.words[stretch.at.clone()]), stretch.is_new()))),
             }
             things.push((from + words.len() as u64, Thing::Value(&[]), false));
         }
@@ -1027,20 +1258,21 @@ impl<'s> Sections<'s> {
     }
 
     /// Returns the place of what begins at the position `at`.
-    fn place(&self, at: u64) -> Place {
+    fn place(&self, all: &[Read], at: u64) -> Place {
         let Some(Section { from, of, words }) = self.0.iter().rfind(|section| section.from <= at) else { return Place::Thing(THE_TITLE.to_string()) };
         let into = ((at - from) as usize).min(words.len());
         let line = 1 + words[..into].iter().filter(|byte| **byte == b'\n').count() as u64;
         match of {
             Of::Title => Place::Thing(THE_TITLE.to_string()),
             Of::Summary => Place::Text { what: THE_SUMMARY.to_string(), line },
-            Of::File(file) => Place::File { path: shown(file.touched.path.as_bytes()), line: Some(line), commit: None },
+            Of::Path(k) => Place::Thing(format!("{THE_PATH}{}{OF_THE_CHANGE}", k + 1)),
+            Of::File(k, _) => in_a_file(all, self.1, *k, into),
         }
     }
 }
 
 /// Returns what stands at the position `at` of the version that would be published.
-fn place_on(composed: &Composed, all: &[Read], at: u64) -> Place {
+fn place_on(composed: &Composed, all: &[Read], unspelled: &BTreeSet<usize>, at: u64) -> Place {
     let mut from = 2;
     for piece in &composed.pieces {
         let until = from + piece.words.len() as u64;
@@ -1051,11 +1283,11 @@ fn place_on(composed: &Composed, all: &[Read], at: u64) -> Place {
             let into = (at - from) as usize;
             let line = |words: &[u8]| 1 + words.iter().filter(|byte| **byte == b'\n').count() as u64;
             match piece.is {
-                Is::Title => return Place::Thing(THE_TITLE.to_string()),
-                Is::Summary(within) => return Place::Text { what: THE_SUMMARY.to_string(), line: line(&composed_summary(composed)[..within + into]) },
+                IsPiece::Title => return Place::Thing(THE_TITLE.to_string()),
+                IsPiece::Summary(within) => return Place::Text { what: THE_SUMMARY.to_string(), line: line(&composed_summary(composed)[..within + into]) },
                 // It begins in the words behind it.
-                Is::Between => return place_on(composed, all, until),
-                Is::File(k, within) => return Place::File { path: shown(all[k].touched.path.as_bytes()), line: Some(line(&all[k].words[..within + into])), commit: None },
+                IsPiece::Between => return place_on(composed, all, unspelled, until),
+                IsPiece::File(k, within) => return in_a_file(all, unspelled, k, within + into),
             }
         }
         from = until;
@@ -1064,7 +1296,7 @@ fn place_on(composed: &Composed, all: &[Read], at: u64) -> Place {
 }
 
 fn composed_summary(composed: &Composed) -> Vec<u8> {
-    composed.pieces.iter().filter(|piece| matches!(piece.is, Is::Summary(_))).flat_map(|piece| piece.words.iter().copied()).collect()
+    composed.pieces.iter().filter(|piece| matches!(piece.is, IsPiece::Summary(_))).flat_map(|piece| piece.words.iter().copied()).collect()
 }
 
 /// What of a statement is another than in the one before it.
@@ -1078,10 +1310,10 @@ pub enum Altered {
     State(String),
     /// The title.
     Title,
-    /// This file, by its path, is changed now, and was not.
-    Comes(String),
-    /// This file is changed no more.
-    Goes(String),
+    /// This file, by its path, is altered, brought in or taken out now, and was not.
+    Comes(String, Is),
+    /// This file was, and is no more.
+    Goes(String, Is),
     /// This file is changed otherwise.
     File(String),
 }
@@ -1106,15 +1338,15 @@ impl Foreseen {
         if before.title != self.title {
             altered.push(Altered::Title);
         }
-        let of = |all: &[Touched], path: &str| all.iter().find(|file| file.path == path).map(|file| (file.hash.clone(), file.executable, file.version.clone()));
+        let of = |all: &[Touched], like: &Touched| all.iter().find(|file| (&file.path, file.is) == (&like.path, like.is)).map(|file| (file.hash.clone(), file.executable, file.version.clone()));
         for file in &self.files {
-            match of(&before.files, &file.path) {
-                None => altered.push(Altered::Comes(file.path.clone())),
-                was if was != of(&self.files, &file.path) => altered.push(Altered::File(file.path.clone())),
+            match of(&before.files, file) {
+                None => altered.push(Altered::Comes(file.path.clone(), file.is)),
+                was if was != of(&self.files, file) => altered.push(Altered::File(file.path.clone())),
                 _ => {}
             }
         }
-        altered.extend(before.files.iter().filter(|file| of(&self.files, &file.path).is_none()).map(|file| Altered::Goes(file.path.clone())));
+        altered.extend(before.files.iter().filter(|file| of(&self.files, file).is_none()).map(|file| Altered::Goes(file.path.clone(), file.is)));
         altered
     }
 
@@ -1131,7 +1363,23 @@ impl Foreseen {
     /// Returns which lines of the file number `k` moved; `None` where the check stops the
     /// seal, or there is no such file.
     pub fn moves(&self, k: usize) -> Option<&[Moved]> {
-        Some(&self.ready.as_ref()?.composed.says.files.get(k)?.lines.moves)
+        Some(&self.ready.as_ref()?.composed.says.files.get(k)?.edited()?.lines.moves)
+    }
+
+    /// Returns the path of the file number `k`; `None` where the check for secrets met
+    /// something in that: it is spelled nowhere.
+    pub fn path_shown(&self, k: usize) -> Option<&str> {
+        self.files.get(k).filter(|_| !self.unspelled.contains(&k)).map(|file| file.path.as_str())
+    }
+
+    /// Returns whether `path` is that of a file of which [`Foreseen::path_shown`] gives none.
+    pub fn is_unspelled(&self, path: &str) -> bool {
+        self.unspelled.iter().any(|k| self.files.get(*k).is_some_and(|file| file.path == path))
+    }
+
+    /// Returns how many of the files the change alters, brings in and takes out.
+    pub fn count(&self, is: Is) -> usize {
+        self.files.iter().filter(|file| file.is == is).count()
     }
 
     /// Returns which build the seal would name as the one that wrote it.
@@ -1154,7 +1402,7 @@ impl Foreseen {
     /// ([`beside::beside`]): one that reads as the state has it among them, since an
     /// export from before it was put back left it there as it was edited.
     pub fn made(&self) -> Vec<Made> {
-        self.files.iter().map(|file| Made { path: file.path.clone(), hash: file.hash.clone(), executable: file.executable }).chain(self.beneath.iter().cloned()).collect()
+        self.files.iter().map(|file| Made { path: file.path.clone(), is: file.is, hash: file.hash.clone(), executable: file.executable }).chain(self.beneath.iter().cloned()).collect()
     }
 
     /// Returns what the check for secrets says where it stops the seal, a line each:
@@ -1182,6 +1430,9 @@ impl Foreseen {
         if stands(|place| matches!(place, Place::File { .. })) {
             take_out.push(format!("take it out of the file in the change, by `skep edit-text <path> --change {} --old <words> --new <words>{words}`. What is taken out still stands in the past of your private draft, so do this after it is useless", self.change));
         }
+        if stands(|place| matches!(place, Place::Thing(what) if what.starts_with(THE_PATH))) {
+            take_out.push(format!("take that file out of the change by `skep rm <path> --change {}{words}`, give it another name in the folder, with no secret in it, and bring it in anew by `skep import <file> --change {}{words}`. Its old path still stands in the past of the change's private document, so do this after the secret is useless", self.change, self.change));
+        }
         if stands(|place| matches!(place, Place::Text { .. })) {
             take_out.push("give another summary by `-m`: this one was written nowhere".to_string());
         }
@@ -1193,7 +1444,7 @@ impl Foreseen {
         }
         let to_allow = |place: &Place| {
             let draft = match place {
-                Place::File { path, .. } => self.files.iter().find(|file| shown(file.path.as_bytes()) == *path).map(|file| file.draft.as_str()),
+                Place::File { path, .. } => self.files.iter().enumerate().find(|(k, file)| if self.unspelled.contains(k) { not_spelled(*k) == *path } else { shown(file.path.as_bytes()) == *path }).and_then(|(_, file)| file.draft.as_deref()),
                 Place::Thing(what) if what == THE_TITLE => Some(self.staging.as_str()),
                 _ => None,
             };

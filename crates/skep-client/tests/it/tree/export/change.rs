@@ -50,7 +50,7 @@ impl<'s> Changing<'s> {
     fn notes(&self, path: &str, draft: &str) {
         let meta = self.states.rig.metadata(draft);
         let position = meta["arranged_at"].as_u64().or(meta["at"].as_u64()).expect("a position");
-        let entry = Entry { file: self.document(path).0, draft: draft.to_string(), position };
+        let entry = Entry { file: self.document(path).0, draft: draft.to_string(), position, imported: Vec::new() };
         self.kept().enter(self.states.rig.board, &self.states.rig.token, &[entry]).expect("entered");
     }
 
@@ -313,7 +313,7 @@ fn a_change_that_is_not_whole_is_not_written() {
         let now = states.rig.board.health().expect("it answers").log_position();
         states.rig.plain(&frames::edit(&change.address, &[frames::minted_atoms(1, 1, &[value])], now, None));
     };
-    for (other, words) in [(head.replace("\"schema\":1", "\"schema\":6"), "its schema is `6`"), (head.replace("\"title\"", "\"removed\":[],\"title\""), "it has a member `removed`"), ("{\"type\":\"other\"}".to_string(), "is no change that this build of skep knows")] {
+    for (other, words) in [(head.replace("\"schema\":1", "\"schema\":7"), "its schema is `7`"), (head.replace("\"title\"", "\"removed\":[],\"title\""), "it has a member `removed`"), ("{\"type\":\"other\"}".to_string(), "is no change that this build of skep knows")] {
         put(other);
         let answer = change.run(&change.goes_on(&shows));
         assert_eq!((answer.ending, answer.wrote), (Ending::Refused, false));

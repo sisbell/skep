@@ -90,7 +90,7 @@ fn unread(fault: &RecordFault) -> String {
 fn no_seal(no: &NoSeal) -> String {
     match no {
         NoSeal::NoVersion | NoSeal::NoSeal => "it does not read as a seal".to_string(),
-        NoSeal::Unknown(fault) => fault.to_string(),
+        NoSeal::Unknown(_) | NoSeal::Another(_) => no.to_string(),
     }
 }
 

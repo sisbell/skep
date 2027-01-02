@@ -9,56 +9,21 @@
 
 use serde_json::{json, Value};
 use skep_client::address::account_of;
-use skep_client::change::foreseen::beside::{beside, Beside, How};
 use skep_client::change::foreseen::lines::Lines;
-use skep_client::change::foreseen::{Foreseen, Touched};
+use skep_client::change::foreseen::{Foreseen, Is, Prior, Touched};
 use skep_client::change::sealed::says::Moved;
+use skep_client::change::sealed::{Another, Which};
 use skep_client::change::standing::{Before, InProject};
 use skep_client::leak_gate::{checked_json, lines_read, Said};
 use skep_client::tree::read::Found;
-use skep_client::tree::record::{self, Standing};
 
 use super::super::in_change::In;
 use super::super::reading::{document_text, inert, joined, named, prints, text_or_hex, Reading, Unread};
 use super::super::review::utc_time;
 use super::super::show::told::{in_git, landed_of, IN_GIT};
+use super::folder::{self, of_the_folder, Folder, UNSPELLED};
 use super::{judges, Run, NOTHING};
 use crate::args::CommandLine;
-
-// ── the folder ────────────────────────────────────────────────────────────
-
-/// What the folder that the line is typed in holds beside the change.
-pub(super) enum Folder {
-    /// The line is typed in no folder of the project.
-    None,
-    /// What was found there.
-    Looked(Beside),
-    /// It was not looked at, and why.
-    NotLooked(String),
-}
-
-pub(super) fn folder_of(reading: &Reading, foreseen: &Foreseen) -> Folder {
-    let Some(inside) = &reading.inside else { return Folder::None };
-    match record::look(&inside.root) {
-        Ok(Standing::Record(record::Record { files: Some(files), .. })) => Folder::Looked(beside(&inside.root, &files, &foreseen.made())),
-        Ok(_) => Folder::NotLooked("skep's list of what it wrote there is lost".to_string()),
-        Err(fault) => Folder::NotLooked(fault.to_string()),
-    }
-}
-
-/// Returns the words that say how the folder is brought to what the change is, and the
-/// line that does it where one is typed right there.
-pub(super) fn level(reading: &Reading, within: &In) -> (String, Option<String>) {
-    let line = format!("skep export --change {}{}", within.change(), reading.settings.words());
-    let Some(config) = reading.inside.as_ref().map(|inside| &inside.config) else { return (String::new(), None) };
-    let is_here = config.in_change() == Some(within.change());
-    let takes_it = config.in_change().is_none() && config.sealed.is_none() && (config.base.is_some() || config.going.is_some());
-    if is_here || takes_it {
-        return (format!("`{line}` brings this folder level; a file that was edited here by hand and stands in its way is set aside whole."), Some(line));
-    }
-    let why = config.in_change().map_or_else(|| "No export writes into this folder".to_string(), |held| format!("This folder is in the change {held}, and a folder is in one change"));
-    (format!("{why}: write the project into a new one, `skep export {} <a new folder>{}`, and then type `{line}` in that one.", within.tree(), reading.settings.words()), None)
-}
 
 // ── the statement ─────────────────────────────────────────────────────────
 
@@ -122,10 +87,34 @@ pub(super) enum Owed {
 
 /// Who a change waits for once it is handed in, and that nobody is told
 /// (CHANGE-SETS-1047).
-pub(super) fn waits(tree: &str, account: &str, before: Option<&Before>) -> String {
+/// `is_shown` says whether this build shows a change that does what this one does.
+pub(super) fn waits(tree: &str, account: &str, before: Option<&Before>, is_shown: bool) -> String {
     let lander = account_of(tree).unwrap_or_default();
     let whose = before.map_or_else(|| "Whose yes would count was not read.".to_string(), judges::whose_yes);
-    format!("Once it is handed in, the change waits: a judge that the project names has to say yes to it or, where it changes nothing but the file that names those, the person whose project it is; and then the account {lander}{} has to land it. {whose} It is in the project from then on alone. No word is sent to you of a yes, a no or a landing. `skep change show`, with the address of the seal, tells everybody, with an account or with none, what the change does, whether a yes of whoever gave one counts, and why the change cannot land yet.", if lander == account { ", your own," } else { "" })
+    format!("Once it is handed in, the change waits: a judge that the project names has to say yes to it or, where it changes nothing but the file that names those, the person whose project it is; and then the account {lander}{} has to land it. {whose} It is in the project from then on alone. No word is sent to you of a yes, a no or a landing. {}", if lander == account { ", your own," } else { "" }, if is_shown { "`skep change show`, with the address of the seal, tells everybody, with an account or with none, what the change does, whether a yes of whoever gave one counts, and why the change cannot land yet." } else { "This build of skep shows it to nobody and takes no word on it, since it brings files in or takes some out: a later build can. What the seal says everybody can read on the board all the same." })
+}
+
+/// Returns what no build does yet with a change that brings files in or takes some out, at
+/// which paths; `None` where it does neither (CHANGE-SETS-1194).
+fn of_the_paths(foreseen: &Foreseen, typed: &dyn Fn(usize) -> String) -> Option<String> {
+    let all = |is: Is| foreseen.files.iter().enumerate().filter(|(_, file)| file.is == is).map(|(k, _)| typed(k)).collect::<Vec<_>>();
+    let those = |what: &str, paths: Vec<String>| (!paths.is_empty()).then(|| format!("{what} {}", paths.join(", ")));
+    let each: Vec<String> = those("it brings in", all(Is::New)).into_iter().chain(those("it takes out", all(Is::Gone))).collect();
+    (!each.is_empty()).then(|| format!("THIS BUILD OF SKEP CANNOT SHOW, JUDGE OR LAND THE CHANGE YET once it is handed in, since {}. `skep change show`, `skep judge`, `skep land` and `skep export --seal` each name these files and stop. So it waits for a later build, public all the while.", each.join(", and ")))
+}
+
+/// Returns what a file that goes was, and how many lines go where it has any.
+fn of_what_goes(file: &Touched) -> String {
+    let what = match &file.lines {
+        Some(lines) => format!("{} out", counted(lines.go, "line goes", "lines go")),
+        None => format!("no text, {}, which have no lines to count", counted(file.bytes, "byte", "bytes")),
+    };
+    format!("GONE, taken out of the project. {what}{}", if file.executable { ". It could be run" } else { "" })
+}
+
+/// Returns why the last seal is another than what is read now though nothing was edited.
+fn of_another(prior: &Prior) -> Option<String> {
+    (!prior.another.is_empty()).then(|| format!("Nobody can go by the last seal of this change, {}: {}. This one gives the SHA-256 of each file as it is read now.", prior.version, Another { files: prior.another.clone() }))
 }
 
 /// That a sealed change can be sealed again, and what does not help (CHANGE-SETS-1365).
@@ -136,7 +125,7 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
     let (reading, principal) = (run.reading, run.principal);
     let Foreseen { account, change, tree, label, state, files, as_beneath, checked, digest, prior, .. } = foreseen;
     let typed = |path: &str| named(reading.typed(path).as_bytes());
-    const UNSPELLED: &str = "(not spelled here, since what looks like a secret stands in it)";
+    let path_of = |k: usize| foreseen.path_shown(k).map_or_else(|| format!("file {} {UNSPELLED}", k + 1), typed);
 
     let mut goes_out = vec![
         format!("What `skep seal` would make public of the change {change}. {NOTHING}"),
@@ -149,13 +138,20 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
     goes_out.push(format!("  project:  {}{tree}", label.as_ref().map_or_else(String::new, |label| format!("{}, ", named(label)))));
     goes_out.push(format!("  over:     the state {state}"));
     goes_out.push(format!("  {}:", counted(files.len() as u64, "file", "files")));
-    for (k, Touched { path, lines, .. }) in files.iter().enumerate() {
-        goes_out.push(format!("    {}: {}", typed(path), of_lines(lines)));
+    for (k, file) in files.iter().enumerate() {
+        let Touched { is, lines, bytes, .. } = file;
+        goes_out.push(format!("    {}: {}", path_of(k), match (is, lines) {
+            (Is::Gone, _) => of_what_goes(file),
+            (Is::New, _) if *bytes == 0 => "NEW, brought in by the change. It is empty".to_string(),
+            (Is::New, Some(lines)) => format!("NEW, brought in by the change. {} in", counted(lines.come, "line comes", "lines come")),
+            (Is::Edited | Is::New, None) => String::new(),
+            (Is::Edited, Some(lines)) => of_lines(lines),
+        }));
         goes_out.extend(foreseen.moves(k).filter(|moves| !moves.is_empty()).map(of_moves));
     }
     goes_out.push("A line that comes in is one that git shows by a +, and one that goes out by a -; a line that moves is counted as one of each.".to_string());
     goes_out.push(format!("What each of them changes, line by line: `{}`.", within.line(reading, "diff", "", "")));
-    if files.iter().any(|file| file.lines.moved > 0) {
+    if files.iter().any(|file| file.lines.is_some_and(|lines| lines.moved > 0)) {
         goes_out.push("A line that moves is told by its words. Where they were typed again at the new place they are new ones, and a link on the old does not lead there: that same line says which were.".to_string());
     }
     if !as_beneath.is_empty() {
@@ -164,9 +160,12 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
     if let Some(prior) = prior {
         if prior.says_the_same {
             goes_out.push(format!("Nothing was edited since the last seal of this change, {}, and the summary is the same. It goes out again all the same, since that is asked for:", prior.version));
+        } else if prior.same_files && prior.same_state && prior.same_summary {
+            goes_out.push(format!("No file was edited since the last seal of this change, {}, and the summary is the same.", prior.version));
         } else if prior.same_files && prior.same_state {
             goes_out.push(format!("No file was edited since the last seal of this change, {}. New is what is said of it: the summary.", prior.version));
         }
+        goes_out.extend(of_another(prior));
         goes_out.extend(judges::asked(before));
         // One that counts and asks is given just above, in its own words.
         goes_out.extend(within.heard(reading));
@@ -174,7 +173,7 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
             goes_out.push(format!("In the last seal and in this one no more, since the change has it as the state beneath has it by now: {}.", prior.no_longer.iter().map(|path| typed(path)).collect::<Vec<_>>().join(", ")));
         }
     }
-    goes_out.push(format!("The seal says beside this, for programs: the account, the state, when the change was read, of which old and which new words each file is put together and whether it may be run, that skep itself ran nothing over it, and which build of skep wrote it{}.", foreseen.written_by().map(|by| format!(", {by}")).unwrap_or_default()));
+    goes_out.push(format!("The seal says beside this, for programs: the account, the state, when the change was read, of which old and which new words each file is put together and whether it may be run, of each stretch of new words whether an import typed it, that no import left anything out by a pattern, the SHA-256 of each file as it was and as it will be, that skep itself ran nothing over it, and which build of skep wrote it{}.", foreseen.written_by().map(|by| format!(", {by}")).unwrap_or_default()));
     let links = match (prior, &foreseen.links) {
         (Some(prior), _) => format!("It is the next version of the page {}, on which the change was handed in before, and takes the place of all that stands there now. The link from the change to its project stands since then.", prior.edition),
         (None, Some(links)) => format!("With it goes one link, by which everybody finds the change from its project. It stands in {links}, your public document of links for this project."),
@@ -194,7 +193,8 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
     for_good.push(judges::last_acted(before));
     for_good.push(IN_GIT.to_string());
     for_good.push("Nothing takes a seal back. Everybody may link to the words and quote them, and nobody can take that off again.".to_string());
-    for_good.push(waits(tree, account, Some(before)));
+    let has_paths = files.iter().any(|file| file.is != Is::Edited);
+    for_good.push(waits(tree, account, Some(before), !has_paths));
     for_good.push(STILL.to_string());
     for_good.push("It is for no issue, so its landing would close none, whatever the summary says.".to_string());
 
@@ -218,9 +218,6 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
         None => "It has no digest, since there is no yes to it.".to_string(),
     });
 
-    if reading.inside.is_some() {
-        goes_out.push(format!("Files that are new in this folder were not looked for, and none is in the change. `skep import <file>{}` brings one into it, and this build then hands that change in no more: a later one can.", reading.settings.words()));
-    }
     let mut against = Vec::new();
     if let Some(prior) = prior {
         against.push(match &prior.is_in {
@@ -229,7 +226,8 @@ pub(super) fn says_it(run: &Run<'_>, within: &In, before: &Before, foreseen: &Fo
             InProject::NotKnown { why, .. } => format!("Whether the last seal, {}, has landed is not known: {why}. Where it has not, this one ends it, and it can no longer land then. It stays public for good.", prior.version),
         });
     }
-    against.extend(all_against(reading, within, folder));
+    against.extend(of_the_paths(foreseen, &path_of));
+    against.extend(all_against(reading, within, foreseen, folder));
     Shown { goes_out, for_good, check, against, facts: joined(document(reading, within, foreseen, folder, principal), joined(judges::facts(before), in_git())) }
 }
 
@@ -244,49 +242,12 @@ pub(super) fn behind(reading: &Reading, within: &In, current: Option<&Found>, se
 }
 
 /// Returns what speaks against a seal now, each by itself (CHANGE-SETS-1369).
-fn all_against(reading: &Reading, within: &In, folder: &Folder) -> Vec<String> {
+fn all_against(reading: &Reading, within: &In, foreseen: &Foreseen, folder: &Folder) -> Vec<String> {
     let mut said = Vec::new();
     said.extend(behind(reading, within, within.later.as_ref(), false));
     said.push("Any other change of the project that lands first, on whatever lines, leaves this one to be moved to the new state and sealed again.".to_string());
     said.push("skep itself ran nothing over it, no build and no test of the project, and does not know what you ran. A seal would say to everybody that skep ran nothing. The summary needs no list of the tests that you ran: it can become the message of a commit in git.".to_string());
-    said.extend(of_the_folder(reading, within, folder));
-    said
-}
-
-/// Returns what the folder holds otherwise than the change, each by itself
-/// (CHANGE-SETS-1021): none of it is in the seal, and none stops it.
-pub(super) fn of_the_folder(reading: &Reading, within: &In, folder: &Folder) -> Vec<String> {
-    let typed = |path: &str| named(reading.typed(path).as_bytes());
-    let mut said = Vec::new();
-    match folder {
-        Folder::None => said.push("No folder was looked at, since this line was not typed in one of the project. So whether what was tested is what goes out is not known here.".to_string()),
-        Folder::NotLooked(why) => said.push(format!("What this folder holds could not be held to the change ({why}), so whether what was tested here is what goes out is not known. {}", level(reading, within).0)),
-        Folder::Looked(Beside { by_hand, behind, unread }) => {
-            let config = reading.inside.as_ref().map(|inside| &inside.config);
-            if let Some(going) = config.and_then(|config| config.going.as_ref()) {
-                said.push(format!("An export into this folder was stopped, or still goes on: it was bringing the folder to {}, so the files here may be of two states. {}", going.snapshot, level(reading, within).0));
-            } else if let Some(base) = config.and_then(|config| config.base.as_ref()).filter(|base| base.snapshot != within.state()) {
-                said.push(format!("This folder shows another state of the project, {}, and the change is over {}. So what was tested here is not what goes out. {}", base.snapshot, within.state(), level(reading, within).0));
-            } else if let Some(held) = config.and_then(|config| config.in_change()).filter(|held| *held != within.change()) {
-                said.push(format!("This folder shows another change, {held}. So what was tested here is not what goes out."));
-            }
-            let (gone, edited): (Vec<_>, Vec<_>) = by_hand.iter().partition(|(_, how)| *how == How::TakenAway);
-            if !gone.is_empty() {
-                let each: Vec<String> = gone.iter().map(|(path, _)| typed(path)).collect();
-                said.push(format!("Deleted by hand in this folder, and not taken out in the change, so the project would keep it: {}. `{}` takes a file out in the change; this build then hands the change in only once that is taken back.", each.join(", "), within.line(reading, "rm", "<path>", "")));
-            }
-            if !edited.is_empty() {
-                let each: Vec<String> = edited.iter().map(|(path, how)| format!("{}{}", typed(path), if *how == How::Mode { " (whether it may be run)" } else { "" })).collect();
-                said.push(format!("Edited by hand in this folder, and not so in the change, so it would not go out: {}. Words are put into the change by `skep edit-text`.", each.join(", ")));
-            }
-            if !behind.is_empty() {
-                said.push(format!("Edited in the change since skep last wrote it into this folder, so what was tested here is not what goes out: {}. {}", behind.iter().map(|path| typed(path)).collect::<Vec<_>>().join(", "), level(reading, within).0));
-            }
-            if !unread.is_empty() {
-                said.push(format!("Not read in this folder, so not held to the change: {}.", unread.iter().map(|(path, why)| format!("{} ({why})", typed(path))).collect::<Vec<_>>().join(", ")));
-            }
-        }
-    }
+    said.extend(of_the_folder(reading, within, foreseen, folder));
     said
 }
 
@@ -338,12 +299,13 @@ fn document(reading: &Reading, within: &In, foreseen: &Foreseen, folder: &Folder
     let mut files: Vec<Value> = foreseen
         .files
         .iter()
-        .map(|file| {
-            let Lines { come, go, moved, is_exact } = file.lines;
-            json!({"path": file.path, "document": file.document, "version": file.version, "draft": file.draft, "lines": {"in": come, "out": go, "moved": moved, "is_exact": is_exact}, "executable": file.executable})
+        .enumerate()
+        .map(|(k, file)| {
+            let lines = file.lines.map(|Lines { come, go, moved, is_exact }| json!({"in": come, "out": go, "moved": moved, "is_exact": is_exact}));
+            json!({"path": foreseen.path_shown(k), "is": file.is.word(), "document": file.document, "version": file.version, "draft": file.draft, "lines": lines, "bytes": file.bytes, "executable": file.executable})
         })
         .collect();
-    for (k, file) in files.iter_mut().enumerate() {
+    for (k, file) in files.iter_mut().enumerate().filter(|(k, _)| foreseen.files[*k].lines.is_some()) {
         file["lines"]["moves"] = json!(foreseen.moves(k).unwrap_or_default().iter().map(|Moved { from, to, count }| json!([from, to, count])).collect::<Vec<_>>());
     }
     let label: Value = foreseen.label.as_ref().map_or_else(|| json!({"label": null}), |label| Value::Object([text_or_hex("label", label)].into_iter().collect()));
@@ -360,17 +322,8 @@ fn document(reading: &Reading, within: &In, foreseen: &Foreseen, folder: &Folder
             }))
         }
     };
-    let held = match folder {
-        Folder::None => json!({"edited_by_hand": null, "behind_the_change": null, "level": null}),
-        Folder::NotLooked(why) => json!({"edited_by_hand": null, "behind_the_change": null, "not_looked": why, "level": level(reading, within).1}),
-        Folder::Looked(Beside { by_hand, behind, unread }) => json!({
-            "edited_by_hand": by_hand.iter().map(|(path, how)| json!({"path": path, "is": match how { How::Edited => "edited", How::TakenAway => "taken_away", How::Mode => "mode" }})).collect::<Vec<_>>(),
-            "behind_the_change": behind,
-            "not_read": unread.iter().map(|(path, why)| json!({"path": path, "why": why})).collect::<Vec<_>>(),
-            "level": if behind.is_empty() { None } else { level(reading, within).1 },
-        }),
-    };
-    let mut facts = joined(within.facts(reading, None), json!({
+    let held = folder::facts(reading, within, foreseen, folder);
+    let mut facts = joined(facts_of(within, reading, foreseen), json!({
         "board": reading.board().dialed().to_string(),
         "account": foreseen.account,
         "principal": principal,
@@ -383,6 +336,7 @@ fn document(reading: &Reading, within: &In, foreseen: &Foreseen, folder: &Folder
         "digest": foreseen.digest,
         "ends_the_seal": foreseen.prior.as_ref().map(|prior| &prior.version),
         "last_seal_landed": foreseen.prior.as_ref().map(|prior| landed_of(&prior.is_in)),
+        "last_seal_is_another": foreseen.prior.as_ref().map(|prior| prior.another.iter().map(|(path, which): &(String, Which)| json!({"path": path, "which": which.word()})).collect::<Vec<_>>()),
         "nothing_was_edited": foreseen.prior.as_ref().is_some_and(|prior| prior.same_files && prior.same_state),
         "no_longer": foreseen.prior.as_ref().map(|prior| &prior.no_longer),
         "document_of_links": foreseen.links,
@@ -392,6 +346,20 @@ fn document(reading: &Reading, within: &In, foreseen: &Foreseen, folder: &Folder
     facts = joined(joined(facts, label), title);
     if facts["folder"].is_object() {
         facts["folder"] = joined(facts["folder"].take(), held);
+    }
+    facts
+}
+
+/// Returns what every answer on the change has as members of a document, without the path of a
+/// file that is not to be spelled.
+fn facts_of(within: &In, reading: &Reading, foreseen: &Foreseen) -> Value {
+    let mut facts = within.facts(reading, None);
+    for member in ["brings_in", "takes_out"] {
+        for file in facts[member].as_array_mut().into_iter().flatten() {
+            if file["path"].as_str().is_some_and(|path| foreseen.is_unspelled(path)) {
+                file["path"] = Value::Null;
+            }
+        }
     }
     facts
 }

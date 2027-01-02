@@ -23,8 +23,8 @@ What to know:
   record names, where --change is left out. Where somebody has judged the last
   seal of the change each says so, with the line that shows their reason.
   `skep import <file>` brings a new text file of the project's folder into a
-  change, and `skep rm <path>` takes a file out of the project in one. This
-  build hands in no such change.
+  change, and `skep rm <path>` takes a file out of the project in one. `skep
+  seal` hands such a change in, and this build lands none yet.
   None of the four makes anything public.
 
 @busy

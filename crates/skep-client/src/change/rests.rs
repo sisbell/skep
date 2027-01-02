@@ -79,7 +79,7 @@ use thing::{Side, Thing, What};
 
 /// What no look of this answer finds, said in every one.
 pub const UNLOOKED: [&str; 2] = [
-    "Nobody looked whether the text beneath each changed file reads signed. A false one that was shown to the judge and here alike would not have been found.",
+    "Nobody looked whether the text beneath each changed file reads signed. Where the seal gives the SHA-256 of a file as it was, the text was held to that, so a false one is found that the change's maker was not shown. One that the maker, the judge and this look were shown alike would not have been found, nor, where the seal gives none, one that the judge and this look were.",
     "A true signature does not show at which address its content stood. An older state of the same owner's, or another act that the same account signed, can be served in the place of this one and reads signed there.",
 ];
 

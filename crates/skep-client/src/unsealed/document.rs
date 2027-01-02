@@ -14,18 +14,19 @@
 //! | member | JSON type | what it says |
 //! |---|---|---|
 //! | `type` | string | `works-on`, the kind of the link that leads from the document to the project ([`TYPE`]) |
-//! | `schema` | number | the form of this document: `1` ([`SCHEMA`]), `2` once the change was handed in ([`HANDED_IN`]), `3` while it names a place that a move left out ([`LEFT_OUT`]), `4` while it brings a file in or takes one out ([`PATHS`]), and `5` while it names a file that a move left out whole ([`LEFT_WHOLE`]) |
+//! | `schema` | number | the form of this document: `1` ([`SCHEMA`]), `2` once the change was handed in ([`HANDED_IN`]), `3` while it names a place that a move left out ([`LEFT_OUT`]), `4` while it brings a file in or takes one out ([`PATHS`]), `5` while it names a file that a move left out whole ([`LEFT_WHOLE`]), and `6` while it edits a file that an import into it brought words into ([`IMPORTED`]) |
 //! | `state` | string | the state of the project that the change is over, by its snapshot's address (CODE-ORGANIZATION-1119) |
 //! | `title` | object | where the change's title stands in its maker's staging draft (CODE-ORGANIZATION-1129): `address`, a string, its first position, and `width`, a number, how many positions it has |
-//! | `edition` | string | at schema `2`, and at `3`, `4` and `5` where the change was handed in: the change's edition, the public document whose versions are its seals (CODE-ORGANIZATION-1124) |
+//! | `edition` | string | at schema `2`, and at `3`, `4`, `5` and `6` where the change was handed in: the change's edition, the public document whose versions are its seals (CODE-ORGANIZATION-1124) |
 //!
 //! A change that was never handed in has no edition, and its document stands at schema `1`,
 //! which every build reads. The head is written anew once its first seal stands, and is
 //! `2` from then on: a build that knows `1` alone then names what it met, and writes
 //! nothing in the change. So does one that knows `1` and `2` alone with a change that a move
 //! left something out of, one that knows those three with a change that brings a file in
-//! or takes one out, and one that knows those four with a change that a move left a whole
-//! file out of. Once the document has no such entry it stands at a lower number again.
+//! or takes one out, one that knows those four with a change that a move left a whole
+//! file out of, and one that knows those five with a change that edits a file which it had
+//! itself imported. Once the document has no such entry it stands at a lower number again.
 //!
 //! **An entry of a file** says which file is edited, and where:
 //!
@@ -35,6 +36,7 @@
 //! | `file` | string | the file's own document in the project, by its address |
 //! | `draft` | string | the private draft that holds the file as the change has it |
 //! | `position` | number | the position of the board at which that draft stood: the last write in it that the change counts |
+//! | `imported` | list | at schema `6`, and of a file that an import into this change brought words into: the stretches of the maker's staging draft that it typed, as of a file brought in (below). The change had brought the file in, and a landing of it made that one of the project's since (CODE-ORGANIZATION-1409) |
 //!
 //! No file has two entries, and no draft stands in two.
 //!
@@ -147,6 +149,10 @@ pub const PATHS: u64 = 4;
 /// The number of the schema of a change that a move left a whole file out of, whatever else
 /// it holds.
 pub const LEFT_WHOLE: u64 = 5;
+
+/// The number of the schema of a change that edits a file which an import into it brought
+/// words into, whatever else it holds.
+pub const IMPORTED: u64 = 6;
 
 /// The `type` of an entry of a file.
 pub const ENTRY: &str = "file";
@@ -316,6 +322,8 @@ pub struct File {
     pub draft: String,
     /// The position of the board at which that draft stood.
     pub position: u64,
+    /// The stretches of the staging draft that an import into the change typed for it.
+    pub imported: Vec<StoredIspan>,
 }
 
 /// Why a document is none that this build goes by.
@@ -370,7 +378,7 @@ impl fmt::Display for Fault {
             Met::NoObject => f.write_str("it holds a value that is no JSON object")?,
             Met::Type(Some(ty)) => write!(f, "it holds a record of the type `{}`", said(ty))?,
             Met::Type(None) => f.write_str("it holds a record that names no `type`")?,
-            Met::Schema(Some(schema)) => write!(f, "its schema is `{}`, and this build knows {SCHEMA}, {HANDED_IN}, {LEFT_OUT}, {PATHS} and {LEFT_WHOLE} alone", said(schema))?,
+            Met::Schema(Some(schema)) => write!(f, "its schema is `{}`, and this build knows {SCHEMA}, {HANDED_IN}, {LEFT_OUT}, {PATHS}, {LEFT_WHOLE} and {IMPORTED} alone", said(schema))?,
             Met::Schema(None) => f.write_str("it names no `schema`")?,
             Met::Member(name) => write!(f, "it has a member `{}`", said(name))?,
             Met::Lacks(name) => write!(f, "it lacks the member `{name}`")?,
@@ -409,7 +417,7 @@ impl Document {
     /// Returns each file that the change holds in a draft: those that it edits, in their
     /// order, and then those that it brings in, each by its draft for its document.
     pub fn drafts(&self) -> impl Iterator<Item = File> + '_ {
-        let brought = self.added.iter().map(|added| File { file: added.draft.clone(), draft: added.draft.clone(), position: added.position });
+        let brought = self.added.iter().map(|added| File { file: added.draft.clone(), draft: added.draft.clone(), position: added.position, imported: added.imported.clone() });
         self.files.iter().cloned().chain(brought)
     }
 
@@ -420,6 +428,7 @@ impl Document {
 
     pub(crate) fn head(&self) -> String {
         let schema = match (&self.edition, self.places.is_empty()) {
+            _ if self.files.iter().any(|file| !file.imported.is_empty()) => IMPORTED,
             _ if !self.left.is_empty() => LEFT_WHOLE,
             _ if self.has_paths() => PATHS,
             (_, false) => LEFT_OUT,
@@ -463,13 +472,14 @@ impl Document {
             let is_one = |entry: &&Option<Vec<u8>>| entry.as_deref().is_some_and(|bytes| object_of(bytes, ty).is_ok());
             if has { from + entries[from..].iter().take_while(is_one).count() } else { from }
         };
-        let has_left = schema == LEFT_WHOLE;
+        let has_imported = schema == IMPORTED;
+        let has_left = has_imported || schema == LEFT_WHOLE;
         let has_paths = has_left || schema == PATHS;
         let places_end = count(0, PLACE, has_paths || schema == LEFT_OUT);
         let left_end = count(places_end, LEFT, has_left);
         let removed_end = count(left_end, REMOVED, has_paths);
         let added_end = count(removed_end, ADDED, has_paths);
-        if (schema == LEFT_OUT && places_end == 0) || (schema == PATHS && added_end == left_end) || (has_left && left_end == places_end) {
+        if (schema == LEFT_OUT && places_end == 0) || (schema == PATHS && added_end == left_end) || (schema == LEFT_WHOLE && left_end == places_end) {
             return Err(Fault { position: 1, met: Met::Value("schema") });
         }
         let fault = |k: usize, met| Fault { position: k as u64 + 2, met };
@@ -480,7 +490,10 @@ impl Document {
         let left = each(&entries[..left_end], places_end, Left::of)?;
         let removed = each(&entries[..removed_end], left_end, Removed::of)?;
         let added = each(&entries[..added_end], removed_end, Added::of)?;
-        let files = each(entries, added_end, File::of)?;
+        let files = each(entries, added_end, |entry| File::of(entry, has_imported))?;
+        if has_imported && files.iter().all(|file| file.imported.is_empty()) {
+            return Err(Fault { position: 1, met: Met::Value("schema") });
+        }
 
         let mut keys = BTreeSet::new();
         if let Some((k, left)) = (places_end..).zip(&left).find(|(_, left)| !keys.insert(left.key())) {
@@ -529,9 +542,9 @@ fn head_of(value: Option<&[u8]>) -> Result<(Document, u64), Met> {
     let head = object_of(bytes, TYPE)?;
     let schema = match &head["schema"] {
         Value::Null => return Err(Met::Schema(None)),
-        schema => schema.as_u64().filter(|schema| [SCHEMA, HANDED_IN, LEFT_OUT, PATHS, LEFT_WHOLE].contains(schema)).ok_or_else(|| Met::Schema(Some(schema.to_string())))?,
+        schema => schema.as_u64().filter(|schema| [SCHEMA, HANDED_IN, LEFT_OUT, PATHS, LEFT_WHOLE, IMPORTED].contains(schema)).ok_or_else(|| Met::Schema(Some(schema.to_string())))?,
     };
-    let (state, title, edition) = if schema == HANDED_IN || ([LEFT_OUT, PATHS, LEFT_WHOLE].contains(&schema) && head.get("edition").is_some()) {
+    let (state, title, edition) = if schema == HANDED_IN || ([LEFT_OUT, PATHS, LEFT_WHOLE, IMPORTED].contains(&schema) && head.get("edition").is_some()) {
         let [state, title, edition] = members(&head, ["state", "title", "edition"], &["type", "schema"])?;
         (state, title, Some(edition))
     } else {
@@ -562,8 +575,20 @@ fn spans_of(value: &Value) -> Option<Vec<StoredIspan>> {
 
 /// Reads a path: names one behind another, none of them empty or a step to a folder. Whether
 /// a state can have it is asked by whoever lays the change over one.
-fn a_path(value: &Value) -> Option<String> {
+pub(crate) fn a_path(value: &Value) -> Option<String> {
     value.as_str().filter(|path| !path.contains('\0') && path.split('/').all(|part| !["", ".", ".."].contains(&part))).map(str::to_string)
+}
+
+/// Reads the stretches that an import typed.
+fn imported_of(value: &Value) -> Result<Vec<StoredIspan>, Met> {
+    let imported = spans_of(value).ok_or(Met::Value("imported"))?;
+    let mut in_order: Vec<&StoredIspan> = imported.iter().collect();
+    in_order.sort_by(|one, other| one.chain.cmp(&other.chain).then(one.first.cmp(&other.first)));
+    // One word is told of once, whichever run typed it.
+    if in_order.windows(2).any(|pair| pair[0].chain == pair[1].chain && pair[0].reach() > pair[1].first) {
+        return Err(Met::Value("imported"));
+    }
+    Ok(imported)
 }
 
 impl Added {
@@ -577,13 +602,7 @@ impl Added {
         let bytes = value.ok_or(Met::NoValue)?;
         let entry = object_of(bytes, ADDED)?;
         let [path, draft, position, imported] = members(&entry, ["path", "draft", "position", "imported"], &["type"])?;
-        let imported = spans_of(imported).ok_or(Met::Value("imported"))?;
-        let mut in_order: Vec<&StoredIspan> = imported.iter().collect();
-        in_order.sort_by(|one, other| one.chain.cmp(&other.chain).then(one.first.cmp(&other.first)));
-        // One word is told of once, whichever run typed it.
-        if in_order.windows(2).any(|pair| pair[0].chain == pair[1].chain && pair[0].reach() > pair[1].first) {
-            return Err(Met::Value("imported"));
-        }
+        let imported = imported_of(imported)?;
         let added = Added { path: a_path(path).ok_or(Met::Value("path"))?, draft: a_document(draft).ok_or(Met::Value("draft"))?, position: position.as_u64().ok_or(Met::Value("position"))?, imported };
         if added.value().as_bytes() == bytes { Ok(added) } else { Err(Met::Spelling) }
     }
@@ -687,15 +706,18 @@ impl Place {
 impl File {
     /// Returns the entry as the document holds it.
     pub(crate) fn value(&self) -> String {
-        format!(r#"{{"type":{},"file":{},"draft":{},"position":{}}}"#, json!(ENTRY), json!(self.file), json!(self.draft), self.position)
+        let imported = if self.imported.is_empty() { String::new() } else { format!(r#","imported":{}"#, spelled(&self.imported)) };
+        format!(r#"{{"type":{},"file":{},"draft":{},"position":{}{imported}}}"#, json!(ENTRY), json!(self.file), json!(self.draft), self.position)
     }
 
-    fn of(value: Option<&[u8]>) -> Result<File, Met> {
+    /// Reads one, which can say what was imported where `has_imported`.
+    fn of(value: Option<&[u8]>, has_imported: bool) -> Result<File, Met> {
         let bytes = value.ok_or(Met::NoValue)?;
         let entry = object_of(bytes, ENTRY)?;
-        let [file, draft, position] = members(&entry, ["file", "draft", "position"], &["type"])?;
+        let [file, draft, position] = members(&entry, ["file", "draft", "position"], if has_imported { &["type", "imported"] } else { &["type"] })?;
+        let imported = entry.get("imported").map(imported_of).transpose()?.unwrap_or_default();
         let document = |name: &'static str, value: &Value| a_document(value).ok_or(Met::Value(name));
-        let entry = File { file: document("file", file)?, draft: document("draft", draft)?, position: position.as_u64().ok_or(Met::Value("position"))? };
+        let entry = File { file: document("file", file)?, draft: document("draft", draft)?, position: position.as_u64().ok_or(Met::Value("position"))?, imported };
         if entry.value().as_bytes() == bytes { Ok(entry) } else { Err(Met::Spelling) }
     }
 }

@@ -232,7 +232,7 @@ fn a_word_is_given_to_what_was_looked_at_and_to_nothing_else() {
         assert!(run.code == 3 && run.err.contains(words) && run.err.contains("Nothing was written."), "{run:?}");
     }
 
-    for (from, to) in [("one red door", "one RED door"), (r#"\"executable\":false"#, r#"\"executable\":true "#), (r#"\"schema\":1"#, r#"\"schema\":7"#)] {
+    for (from, to) in [("one red door", "one RED door"), (r#"\"executable\":false"#, r#"\"executable\":true "#), (r#"\"schema\":2"#, r#"\"schema\":7"#)] {
         let (board, _) = stand.past_the_door();
         stand.under(move |_, body| {
             if op_of(body) != "retrieve_v" {
@@ -710,7 +710,8 @@ fn whom_a_change_lets_judge_is_said_before_the_yes() {
         assert!(shown.out.contains(words), "`{words}`: {}", shown.out);
     }
 
-    // Published by a program that does not look, it is a cause, and gets no yes.
+    // Published by a program that does not look, in a seal that gives no SHA-256, it is a cause,
+    // and gets no yes.
     let (board, _) = stand.past_the_door();
     stand.under(move |_, body| {
         if op_of(body) != "retrieve_v" {
@@ -718,7 +719,7 @@ fn whom_a_change_lets_judge_is_said_before_the_yes() {
         }
         let skep_client::board::Answer::Document(answer) = board.op(None, &serde_json::from_slice(body).unwrap()).unwrap() else { panic!("closed") };
         let answer = answer.to_string();
-        if answer.contains("deploy") { Passing::Answered(200, answer.replace("deploy", "../ple")) } else { Passing::On }
+        if answer.contains("deploy") || answer.contains("sha256_after") { Passing::Answered(200, crate::with_files::in_the_first_form(answer).replace("deploy", "../ple")) } else { Passing::On }
     });
     let broken = look(&stand, &next);
     let run = on(&["judge", &next, "--accept", "-m", "x", "--read", broken["digest"].as_str().unwrap_or_default()]);

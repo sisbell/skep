@@ -6,6 +6,10 @@
 //! order of the paths and stretch by stretch, each on a line of its own. A word that
 //! stands at two places of the change stands on the page once, and both name it there.
 //!
+//! **Which of them an import typed** ([`Imported`]) is told of each by its address in the
+//! staging draft, so a stretch in which both kinds stand side by side is two parts of its
+//! file (CHANGE-SETS-1196).
+//!
 //! **Each version is a page of its own**, whole: it stands in the place of the one before
 //! it. A word that an earlier seal of the change published is no new one, and is placed by
 //! the address that it was given then, since the board lets out no word of a draft twice.
@@ -20,10 +24,11 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::{Read, Stands};
+use super::{Is as WhatOf, Read, Stands};
 use crate::board::frames::shot_ispan;
-use crate::change::sealed::says::{Counted, File, Part, Place, Says};
-use crate::change::sealed::Sealed;
+use crate::change::document::Document;
+use crate::change::sealed::says::{Counted, Edited, File, Form, Gone, New, Part, Place, Says, Sha256};
+use crate::change::sealed::{sha256, Sealed};
 use crate::leak_gate::Thing;
 use crate::publication::StoredIspan;
 
@@ -105,6 +110,47 @@ impl Published {
     }
 }
 
+/// Which words of the maker's staging draft an import typed for the change: the stretches of
+/// each chain of addresses, each by its first and the one behind its last, none over another.
+#[derive(Debug, Default)]
+pub(in crate::change) struct Imported(BTreeMap<String, BTreeMap<u64, u64>>);
+
+impl Imported {
+    /// Gathers them of every file of `document` that an import brought words into.
+    pub(in crate::change) fn of(document: &Document) -> Imported {
+        let mut all: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
+        for StoredIspan { chain, first, width } in document.added.iter().flat_map(|added| &added.imported).chain(document.files.iter().flat_map(|file| &file.imported)) {
+            all.entry(chain.clone()).or_default().push((*first, first + width));
+        }
+        let joined = |mut stretches: Vec<(u64, u64)>| {
+            stretches.sort_unstable();
+            let mut out: Vec<(u64, u64)> = Vec::new();
+            for (from, to) in stretches {
+                match out.last_mut().filter(|last| last.1 >= from) {
+                    Some(last) => last.1 = last.1.max(to),
+                    None => out.push((from, to)),
+                }
+            }
+            out.into_iter().collect()
+        };
+        Imported(all.into_iter().map(|(chain, stretches)| (chain, joined(stretches))).collect())
+    }
+
+    /// Cuts `width` addresses from `first` on where words that an import typed begin or end: how
+    /// many, and whether one did.
+    fn cut(&self, chain: &str, first: u64, width: u64) -> Vec<(u64, bool)> {
+        let (mut out, mut at, end, none) = (Vec::new(), first, first + width, BTreeMap::new());
+        let stretches = self.0.get(chain).unwrap_or(&none);
+        while at < end {
+            let holding = stretches.range(..=at).next_back().map(|(_, to)| *to).filter(|to| *to > at);
+            let until = holding.or_else(|| stretches.range(at..).next().map(|(from, _)| *from)).unwrap_or(end).min(end);
+            out.push((until - at, holding.is_some()));
+            at = until;
+        }
+        out
+    }
+}
+
 /// The page while it is put together.
 struct Page {
     pieces: Vec<Piece>,
@@ -169,6 +215,7 @@ pub(in crate::change) struct Of<'o> {
     pub(in crate::change) summary_stands: Option<Vec<StoredIspan>>,
     pub(in crate::change) files: &'o [Read],
     pub(in crate::change) published: &'o Published,
+    pub(in crate::change) imported: &'o Imported,
 }
 
 /// Composes a seal.
@@ -207,32 +254,47 @@ pub(in crate::change) fn composed(of: &Of<'_>) -> Composed {
                         page.types("\n\n", Is::Between);
                     }
                     let (mut from, mut parted) = (stretch.at.start, true);
-                    for (width, comes) in of.published.cut(chain, *first, width) {
-                        let words = &file.words[from..from + width as usize];
-                        page.new_words(words, &comes, (k, from), parted).into_iter().for_each(|place| joins(&mut parts, Part::New(place)));
-                        (from, parted) = (from + width as usize, false);
+                    let mut at = *first;
+                    for (width, is_imported) in of.imported.cut(chain, *first, width) {
+                        let part = if is_imported { Part::Imported } else { Part::New };
+                        for (width, comes) in of.published.cut(chain, at, width) {
+                            let words = &file.words[from..from + width as usize];
+                            page.new_words(words, &comes, (k, from), parted).into_iter().for_each(|place| joins(&mut parts, part(place)));
+                            (from, parted) = (from + width as usize, false);
+                        }
+                        at += width;
                     }
                 }
             }
         }
-        let super::lines::Lines { come, go, moved, is_exact } = file.touched.lines;
-        files.push(File {
-            path: file.touched.path.clone(),
-            file: file.touched.document.clone(),
-            version: file.touched.version.clone(),
-            executable: file.touched.executable,
-            lines: Counted { come, go, moved, is_exact, moves: file.moves.clone() },
-            parts,
-        });
+        files.push(said_of(file, parts));
     }
-    let says = Says { maker: of.maker.to_string(), state: of.state.to_string(), read_at: of.read_at, title, summary, files, by: of.by.to_string() };
+    // No import into a change takes either option yet, so none left anything out.
+    let (exclude, per_byte) = (Vec::new(), Vec::new());
+    let says = Says { form: Form::Second, maker: of.maker.to_string(), state: of.state.to_string(), read_at: of.read_at, title, summary, files, exclude, per_byte, by: of.by.to_string() };
     Composed { says, pieces: page.pieces, typed: page.typed }
+}
+
+/// Returns what the seal says of `file`, which is put together of `parts`.
+fn said_of(file: &Read, parts: Vec<Part>) -> File {
+    let super::Touched { path, is, document, version, lines, executable, .. } = &file.touched;
+    let (path, executable) = (path.clone(), *executable);
+    let (document, version) = (document.clone().unwrap_or_default(), version.clone().unwrap_or_default());
+    match is {
+        WhatOf::Edited => {
+            let super::lines::Lines { come, go, moved, is_exact } = lines.unwrap_or(super::lines::Lines { come: 0, go: 0, moved: 0, is_exact: true });
+            let sums = Sha256 { before: sha256(&file.before), after: sha256(&file.words) };
+            File::Edited(Edited { path, file: document, version, executable, sha256: Some(sums), lines: Counted { come, go, moved, is_exact, moves: file.moves.clone() }, parts })
+        }
+        WhatOf::New => File::New(New { path, executable, sha256: sha256(&file.words), parts }),
+        WhatOf::Gone => File::Gone(Gone { path, file: document, version, sha256: sha256(&file.before) }),
+    }
 }
 
 /// Puts `part` behind `parts`, as one with the last where it goes on from that.
 fn joins(parts: &mut Vec<Part>, part: Part) {
     match (parts.last_mut(), &part) {
-        (Some(Part::Kept(last)), Part::Kept(next)) | (Some(Part::New(last)), Part::New(next)) if last.at + last.width == next.at => last.width += next.width,
+        (Some(Part::Kept(last)), Part::Kept(next)) | (Some(Part::New(last)), Part::New(next)) | (Some(Part::Imported(last)), Part::Imported(next)) if last.at + last.width == next.at => last.width += next.width,
         _ => parts.push(part),
     }
 }

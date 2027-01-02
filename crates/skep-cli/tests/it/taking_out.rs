@@ -96,7 +96,7 @@ fn files_go_by_one_write_and_the_project_and_the_folder_stand() {
         &format!("Its text stays in the private draft {draft}"),
         "is your own again: no export takes it out",
         "what was published of a file stays readable for good",
-        "This build of skep cannot hand the change in, since it takes out src/c.txt, logo.png",
+        "The change takes out src/c.txt, logo.png. `skep seal` hands it in with that, and this build of skep cannot show, judge or land such a change yet",
         "To take all of this back: `skep restore ",
     ]);
     assert!(!run.err.contains("NOT whole"), "{run:?}");

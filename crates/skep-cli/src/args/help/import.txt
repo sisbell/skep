@@ -114,8 +114,9 @@ What to know:
   that stands in the folder just as the project has it, is put back: the same
   document, and nothing is sent. The folder is the one that the files stand in,
   and its record says from then on that they were yours, so no export takes them
-  away as skep's. This build hands in no change that brings a file in, and so
-  lands none: a later one can. A whole folder, a picture and a newer text of a
+  away as skep's. `skep seal` hands such a change in, and says for good of each
+  word whether an import typed it. This build cannot show, judge or land one
+  yet: a later one can. A whole folder, a picture and a newer text of a
   file that stands come in by nothing yet.
 
   The plan of --dry-run is a row a file, a row a path left out with the reason,

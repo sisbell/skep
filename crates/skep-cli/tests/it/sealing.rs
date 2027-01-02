@@ -254,9 +254,9 @@ fn what_the_folder_holds_otherwise_is_told_apart_and_moves_no_digest() {
     fs::write(at("new.txt"), "new\n").unwrap();
     let run = made.seal();
     let said = against(&run);
-    assert!(run.code == 0 && said.len() == 4 && said[3] == "Edited by hand in this folder, and not so in the change, so it would not go out: a.txt, src/b.txt. Words are put into the change by `skep edit-text`.", "{said:?}");
-    assert!(said[2].starts_with("Deleted by hand in this folder, and not taken out in the change, so the project would keep it: src/c.txt. `skep rm <path> --change ") && said[2].contains("only once that is taken back"), "{said:?}");
-    assert!(run.out.contains("Files that are new in this folder were not looked for, and none is in the change") && !run.out.contains("new.txt"), "{}", run.out);
+    assert!(run.code == 0 && said.len() == 5 && said[3] == "Edited by hand in this folder, and not so in the change, so it would not go out: a.txt, src/b.txt. Words are put into the change by `skep edit-text`.", "{said:?}");
+    assert!(said[2].starts_with("Deleted by hand in this folder, and not taken out in the change, so the project would keep it: src/c.txt. `skep rm <path> --change ") && said[2].ends_with("takes a file out in the change."), "{said:?}");
+    assert!(said[4].starts_with("New in this folder, and not in the change, so it would not go out: new.txt. What brings it in: `skep import new.txt --change "), "{said:?}");
     assert_eq!(made.digest(), digest);
 
     // The change goes on behind it, in another file and in the same one.
@@ -266,7 +266,7 @@ fn what_the_folder_holds_otherwise_is_told_apart_and_moves_no_digest() {
     assert_ne!(moved, digest);
     let run = made.seal();
     let said = against(&run);
-    assert!(said.len() == 5 && said[2].contains("would keep it: src/c.txt.") && said[3].contains("go out: a.txt, src/b.txt.") && said[4].starts_with("Edited in the change since skep last wrote it into this folder, so what was tested here is not what goes out: a.txt, src/b.txt. `skep export --change "), "{said:?}");
+    assert!(said.len() == 6 && said[2].contains("would keep it: src/c.txt.") && said[3].contains("go out: a.txt, src/b.txt.") && said[4].starts_with("Edited in the change since skep last wrote it into this folder, so what was tested here is not what goes out: a.txt, src/b.txt. `skep export --change "), "{said:?}");
     let told = made.told();
     assert_eq!((&told["folder"]["behind_the_change"], &told["folder"]["edited_by_hand"][2]), (&json!(["a.txt", "src/b.txt"]), &json!({"path": "src/c.txt", "is": "taken_away"})), "{told}");
     // From beneath the root the paths are as they are typed there.
@@ -284,7 +284,7 @@ fn what_the_folder_holds_otherwise_is_told_apart_and_moves_no_digest() {
     made.edit("src/b.txt", "gamma", "GAMMA");
     fs::write(at("src/b.txt"), "alpha\nBETA\nGAMMA\n").unwrap();
     fs::write(at("src/c.txt"), "first\nsecond\nthird\n").unwrap();
-    assert_eq!(against(&made.seal()).len(), 2);
+    assert_eq!(against(&made.seal()).len(), 3, "the new file alone is left");
 }
 
 /// A folder that shows the project without the change, or another change, is said to: what
@@ -371,8 +371,8 @@ fn what_a_seal_would_refuse_is_refused_and_named() {
     let head_of = kept(change).document().values().remove(0);
 
     // Something of a later build's.
-    put(change, &head_of.replace("\"schema\":1", "\"schema\":6"));
-    refused(change, &["is not one that this build of skep knows whole", "its schema is `6`"]);
+    put(change, &head_of.replace("\"schema\":1", "\"schema\":7"));
+    refused(change, &["is not one that this build of skep knows whole", "its schema is `7`"]);
     put(change, &head_of);
 
     // Words of a private draft that is none of the change's.

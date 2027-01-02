@@ -21,6 +21,7 @@ use skep_client::change::judged::says::word_of;
 use skep_client::change::judged::Verdict;
 use skep_client::change::judges::{Judges, PATH};
 use skep_client::change::judging::{Corrects, Hands, Weighed};
+use skep_client::change::sealed::Sealed;
 use skep_client::change::standing::{Cause, InProject, Others, Standing};
 use skep_client::change::whose::{Is, WhyNot, Yes};
 use skep_client::leak_gate::checked_json;
@@ -30,7 +31,7 @@ use super::super::review::utc_time;
 use super::super::seal::statement::counted;
 use super::super::show::before::Before;
 use super::super::show::theirs;
-use super::super::show::told::{cause_of, in_git, in_since, landed_of, no_judge, seal_reads, seal_signed, stand, turn_of, verdict, why_not, Place, IN_GIT, NOT_LOOKED, NOT_RUN, NOT_SKEPS, TEXT_BENEATH};
+use super::super::show::told::{cause_of, in_git, in_since, landed_of, no_judge, of_its_imports, seal_reads, seal_signed, stand, turn_of, verdict, why_not, Place, IN_GIT, NOT_LOOKED, NOT_RUN, NOT_SKEPS, TEXT_BENEATH};
 use super::{Run, NOTHING};
 
 /// What is owed for what was shown.
@@ -181,7 +182,7 @@ pub(super) fn what_it_does(run: &Run<'_>, weighed: &Weighed) -> Vec<String> {
     let not = does_not_count(weighed, run.line.verdict);
     let is_not_known = whose.judges().is_err_and(|nobody| nobody.is_not_known());
     // On a change of that file alone no judge has a word, whoever the project names.
-    let may_count = is_not_known && !weighed.sealed.says.files.iter().all(|file| file.path == PATH);
+    let may_count = is_not_known && !weighed.sealed.says.files.iter().all(|file| file.path() == PATH);
     let mut said = Vec::new();
     if let InProject::Since(since) = &weighed.standing.is_in {
         said.push(format!("The change is in the project already, by the landing that made the state {}. So a yes lets nothing in any more, and neither a no nor an asking takes anything out: your word is there to be read beside the change. What should be otherwise in the project is brought in by another change.", since.state));
@@ -311,8 +312,9 @@ fn of_the_judges(run: &Run<'_>, weighed: &Weighed, hands: &Hands) -> Vec<String>
     said
 }
 
-fn of_what_skep_did_not_look_at() -> Vec<String> {
+fn of_what_skep_did_not_look_at(sealed: &Sealed) -> Vec<String> {
     let mut said = vec![NOT_SKEPS.to_string(), format!("  - {NOT_RUN}"), format!("  - {TEXT_BENEATH}")];
+    said.extend(sealed.says.form.silence().into_iter().map(str::to_string).chain(of_its_imports(sealed)).map(|one| format!("  - {one}")));
     said.extend(NOT_LOOKED.iter().map(|one| format!("  - {one}")));
     said
 }
@@ -324,7 +326,7 @@ pub(super) fn lines(run: &Run<'_>, weighed: &Weighed, before: &Before, owed: Opt
     parts.push(of_the_word(run, weighed));
     parts.push([vec!["What it does, and what it leaves:".to_string()], what_it_does(run, weighed).into_iter().map(|one| format!("  - {one}")).collect()].concat());
     parts.extend(weighed.hands.as_ref().map(|hands| of_the_judges(run, weighed, hands)));
-    parts.push(of_what_skep_did_not_look_at());
+    parts.push(of_what_skep_did_not_look_at(&weighed.sealed));
     let mut check = vec!["Looked through for secrets were the reason and what stands ahead of it:".to_string()];
     check.extend(weighed.checked.told().into_iter().map(|line| format!("  {line}")));
     let is_the_person = run.account == weighed.standing.whose.person;

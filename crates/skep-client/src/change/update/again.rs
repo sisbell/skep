@@ -117,7 +117,7 @@ fn of_a_state(run: &Run<'_>, reader: &mut Reader<'_>, seals: &mut Seals<'_>, kep
             came[k] = Some(not_shown(place, &place.file, "a state of the project names no version of the file"));
             continue;
         };
-        files.push(Of { at: vec![k], own: File { file: place.file.clone(), draft: place.draft.clone(), position: 0 }, named: named.clone(), versions: [versions.0, versions.1] });
+        files.push(Of { at: vec![k], own: File { file: place.file.clone(), draft: place.draft.clone(), position: 0, imported: Vec::new() }, named: named.clone(), versions: [versions.0, versions.1] });
     }
     let landed = words_of(reader, kept)?;
     let mut over = Vec::new();

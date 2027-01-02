@@ -83,7 +83,8 @@ pub(crate) fn goes_first(reader: &Reader<'_>, tree: &str, current: &str, person:
             Err(refusal) if refusal.is_of_the_read() => return Err(refusal),
             Err(_) => continue,
         };
-        let is_one = sealed.edition != edition && sealed.project() == Some(tree) && sealed.says.state == current && is_of_the_record_alone(&sealed);
+        // One that brings the list in, or takes it out, no build lands yet, so nothing waits for it.
+        let is_one = sealed.says.paths().is_empty() && sealed.edition != edition && sealed.project() == Some(tree) && sealed.says.state == current && is_of_the_record_alone(&sealed);
         if !is_one || sealed::newest(reader, &sealed.edition)?.as_deref() != Some(seal.as_str()) {
             continue;
         }

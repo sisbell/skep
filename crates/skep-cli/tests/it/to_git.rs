@@ -975,3 +975,25 @@ fn a_state_that_this_build_cannot_go_by_stops_the_run() {
         }
     });
 }
+
+/// A landing whose seal names a new and a gone file is put into no commit yet: both are named,
+/// and nothing is written. The landings before it go in once the line stops short of it.
+#[test]
+fn a_landing_of_a_seal_with_new_and_gone_files_is_named_and_makes_no_commit() {
+    let both = Both::new();
+    let before = both.lands_one("Mend the door", "red", "blue");
+    let loose = both.stand.folder("loose", &[("brought.txt", b"brought\n")]);
+    let run = |args: &[&str]| skep_in(&loose, &[args, &["--board", &both.stand.at, "--dir", s(&both.stand.store)]].concat(), &[], None);
+    let change = begun(&run(&["change", "new", "--hidden", "-m", "Bring it", "--tree", &both.project]));
+    for args in [["import", "brought.txt"], ["rm", "src/b.txt"]] {
+        let did = run(&[&args[..], &["--change", &change]].concat());
+        assert_eq!(did.code, 0, "{did:?}");
+    }
+    let seals = |more: &str| run(&["seal", "-m", "So.", "--change", &change, more, "--json"]);
+    let digest = document_of(&seals("--dry-run"))["digest"].as_str().unwrap().to_string();
+    let seal = document_of(&seals(&format!("--yes={digest}")))["seal"].as_str().unwrap().to_string();
+    lands(&both.stand, &both.project, &seal, &[("brought.txt", Some("brought\n")), ("src/b.txt", None)]);
+    both.refuses("landings", &[&seal, "it brings in brought.txt, and it takes out src/b.txt", "cannot take that into a commit yet"]);
+    let upto = both.typed(&before, &["--branch", "landings"]);
+    assert_eq!(upto.code, 0, "{upto:?}");
+}

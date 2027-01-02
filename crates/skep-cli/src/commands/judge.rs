@@ -62,7 +62,7 @@ use skep_client::tree::typed::{Besides, Settings};
 
 use super::reading::{ended, is_an_address, named, On, Reading, Unread};
 use super::show::before::Before;
-use super::show::told::verdict;
+use super::show::told::{another_text, verdict, with_paths};
 use super::{clipped, has_terminal, store_of, talk, Stop};
 use crate::args::{built_from, CommandLine, Usage};
 use crate::terminal::Terminal;
@@ -312,9 +312,11 @@ impl Run<'_> {
                 At::OfAChange { newest } => refused(format!("{seal} is no seal: a change was handed in on that page, and can be handed in there again, so a word names the seal that was looked at. Its newest is {newest}: `{}` shows it.", shows(&newest)), json!({"is": "no_seal", "newest_seal": newest})),
                 At::NotKnown { version, met } => refused(format!("the seal {version} holds what this build of skep does not know: {met}. So it was not read whole, and no word is given on a part. A build that knows this can judge it."), json!({"is": "not_known", "version": version, "met": met.to_string()})),
                 At::Public => refused(format!("what stands at {seal} is public, and is no seal: nothing there says that a change was handed in. An issue is judged by no build yet, this one among them."), json!({"is": "no_seal"})),
+                At::WithPaths(sealed) => with_paths(&sealed, "", "judge that", "no word is given on it").also([&NOTHING.to_string()]),
                 // A change of one's own that is hidden still is told no other way.
                 _ => refused(format!("no seal stands at {seal}. A seal is named by the address that `skep seal` gave."), json!({"is": "nothing_to_read"})),
             },
+            NotJudged::AnotherText(another) => another_text(seal, &another, "", "no word is given on it").also([&NOTHING.to_string()]),
             NotJudged::AnotherRead => refused(
                 format!("what this read of the seal {seal} gave is not what a digest of `--read` was made of. Either that digest is another seal's, or it was copied wrong, or it is the one of `--yes`, which is of the statement here; or the board has answered two reads of one seal otherwise. Look at the seal again, and give the digest that comes with that: `{}`", shows(seal)),
                 json!({"is": "another_read"}),

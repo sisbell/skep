@@ -37,6 +37,8 @@ use crate::sheet::shell_word;
 use crate::tree::read::Statement;
 use crate::tree::record::{self, is_a_trees, Config, Entered, Fault, File, Hash, Kind, Standing};
 use crate::tree::source::class::{is_text, LeftOut};
+#[cfg(feature = "merge")]
+use crate::tree::source::folder::listed;
 use crate::tree::source::folder::{staying_out, Recorded};
 use crate::tree::source::{shown, Refused};
 use crate::tree::typed::Settings;
@@ -258,6 +260,18 @@ pub fn left_out(root: &Path, statement: Option<&Statement>, recorded: &[File], p
     let rule = statement.map(rule_of).unwrap_or_default();
     let recorded = Recorded { paths: recorded.iter().map(|file| file.path.as_bytes().to_vec()).collect::<BTreeSet<_>>(), within: &record::within };
     staying_out(root, &rule, &recorded, paths)
+}
+
+/// Returns each path of the folder at `root` that an import would take, by the same rules.
+///
+/// # Errors
+///
+/// As [`left_out`]'s.
+#[cfg(feature = "merge")]
+pub(crate) fn listed_in(root: &Path, statement: Option<&Statement>, recorded: &[File]) -> Result<BTreeSet<Vec<u8>>, Refused> {
+    let rule = statement.map(rule_of).unwrap_or_default();
+    let recorded = Recorded { paths: recorded.iter().map(|file| file.path.as_bytes().to_vec()).collect::<BTreeSet<_>>(), within: &record::within };
+    listed(root, &rule, &recorded)
 }
 
 /// What stands by now at a path of the folder's record.

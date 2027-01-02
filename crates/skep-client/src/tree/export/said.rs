@@ -489,6 +489,7 @@ impl Answer {
         // A row for each path stands between these lines and what was said ahead.
         if let Some(read) = self.seal.as_ref().and_then(|seal| seal.read.as_ref()) {
             let runs = if read.is_own == Some(true) { "" } else { " Build it and run it only where it can read no key of yours, as was said ahead of the first file." };
+            said.extend(read.silence.map(str::to_string));
             said.push(format!("The digest of what was read of the seal: {}.{runs}", read.digest));
         }
         self.said = said;
@@ -598,7 +599,7 @@ impl Answer {
             lines.push("The tree is published, and follows a branch of a git repository: what is committed there comes in by an act which this build does not have yet. Until it does, nothing changes the tree.".to_string());
         } else {
             lines.push(format!(
-                "The tree is published. It is changed by a change of the project, which is worked on in private: `{}` begins one, `{}` edits a file in it, and `{}` hands it in, public for good once you have said yes. Once a judge has said yes to it, `skep land <seal>{}` puts it into the tree, typed by whoever owns that. A new text file of this folder comes into a change by `{}`, and this build hands in no change that has one.",
+                "The tree is published. It is changed by a change of the project, which is worked on in private: `{}` begins one, `{}` edits a file in it, and `{}` hands it in, public for good once you have said yes. Once a judge has said yes to it, `skep land <seal>{}` puts it into the tree, typed by whoever owns that. A new text file of this folder comes into a change by `{}`, and this build lands no change that has one yet.",
                 self.typed.begins_a_change(),
                 self.typed.edits("<path>", Some("<change>")),
                 self.typed.hands_in("<change>"),

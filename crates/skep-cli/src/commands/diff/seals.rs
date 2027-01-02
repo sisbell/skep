@@ -13,6 +13,9 @@
 //! **The summary too** is shown line by line, ahead of the files, where it is another one: it is
 //! what the change says of itself, and becomes the message of git's commit.
 //!
+//! **A seal that brings files in or takes some out** is compared with none yet: it is refused,
+//! with each of those files by its name (SOURCE-CLIENT-1845).
+//!
 //! **It gives no digest.** A word is given on the whole of a seal (CHANGE-SETS-1113), and what
 //! differs is a part of it.
 
@@ -23,7 +26,7 @@ use skep_client::tree::read::Reader;
 
 use super::super::reading::{as_of, as_typed, document_text, joined, named, prints, Reading, Unread};
 use super::super::show::broken;
-use super::super::show::told::drawn;
+use super::super::show::told::{another_text, drawn, with_paths};
 use super::super::texting::{rows_of, said_otherwise, Under};
 use super::super::talk;
 use super::{noted, UNDONE};
@@ -43,6 +46,7 @@ pub(super) fn refuses(reading: &Reading, under: &Under<'_>, address: &str) -> Re
             At::Seal(sealed) => Err(alone(reading, &sealed.version, sealed.before().as_deref(), &format!("{address} is the seal of a change"))),
             At::OfAChange { newest } => Err(alone(reading, &newest, None, &format!("{address} is the page of a change that was handed in, whose newest seal is {newest}"))),
             At::NotKnown { version, met } => Err(not_known(&version, &met.to_string())),
+            At::WithPaths(sealed) => Err(not_compared(&sealed)),
             _ => Ok(()),
         }
     })
@@ -58,6 +62,11 @@ fn alone(reading: &Reading, seal: &str, before: Option<&str>, first: &str) -> Un
         None => format!(" What a newer seal alters against an older one of the same change is shown by `skep diff <newer seal> --since <older seal>{words}`"),
     };
     Unread::refused(format!("{UNDONE}: {first}. A seal holds words of several files one behind another, so it is compared with an older seal of the same change, and with nothing else. What it does to each file of the project: `{shows}`.{compares}")).knowing(json!({"is": "a_seal", "seal": seal, "command": since.unwrap_or(shows)}))
+}
+
+/// Returns the refusal of a seal that brings files in or takes some out.
+fn not_compared(sealed: &Sealed) -> Unread {
+    with_paths(sealed, "", "compare that", "nothing was compared")
 }
 
 fn not_known(version: &str, met: &str) -> Unread {
@@ -78,6 +87,7 @@ pub(super) fn shows(c: &CommandLine, reading: &Reading, address: &str, since: Op
         let newer = match sealed::at(reader, address).map_err(|refusal| refused(reader, refusal))? {
             At::Seal(sealed) => *sealed,
             At::NotKnown { version, met } => return Err(not_known(&version, &met.to_string())),
+            At::WithPaths(sealed) => return Err(not_compared(&sealed)),
             At::OfAChange { newest } => return Err(alone(reading, &newest, None, &format!("{address} is no seal, and stands on the page of a change whose newest seal is {newest}"))),
             // Whatever else it is, a draft's comparison says.
             At::Public | At::Private | At::Nothing => return Ok(false),
@@ -88,6 +98,7 @@ pub(super) fn shows(c: &CommandLine, reading: &Reading, address: &str, since: Op
         let older = match sealed::at(reader, since).map_err(|refusal| refused(reader, refusal))? {
             At::Seal(sealed) => *sealed,
             At::NotKnown { version, met } => return Err(not_known(&version, &met.to_string())),
+            At::WithPaths(sealed) => return Err(not_compared(&sealed)),
             _ => return Err(is_alone(&format!("{since} is no seal"))),
         };
         if older.edition != newer.edition {
@@ -101,6 +112,7 @@ pub(super) fn shows(c: &CommandLine, reading: &Reading, address: &str, since: Op
             match sealed::look(reader, sealed).map_err(|refusal| refused(reader, refusal))? {
                 Ok((_, look)) => Ok(look),
                 Err(NoSeal::Unknown(met)) => Err(not_known(&sealed.version, &met.to_string())),
+                Err(NoSeal::Another(another)) => Err(another_text(&sealed.version, &another, "", "nothing of it is compared")),
                 Err(_) => Err(not_known(&sealed.version, "it reads otherwise than it did a moment ago")),
             }
         };

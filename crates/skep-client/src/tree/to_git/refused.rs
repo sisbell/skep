@@ -23,6 +23,7 @@ pub(super) fn no_seal(no: &NoSeal) -> String {
         NoSeal::NoVersion => "what the landing names is no version of a public document".to_string(),
         NoSeal::NoSeal => "what the landing names does not say that it is a seal".to_string(),
         NoSeal::Unknown(fault) => format!("{fault}. A build of skep that knows it can go on"),
+        NoSeal::Another(another) => another.to_string(),
     }
 }
 

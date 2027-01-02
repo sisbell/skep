@@ -23,7 +23,7 @@ use skep_client::change::judges::PATH;
 use skep_client::change::rests::thing::{Reads, Side};
 use skep_client::change::rests::{Rests, RetiredSince, Voice};
 use skep_client::change::sealed::says::Moved;
-use skep_client::change::sealed::{Look, Sealed};
+use skep_client::change::sealed::{Another, Look, Sealed};
 use skep_client::change::shown::{File, Rank};
 use skep_client::change::standing::{Cause, CountsOn, InProject, Judged, NotSigned, OnIt, Others, Reason, Recorded, Said, SaysOfCode, Since, Standing, Stands, Stray, Turn};
 use skep_client::change::whose::{Brought, Is, Nobody, Otherwise, WhyNot, Word, Yes};
@@ -31,7 +31,7 @@ use skep_client::tree::typed::Settings;
 use skep_client::verify::word::Again;
 
 use super::super::diff::noted;
-use super::super::reading::{as_of, as_typed, joined, named, text_or_hex, Reading};
+use super::super::reading::{as_of, as_typed, joined, named, text_or_hex, Reading, Unread};
 use super::super::review::utc_time;
 use super::super::seal::statement::{counted, of_lines, of_moves};
 use super::super::texting::{rows_of, said_otherwise};
@@ -46,6 +46,9 @@ const SILENT: [&str; 4] = [
     "whether it finishes an issue",
 ];
 
+/// What a seal of the first form has no room for beside these.
+const SILENT_AT_FIRST: [&str; 2] = ["the SHA-256 of each file as it was and as it would be", "what an import into the change left out"];
+
 /// What this build does not look at, or does not tell of, whatever stands there.
 pub(in crate::commands) const NOT_LOOKED: [&str; 2] = [
     "Whether the change is too large to land was not worked out.",
@@ -54,7 +57,7 @@ pub(in crate::commands) const NOT_LOOKED: [&str; 2] = [
 
 /// That nobody looks whether the text beneath a changed file reads signed, and when a false
 /// one shows (CHANGE-SETS-1490).
-pub(in crate::commands) const TEXT_BENEATH: &str = "Nobody looked whether the text beneath each changed file reads signed, and `skep land` does not look at that either. It holds the text to the SHA-256 that the record of an earlier act of the project gives, or that the owner's own machine has of it, where there is one. Where there is none a false text, shown alike to whoever judges and to whoever lands, is not found: it shows once the true one is served, since the file then differs from what the landing's record gives.";
+pub(in crate::commands) const TEXT_BENEATH: &str = "Nobody looked whether the text beneath each changed file reads signed, and `skep land` does not look at that either. Each holds the text to the SHA-256 that the seal gives of it, where it gives one: so a false text is found that the change's maker was not shown. `skep land` holds it too to the SHA-256 that the record of an earlier act of the project gives, or that the owner's own machine has of it, where there is one. Where there is none a false text is not found that was shown alike to the maker, to whoever judges and to whoever lands; nor, where the seal gives no SHA-256, one that was shown to the last two. It shows once the true one is served, since the file then differs from what the landing's record gives.";
 
 /// How many things of one kind a cause names.
 const NAMED: usize = 3;
@@ -93,6 +96,29 @@ pub(super) struct Told<'t> {
     pub(super) files: &'t [File],
     /// The position of the board that the answer is of.
     pub(super) at: Option<u64>,
+}
+
+/// Returns the refusal of a seal that brings files in or takes some out, which this build takes
+/// in nowhere yet: each such file by its name, and nothing else of the change. `first` is how it
+/// opens, `cannot` what this build cannot do, and `undone` what did not happen.
+pub(in crate::commands) fn with_paths(sealed: &Sealed, first: &str, cannot: &str, undone: &str) -> Unread {
+    let paths = sealed.says.paths();
+    Unread::refused(format!("{first}{} This build of skep cannot {cannot} yet, so {undone}: a part would pass for the whole. A later build can.", sealed.of_its_paths())).knowing(json!({"is": "files_come_or_go", "version": sealed.version, "brings_in": paths.new, "takes_out": paths.gone, "by": sealed.says.by}))
+}
+
+/// Returns the refusal of the seal `version`, whose files are others than it gives by their
+/// SHA-256 (CHANGE-SETS-1576).
+pub(in crate::commands) fn another_text(version: &str, another: &Another, first: &str, undone: &str) -> Unread {
+    Unread::refused(format!("{first}of the seal {version}: {another}. So {undone}.")).knowing(json!({"is": "another_text", "version": version, "files": another.files.iter().map(|(path, which)| json!({"path": path, "which": which.word()})).collect::<Vec<_>>()}))
+}
+
+/// Returns what an import into the change was told to leave out or to store otherwise, where
+/// it was told any such thing.
+pub(in crate::commands) fn of_its_imports(sealed: &Sealed) -> Option<String> {
+    let all = |paths: &[String]| paths.iter().map(|one| named(one.as_bytes())).collect::<Vec<_>>().join(", ");
+    let of = [("left out by `--exclude`", &sealed.says.exclude), ("read by the byte, by `--per-byte`", &sealed.says.per_byte)];
+    let said: Vec<String> = of.into_iter().filter(|(_, list)| !list.is_empty()).map(|(what, list)| format!("{what}: {}", all(list))).collect();
+    (!said.is_empty()).then(|| format!("What imports into the change were told, by the seal: {}.", said.join("; ")))
 }
 
 pub(in crate::commands) fn path_of(path: &str) -> String {
@@ -178,7 +204,7 @@ impl Place<'_> {
             Cause::NoJudge(nobody @ Nobody::NoneShown) => format!("As far as is shown, nobody could let it in: {nobody}. So it is not known that the project names no judge."),
             Cause::NoJudge(nobody) if nobody.is_not_known() => format!("Nobody can let it in for now, for {nobody}. Until that is known no yes counts as a judge's."),
             Cause::NoJudge(nobody) => {
-                let more = if *nobody == Nobody::NoRecord { " This build hands in no change that brings a file in, so a project has to have it from its import on." } else { "" };
+                let more = if *nobody == Nobody::NoRecord { " This build lands no change that brings a file in, so a project has to have it from its import on." } else { "" };
                 format!("Nobody could let it in, for {nobody}. A judge counts only once a change of that file has landed, on the yes of {}.{more}", self.who(&self.standing.whose.person))
             }
             Cause::NoneCounts(words) => format!("Nobody could let it in: of the judges whom the project names none counts on this change. {}", words.iter().map(|word| format!("{}: {}.", word.account, why_not(word))).collect::<Vec<_>>().join(" ")),
@@ -510,6 +536,8 @@ impl Told<'_> {
             format!("  - {TEXT_BENEATH}"),
             format!("  - {SHOWS_NO_ADDRESS}"),
         ];
+        said.extend(self.sealed.says.form.silence().map(|one| format!("  - {one}")));
+        said.extend(of_its_imports(self.sealed).map(|one| format!("  - {one}")));
         said.extend(self.said_by_others().map(|one| format!("  - {one}")));
         said.extend(NOT_LOOKED.iter().map(|one| format!("  - {one}")));
         if matches!(self.standing.is_in, InProject::Since(_)) {
@@ -635,7 +663,7 @@ impl Told<'_> {
             "strangers": others,
             "comments_of_others": standing.others.as_ref().ok().map(|others| others.own_comments),
             "was_run": false,
-            "seal_does_not_say": SILENT,
+            "seal_does_not_say": SILENT.into_iter().chain((!sealed.says.form.says_all()).then_some(SILENT_AT_FIRST).into_iter().flatten()).collect::<Vec<_>>(),
             "not_looked_at": NOT_LOOKED,
             "signed": seal_signed(&standing.rests),
             "files": files,

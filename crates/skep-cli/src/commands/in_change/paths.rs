@@ -100,10 +100,10 @@ impl In {
         named_all(reading, self.kept.document()).map(|all| format!("The change {all}."))
     }
 
-    /// Returns why this build does not hand the change in, as a sentence, where that is for
-    /// the files that it brings in or takes out.
-    pub(in crate::commands) fn is_not_sealed(&self, reading: &Reading) -> Option<String> {
-        named_all(reading, self.kept.document()).map(|all| format!("This build of skep cannot hand the change in, since it {all}: `skep seal` says so, and writes nothing. A later build can."))
+    /// Returns what no build does with the change yet once it is handed in, as a sentence, where
+    /// that is for the files that it brings in or takes out.
+    pub(in crate::commands) fn is_not_landed(&self, reading: &Reading) -> Option<String> {
+        named_all(reading, self.kept.document()).map(|all| format!("The change {all}. `skep seal` hands it in with that, and this build of skep cannot show, judge or land such a change yet: a later one can."))
     }
 
     /// Tells each file that the change takes out and then each that it brings in, of those

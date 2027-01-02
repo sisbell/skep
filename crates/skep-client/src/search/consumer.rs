@@ -120,6 +120,7 @@ use crate::board::{frames, Answer, Board, ChainAtAnswer, ChangesAnswer, ChangesP
 use crate::derive::too_deep;
 use crate::dial::{Method, RequestHead};
 use crate::halt::Halt;
+use crate::share::{open_to_all, Ended, Missed, ToAll};
 
 use super::bridge::{SessionRef, Who};
 use super::directory::{BoardDir, SearchDir};
@@ -355,6 +356,11 @@ pub(super) struct Supplement {
     /// mount alone, so where the first read after a start fails there is none
     /// to keep, and none is honored until one answers.
     pub(super) honored: Vec<Honored>,
+    /// The kinds of grant whose read was answered whole since the mount.
+    ///
+    /// Of any other kind it is not known which of the grants in the index's
+    /// file still stand, so none of them is said to have ended.
+    answered: Vec<GrantKind>,
     /// Every grant-typed link naming the principal, by address.
     ///
     /// They are the ones the discovery read has read — a link is immutable,
@@ -369,7 +375,20 @@ impl Supplement {
     /// The widening that follows opens it: at once on a live mount, at the
     /// poll that mounts on one that is not.
     fn pending(token: Token, account: Address) -> Supplement {
-        Supplement { slot: Slot::Pending, token, account, honored: Vec::new(), links: BTreeMap::new() }
+        Supplement { slot: Slot::Pending, token, account, honored: Vec::new(), answered: Vec::new(), links: BTreeMap::new() }
+    }
+
+    /// Returns the prefixes under which nothing is said to have ended, over the
+    /// index's `ranges`: each that the discovery reads honor, and each that a
+    /// grant opened of a kind whose read was not answered yet.
+    ///
+    /// An index opened again holds the ranges of the grants of its last run,
+    /// and the honored set begins empty: a first read that fails would
+    /// otherwise tell the reader that every one of those had been taken back
+    /// (SP-14).
+    pub(super) fn not_ended(&self, ranges: &[RangeRecord]) -> Vec<Prefix> {
+        let not_known = ranges.iter().filter(|range| range.grant.as_ref().is_some_and(|grant| !self.answered.contains(&grant.kind))).filter_map(|range| range.under.clone());
+        self.honored.iter().map(|honored| honored.prefix.clone()).chain(not_known).map(Prefix::new).collect()
     }
 }
 
@@ -380,11 +399,22 @@ pub(super) struct Honored {
     pub(super) grant: Grant,
 }
 
-/// What one of the two discovery reads came to.
+/// Returns whether `halt` is of a request that the board never answered: the
+/// connection was not made, broke, or ran past its bound.
+///
+/// A refusal, an answer longer than the client reads and one that is none of
+/// the wire's are answers: the same request would get the same again, so a poll
+/// that ended there would never get past it (CLIENT-2912).
+fn is_unanswered(halt: &Halt) -> bool {
+    matches!(halt, Halt::Dial(fault) if !fault.answered())
+}
+
+/// What the discovery read of the named grants came to.
 enum Discovery {
     /// The board answered.
     Answered(Value),
-    /// The board refused it, or its answer is longer than the client reads.
+    /// The board refused it, or its answer is longer than the client reads or
+    /// is none of the wire's.
     Failed,
     /// The session met the death signal.
     Closed,
@@ -1633,11 +1663,18 @@ impl<'b> Consumer<'b> {
     /// `universal_grants`, beside each other; it answers the honored set
     /// they yield, or `None` where the session met the death signal.
     ///
-    /// **A read that fails keeps what the last one answered** (SP-14). Where
-    /// the board refuses one of the two, its answer is longer than the client
-    /// reads, or does not read, that is no word that nothing is shared: the
-    /// grants of its kind stand as the last answer left them, the other
-    /// read's beside them, and the poll goes on. A grant withdrawn meanwhile
+    /// `universal_grants` is read page by page to the last, and its set is
+    /// taken once all pages are in (PUB-2070, PUB-2074).
+    ///
+    /// **A read that fails keeps what the last one answered** (SP-14,
+    /// PUB-3072). Where the board refuses one of the two, or any page of the
+    /// second, or answers it with more than the client reads or with what does
+    /// not read, a page that leads back among them, that is no word that
+    /// nothing is shared: the grants of its kind stand as the last whole answer
+    /// left them, the pages that did come changing nothing, the other read's
+    /// beside them, and the poll goes on. A request that the board never
+    /// answered ends the poll with the set as it was: the next one would be
+    /// lost too, and the poll after begins anew. A grant withdrawn meanwhile
     /// so stands in the set until the read answers again; the board still
     /// decides what a session reads. A read that answers replaces its kind
     /// whole. A row of `universal_grants` whose prefix, or an issuer in it
@@ -1656,8 +1693,9 @@ impl<'b> Consumer<'b> {
     ///
     /// # Errors
     ///
-    /// A read's other halt — the grant query, a link's read or
-    /// `universal_grants`.
+    /// The halt of a read that the board did not answer ([`is_unanswered`]) —
+    /// the grant query, a link's read or a page of `universal_grants` — and
+    /// every halt of a link's read.
     fn discover(&self, principal: u64) -> Result<Option<Vec<Honored>>, Halt> {
         let (token, account, known, last) = {
             let guard = self.read();
@@ -1675,8 +1713,10 @@ impl<'b> Consumer<'b> {
             Discovery::Answered(v) => answers::addrs(&v).map(|addrs| addrs.into_iter().map(str::to_string).collect::<BTreeSet<String>>()),
         };
         let mut named: Vec<Honored> = Vec::new();
-        if found.is_none() {
-            named.extend(kept(GrantKind::Named));
+        let mut answered = Vec::new();
+        match &found {
+            Some(_) => answered.push(GrantKind::Named),
+            None => named.extend(kept(GrantKind::Named)),
         }
         if let Some(addrs) = found {
             // What a link's entry says of it: a grant to this account, the
@@ -1751,40 +1791,38 @@ impl<'b> Consumer<'b> {
                 }
             }
         }
-        let answered = match self.discovery(&token, &frames::universal_grants())? {
-            Discovery::Closed => return Ok(None),
-            Discovery::Failed => None,
-            Discovery::Answered(v) => Some(v),
-        };
-        match answered.as_ref().and_then(answers::universal_rows) {
-            Some(rows) => named.extend(rows.into_iter().filter_map(|(prefix, issuers)| {
-                // Each is an address, so what does not parse is one longer
-                // than this client holds.
-                let (prefix, issuer) = (parse_address(prefix)?, issuers.into_iter().find_map(parse_address)?);
-                Some(Honored { prefix, grant: Grant { kind: GrantKind::AnyPrincipal, issuer } })
-            })),
-            None => named.extend(kept(GrantKind::AnyPrincipal)),
+        let ToAll { rows, ended } = open_to_all(&self.board, Some(&token));
+        match ended {
+            Ended::Whole => {
+                answered.push(GrantKind::AnyPrincipal);
+                named.extend(rows.into_iter().filter_map(|(prefix, issuers)| Some(Honored { prefix, grant: Grant { kind: GrantKind::AnyPrincipal, issuer: issuers.into_iter().next()? } })));
+            }
+            Ended::Early { missed: Missed::SessionEnded, .. } => return Ok(None),
+            Ended::Early { missed: Missed::Page(halt), .. } if is_unanswered(&halt) => return Err(halt),
+            Ended::Early { missed: Missed::Page(_), .. } => named.extend(kept(GrantKind::AnyPrincipal)),
         }
         if let Mount::Live(live) = &mut *self.write() {
             if let Some(s) = live.supplements.get_mut(&principal) {
                 s.links = links;
+                let new: Vec<GrantKind> = answered.into_iter().filter(|kind| !s.answered.contains(kind)).collect();
+                s.answered.extend(new);
             }
         }
         Ok(Some(named))
     }
 
-    /// Makes one of the two discovery reads under `token`.
+    /// Makes the discovery read of the named grants under `token`.
     ///
     /// # Errors
     ///
-    /// The read's halt, but for an answer longer than the client reads.
+    /// The halt of a read that the board did not answer ([`is_unanswered`]).
     fn discovery(&self, token: &Token, frame: &Value) -> Result<Discovery, Halt> {
         match self.board.op(Some(token), frame) {
             Ok(Answer::Closed) => Ok(Discovery::Closed),
             Ok(Answer::Document(v)) if Rejection::of(&v).is_some() => Ok(Discovery::Failed),
             Ok(Answer::Document(v)) => Ok(Discovery::Answered(v)),
-            Err(halt) if answer_too_large(&halt) => Ok(Discovery::Failed),
-            Err(halt) => Err(halt),
+            Err(halt) if is_unanswered(&halt) => Err(halt),
+            Err(_) => Ok(Discovery::Failed),
         }
     }
 

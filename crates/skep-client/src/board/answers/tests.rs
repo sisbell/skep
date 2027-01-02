@@ -245,9 +245,9 @@ fn every_list_of_an_answer_is_read_whole_or_said_unread() {
     assert_eq!(edition_claims(&answer).expect("claims").iter().map(|claim| claim.active).collect::<Vec<_>>(), [false, true], "an absent `active` is true");
 
     let row = json!({"prefix": "1.0.1.0.64", "issuers": ["1.0.1", "1.0.2"]});
-    let answer = json!({"as_of": 9, "resp": "universal_grants", "rows": [row, {"prefix": "1.0.2", "issuers": ["1.0.2"]}]});
+    let answer = json!({"as_of": 9, "resp": "universal_grants", "rows": [row, {"prefix": "1.0.2", "issuers": ["1.0.2"]}], "next": "1.0.2", "exhausted": true});
     let damaged = [with(&row, "prefix", None), with(&row, "issuers", None), with(&row, "issuers", Some(json!(["1.0.1", 2]))), with(&row, "issuers", Some(json!([null, "1.0.2"]))), json!("1.0.1")];
-    held("universal_grants", &answer, "/rows", &damaged, |v| universal_rows(v).map(|rows| rows.into_iter().map(|(prefix, issuers)| (prefix.to_string(), issuers.len())).collect()));
+    held("universal_grants", &answer, "/rows", &damaged, |v| universal_page(v, None).map(|page| page.rows.into_iter().map(|(prefix, issuers)| (prefix.to_string(), issuers.len())).collect()));
 
     let feed = json!({"at": 7, "op": "insert", "docs": ["1.0.1.0.64", "1.0.1.0.65"]});
     for (what, docs, read) in [("null", Value::Null, Some(0)), ("whole", feed["docs"].clone(), Some(2)), ("a list of none", json!([]), Some(0)), ("no list", json!("1.0.1.0.64"), None), ("a first that does not read", json!([7, "1.0.1.0.65"]), None), ("a later", json!(["1.0.1.0.64", "x"]), None)] {

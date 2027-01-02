@@ -13,7 +13,10 @@
 //!
 //! **The three lists stand apart.** One that cannot be read takes neither of the others with
 //! it: it is `null` in the answer and named under `not_read` with the reason, and the run
-//! ends by that reason's exit.
+//! ends by that reason's exit. The list of what is open to every account comes in pages
+//! (PUB-1299). One that breaks off behind the first gives what came, and is named under
+//! `not_whole` with the address past which nothing is known and the reason. Its count is not
+//! said to be the count of all, and the run ends as where a list was not read.
 //!
 //! **Another account's list** (PUB-3069) is asked for under no session, with no key and no
 //! key store, since the board answers it to everybody. It has that account's shares alone,
@@ -29,7 +32,7 @@ use skep_client::address::parent_account;
 use skep_client::board::{Board, Token};
 use skep_client::halt::Halt;
 use skep_client::share::shown::{Label, Labels};
-use skep_client::share::{self, Grant, GrantState, Issuer, Privashed, CUSTODY_NOTE};
+use skep_client::share::{self, BreaksOff, Grant, GrantState, Issuer, Privashed, Privashes, CUSTODY_NOTE};
 
 use super::super::{civil_date, data_verbatim, talk, Stop};
 use super::statement::KEY_NAME_NOTE;
@@ -55,9 +58,10 @@ fn shares_alone(account: &Address) -> String {
 ///
 /// # Errors
 ///
-/// Where a list was not read, the halt its read came to, said with the list's name, by that
-/// halt's own exit, once the others are given; where none of the three was, the first's, with
-/// no document: the board answers nothing. And the halt a write stdout refuses comes to.
+/// Where a list was not read, or not to its end, the halt its read came to, said with the
+/// list's name, by that halt's own exit, once the others are given; where none of the three
+/// was, the first's, with no document: the board answers nothing. And the halt a write stdout
+/// refuses comes to.
 pub(super) fn own(run: &Run<'_>) -> Result<(), Stop> {
     let Run { board, issuer: Issuer { token, .. }, account, .. } = run;
     let issued = share::issued(board, Some(token), &account.to_string());
@@ -70,7 +74,10 @@ pub(super) fn own(run: &Run<'_>) -> Result<(), Stop> {
     let counted = [
         issued.as_ref().ok().map(|issued| counted(issued, account)),
         held.as_ref().ok().map(|held| format!("{} held", held.len())),
-        privashed.as_ref().ok().map(|privashed| format!("{} prefix{} privashed on this board", privashed.len(), if privashed.len() == 1 { "" } else { "es" })),
+        privashed.as_ref().ok().map(|Privashes { listed, breaks_off }| {
+            let counted = format!("{} prefix{} privashed on this board", listed.len(), if listed.len() == 1 { "" } else { "es" });
+            if breaks_off.is_some() { format!("{counted} read, and not all of them") } else { counted }
+        }),
     ];
     talk(counted.into_iter().flatten().collect::<Vec<_>>().join("; "));
     for (grant, _) in issued.iter().flatten().filter(|(grant, state)| *state == GrantState::Live && grant.names_a_long_one()) {
@@ -79,16 +86,20 @@ pub(super) fn own(run: &Run<'_>) -> Result<(), Stop> {
     let mut document = json!({
         "issued": issued.as_ref().ok().map(|issued| rows(board, Some(token), issued, Some(run))),
         "held": held.as_ref().ok().map(|held| held.iter().map(grant_json).collect::<Vec<_>>()),
-        "privashed": privashed.as_ref().ok().map(|privashed| privashed.iter().map(privashed_json).collect::<Vec<_>>()),
+        "privashed": privashed.as_ref().ok().map(|privashed| privashed.listed.iter().map(privashed_json).collect::<Vec<_>>()),
     });
     talk(shares_alone(account));
     talk(format!("What an agent of yours has shared is not in it. For each agent, `skep share --list <agent> --board {}` shows that: their addresses are {account}.1.1, {account}.1.2 and so on.", board.dialed()));
     talk(CUSTODY_NOTE);
     talk(KEY_NAME_NOTE);
+    let (breaks_off, privashed) = match privashed {
+        Ok(Privashes { breaks_off, .. }) => (breaks_off, None),
+        Err(halt) => (None, Some(halt)),
+    };
     let not_read: Vec<(&str, &str, Halt)> = [
         ("issued", "what you have shared", issued.err()),
         ("held", "what is shared with you", held.err()),
-        ("privashed", "what is open to every account on this board", privashed.err()),
+        ("privashed", "what is open to every account on this board", privashed),
     ]
     .into_iter()
     .filter_map(|(list, what, halt)| Some((list, what, halt?)))
@@ -96,11 +107,30 @@ pub(super) fn own(run: &Run<'_>) -> Result<(), Stop> {
     if !not_read.is_empty() {
         document["not_read"] = not_read.iter().map(|(list, _, halt)| json!({"list": list, "why": halt.in_a_line()})).collect();
     }
+    if let Some(BreaksOff { past, why }) = &breaks_off {
+        document["not_whole"] = json!([{"list": "privashed", "past": past.to_string(), "why": why.in_a_line()}]);
+    }
     data_verbatim(document.to_string().as_bytes())?;
     for (_, what, halt) in &not_read {
         talk(format!("the list of {what} could not be read, and is not in the answer. That is not to say that it is empty: {}", halt.in_a_line()));
     }
-    not_read.into_iter().next().map_or(Ok(()), |(_, _, halt)| Err(Stop::Halt(halt)))
+    if let Some(BreaksOff { past, why }) = &breaks_off {
+        talk(format!("the list of what is open to every account on this board is not whole. It breaks off at {}: past that address nothing is known, and more may be open there. {}", in_short(past), why.in_a_line()));
+    }
+    not_read.into_iter().map(|(_, _, halt)| halt).chain(breaks_off.map(|breaks_off| breaks_off.why)).next().map_or(Ok(()), |halt| Err(Stop::Halt(halt)))
+}
+
+/// Returns `address` as a person can read it: whole, or, where it is longer than
+/// a line, how it begins and how long it is. Any account can have a list end at
+/// an address of 1 MB.
+fn in_short(address: &Address) -> String {
+    /// More than an address that a board gives out has.
+    const WHOLE: usize = 100;
+    let text = address.to_string();
+    if text.len() <= WHOLE {
+        return text;
+    }
+    format!("an address of {} characters that begins {}", text.len(), &text[..WHOLE / 2])
 }
 
 /// Answers `--list <account>`: what that account shared, and nothing else.

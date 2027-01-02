@@ -530,7 +530,7 @@ fn shares_board(shares: Shares) -> Arc<Fake> {
                 let next = rows[..ends].last().filter(|_| ends < rows.len()).and_then(|last| last["at"].as_str());
                 page(&rows[..ends], next)
             }
-            "universal_grants" => json!({"resp": "universal_grants", "as_of": 9, "rows": shares.universal}),
+            "universal_grants" => json!({"resp": "universal_grants", "as_of": 9, "rows": shares.universal, "next": null, "exhausted": true}),
             "make_link" => json!({"resp": "ack_addr", "addr": at(40).to_string(), "at": 10}),
             op => panic!("the module sent an op this board does not answer: {op}"),
         };
@@ -723,12 +723,122 @@ fn an_address_longer_than_this_client_holds_is_listed_as_it_is_spelled_and_taken
     let long = format!("1.0.{}", "9".repeat(40));
     let wide = |prefix: &str, issuers: &[&str]| json!({"prefix": prefix, "issuers": issuers});
     let universal = |rows: Vec<Value>| privashed(&fake::board(&shares_board(Shares { universal: rows, ..Shares::default() })), Some(&token));
-    let listed = universal(vec![wide(&format!("{long}.0.64"), &[&long]), wide(DOC, &[ISSUER]), wide(OTHER_DOC, &[&long, ISSUER])]).expect("a list");
-    assert_eq!(listed, [Privashed { prefix: a(DOC), issuers: vec![a(ISSUER)] }, Privashed { prefix: a(OTHER_DOC), issuers: vec![a(ISSUER)] }]);
+    let listed = universal(vec![wide(DOC, &[ISSUER]), wide(OTHER_DOC, &[&long, ISSUER]), wide(&format!("{long}.0.64"), &[&long])]).expect("a list");
+    assert_eq!(listed.breaks_off, None);
+    assert_eq!(listed.listed, [Privashed { prefix: a(DOC), issuers: vec![a(ISSUER)] }, Privashed { prefix: a(OTHER_DOC), issuers: vec![a(ISSUER)] }]);
     for damaged in [json!({"prefix": 7, "issuers": [ISSUER]}), json!({"prefix": DOC}), wide("1.0.0.7", &[ISSUER]), wide(DOC, &["x"])] {
         let halt = universal(vec![wide(DOC, &[ISSUER]), damaged.clone()]).expect_err("a row that does not read");
         assert!(halt.to_string().contains("`universal_grants` answered a document this client cannot read"), "{damaged}: {halt}");
     }
+}
+
+/// A board of no one's that answers `universal_grants` by `page`, which is handed what the
+/// page is asked past, `null` at the first, and whether the frame names a page at all.
+fn everybodys(page: impl Fn(&Value, bool) -> Result<Value, DialError> + Send + Sync + 'static) -> Arc<Fake> {
+    Fake::failing(move |req| {
+        let frame = fake::frame(req);
+        assert_eq!(frame["op"], "universal_grants");
+        page(&frame["cur"], frame.get("n").is_some()).map(|answer| fake::json(200, answer))
+    })
+}
+
+/// WHAT IS OPEN TO EVERYBODY IS READ PAGE BY PAGE TO THE LAST (PUB-2070, PUB-3077): past a
+/// short page and an empty one, and from an address that this client cannot hold, given back
+/// as the board spelled it. Where a page behind the first fails, in whatever way, what came
+/// before it is given with the address past which nothing is known and why; where the first
+/// does, nothing is (PUB-1299).
+#[test]
+fn what_is_open_to_everybody_is_read_to_its_last_page_or_says_where_it_breaks_off() {
+    let long = format!("1.0.{}", "9".repeat(4_000));
+    let wide = |prefix: &str| json!({"prefix": prefix, "issuers": [ISSUER]});
+    let of = |rows: &[&str], next: Option<&str>| json!({"resp": "universal_grants", "as_of": 9, "rows": rows.iter().map(|row| wide(row)).collect::<Vec<_>>(), "next": next, "exhausted": next.is_none()});
+    // Three pages: a row, none, and one behind an address that is longer than any held.
+    let pages = [(Value::Null, of(&[DOC], Some(DOC))), (json!(DOC), of(&[], Some(&long))), (json!(long), of(&["1.0.99999999999999999999.0.5"], None))];
+    let listed = |pages: Vec<(Value, Result<Value, DialError>)>| {
+        let fake = everybodys(move |cur, _| pages.iter().find(|(at, _)| at == cur).unwrap_or_else(|| panic!("no page past {cur}")).1.clone());
+        (privashed(&fake::board(&fake), None), fake)
+    };
+    let good = || pages.iter().map(|(cur, page)| (cur.clone(), Ok(page.clone()))).collect::<Vec<_>>();
+    let damaged = {
+        let mut pages = good();
+        pages[2].1 = Ok(of(&[&format!("{long}.0.5")], None));
+        pages
+    };
+    let row = Privashed { prefix: a(DOC), issuers: vec![a(ISSUER)] };
+    let (whole, fake) = listed(damaged);
+    assert_eq!(whole, Ok(Privashes { listed: vec![row.clone()], breaks_off: None }));
+    assert_eq!(fake.sent.lock().unwrap().len(), 3);
+
+    let refused = json!({"resp": "rejected", "code": "history_busy", "disposition": "retry", "op": "universal_grants"});
+    let leads = |rows: &[&str], next: &str| Ok(of(rows, Some(next)));
+    for k in 0..3 {
+        let past = pages[k].0.as_str().map(str::to_string);
+        let before = past.as_deref().unwrap_or("1");
+        let mut ways = vec![
+            ("refused", Ok(refused.clone())),
+            ("lost", Err(DialError::Io(CUT.to_string()))),
+            ("too long", Err(DialError::TooLarge { cap: 1 })),
+            ("no answer of the wire's", Err(DialError::Response("no JSON".to_string()))),
+            ("does not say whether it is the last", Ok(json!({"resp": "universal_grants", "as_of": 9, "rows": []}))),
+            ("another answer", Ok(json!({"resp": "addrs", "as_of": 9, "addrs": [], "rows": [], "next": null, "exhausted": true}))),
+            ("does not say where to go on", Ok(json!({"resp": "universal_grants", "as_of": 9, "rows": [], "next": null, "exhausted": false}))),
+            ("a row twice", Ok(of(&["1.0.999999999999999999999.0.7"; 2], None))),
+            ("ends before its last row", leads(&[&format!("{long}.5")], &long)),
+        ];
+        if k > 0 {
+            ways.extend([("leads to where it began", leads(&[], before)), ("leads back", leads(&[], "1.0.1")), ("gives a row again", Ok(of(&[DOC], None)))]);
+        }
+        for (way, answer) in ways {
+            let mut pages = good();
+            pages[k].1 = answer;
+            let (read, fake) = listed(pages);
+            assert_eq!(fake.sent.lock().unwrap().len(), k + 1, "{way} at page {k}: nothing is asked behind it");
+            match (k, read) {
+                (0, Err(_)) => {}
+                (1 | 2, Ok(Privashes { listed, breaks_off: Some(BreaksOff { past: at, .. }) })) => assert_eq!((listed, Some(at.to_string())), (vec![row.clone()], past.clone()), "{way} at page {k}"),
+                (_, other) => panic!("{way} at page {k}: {other:?}"),
+            }
+        }
+    }
+}
+
+/// A SESSION THAT ENDS BETWEEN TWO PAGES ends the list there and not as its last page: the
+/// board answers the dead one as a guest, no row and nothing behind, beside the death signal.
+#[test]
+fn a_session_that_ends_between_two_pages_breaks_the_list_off() {
+    let token = Token::parse(TOKEN).expect("a token");
+    let fake = Fake::failing(|req| {
+        let first = fake::frame(req)["cur"].is_null();
+        let rows = if first { json!([{"prefix": DOC, "issuers": [ISSUER]}]) } else { json!([]) };
+        let mut answer = if first { fake::json(200, Value::Null) } else { fake::closed() };
+        answer.status = 200;
+        answer.body = json!({"resp": "universal_grants", "as_of": 9, "rows": rows, "next": DOC, "exhausted": !first}).to_string().into_bytes();
+        Ok(answer)
+    });
+    let read = privashed(&fake::board(&fake), Some(&token)).expect("what came");
+    assert_eq!(read.listed, [Privashed { prefix: a(DOC), issuers: vec![a(ISSUER)] }]);
+    let breaks_off = read.breaks_off.expect("no whole list");
+    assert!(breaks_off.past == a(DOC) && breaks_off.why.to_string().contains("the session ended"), "{breaks_off:?}");
+}
+
+/// A BOARD OLDER THAN THE PAGES is asked for the whole in one answer, which is all that it
+/// knows, and that is the list; where it is none, the list was not read. One that says in such
+/// an answer that there is more is believed.
+#[test]
+fn a_board_that_knows_no_pages_is_asked_for_the_whole_in_one_answer() {
+    let older = json!({"resp": "rejected", "code": "malformed", "detail": "unknown field 'cur'", "disposition": "permanent", "op": "unparseable"});
+    let rows = json!([{"prefix": DOC, "issuers": [ISSUER]}]);
+    let read = |whole: Result<Value, DialError>| {
+        let older = older.clone();
+        let fake = everybodys(move |_, names_a_page| if names_a_page { Ok(older.clone()) } else { whole.clone() });
+        let read = privashed(&fake::board(&fake), None);
+        assert_eq!(fake.sent.lock().unwrap().len(), 2);
+        read
+    };
+    let whole = read(Ok(json!({"resp": "universal_grants", "as_of": 9, "rows": rows})));
+    assert_eq!(whole, Ok(Privashes { listed: vec![Privashed { prefix: a(DOC), issuers: vec![a(ISSUER)] }], breaks_off: None }));
+    assert!(read(Err(DialError::TooLarge { cap: 1 })).is_err());
+    assert!(read(Ok(json!({"resp": "universal_grants", "as_of": 9, "rows": rows, "next": DOC, "exhausted": false}))).is_err(), "a part is no whole");
 }
 
 /// THE ADDRESS OF A VERSION IS SHARED BY NOBODY (PUB-1239, PUB-1294): with one account or

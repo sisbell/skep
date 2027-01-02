@@ -13,7 +13,9 @@
 //! `Pair::session` from the published index, the principal's supplement,
 //! the supplement header's ranges and the honored set the discovery reads
 //! hold — the standing's three inputs (§3.1), so the crate composes `Held`
-//! by prefix arithmetic and no read is made — or `Pair::guest` from the
+//! by prefix arithmetic and no read is made; until a kind of grant was read
+//! whole once, what such a grant opened in an earlier run is not said to be
+//! `Held` — or `Pair::guest` from the
 //! published index alone, for the guest and for a session whose supplement
 //! is not mounted; `limit` and `offset` forwarded.
 //!
@@ -236,7 +238,7 @@ impl Consumer<'_> {
         let answer = match supplement {
             Some(s) => match &s.slot {
                 Slot::Engine(engine) => {
-                    let honored: Vec<Prefix> = s.honored.iter().map(|h| Prefix::new(h.prefix.clone())).collect();
+                    let honored = s.not_ended(&engine.header.ranges);
                     let pair = Pair::session(&published.index, &engine.index, &engine.header.ranges, &honored);
                     for doc in engine.places.matching(query) {
                         let Some(record) = engine.places.get(doc) else { continue };
@@ -286,7 +288,7 @@ impl Consumer<'_> {
         let mut docs: Vec<Place> = published.places.docs().filter(|(doc, _)| listed(doc)).map(|(doc, record)| published_place(doc, record)).collect();
         if let Some(s) = who.principal().and_then(|n| live.supplements.get(&n)) {
             if let Slot::Engine(engine) = &s.slot {
-                let honored: Vec<Prefix> = s.honored.iter().map(|h| Prefix::new(h.prefix.clone())).collect();
+                let honored = s.not_ended(&engine.header.ranges);
                 let ranges = &engine.header.ranges;
                 docs.extend(engine.places.docs().filter(|(doc, _)| listed(doc)).map(|(doc, record)| principal_place(doc, record, ranges, &honored)));
             }

@@ -52,6 +52,8 @@ What to know:
   nobody by itself: it says why, and names each file's own draft, which can be.
   The answer is one JSON document on standard output, with the line that takes a
   share back. A list that could not be read is null in it, and named in not_read.
+  Where only the beginning of privashed came, not_whole names the list, and the
+  address past which nothing is known. Either ends with an exit that is not 0.
   Where still_open_by is null, it is not known what else is open. It is empty
   only where the reader reads no further; "tree" and "published" in it are no
   shares.

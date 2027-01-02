@@ -72,7 +72,10 @@ yours shared is in the agent's list. `--list <account>` gives that of another ac
 session: it needs no key and no key store, and has no line that ends a share; an address at which no
 account stands is refused as that, and never given as an empty list. One of the three lists that cannot be read is `null` and
 named under `not_read` with the reason, the other two given whole, and the run
-then ends by that reason's exit. The draft that holds the titles and the new words of
+then ends by that reason's exit. What is privashed comes from the board in pages:
+where one behind the first does not come, the prefixes before it are given, and
+`not_whole` names the list, the address past which nothing is known (`past`) and
+the reason (`why`); the run ends as above. The draft that holds the titles and the new words of
 one's changes of a project is shared with nobody by itself (CHANGE-SETS-1418), nor is the
 document of a change that is not handed in (CHANGE-SETS-1380): the command says why ahead of any statement and any question, prints
 this same share for each file's own draft, whose reader finds the new words withheld, and

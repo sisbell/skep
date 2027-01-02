@@ -73,6 +73,12 @@ enum Find {
     TooLong,
     /// Its list has an entry that does not read.
     Unread,
+    /// What came is no answer of the wire's.
+    NoAnswer,
+    /// It leads back to where it was asked.
+    LeadsBack,
+    /// The connection broke.
+    Lost,
 }
 
 /// A grant-typed link naming a grantee.
@@ -110,6 +116,10 @@ struct World {
     transport_fail: BTreeSet<String>,
     grants: Vec<GrantRow>,
     universal: Vec<(String, Vec<String>)>,
+    /// How many rows a page of `universal_grants` has; 0 is all of them.
+    universal_a_page: usize,
+    /// How the page of `universal_grants` at this index, from 0, fails.
+    page_fails: Option<(usize, Find)>,
     /// How the discovery read of this op fails, where one does.
     discovery: Option<(&'static str, Find)>,
     /// What a row's `docs` hold in place of what the world says, by the row's
@@ -312,11 +322,18 @@ impl World {
     fn op(&mut self, frame: &Value) -> Result<Response, DialError> {
         let op = frame["op"].as_str().unwrap_or("?");
         let rejected = |code: &str| reply(200, json!({"resp": "rejected", "code": code, "disposition": "reorder", "op": op}));
-        match self.discovery.filter(|(of, _)| *of == op).map(|(_, find)| find) {
+        // Where a page of `universal_grants` begins among its rows, and how many it has.
+        let a_page = if self.universal_a_page == 0 { usize::MAX } else { self.universal_a_page };
+        let begins = if op == "universal_grants" { self.universal.iter().take_while(|(p, _)| frame["cur"].as_str().is_some_and(|cur| parse_address(p) <= parse_address(cur))).count() } else { 0 };
+        let page_fails = self.page_fails.filter(|(page, _)| op == "universal_grants" && begins / a_page == *page).map(|(_, find)| find);
+        match self.discovery.filter(|(of, _)| *of == op).map(|(_, find)| find).or(page_fails) {
             Some(Find::Refused) => return Ok(rejected("too_many_items")),
             Some(Find::TooLong) => return Err(DialError::TooLarge { cap: 1 }),
             Some(Find::Unread) if op == "find_links_ftt" => return Ok(reply(200, json!({"resp": "addrs", "as_of": self.position, "addrs": [self.grants[0].link, 7]}))),
-            Some(Find::Unread) => return Ok(reply(200, json!({"resp": "universal_grants", "as_of": self.position, "rows": [{"prefix": "1.0.9", "issuers": ["1.0.9"]}, {"prefix": "1.0.3"}]}))),
+            Some(Find::Unread) => return Ok(reply(200, json!({"resp": "universal_grants", "as_of": self.position, "rows": [{"prefix": "1.0.9", "issuers": ["1.0.9"]}, {"prefix": "1.0.3"}], "next": null, "exhausted": true}))),
+            Some(Find::NoAnswer) => return Ok(Response { status: 200, headers: Headers::default(), body: b"<html>".to_vec() }),
+            Some(Find::Lost) => return Err(DialError::Io("the scripted board broke the connection".into())),
+            Some(Find::LeadsBack) => return Ok(reply(200, json!({"resp": "universal_grants", "as_of": self.position, "rows": [], "next": frame["cur"], "exhausted": false}))),
             None => {}
         }
         match op {
@@ -458,8 +475,10 @@ impl World {
                 Ok(reply(200, json!({"resp": "link_value", "as_of": self.position, "links": links})))
             }
             "universal_grants" => {
-                let rows: Vec<Value> = self.universal.iter().map(|(p, i)| json!({"prefix": p, "issuers": i})).collect();
-                Ok(reply(200, json!({"resp": "universal_grants", "as_of": self.position, "rows": rows})))
+                let page = self.universal.iter().skip(begins).take(a_page);
+                let rows: Vec<Value> = page.clone().map(|(p, i)| json!({"prefix": p, "issuers": i})).collect();
+                let last = begins + rows.len() == self.universal.len();
+                Ok(reply(200, json!({"resp": "universal_grants", "as_of": self.position, "rows": rows, "next": page.last().map(|(p, _)| p), "exhausted": last})))
             }
             "principal_prefix" => {
                 let addr = frame["principal"].as_u64().and_then(|n| self.principals.get(&n)).cloned();
@@ -1858,6 +1877,133 @@ fn a_discovery_that_fails_keeps_the_grants_the_last_one_answered() {
     assert_eq!(hits(&consumer, who, "granted"), ["1.0.2.0.67"]);
 }
 
+/// A PAGE THAT FAILS TAKES NO SHARE AWAY (PUB-3072, CLIENT-2912). The list of what is
+/// shared with everybody has three pages, a draft on each, and two sessions are mounted.
+/// Each page in turn is refused, too long, damaged, no answer at all, or leads back: every
+/// draft stays found as readable, a share that was taken back and one that was made since
+/// show in neither direction, and the second session's new draft is found by the same poll.
+/// Where the page is lost the poll ends, and the next one that loses none begins anew. Once
+/// every page comes again the list is taken whole: what is new is found, and what was taken
+/// back is gone.
+#[test]
+fn a_page_of_what_is_shared_with_everybody_that_fails_takes_no_share_away() {
+    let mut w = World::claimed();
+    w.universal_a_page = 1;
+    for k in 3..6 {
+        w.universal.push((format!("1.0.{k}"), vec![format!("1.0.{k}")]));
+        w.draft(&format!("1.0.{k}.0.7"), format!("shared{k}").as_bytes());
+    }
+    w.draft("1.0.4.9.0.1", b"later words");
+    let world = shared(w);
+    let (b, dialer) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    let tok = token();
+    let second = SessionRef { token: &tok, principal: 9, account: "1.0.1.5" };
+    consumer.widen(session(&tok)).unwrap();
+    consumer.widen(second).unwrap();
+    let who = Who::Session(session(&tok));
+    let standing = |query: &str| consumer.search(who, query, &SearchOpts::default()).unwrap().hits.iter().map(|hit| hit.standing.clone()).collect::<Vec<_>>();
+    let all_stand = |what: &str| (3..6).for_each(|k| assert_eq!(standing(&format!("shared{k}")), [Standing::YoursToRead], "{what}: shared{k}"));
+    all_stand("the premise");
+    dialer.clear();
+    world.lock().unwrap().changes_asked = 0;
+    consumer.poll().unwrap();
+    assert_eq!(dialer.reads_of("universal_grants"), 6, "a request a page, for each session");
+
+    // One is taken back and one is made, which no poll below may tell of.
+    {
+        let mut w = world.lock().unwrap();
+        w.universal[2] = ("1.0.6".to_string(), vec!["1.0.6".to_string()]);
+        w.draft("1.0.6.0.7", b"shared6");
+    }
+    let mut k = 0;
+    for page in 0..3 {
+        for find in [Find::Refused, Find::TooLong, Find::Unread, Find::NoAnswer, Find::LeadsBack, Find::Lost] {
+            k += 1;
+            let (doc, word) = (format!("1.0.1.5.0.{k}"), format!("second{k}"));
+            let what = format!("page {page} {find:?}");
+            {
+                let mut w = world.lock().unwrap();
+                w.page_fails = Some((page, find));
+                w.changes_asked = 0;
+                w.draft(&doc, word.as_bytes());
+            }
+            dialer.clear();
+            let polled = consumer.poll();
+            assert_eq!(polled.is_err(), find == Find::Lost, "{what}: {polled:?}");
+            all_stand(&what);
+            assert!(hits(&consumer, who, "shared6").is_empty(), "{what}: a part was taken");
+            if find == Find::Lost {
+                assert_eq!(dialer.reads_of("universal_grants"), page + 1, "{what}");
+                continue;
+            }
+            assert_eq!(dialer.reads_of("universal_grants"), 2 * (page + 1), "{what}: nothing is asked behind the page, and each session asks");
+            assert_eq!(hits(&consumer, Who::Session(second), &word), [doc], "{what}: the next session's draft");
+        }
+    }
+    {
+        let mut w = world.lock().unwrap();
+        w.page_fails = None;
+        w.changes_asked = 0;
+    }
+    consumer.poll().unwrap();
+    assert_eq!(standing("shared6"), [Standing::YoursToRead], "what is new is found");
+    assert_eq!(standing("shared5"), [Standing::Held { kind: GrantKind::AnyPrincipal, rung: Rung::Account, issuer: addr("1.0.5") }], "what was taken back is gone");
+    assert_eq!(hits(&consumer, Who::Session(second), "second18"), ["1.0.1.5.0.18"], "what the lost page kept back is found now");
+}
+
+/// AN INDEX OPENED AGAIN WHILE A PAGE FAILS TELLS NO SHARE AS ENDED (SP-14): what such a
+/// share opened in the last run stays readable until a list comes whole, and only then is
+/// one that was taken back told as that. A new index finds nothing meanwhile: no list is made
+/// up from parts.
+#[test]
+fn an_index_opened_again_while_a_page_fails_tells_no_share_as_ended() {
+    let mut w = World::claimed();
+    w.universal_a_page = 1;
+    for k in 3..5 {
+        w.universal.push((format!("1.0.{k}"), vec![format!("1.0.{k}")]));
+        w.draft(&format!("1.0.{k}.0.7"), format!("shared{k}").as_bytes());
+    }
+    let world = shared(w);
+    let (b, _) = board(&world);
+    let (tmp, fresh) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let tok = token();
+    let who = Who::Session(session(&tok));
+    {
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        consumer.widen(session(&tok)).unwrap();
+        assert_eq!(hits(&consumer, who, "shared4"), ["1.0.4.0.7"]);
+        consumer.save().unwrap();
+    }
+    let gone = world.lock().unwrap().universal.remove(1);
+    for find in [Find::Refused, Find::LeadsBack] {
+        // The one page that is left, or the second where there are two.
+        world.lock().unwrap().page_fails = Some((0, find));
+        world.lock().unwrap().changes_asked = 0;
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        consumer.widen(session(&tok)).unwrap();
+        let standing = |query: &str| consumer.search(who, query, &SearchOpts::default()).unwrap().hits.iter().map(|hit| hit.standing.clone()).collect::<Vec<_>>();
+        assert_eq!((standing("shared3"), standing("shared4")), (vec![Standing::YoursToRead], vec![Standing::YoursToRead]), "{find:?}");
+        assert!(consumer.places(who, None).docs.iter().all(|place| !matches!(place.standing, Standing::Held { .. })), "{find:?}: nor in the listing");
+        world.lock().unwrap().page_fails = None;
+        consumer.poll().unwrap();
+        assert_eq!((standing("shared3"), standing("shared4")), (vec![Standing::YoursToRead], vec![Standing::Held { kind: GrantKind::AnyPrincipal, rung: Rung::Account, issuer: addr("1.0.4") }]), "{find:?}: a whole list tells it");
+    }
+    {
+        let mut w = world.lock().unwrap();
+        w.universal.push(gone);
+        w.page_fails = Some((1, Find::Refused));
+        w.changes_asked = 0;
+    }
+    let consumer = Consumer::open(&b, SearchDir::new(fresh.path())).unwrap();
+    consumer.widen(session(&tok)).unwrap();
+    assert!(hits(&consumer, who, "shared3").is_empty(), "the page that came is no list");
+    world.lock().unwrap().page_fails = None;
+    consumer.poll().unwrap();
+    assert_eq!((hits(&consumer, who, "shared3"), hits(&consumer, who, "shared4")), (vec!["1.0.3.0.7".to_string()], vec!["1.0.4.0.7".to_string()]));
+}
+
 /// A grant to everyone over a prefix longer than this client holds is passed
 /// over, and the rest of the set is honored.
 ///
@@ -1867,8 +2013,8 @@ fn a_discovery_that_fails_keeps_the_grants_the_last_one_answered() {
 fn a_universal_grant_over_an_address_too_long_to_hold_leaves_the_rest_honored() {
     let long = "9".repeat(40);
     let mut w = World::claimed();
-    w.universal.push((format!("1.0.{long}.0.64"), vec![format!("1.0.{long}")]));
     w.universal.push(("1.0.3".to_string(), vec![format!("1.0.{long}"), "1.0.3".to_string()]));
+    w.universal.push((format!("1.0.{long}.0.64"), vec![format!("1.0.{long}")]));
     w.draft("1.0.3.0.1", b"universal words");
     let world = shared(w);
     let (b, _) = board(&world);
@@ -1878,7 +2024,7 @@ fn a_universal_grant_over_an_address_too_long_to_hold_leaves_the_rest_honored() 
     consumer.widen(session(&tok)).unwrap();
     let who = Who::Session(session(&tok));
     assert_eq!(consumer.search(who, "universal", &SearchOpts::default()).unwrap().hits[0].standing, Standing::YoursToRead);
-    world.lock().unwrap().universal.truncate(1);
+    world.lock().unwrap().universal.remove(0);
     consumer.poll().unwrap();
     assert!(matches!(consumer.search(who, "universal", &SearchOpts::default()).unwrap().hits[0].standing, Standing::Held { .. }), "the answer was read, and no longer names the account");
 }

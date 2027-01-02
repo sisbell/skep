@@ -732,12 +732,22 @@ pub fn doc_metadata<S: AsRef<str>>(docs: &[S]) -> Value {
     json!({"op": "doc_metadata", "docs": docs.iter().map(AsRef::as_ref).collect::<Vec<&str>>()})
 }
 
-/// Builds `{"op":"universal_grants"}` (wire.md §Grants; PUB-8.47).
+/// Builds `universal_grants` (wire.md §Grants; PUB-8.47).
 ///
 /// It is the any-principal discovery read, run beside the principal-keyed
 /// grant query at every poll of the feed consumer (`client.md` §4e.3;
-/// R90 (b)).
-pub fn universal_grants() -> Value {
+/// R90 (b)): a page of up to `n` rows past `cur`, `None` at the start. `cur`
+/// is the `next` of the page before, or any address, whether or not anything
+/// stands there.
+pub fn universal_grants(cur: Option<&str>, n: u64) -> Value {
+    json!({"op": "universal_grants", "cur": cur, "n": n})
+}
+
+/// Builds the `universal_grants` that names no page: all of it in one answer.
+///
+/// A board older than the pages knows no other, and answers it whole. One that
+/// has pages refuses it where one page does not hold all.
+pub fn universal_grants_whole() -> Value {
     json!({"op": "universal_grants"})
 }
 

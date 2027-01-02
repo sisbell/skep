@@ -37,6 +37,8 @@ use crate::common::{board, claimed_in, keyed_sub_account};
 use crate::common::sole;
 
 mod by_hand;
+#[cfg(feature = "search")]
+mod everybody;
 
 fn addr(text: &str) -> Address {
     parse_address(text).expect("an address")
@@ -291,9 +293,9 @@ fn a_privash_opens_a_draft_to_every_account_and_never_a_guest_until_revoked() {
     assert_eq!((g.prefix.clone(), g.grantee.clone(), g.replaces.clone()), (d.clone(), Grantee::Privashed, None));
     assert!(rig.reads(Some(c.token()), &d), "every account reads a privashed draft");
     assert!(!rig.reads(None, &d), "never a guest");
-    let set = privashed(&rig.board, Some(c.token())).expect("the privashed set");
+    let set = privashed(&rig.board, Some(c.token())).expect("the privashed set").listed;
     assert_eq!(set.iter().map(|p| (p.prefix.to_string(), p.issuers.iter().map(ToString::to_string).collect::<Vec<_>>())).collect::<Vec<_>>(), vec![(d.to_string(), vec![rig.a.account.clone()])]);
-    assert!(privashed(&rig.board, None).expect("the guest's read").is_empty(), "the guest is answered no rows");
+    assert!(privashed(&rig.board, None).expect("the guest's read").listed.is_empty(), "the guest is answered no rows");
     assert_eq!(issued(&rig.board, Some(a.token()), &rig.a.account).expect("issued"), vec![(g.clone(), GrantState::Live)]);
     assert!(held(&rig.board, c.token(), &rig.c.account).expect("held").is_empty(), "a privash names nobody, so it is nobody's held grant");
     match privash(&rig.board, &issuer_a, &d) {
@@ -302,7 +304,7 @@ fn a_privash_opens_a_draft_to_every_account_and_never_a_guest_until_revoked() {
     }
     let r = revoke(&rig.board, &issuer_a, &g.at).expect("revoked");
     assert!(!rig.reads(Some(c.token()), &d), "closed at the next read");
-    assert!(privashed(&rig.board, Some(c.token())).expect("the set").is_empty(), "gone from the set");
+    assert!(privashed(&rig.board, Some(c.token())).expect("the set").listed.is_empty(), "gone from the set");
     assert_eq!(issued(&rig.board, Some(a.token()), &rig.a.account).expect("issued"), vec![(g.clone(), GrantState::Revoked { by: r.at.clone() })]);
     // The re-privash names the revocation, as a share does.
     let again = privash(&rig.board, &issuer_a, &d).expect("privashed again");

@@ -96,8 +96,8 @@
 //! caller says in whose doc 1 there is something to look at, and the board's
 //! answer for each of those accounts says what is so, so that nobody but its
 //! giver can hide a grant from its reader; [`privashed`], the board's universal
-//! set through `universal_grants` (PUB-8.47), which keeps the wire's name: it
-//! is the board's read, not the act. Every surface that shows a grant states
+//! set through `universal_grants` (PUB-8.47), its pages together, which keeps
+//! the wire's name: it is the board's read, not the act. Every surface that shows a grant states
 //! the custody note (PUB-5.4); [`agent_space_of`] is how a caller tells a
 //! grantee in an agent space.
 //!
@@ -107,9 +107,11 @@
 //! state halts, with no part given, and a share writes nothing after it. A
 //! revoke is the exception. It needs the one grant that it is to take back, and
 //! asks for that one alone ([`grant_at`]), so no other page stops it. A board
-//! that does not know the read is faced as just that. The one list that gives what it has
-//! and says what it lacks is the one behind the retirement of a key that may have been
+//! that does not know the read is faced as just that. Two lists give what they have
+//! and say what they lack. One is the list behind the retirement of a key that may have been
 //! stolen ([`standing`]; PUB-3028): there a share that is shown is worth more than none.
+//! The other is [`privashed`] (PUB-1299): no share is written by it, and [`Privashes`] says
+//! where it breaks off and why, so that nobody takes what came for the whole.
 //!
 //! **No record shuts a list** (PUB-2965). Any account may write an address with
 //! a number longer than this client takes of one
@@ -127,7 +129,7 @@ use skep_address::{ordinal, Address, Level};
 use skep_identity::{entry_body_make_link, entry_body_make_link_replacing, entry_frame, unit_span, DocTerm, EntryBody, EntrySlot, LinkSlots};
 
 use crate::address::{account_of, doc_1_of, document_of, first_child, is_held, parent_account, parse_address};
-use crate::board::answers::IssuedState;
+use crate::board::answers::{IssuedState, UniversalPage, UniversalRow};
 use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, ListFault, Rejection, Token};
 use crate::halt::{Halt, HALTED};
 use crate::sign::{fresh_bytes, sig_hex, Signer};
@@ -319,6 +321,26 @@ pub struct Privashed {
     pub prefix: Address,
     /// Who granted it, in address order.
     pub issuers: Vec<Address>,
+}
+
+/// What is open to every account, as far as the board answered it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Privashes {
+    /// What came, in address order.
+    pub listed: Vec<Privashed>,
+    /// Where the list breaks off, and why; `None` where `listed` is all of it.
+    pub breaks_off: Option<BreaksOff>,
+}
+
+/// Where a list whose pages did not all come breaks off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BreaksOff {
+    /// The address past which nothing is known. Any account may have shared
+    /// over it, so it can be as long as a request carries, about 1 MB, and
+    /// need not be one that this client holds ([`is_held`]).
+    pub past: Address,
+    /// What the page that would have gone on from there came to.
+    pub why: Halt,
 }
 
 /// The issuer — a signed session's facts and its hand.
@@ -723,8 +745,8 @@ pub fn still_open(grant: &Grant, issued: &[(Grant, GrantState)]) -> Vec<Grant> {
 
 // ── the reads ────────────────────────────────────────────────────────────
 
-/// The most grants asked of the board in one page, and the most links of a
-/// search: as many as a page of the board's holds.
+/// The most grants asked of the board in one page of either list, and the most
+/// links of a search: as many as a page of the board's holds.
 const PAGE: u64 = 4_096;
 
 /// Returns one page of what `account` has shared, past `past`, `n` grants at
@@ -986,24 +1008,104 @@ pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, H
 ///
 /// It is every prefix an unrevoked grant with an empty `to` opens to every
 /// account, with its issuers — `universal_grants`, the board's own read
-/// under the wire's name (PUB-8.47) — empty for a guest, who is never a
-/// reader by privash (PUB-5.109). A prefix longer than this client holds,
-/// where nothing stands, is left out, as is such an issuer beside a prefix:
-/// any account may grant one over its own space (the module's doc).
+/// under the wire's name (PUB-8.47), page by page to the last — empty for a
+/// guest, who is never a reader by privash (PUB-5.109). A prefix longer than
+/// this client holds, where nothing stands, is left out, as is such an issuer
+/// beside a prefix: any account may grant one over its own space (the module's
+/// doc).
+///
+/// Where a page past the first is refused, is lost or does not read, what came
+/// before it is answered, and [`Privashes::breaks_off`] says where it ends and
+/// why (PUB-1299).
 ///
 /// # Errors
 ///
-/// The read's halt; the board's refusal; an answer that does not read whole,
-/// faced; the death signal under `token` as a halt.
-pub fn privashed(board: &Board, token: Option<&Token>) -> Result<Vec<Privashed>, Halt> {
-    let v = answered(board, token, &frames::universal_grants(), "reading the privashed set")?;
-    if let Some(r) = Rejection::of(&v) {
-        return Err(r.refused(&v));
+/// Of the first page, without which nothing of the list is known: the read's
+/// halt; the board's refusal; an answer that does not read whole, faced; the
+/// death signal under `token` as a halt.
+pub fn privashed(board: &Board, token: Option<&Token>) -> Result<Privashes, Halt> {
+    let ToAll { rows, ended } = open_to_all(board, token);
+    let listed = rows.into_iter().map(|(prefix, issuers)| Privashed { prefix, issuers }).collect();
+    let why = |missed: Missed| match missed {
+        Missed::SessionEnded => closed("reading the privashed set"),
+        Missed::Page(halt) => halt,
+    };
+    match ended {
+        Ended::Whole => Ok(Privashes { listed, breaks_off: None }),
+        Ended::Early { past: None, missed } => Err(why(missed)),
+        Ended::Early { past: Some(past), missed } => Ok(Privashes { listed, breaks_off: Some(BreaksOff { past, why: why(missed) }) }),
     }
-    let rows = answers::universal_rows(&v).ok_or_else(|| shape_face("universal_grants", &v))?;
-    // Every address of the rows is one, so what does not parse is one longer
-    // than this client holds.
-    Ok(rows.into_iter().filter_map(|(prefix, issuers)| Some(Privashed { prefix: parse_address(prefix)?, issuers: issuers.into_iter().filter_map(parse_address).collect() })).collect())
+}
+
+/// What is shared with every account, as far as the board's pages came.
+///
+/// It is for whoever has to tell a list that is whole from one that is not:
+/// [`privashed`], and the search index's read at each poll.
+pub(crate) struct ToAll {
+    /// The rows that came, in address order, but those over an address longer
+    /// than this client holds (CLIENT-2910).
+    pub(crate) rows: Vec<UniversalRow>,
+    pub(crate) ended: Ended,
+}
+
+/// How a read of page after page ended.
+pub(crate) enum Ended {
+    /// With the last page.
+    Whole,
+    /// With a page that did not come, asked past `past`; `None` at the first.
+    Early { past: Option<Address>, missed: Missed },
+}
+
+/// Why a page did not come.
+pub(crate) enum Missed {
+    /// The session met the death signal.
+    SessionEnded,
+    /// It was refused, was lost or did not read.
+    Page(Halt),
+}
+
+/// Reads what is shared with every account, page after page to the last
+/// (PUB-2070, PUB-3074).
+///
+/// A page may be short, or empty, and not be the last. Each goes on past the
+/// one before it ([`answers::universal_page`]), from the address as the board
+/// spelled it, whatever its length (PUB-3077), so the read ends where the list
+/// does. A board older than the pages refuses the first as one that it cannot
+/// parse; it is then asked for the whole in one answer, which is all that it
+/// knows, and where that is no answer the list was not read.
+pub(crate) fn open_to_all(board: &Board, token: Option<&Token>) -> ToAll {
+    let (mut rows, mut past): (Vec<UniversalRow>, Option<Address>) = (Vec::new(), None);
+    let ask = |frame: &Value| match board.op(token, frame) {
+        Ok(Answer::Document(v)) => Ok(v),
+        Ok(Answer::Closed) => Err(Missed::SessionEnded),
+        Err(halt) => Err(Missed::Page(halt)),
+    };
+    let page = |past: Option<&Address>| {
+        let cur = past.map(ToString::to_string);
+        let mut v = ask(&frames::universal_grants(cur.as_deref(), PAGE))?;
+        let knows_no_pages = |r: &Rejection| r.key() == "malformed" && r.detail().is_some_and(|said| said.contains("unknown field"));
+        let in_one = past.is_none() && Rejection::of(&v).is_some_and(|r| knows_no_pages(&r));
+        if in_one {
+            v = ask(&frames::universal_grants_whole())?;
+        }
+        if let Some(r) = Rejection::of(&v) {
+            return Err(Missed::Page(r.refused(&v)));
+        }
+        let read = if in_one { answers::universal_whole(&v).map(|rows| UniversalPage { rows, next: None }) } else { answers::universal_page(&v, past) };
+        read.ok_or_else(|| Missed::Page(shape_face("universal_grants", &v)))
+    };
+    loop {
+        match page(past.as_ref()) {
+            Ok(UniversalPage { rows: came, next }) => {
+                rows.extend(came.into_iter().filter(|(prefix, _)| is_held(prefix)).map(|(prefix, issuers)| (prefix, issuers.into_iter().filter(is_held).collect())));
+                past = next;
+            }
+            Err(missed) => return ToAll { rows, ended: Ended::Early { past, missed } },
+        }
+        if past.is_none() {
+            return ToAll { rows, ended: Ended::Whole };
+        }
+    }
 }
 
 // ── the writes ───────────────────────────────────────────────────────────

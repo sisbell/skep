@@ -154,6 +154,80 @@ fn a_list_that_is_not_read_is_named_and_the_others_are_given() {
     assert!(run.code == 4 && run.out.is_empty(), "{run:?}");
 }
 
+/// What is open to everybody comes in pages, and where one behind the first does not come the
+/// prefixes before it are given, never as all there are: the count says so, `not_whole` names
+/// the list, where it breaks off and why, and the exit is that of a list that was not read
+/// (PUB-1299). Where the first does not come the list is one that was not read. The other two
+/// are given whole in either case, and what came is given also where neither of them was read.
+/// The address where it breaks off may be 1 MB long: it is told so that a person can read it.
+#[test]
+fn a_list_that_breaks_off_gives_what_came_and_never_as_all_there_is() {
+    let stand = Stand::new();
+    let doc = draft(&stand);
+    shares(&stand, &["share", "--doc", &doc, "--to", READER]);
+    let whole = answer(&at(&stand, &["share", "--list"]));
+    let heavy = format!("1.0.4{}", format!(".{}", "9".repeat(4_096)).repeat(253));
+    let row = |prefix: &str| json!({"prefix": prefix, "issuers": ["1.0.3"]});
+    let page = |rows: Vec<Value>, next: Option<&str>| json!({"resp": "universal_grants", "as_of": 9, "rows": rows, "next": next, "exhausted": next.is_none()}).to_string();
+    for second in ["1.0.3.0.66", &heavy] {
+        // Three pages: a row, a row and maybe an address that is none, and the last row.
+        let pages = [(Value::Null, page(vec![row("1.0.3.0.65")], Some("1.0.3.0.65"))), (json!("1.0.3.0.65"), page(vec![row("1.0.3.0.66")], Some(second))), (json!(second), page(vec![row("1.0.5")], None))];
+        let listed = |fails: Option<(usize, &'static str)>, others: bool| {
+            let pages = pages.clone();
+            stand.under(move |_, body| match op_of(body).as_str() {
+                "universal_grants" => {
+                    let cur = serde_json::from_slice::<Value>(body).unwrap()["cur"].clone();
+                    let k = pages.iter().position(|(at, _)| *at == cur).expect("a page that was told of");
+                    match fails {
+                        Some((page, "leads back")) if page == k => Passing::Answered(200, json!({"resp": "universal_grants", "as_of": 9, "rows": [], "next": "1.0.1", "exhausted": false}).to_string()),
+                        Some((page, "too long")) if page == k => Passing::Answered(200, " ".repeat(8_454_145)),
+                        Some((page, how)) if page == k => not_answered(how),
+                        _ => Passing::Answered(200, pages[k].1.clone()),
+                    }
+                }
+                "issued_grants" | "window_ftt" if !others => Passing::Lost,
+                _ => Passing::On,
+            });
+            let run = at(&stand, &["share", "--list"]);
+            let told = answer(&run);
+            (run, told)
+        };
+        let prefixes = |told: &Value| told["privashed"].as_array().map(|rows| rows.iter().map(|row| row["prefix"].as_str().unwrap().to_string()).collect::<Vec<_>>());
+        let (run, told) = listed(None, true);
+        assert_eq!((run.code, prefixes(&told)), (0, Some(["1.0.3.0.65", "1.0.3.0.66", "1.0.5"].map(String::from).to_vec())), "{}", run.err);
+        assert!(told.get("not_whole").is_none() && run.err.contains("3 prefixes privashed on this board\n"), "{}", run.err);
+        for how in ["lost", "answer lost", "refused", "damaged", "leads back", "too long"] {
+            for k in [0, 1, 2] {
+                // A page that leads back to an address before the first is none to the first.
+                if k == 0 && how == "leads back" {
+                    continue;
+                }
+                let (run, told) = listed(Some((k, how)), true);
+                let at = format!("{how} at page {k}");
+                assert!([1, 3, 4].contains(&run.code), "{at}: {run:?}");
+                assert_eq!((&told["issued"], &told["held"]), (&whole["issued"], &whole["held"]), "{at}");
+                if k == 0 {
+                    assert_eq!((&told["privashed"], &told["not_read"][0]["list"], told.get("not_whole")), (&Value::Null, &json!("privashed"), None), "{at}");
+                    assert!(!run.err.contains("privashed on this board"), "{at}: {}", run.err);
+                    continue;
+                }
+                let came = ["1.0.3.0.65", "1.0.3.0.66"][..k].iter().map(|prefix| prefix.to_string()).collect::<Vec<_>>();
+                assert_eq!((prefixes(&told), told.get("not_read")), (Some(came), None), "{at}");
+                let not_whole = &told["not_whole"][0];
+                assert!(not_whole["list"] == "privashed" && not_whole["past"] == pages[k].0, "{at}");
+                assert!(not_whole["why"].as_str().is_some_and(|why| !why.is_empty()), "{at}");
+                let counted = format!("{k} prefix{} privashed on this board read, and not all of them", if k == 1 { "" } else { "es" });
+                assert!(run.err.contains(&counted) && run.err.contains("is not whole. It breaks off at ") && run.err.contains("past that address nothing is known"), "{at}: {}", run.err);
+                assert!(run.err.len() < 5_000, "{at}: what is said can be read: {} bytes", run.err.len());
+            }
+        }
+        // The other two are lost, and only part of this one came.
+        let (run, told) = listed(Some((2, "refused")), false);
+        assert_eq!((&told["issued"], &told["held"], told["not_read"].as_array().map(Vec::len), prefixes(&told).map(|rows| rows.len())), (&Value::Null, &Value::Null, Some(2), Some(2)), "{}", run.err);
+        assert!(run.code == 4 && told["not_whole"][0]["past"] == json!(second));
+    }
+}
+
 /// A grant that names a number longer than any account's is listed as it stands on the
 /// board, with the line that takes it back, and that line does.
 #[test]

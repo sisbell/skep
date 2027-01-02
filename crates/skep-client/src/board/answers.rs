@@ -22,8 +22,8 @@
 //! either list answer's entry ([`testimony`]), and behind `search`, `merge`
 //! and `tree` a `delivery`'s typed items, its values and the origin of its
 //! first `withheld` item, a `doc_metadata` entry's terms and the stretches
-//! its shot named, a `universal_grants`
-//! answer's rows, a page of what an account has shared ([`issued_page`]), a head member's pair, a `compare` answer's pairs, a
+//! its shot named, a page of what is shared with every account
+//! ([`universal_page`]) and one of what an account has shared ([`issued_page`]), a head member's pair, a `compare` answer's pairs, a
 //! `claims` answer's rows and an answer's `as_of`. Pure functions of a
 //! document the caller already
 //! holds: the dial stays the caller's — under its token or as a guest — and
@@ -1314,15 +1314,78 @@ pub(crate) fn published(v: &Value) -> Option<bool> {
     v["published"].as_bool()
 }
 
-/// Returns a `universal_grants` answer's rows (wire.md §Grants).
+/// One row of a `universal_grants` answer: an address, and who shared it with
+/// every account.
+pub(crate) type UniversalRow = (Address, Vec<Address>);
+
+/// One page of a `universal_grants` read.
 ///
-/// Each covered prefix comes with the issuers who granted it, in the order
-/// served; a guest is served none. `None` for a document that is no such
-/// answer, and where a row does not read: one whose prefix or one of whose
-/// issuers is no address.
+/// Its addresses are as the board spells them, however long a number of one
+/// is ([`is_address`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UniversalPage {
+    /// The rows, in address order, past the cursor asked.
+    pub(crate) rows: Vec<UniversalRow>,
+    /// The address the next page is asked past; `None` on the last.
+    pub(crate) next: Option<Address>,
+}
+
+/// Decodes the page of a `universal_grants` answer that was asked past `past`
+/// (wire.md §Grants).
+///
+/// `None` for a document that is no such answer, and where anything of it does
+/// not read: a row whose prefix or one of whose issuers is no address; a row
+/// out of its order, or at or before the cursor; a page that does not say
+/// whether it is the last; and one that is not and does not say where the next
+/// one begins, past every row it gives and past the cursor, so that a read by
+/// pages always gets on.
 #[cfg_attr(not(feature = "acting"), allow(dead_code))]
-pub(crate) fn universal_rows(v: &Value) -> Option<Vec<(&str, Vec<&str>)>> {
-    v["rows"].as_array()?.iter().map(|row| Some((address(&row["prefix"])?, row["issuers"].as_array()?.iter().map(address).collect::<Option<_>>()?))).collect()
+pub(crate) fn universal_page(v: &Value, past: Option<&Address>) -> Option<UniversalPage> {
+    let rows = universal_rows(v, past)?;
+    let last = rows.last().map(|(prefix, _)| prefix);
+    let next = next_past(v, past, last)?;
+    Some(UniversalPage { rows, next })
+}
+
+/// Decodes the answer to a `universal_grants` that named no page: the rows, all
+/// of them. `None` where it does not read, as a page's rows do not
+/// ([`universal_page`]), and for one that says that there is more.
+#[cfg_attr(not(feature = "acting"), allow(dead_code))]
+pub(crate) fn universal_whole(v: &Value) -> Option<Vec<UniversalRow>> {
+    let is_whole = v.get("exhausted").is_none_or(|last| *last == Value::Bool(true));
+    universal_rows(v, None).filter(|_| is_whole)
+}
+
+/// Returns the rows of a `universal_grants` answer, each past the one before it
+/// and the first past `past`.
+fn universal_rows(v: &Value, past: Option<&Address>) -> Option<Vec<UniversalRow>> {
+    if v["resp"].as_str() != Some("universal_grants") {
+        return None;
+    }
+    let long = |member: &Value| long_address(member.as_str()?);
+    let mut rows: Vec<UniversalRow> = Vec::new();
+    for row in v["rows"].as_array()? {
+        let prefix = long(&row["prefix"])?;
+        if rows.last().map(|(prefix, _)| prefix).or(past).is_some_and(|reached| prefix <= *reached) {
+            return None;
+        }
+        rows.push((prefix, row["issuers"].as_array()?.iter().map(long).collect::<Option<_>>()?));
+    }
+    Some(rows)
+}
+
+/// Returns where the page after `v` begins, `Some(None)` where `v` is the last.
+///
+/// `None` where the page does not say whether it is the last, and where it is
+/// not and its `next` is not past `past`, where it was asked, or before `last`,
+/// the last row it gives.
+fn next_past(v: &Value, past: Option<&Address>, last: Option<&Address>) -> Option<Option<Address>> {
+    if v["exhausted"].as_bool()? {
+        return Some(None);
+    }
+    let next = long_address(v["next"].as_str()?)?;
+    let gets_on = past.is_none_or(|past| next > *past) && last.is_none_or(|last| next >= *last);
+    gets_on.then_some(Some(next))
 }
 
 /// What the board makes of one grant (wire.md §The response envelope,
@@ -1394,13 +1457,7 @@ pub(crate) fn issued_page(v: &Value, past: Option<&Address>) -> Option<IssuedPag
         };
         rows.push(IssuedRow { at, prefix: long(&row["prefix"])?, opens: maybe(row, "opens")?, grantee: maybe(row, "grantee")?, replaces: maybe(row, "replaces")?, state });
     }
-    let next = if v["exhausted"].as_bool()? {
-        None
-    } else {
-        let next = long(&v["next"])?;
-        let gets_on = past.is_none_or(|past| next > *past) && rows.last().is_none_or(|last| next >= last.at);
-        Some(next).filter(|_| gets_on)?.into()
-    };
+    let next = next_past(v, past, rows.last().map(|last| &last.at))?;
     Some(IssuedPage { rows, next })
 }
 

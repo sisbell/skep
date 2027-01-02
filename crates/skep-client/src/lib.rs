@@ -141,8 +141,9 @@
 //!   state (REG-3.80).
 //! * [`ceremony`] — the ceremonies in two layers: the compositions every
 //!   walk runs over (P28) — `handshake`, `deposit`, `registry_record`,
-//!   `registration`, `policy`, `first_session`, `backup`, `payload`,
-//!   `preview`, `enumerate`, `trail`, `import`, `reads` — and the walks over
+//!   `registration`, `policy`, `allow_line`, `first_session`, `backup`,
+//!   `payload`, `line`, `preview`, `enumerate`, `standing`, `trail`, `import`,
+//!   `reads` — and the walks over
 //!   them — `claim`, `enroll`, `recover`, `retire`, `rotate`, `handoff`,
 //!   `accept`, `hire`, `console`. A walk
 //!   names compositions and never another walk. `hire` is the owner's side
@@ -172,6 +173,9 @@
 //!   `attest`, stands `create_well_known_document`: an account's document
 //!   created at one of its well-known slots, signed where the slot's
 //!   document is published (`well_known_frame`), and safe to repeat.
+//!   `line` is the line that lets another machine's key in, its answer, and
+//!   the twelve signs and the four that a person types (CLIENT-3081 to
+//!   CLIENT-3091). No walk runs it yet.
 //! * [`share`] — the grant as this client composes and reads it (PUB-5.1,
 //!   PUB-5.15): `share`, one document or one account opened to one account;
 //!   `privash`, one draft opened to every account on the board and never a

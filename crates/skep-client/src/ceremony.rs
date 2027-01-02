@@ -51,6 +51,10 @@
 //!   comparison beat over every key (AUTH-5.32; R48); and the hire's own tests of
 //!   an agent's key record — the flag, exactly one device-flagged entry, a
 //!   label that is not empty — with its comparison (AUTH-5.58 step 4).
+//! * [`line`] — the line by which the machine that is in lets another machine's
+//!   key in, its answer, and the twelve signs and the four that a person types
+//!   (CLIENT-3081 to CLIENT-3091). No walk runs it yet: today's doors take the
+//!   bare record through `payload`.
 //! * `preview` — `preview(removed)`, the one retirement preview (AUTH-5.46).
 //! * `enumerate` — the head invariant's enumeration (AUTH-5.59's head) and
 //!   the by-reference cone (AUTH-5.89).
@@ -131,6 +135,7 @@ pub(crate) mod enumerate;
 pub mod first_session;
 pub mod handshake;
 pub(crate) mod import;
+pub mod line;
 pub(crate) mod payload;
 pub mod policy;
 pub(crate) mod preview;

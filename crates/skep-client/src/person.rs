@@ -157,6 +157,19 @@ pub struct Confirmation {
     pub expected: String,
 }
 
+/// The question for signs that another machine shows (consent).
+///
+/// It holds its text and nothing of the signs that are waited for, so neither
+/// the surface that asks nor a test could answer with them (CLIENT-3091).
+/// Whether what was typed is right is asked of
+/// [`Arrived::signs_typed`](crate::ceremony::line::Arrived::signs_typed) and of
+/// [`Answer::four_typed`](crate::ceremony::line::Answer::four_typed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignsAsked {
+    /// The question's text.
+    pub text: String,
+}
+
 /// The anchor import (`client.md` §4a.2 R1) — secret.
 ///
 /// The artifact is handed in: a file picked from disk, the 64 hex typed
@@ -297,6 +310,19 @@ pub trait Person {
     ///
     /// [`Abandoned`] where the person leaves.
     fn confirm_typed(&mut self, m: Consent<Confirmation>) -> Result<String, Abandoned>;
+    /// Asks for the signs that another machine shows (consent).
+    ///
+    /// It is answered with the text the person typed, verbatim. No walk asks it
+    /// yet, and a surface that has no such question answers as a person who
+    /// leaves: nothing is let in.
+    ///
+    /// # Errors
+    ///
+    /// [`Abandoned`] where the person leaves.
+    fn signs_typed(&mut self, m: Consent<SignsAsked>) -> Result<String, Abandoned> {
+        let _ = m;
+        Err(Abandoned)
+    }
     /// Asks the anchor import (secret): a file, the typed hex, or neither.
     ///
     /// # Errors

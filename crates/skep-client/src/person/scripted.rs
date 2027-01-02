@@ -27,6 +27,9 @@ pub enum Script {
     /// A yes-or-no.
     YesNo(bool),
     /// A confirmation: `true` types the text it expects, `false` types `no`.
+    ///
+    /// Where the signs of another machine are asked for, no text is expected that
+    /// anybody is told, and `true` panics.
     Confirm(bool),
     /// The re-type, read off the n-th sheet shown (the paper).
     ///
@@ -38,7 +41,8 @@ pub enum Script {
     RetypeDeclined,
     /// An anchor file's destination.
     Destination(PathBuf),
-    /// A typed confirmation answered in text — a wrong row, on purpose.
+    /// A typed confirmation answered in text — a wrong row, on purpose — and the
+    /// signs that the other machine printed, where those are asked for.
     Typed(String),
     /// The import: a file.
     ImportFile(PathBuf),
@@ -168,6 +172,18 @@ impl Person for Scripted {
             Script::Confirm(false) => Ok("no".into()),
             Script::Typed(t) => Ok(t),
             other => panic!("the script answered a confirmation with {other:?}"),
+        }
+    }
+
+    /// Types what the script holds, which the test has read off the other
+    /// machine's screen. `Script::Confirm(true)` has nothing to answer with here
+    /// and panics: nobody is handed the signs that are expected (CLIENT-3091).
+    fn signs_typed(&mut self, m: Consent<SignsAsked>) -> Result<String, Abandoned> {
+        self.transcript.push(format!("CONSENT signs: {}", m.0.text));
+        match self.next("signs")? {
+            Script::Typed(t) => Ok(t),
+            Script::Confirm(false) => Ok("no".into()),
+            other => panic!("the script answered the question for the signs with {other:?}"),
         }
     }
 

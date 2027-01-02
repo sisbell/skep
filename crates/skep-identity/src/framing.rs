@@ -22,8 +22,9 @@ use core::fmt;
 /// frame's ([`ENTRY_TAG`]), the realm fingerprint's ([`REALM_TAG`]), the
 /// admission request's ([`REGISTRATION_TAG`]), the owner's line's
 /// ([`ALLOW_LINE_TAG`]), the digest's that a yes names its statement by
-/// ([`STATEMENT_TAG`]) and the digest's of what was read of a sealed change
-/// ([`SEAL_READ_TAG`]) so far, the invite payload's when its document chooses
+/// ([`STATEMENT_TAG`]), the digest's of what was read of a sealed change
+/// ([`SEAL_READ_TAG`]), and the signs' and the check's of a line that lets
+/// another machine's key in ([`LINE_SIGNS_TAG`], [`LINE_CHECK_TAG`]) so far, the invite payload's when its document chooses
 /// one.
 ///
 /// `Copy`, because a tag is two words that [`framed`] only reads: a caller
@@ -146,6 +147,23 @@ pub const STATEMENT_TAG: Tag = Tag(b"skep-statement-v1");
 /// over it.
 pub const SEAL_READ_TAG: Tag = Tag(b"skep-seal-read-v1");
 
+/// The tag of the signs that let another machine's key into an account.
+///
+/// It is declared in AUTH-1.11's block as AUTH-1.17 binds one (CLIENT-3014). Its
+/// fields are the act's kind, the board's origin, the account and its principal,
+/// the agent's name, the answer's own number and the key record; the signs are
+/// cut from scrypt over that, under the line's number. The client composes and
+/// hashes it; nothing in this crate does, and nothing is signed over it.
+pub const LINE_SIGNS_TAG: Tag = Tag(b"skep-line-signs-v1");
+
+/// The tag of the check that an answer carries.
+///
+/// It is declared in AUTH-1.11's block as AUTH-1.17 binds one (CLIENT-3017). Its
+/// fields are [`LINE_SIGNS_TAG`]'s, in the same order; the check is HMAC-SHA-256
+/// over that under the line's number. The client composes and hashes it; nothing
+/// in this crate does, and nothing is signed over it.
+pub const LINE_CHECK_TAG: Tag = Tag(b"skep-line-check-v1");
+
 /// The declared tag set (AUTH-1.11).
 ///
 /// Every tag begins `skep-` and no tag is a prefix of another (AUTH-1.15);
@@ -162,6 +180,8 @@ pub const TAGS: &[Tag] = &[
     ALLOW_LINE_TAG,
     STATEMENT_TAG,
     SEAL_READ_TAG,
+    LINE_SIGNS_TAG,
+    LINE_CHECK_TAG,
 ];
 
 /// Returns `tag ‖ (per field f, in order: be32(len(f)) ‖ f)` (AUTH-1.12).

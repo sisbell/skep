@@ -6,7 +6,8 @@
 //! dir, as skep-mcp's suite does, and drive THE LIBRARY — the walks with the
 //! scripted `Person`, the compositions by their own calls; another hand is
 //! the wire transcript re-driven (`common`'s `wire_*`), never a ceremony.
-//! Three need no daemon: `backup`, the moment alone; `registration`, the
+//! Four need no daemon: `backup`, the moment alone; `line`, the line between two
+//! machines, its answer and the signs, which asks no board; `registration`, the
 //! applicant's registration request — the door identifier judged first, the
 //! device key named or generated, the moment's node arm, the enrolments and
 //! the one signature over the frame — which reads and writes no board; and
@@ -74,6 +75,7 @@ mod heavy_links;
 mod hire;
 mod hosted;
 mod leak_gate;
+mod line;
 mod lists;
 mod loss;
 mod media;

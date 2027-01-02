@@ -1,0 +1,56 @@
+== a second device
+  line        : skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z
+  record      : 4071 bytes, SHA-256 cbed66e843dfe009eaa05467336c10c1da622b1631940617098d3dd8b3605b36
+  answer      : 88 rows, first «skep-answer-1 5492», SHA-256 0aab6f48372b8ae0eeaa848b5454865d43780a2b6fd6d7ba6fae8bc10e62388f
+  check       : b2634ccf0f718a6b57afde8c7aae75f9327450d6258a6ab12c3fc2febe582704
+  slow output : b42c57efb3f8f84edbb177db043f4e3f17d85297146777eb9bbb0f1ec9b38aec
+  signs       : PGP5 FVXK Z3W4
+  beside «In» : 2HKQ
+== in another's place
+  line        : skep-line-1 replace https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z
+  record      : 4071 bytes, SHA-256 cbed66e843dfe009eaa05467336c10c1da622b1631940617098d3dd8b3605b36
+  answer      : 88 rows, first «skep-answer-1 5492», SHA-256 f05d13ba6e909fa9e2e59e203abe533ebf6efb440036e2e0e4d701f4180fab5f
+  check       : 58af8951b311d83367db10760725af4d4a798afababa87ac473b2c990ebe8bee
+  slow output : f5e71a5ef1f4aa4ac992e1e86d8bdb26a86dc9053e484ca7f51e1095b6aa4b00
+  signs       : YQKH MQQH YJN4
+  beside «In» : 7S44
+== a handoff
+  line        : skep-line-1 handoff https://board.example 1.0.1.3 7 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z
+  record      : 12173 bytes, SHA-256 7291312002c20d7b87ecb24a8836cbd7629fa4700dc31b40f2de533f85d5ad85
+  answer      : 257 rows, first «skep-answer-1 16296», SHA-256 60bc5b469303487d36a54732d8a98abe69804982634bc4c6446a898840a2e52b
+  check       : b2eec4f1a56cf2576e698950756819b6545ac3a03a83390f1f2f8aa6a08ab897
+  slow output : 0f65cf737890bf2e569550f720029a591faa23ada489f618c7515ac867b9c133
+  signs       : 1XJW YWVR J2ZJ
+  beside «In» : MJ4Z
+== a hire
+  line        : skep-line-1 hire https://board.example 1.0.1.1.4 54 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z "scribe"
+  record      : 4066 bytes, SHA-256 47c587831934b6198e75f867c11787c0a2ec0cdb584426d4c1a7091969244bf8
+  answer      : 88 rows, first «skep-answer-1 5488», SHA-256 d2872b292e8c416587db34041cb2f0b5c15ad5a403f66df8c876ac1678c6ef9d
+  check       : 0d9f7c9d6d8e66ed620ef616b3aaf4dcad92146d00b37ece424a5b35afd71b10
+  slow output : 70c543ddddc3063ad3231c5f19614dd3d66369583ecbc86572219ab982b6d77a
+  signs       : E32M 7QEX RC33
+  beside «In» : 7V5W
+== a hire, a name with an accent, quotes and a blank at its end, a port, a long principal
+  line        : skep-line-1 hire https://board.example:8443 1.0.12.1.31 4294967301 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z "\"Zoé\" "
+  record      : 4069 bytes, SHA-256 7faaa539f745784e682859f3c59750ed7c7fd201b1c2b1ad40285b8ff0202d67
+  answer      : 88 rows, first «skep-answer-1 5492», SHA-256 9e49dbd1eb442a89d31fc2184e55f54c44b1887b20fcaf017c0a0e4ade83ac65
+  check       : 6a1e624a7c0e77c9feaac8a0290ac3a53a4d3bcd59a1e6bc72966b33f26f5a87
+  slow output : 160b4c3829ec7e99e3ca97f9ebbb2a628e39602438b02a44bb368522e683fdcc
+  signs       : 2R5M RE19 XHZ9
+  beside «In» : 72R2
+== an officer's paper
+  line        : skep-line-1 officer https://board.example 1.0.2 2 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z
+  record      : 4086 bytes, SHA-256 bded17ef44645e4c65d56c905d6065e7ebc607ee69ba1c2bf8eaceb88906d616
+  answer      : 89 rows, first «skep-answer-1 5512», SHA-256 56a27e9d0ef878e8f4d335900a39ad04988ff01648d18ce092a9dd2cfe5194f2
+  check       : 71f79cab271de9d0aca2c4800c41dbafda336b6a21cde7f214155bd1f31565d2
+  slow output : 363b21f1664c68014c1cdc1d36f49d3e29e798071ba14da3b41a68821679caf8
+  signs       : 6RXJ 3WB6 9HM0 2K0W VGEK DX4X 7RMY F607
+  beside «In» : 3EGM
+== a hire, a name that fills the last row
+  line        : skep-line-1 hire https://board.example 1.0.1.1.5 55 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z "release-notes-scribe"
+  record      : 4080 bytes, SHA-256 6291be327a3e4fa3f3a939be78164903b24c80a9129790e5c79ff4d6909b97bc
+  answer      : 88 rows, first «skep-answer-1 5504», SHA-256 8d1230013d715a1fae4c68be6a71cc9447678908af4b6fb1f21b37928c7a3d24
+  check       : 687e3373cdd50e7f0f6d5edf708987319fa7845a0b8ec010aea97ef7aa0b0c5a
+  slow output : b05afbcb6598a545108de202864f206c76174f1cc1260cc5ba46fa1ab610e341
+  signs       : P1DF QJV5 K2JM
+  beside «In» : R4K0

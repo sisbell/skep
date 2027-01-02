@@ -68,6 +68,17 @@ sha2 = "0.10"
 # another line of `digest` with `sha2` or not at all. Nothing skep stores
 # rests on it. No default feature: `std` alone is what it would add.
 sha1 = { version = "0.10", default-features = false }
+# hmac — the check of an answer to a line, HMAC-SHA-256 (skep-client's
+# `ceremony::line`; CLIENT-3017), and its comparison in a time that does not
+# show where two part (CLIENT-3090). In the graph already, through skep-signature's
+# `hkdf`. Over `sha2`'s line of `digest`, so it moves with it or not at all.
+hmac = "0.12"
+# scrypt — the signs of a line, which are slow and dear to search for
+# (skep-client's `ceremony::line`; CLIENT-3015: N = 131,072, r = 8, p = 1).
+# RustCrypto's, as `sha2` and `hmac` are. 0.11 is the line over `sha2` 0.10: it
+# moves with that one or not at all. No default feature: they add the password
+# strings that nothing here writes. It has none that lowers a cost.
+scrypt = { version = "0.11", default-features = false }
 # blake3 — the picture's file hash in skep-blobs (media lane B; Q-sm1: the
 # cell's schema pins BLAKE3-256, frozen as a tag is). A hash, not a format:
 # a 1.x range as sha2's, where bincode is pinned exact because it IS one.
@@ -120,4 +131,12 @@ opt-level = 3
 [profile.dev.package.aho-corasick]
 opt-level = 3
 [profile.dev.package.memchr]
+opt-level = 3
+
+# The signs of a line cost the same in a test as in a release, 128 MB and 2^18
+# steps, and no build takes fewer. Left as debug builds the crates that make the
+# steps take many times as long over them.
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
 opt-level = 3

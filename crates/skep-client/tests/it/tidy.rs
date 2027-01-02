@@ -71,7 +71,7 @@ const WALKS: &[&str] = &["accept", "claim", "console", "enroll", "handoff", "hir
 
 /// The compositions every walk runs over.
 const COMPOSITIONS: &[&str] =
-    &["allow_line", "backup", "deposit", "enumerate", "first_session", "handshake", "import", "payload", "policy", "preview", "reads", "registration", "registry_record", "standing", "trail"];
+    &["allow_line", "backup", "deposit", "enumerate", "first_session", "handshake", "import", "line", "payload", "policy", "preview", "reads", "registration", "registry_record", "standing", "trail"];
 
 #[test]
 fn a_walk_names_no_other_walk_and_a_composition_names_none() {
@@ -557,17 +557,18 @@ fn every_signer_is_the_hybrid_signer_or_a_pointer_to_one() {
 }
 
 /// Checks that every client that publishes links the parser of a cell and the
-/// matcher of the check for secrets, that one built without the `tree` feature
+/// matcher of the check for secrets, and every client that signs what the signs
+/// of a line are made by, that one built without the `tree` feature
 /// links nothing else of a stored file, and that no client links a crate of
 /// the daemon's.
 ///
 /// `skep-cell`, the parser the daemon reads a cell by too, `regex` and `blake3`
 /// are optional, and `acting` alone names them: what publishes asks the check
 /// first, which has to know a cell and the fingerprint an owner's line is made
-/// of, and a build that only reads links none of them. What reads and keeps a
+/// of, and a build that only reads links none of them. So it is with `scrypt`,
+/// `hmac` and `sha2`, by which a line is answered (`ceremony::line`). What reads and keeps a
 /// project's files, `skep-git`, `sha1`, `unicode-normalization` and `rustix`,
-/// are optional too, and the `tree` feature alone names them; `sha2` is as well, and `merge` names it beside
-/// `tree`. None of the crates the daemon
+/// are optional too, and the `tree` feature alone names them. None of the crates the daemon
 /// keeps its stores and its world in is a dependency at all: the parser
 /// stands beneath them, so taking it takes none of them.
 #[test]
@@ -576,9 +577,9 @@ fn every_client_that_publishes_links_the_cells_parser_and_none_links_the_daemon(
     let table = |name: &str| manifest.lines().skip_while(|l| l.trim() != name).skip(1).take_while(|l| !l.starts_with('[')).filter(|l| !l.trim_start().starts_with('#') && l.contains('=')).collect::<Vec<_>>();
     let named = |line: &str| line.split(['=', '.']).next().unwrap().trim().to_string();
     let (features, dependencies) = (table("[features]"), table("[dependencies]"));
-    let acting = ["skep-cell", "regex", "blake3"].map(|own| (own, &["acting"][..]));
+    let acting = ["skep-cell", "regex", "blake3", "scrypt", "hmac", "sha2"].map(|own| (own, &["acting"][..]));
     let tree = ["skep-git", "sha1", "unicode-normalization", "rustix"].map(|own| (own, &["tree"][..]));
-    for (own, by) in acting.into_iter().chain(tree).chain([("sha2", &["merge", "tree"][..])]) {
+    for (own, by) in acting.into_iter().chain(tree) {
         let line = dependencies.iter().find(|line| named(line) == own).unwrap_or_else(|| panic!("Cargo.toml: no dependency on `{own}`: the line this check reads has moved"));
         assert!(line.contains("optional = true"), "Cargo.toml: `{own}` is linked by every build: {line}");
         let naming: Vec<String> = features.iter().filter(|line| line.contains(&format!("{own}\""))).map(|line| named(line)).collect();

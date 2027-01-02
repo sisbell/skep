@@ -1,0 +1,58 @@
+taken | line | «skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+taken | line | «  skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z  »
+taken | line | «skep-line-1 hire https://board.example:8443 1.0.12.1.31 4294967301 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z "\"Zoé\" "»
+refused | line | «skep-line-2 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 deputy https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join  https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://Board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example/ 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example 1.0.01 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example 1.0.1 01 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-N 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example 1.0.1 1 b8e97-r3v8b-cfc7g-9rjkk-abxrd-m 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example 1.0.1 1 B8E97R3V8BCFC7G9RJKKABXRDM 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 14:32Z»
+refused | line | «skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-02-30T14:32Z»
+refused | line | «skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z "scribe"»
+refused | line | «skep-line-1 hire https://board.example 1.0.1.1.4 54 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 hire https://board.example 1.0.1.1.4 54 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z scribe»
+refused | line | «skep-line-1 hire https://board.example 1.0.1.1.4 54 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z "scr\u0069be"»
+refused | line | «skep-line-1 hire https://board.example 1.0.1.1.4 54 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z ""»
+taken | answer | as it is
+taken | answer | blanks around every row
+refused | answer | the third row lost
+refused | answer | the last row lost
+refused | answer | the first row lost
+refused | answer | one sign lost in the middle
+refused | answer | one sign changed in the middle
+refused | answer | two rows joined into one
+refused | answer | all in one row
+refused | answer | another version
+refused | answer | given to the line for another's place
+refused | answer | given to a line for another account
+taken | line | «skep-line-1 join https://[2001:db8::7] 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+taken | line | «skep-line-1 join https://[2001:db8::7]:8443 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+taken | line | «skep-line-1 join http://board.example:443 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example:443 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join http://board.example:80 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://[2001:db8::7]:443 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example:99999 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://board.example:08443 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+refused | line | «skep-line-1 join https://2001:db8::7 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z»
+taken | line | «⏎  ⏎skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z⏎⏎»
+refused | line | «skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z⏎work laptop»
+refused | line | «skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 2026-12-31T14:32Z⏎⏎no»
+refused | line | «skep-line-1 join https://board.example 1.0.1 1 B8E97-R3V8B-CFC7G-9RJKK-ABXRD-M 0000-12-31T14:32Z»
+taken | answer | empty rows before, between and behind
+taken | answer | one empty row behind the last
+taken | answer | a line end of CR LF behind every row
+refused | answer | twelve signs as one row behind the last
+refused | answer | the same behind an empty row
+refused | answer | a second answer behind the first
+refused | answer | a word before the first row
+refused | answer | a tab behind a row
+refused | answer | a record with a line end
+taken | answer | a full last row, as it is
+taken | answer | a full last row, empty rows before, between and behind
+taken | answer | a full last row, one empty row behind the last
+refused | answer | a full last row, twelve signs as one row behind the last

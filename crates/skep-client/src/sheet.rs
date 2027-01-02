@@ -575,10 +575,10 @@ impl fmt::Debug for SheetFields {
 
 /// Writes `s` to `out` with AUTH-2.130 clause 3's string escaping.
 ///
-/// It is the spelling the file takes too (§3.2): `"`, `\` and U+0000–U+001F
+/// It is the spelling the file takes too (§3.2), and the agent's name in a line: `"`, `\` and U+0000–U+001F
 /// escaped — the two-character forms where JSON defines one, `\u00xx`
 /// lowercase otherwise — and nothing else.
-fn escape_json_string(s: &str, out: &mut String) {
+pub(crate) fn escape_json_string(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {

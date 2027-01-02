@@ -25,7 +25,7 @@ use skep_identity::{
     ALG_FNDSA512_PREVIEW_ED25519, ALG_MLDSA65_ED25519, ED25519_KEY_LEN, ENROLL_TYPE, ENTRY_TAG,
     FNDSA512_PREVIEW_ED25519_KEY_LEN, FNDSA512_PREVIEW_KEY_LEN, KEY_TAG, MAX_RECORD_BYTES,
     MLDSA65_ED25519_KEY_LEN, MLDSA65_KEY_LEN, NODE_HELLO_TAG, REALM_TAG, REGISTRATION_TAG,
-    RETIRE_TYPE, SESSION_TAG, SESSION_TAG_V2, SIG_ALGS, SEAL_READ_TAG, STATEMENT_TAG, TAGS, ALLOW_LINE_TAG,
+    RETIRE_TYPE, SESSION_TAG, SESSION_TAG_V2, SIG_ALGS, SEAL_READ_TAG, STATEMENT_TAG, TAGS, ALLOW_LINE_TAG, LINE_CHECK_TAG, LINE_SIGNS_TAG,
 };
 
 /// AUTH-1.18/AUTH-1.21 — the record cap's VALUE, not merely its name: 128 KiB,
@@ -601,7 +601,8 @@ fn tags_are_skep_prefixed_and_prefix_free() {
     // The declared constants are the table, in AUTH-1.11's declaration
     // order — the fifth the ENTRY frame's (signed ops), then the two the
     // registry's design chose: the realm fingerprint's and the admission
-    // frame's; then the owner's line's.
+    // frame's; then the owner's line's, the two digests' and the two of a line
+    // that lets a key in.
     assert_eq!(
         TAGS,
         [
@@ -614,7 +615,9 @@ fn tags_are_skep_prefixed_and_prefix_free() {
             REGISTRATION_TAG,
             ALLOW_LINE_TAG,
             STATEMENT_TAG,
-            SEAL_READ_TAG
+            SEAL_READ_TAG,
+            LINE_SIGNS_TAG,
+            LINE_CHECK_TAG
         ]
     );
     assert!(TAGS.contains(&REALM_TAG) && TAGS.contains(&REGISTRATION_TAG));
@@ -648,6 +651,8 @@ fn the_declared_tag_bytes_are_pinned() {
     assert_eq!(ALLOW_LINE_TAG.as_bytes(), b"skep-allow-line-v1".as_slice());
     assert_eq!(STATEMENT_TAG.as_bytes(), b"skep-statement-v1".as_slice());
     assert_eq!(SEAL_READ_TAG.as_bytes(), b"skep-seal-read-v1".as_slice());
+    assert_eq!(LINE_SIGNS_TAG.as_bytes(), b"skep-line-signs-v1".as_slice());
+    assert_eq!(LINE_CHECK_TAG.as_bytes(), b"skep-line-check-v1".as_slice());
 }
 
 /// AUTH-2.90/AUTH-2.96 — the frozen `ALGS` token set by VALUE, both rows. A

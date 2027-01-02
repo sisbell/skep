@@ -231,8 +231,8 @@
 //!   the base's and the sides' ispan lists under the one rule; `compose`, the
 //!   reads over a board in the record's order, writing nothing; `land` and
 //!   `resume`, the one `publish` of the merged list from the head with its
-//!   signed body, the claim's read, the record in a merge journal with its
-//!   public link, and the draft landing; `verify`, the record's testimony
+//!   signed body, the claim's read, the record in a merge journal, a private
+//!   document, as its link is, and the draft landing; `verify`, the record's testimony
 //!   recomputed; the record kind and the journal. The surfaces — the
 //!   command, the attendant's call, the agent tool — are not this crate's:
 //!   the command is skep-cli's `skep merge`.
@@ -271,8 +271,8 @@
 //!   plan of an import: `tree::source`, a folder or a git commit read into the
 //!   files that come in and the paths left out, each with why; and
 //!   `tree::plan`, what an import of them would make. And the import:
-//!   `tree::import` makes a private tree of a source, or publishes a git commit
-//!   as a project, goes on with one that stopped or gives it up, over
+//!   `tree::import` makes a private tree of a source, or publishes one as a
+//!   project, goes on with one that stopped or gives it up, over
 //!   `tree::home` and `tree::snapshot`, which compose a tree's own links, and
 //!   `tree::record`, what a working folder keeps of the tree it is a copy of.
 //!   And the export: `tree::export` writes a state into a folder and brings
@@ -285,7 +285,9 @@
 //!   settles it, `change::mend`. And what anybody reads of one that was handed in,
 //!   `change::sealed`; with `merge` on beside it, the edits of its files, and the
 //!   one act that publishes it, `change::sealing`. The `skep` command's `change
-//!   new`, `change mend`, `edit-text` and `seal` run it.
+//!   new`, `change mend`, `change update` and `seal` run it, and so do those that
+//!   read or edit files in a change, `edit-text`, `diff`, `read-lines`, `list-tree`,
+//!   `restore`, `rm`, `import` and `export` among them.
 //!   And whose word lets one in: `change::judges`, the form of the record in which a
 //!   project names its judges; `change::whose`, of an account and a change whether
 //!   its yes counts, and why not; and `change::judged`, which of an account's

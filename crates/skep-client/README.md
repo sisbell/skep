@@ -514,8 +514,8 @@ the session, and gives no error: each way in which it can end is an `Outcome`.
 - `search` (default off) — implies `acting`; the `search` module over the
   optional `skep-search` dependency. OFF by default so the default build
   holds no feed consumer and makes no content read (`client.md` §1.1's
-  fence as written); the frontend's shell and the `skep` command's search
-  turn it on, as the shell turns `tls` on. The crate's own tests turn it on
+  fence as written); the shell's core, skep-shell, and the agents' adapter,
+  skep-mcp, turn it on, and the `skep` command does not. The crate's own tests turn it on
   through the self dev-dependency.
 - `merge` (default off) — implies `acting`; the `merge` module: the pure
   core of merging two versions, the reads, the landing with its signed

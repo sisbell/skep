@@ -56,16 +56,16 @@ test-hooks = ["acting"]
 # and the jump's landing rule — the `search` module, over `skep-search`.
 # OFF BY DEFAULT, as `tls` is: the default build of the library holds no
 # feed consumer and makes no content read, so client.md §1.1's fence ("no
-# `/changes` FEED consumer") stays true of it as written; the frontend's
-# shell and the `skep` command's search turn it on, as the shell turns `tls`
-# on. Implies `acting`: the supplement needs a session.
+# `/changes` FEED consumer") stays true of it as written; the shell's core,
+# skep-shell, and the agents' adapter, skep-mcp, turn it on, and the `skep`
+# command does not. Implies `acting`: the supplement needs a session.
 search = ["acting", "dep:skep-search"]
 # `merge` — MERGING VERSIONS (the design's merge record, `_designs/CLIENT/
 # 2026-10-14-reconciling-versions-design.md` §7): the editor's act on a
 # daughter as a library — the pure core, `compose_ispans` over three ispan lists
 # with the gap report and the counts; the reads over a board; the landing,
 # one `publish` with its signed body, the claim's read and the record in a
-# merge journal with its public link; the record's verification — the
+# merge journal, a private document, as its link is; the record's verification — the
 # `merge` module — and beside it the `history` module, the restore of a
 # draft's past state over the same reader and the same one write (B3-S7).
 # OFF BY DEFAULT, as `search` is: the default build of the
@@ -86,9 +86,10 @@ merge = ["acting", "dep:sha2"]
 # and `tree::plan` works out from them the pieces, the record's statement,
 # its editions and what goes by upload.
 # And A PROJECT'S FILES, BROUGHT IN: `tree::import` makes a private tree of a
-# folder or a commit, or publishes a commit as a project, reads it back against
-# its source, and leaves a record in the folder that a look is of; it goes on
-# with an import that stopped, or gives it up.
+# folder or a commit, or publishes either as a project, reads it back against
+# its source, and leaves a record in the folder that was brought in, whether it
+# was looked at or published; it goes on with an import that stopped, or gives
+# it up.
 # And A STATE, WRITTEN OUT: `tree::export` writes a state of a tree into a
 # folder and brings that folder up to date, setting aside what somebody else
 # wrote in its way, and writes nothing on a board.
@@ -103,7 +104,9 @@ merge = ["acting", "dep:sha2"]
 # tree.
 # OFF BY DEFAULT, as `search` and `merge` are: it reads content, which the
 # default build of the library does not. The `skep` command turns it on, for
-# its import, its export and its `change new`. Implies `acting`: a link's form gives the body a signer signs.
+# its import and its export, for all that it does with a change (`change`, `seal`,
+# `judge`, `land`), and for what reads or edits files in one: `edit-text`, `diff`,
+# `read-lines`, `list-tree`, `restore`, `rm` and `export` among them. Implies `acting`: a link's form gives the body a signer signs.
 # Its dependencies of its own are `skep-git`, the one start of git; `sha1`,
 # git's id of a file; and `unicode-normalization`, which tells a name that is not in NFC.
 # The parser of a cell, and `blake3`, the hash a cell carries and a wide folder

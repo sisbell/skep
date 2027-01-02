@@ -92,9 +92,12 @@ dev-hooks = ["dep:skepd"]
 # a tree's paths and the lines of one file, and write nothing. The
 # thirty-second and the thirty-third, `skep edit-text` and `skep diff`, are over
 # the library's `text` module, which reads and writes content behind `merge`:
-# they edit a private draft by exact words, and show what one changed. The
-# thirty-fourth, `skep change new`, is over the library's `change` module, behind
-# `tree`: it begins a change of a project, in private. The thirty-fifth, `skep
+# they edit a private draft by exact words, and show what one changed; and, in a
+# change of a project, a file of it, over the `change` module. The
+# thirty-fourth, `skep change new`, is over that module, behind `tree`: it begins
+# a change of a project, in private. `read-lines`, `list-tree`, `export`,
+# `import`, `restore` and `rm` run it too, where what they are asked lies in a
+# change. The thirty-fifth, `skep
 # seal`, hands one in, and the thirty-sixth, `skep judge`, says yes or no to one;
 # both are over the parts of that module behind `merge`. The thirty-ninth, `skep
 # land`, says what the landing of one would write, over the library's `landing`.

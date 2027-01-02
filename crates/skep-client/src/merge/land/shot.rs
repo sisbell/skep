@@ -63,7 +63,8 @@ impl Writer<'_> {
     /// verbatim (SP-18) — [`Refusal::NeedsSignedSession`] and
     /// [`Refusal::NoSuchDocument`] as the board answers them; `not_owner`
     /// naming the draft side as
-    /// [`Refusal::UnownedDraft`], `supersede_refused` as
+    /// [`Refusal::UnownedDraft`] and naming the document as
+    /// [`Refusal::WouldBeRefused`], `supersede_refused` as
     /// [`Refusal::SupersedeRefused`] with its entry and cause,
     /// `publication_over_budget` as the board's refusal verbatim, never this
     /// library's fault, `kept_place_moved` as the board's verdict in the
@@ -132,6 +133,11 @@ impl Writer<'_> {
             "not_owner" if site.is_some() && site == draft => match site.clone() {
                 Some(draft) => Refusal::UnownedDraft { draft },
                 None => own_fault("the shot", &r),
+            },
+            // The document another account's, named.
+            "not_owner" if site.as_ref() == Some(doc) => Refusal::WouldBeRefused {
+                code: "not_owner",
+                why: format!("{doc} is another account's, and only its owner publishes a version of it: this line acts as {}", self.merger.account),
             },
             // The plan's judgement of the daughters, typed: the board's
             // verdict, never this frame's fault; a detail this client does

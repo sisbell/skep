@@ -106,8 +106,9 @@ fn the_shots_refusals_are_mapped() {
         "{err}"
     );
     // The publication family's arms: `not_owner` naming the DRAFT side is
-    // the unowned draft, named — never the library's own fault — while
-    // naming `doc` is the own fault; the twin fence met again past the
+    // the unowned draft, named, and naming `doc` the document that only
+    // its owner publishes, named — neither the library's own fault, which
+    // naming any other document is; the twin fence met again past the
     // one re-read is typed, naming the draft and the member; the budget's
     // detail rides verbatim; `kept_place_moved`, the draft changed since
     // the merge was composed, the board's verdict and no fault of the
@@ -123,6 +124,9 @@ fn the_shots_refusals_are_mapped() {
     refuse("not_owner", Some(S));
     assert_eq!(land(board, &merged, drafted()).unwrap_err(), Refusal::UnownedDraft { draft: a(S) }, "the draft side named");
     refuse("not_owner", Some(D));
+    let why = format!("{D} is another account's, and only its owner publishes a version of it: this line acts as {}", session.account());
+    assert_eq!(land(board, &merged, drafted()).unwrap_err(), Refusal::WouldBeRefused { code: "not_owner", why }, "the document named");
+    refuse("not_owner", Some(Z));
     let err = land(board, &merged, drafted()).expect_err("own fault");
     assert!(matches!(&err, Refusal::Halt(Halt::Halt(_))), "{err}");
     assert!(err.to_string().contains("not_owner"), "{err}");

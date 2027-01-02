@@ -537,7 +537,8 @@ pub const SHOT_BODY_BUDGET: usize = 8 * 1024 * 1024;
 ///   since its answer was given (the re-read just before the send),
 ///   [`Refusal::WindowWithheld`],
 ///   [`Refusal::NeedsSignedSession`], [`Refusal::NoSuchDocument`], the
-///   board's `not_owner` naming the draft side as [`Refusal::UnownedDraft`],
+///   board's `not_owner` naming the draft side as [`Refusal::UnownedDraft`]
+///   and naming the document as [`Refusal::WouldBeRefused`],
 ///   `supersede_refused` as [`Refusal::SupersedeRefused`] — at `head_moved`
 ///   the trunk's head named, the merge to compose again on it, nothing
 ///   committed and nothing re-sent —
